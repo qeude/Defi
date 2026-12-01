@@ -62,6 +62,47 @@ extension Daemon {
     presentMouseDropPreview(edge.windowID, pointer: pointer, force: changed)
   }
 
+  /// The release drops the window where the overlay shows it: waiting for Accessibility to
+  /// report a window the pointer already placed held a slow app's drop for up to a second.
+  func dropPreviewedWindowOnRelease() {
+    guard let target = proxyPreviewTarget, let windowID = activelyResizedWindowID,
+      state.windows[windowID]?.floating == false else { return }
+    let monitorFrames = physicalMonitorFrames, viewports = viewportsByMonitor
+    let edgeScroll = dragEdgeScroll.flatMap {
+      $0.isCurrent(state: state, viewports: viewports, monitorFrames: monitorFrames) ? $0 : nil
+    }
+    var dropState = edgeScroll?.applied(to: state) ?? state
+    let reordered = applyMouseDrop(windowID, target, state: &dropState, viewports: viewports,
+      monitorFrames: monitorFrames)
+    state = dropState
+    mouseGestureDroppedOnOverlay = true
+    platform.recordPerformanceTrace("mouse-drop window=\(windowID.rawValue) target=\(target)")
+    platform.endWindowProxyPreview()
+    noticeMacOSTilingOnce()
+    if reordered, let destination = state.monitorID(containing: windowID),
+      destination != mouseGestureScrollAnchor?.monitorID
+    {
+      mouseGestureScrollAnchor = nil
+      activeMonitorID = destination
+    }
+    if edgeScroll?.scrolled == true { mouseGestureScrollAnchor = nil }
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    // As the synchronized drop: the strip moves only when the window would sit partly off screen.
+    if let anchor = mouseGestureScrollAnchor,
+      windowStaysInView(windowID, holding: anchor, state: state, viewports: viewports)
+    {
+      restoreWorkspaceScroll(anchor, state: &state)
+    }
+    let animated = animationsEnabled
+    if animated { proxyDroppedWindowID = windowID }
+    finishMouseGestureTracking()
+    applyCurrentLayout(asynchronousPositions: true, updateVisibility: true, positionTimeoutSeconds: 0.05,
+      animated: animated, source: animated ? "mouse-drop-animation" : "desktop-sync")
+    persistTopology()
+    updateMenuBar()
+    needsDesktopSync = true
+  }
+
   /// Marks on the overlay where a drop at `pointer` would land; nil previews no drop.
   func presentMouseDropPreview(_ windowID: WindowID, pointer: (x: Double, y: Double)?, force: Bool = false) {
     var force = force

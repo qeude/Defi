@@ -112,6 +112,69 @@ struct DaemonDesktopSynchronizationTests {
     withExtendedLifetime(releasedLock) {}
   }
 
+  @Test @NavigationActor
+  func releaseDropsThePreviewedWindowWithoutWaitingForASnapshot() async throws {
+    let directory = URL(filePath: "/tmp/defi-drop-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configURL = directory.appending(path: "config.toml")
+    try "[layout]\ngaps = 0\n".write(to: configURL, atomically: true, encoding: .utf8)
+    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let daemon = try Daemon(
+      options: DaemonOptions(arguments: [
+        "--config", configURL.path, "--socket", directory.appending(path: "daemon.sock").path,
+      ]),
+      menuBar: menuBar,
+      instanceLockURL: directory.appending(path: "daemon.lock"),
+      topologyStore: WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    defer { daemon.flushPendingTopologyWrite() }
+    daemon.restorationInFlight = true
+    let monitorID = MonitorID(rawValue: 1)
+    let monitor = MonitorSnapshot(id: monitorID, frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
+    daemon.latestMonitors = [monitor]
+    daemon.activeMonitorID = monitorID
+    daemon.state.attachMonitor(monitorID)
+    let windows = (1...2).map { id in
+      Window(id: WindowID(rawValue: UInt64(id)), appID: "app", title: "Window \(id)",
+        frame: Rect(x: Double(id - 1) * 500, y: 0, width: 500, height: 700), monitorID: monitorID)
+    }
+    for window in windows {
+      try discoverWindow(window, decision: RuleDecision(followFocus: true), isNativelyFocused: true,
+        state: &daemon.state)
+    }
+    let dragged = WindowID(rawValue: 1)
+    daemon.activelyResizedWindowID = dragged
+    daemon.proxyPreviewTarget = .column(index: 1)
+
+    daemon.dropPreviewedWindowOnRelease()
+
+    let order = { daemon.state.monitors[0].workspaces[0].columns.flatMap(\.windows) }
+    #expect(order() == [WindowID(rawValue: 2), dragged])
+    #expect(daemon.proxyPreviewTarget == nil)
+
+    // A snapshot read while the button was still down arrives after the drop.
+    daemon.applyDesktopSnapshot(
+      DesktopSnapshot(
+        monitors: [monitor],
+        windows: [Window(id: dragged, appID: "app", title: "Window 1",
+          frame: Rect(x: 700, y: 0, width: 500, height: 700), monitorID: monitorID), windows[1]],
+        focusedWindowID: dragged,
+        externallyChangedFrames: [dragged: Rect(x: 700, y: 0, width: 500, height: 700)],
+        leftMouseButtonDown: true, mouseResizeGestureObserved: true, mouseFocusIntentWindowID: dragged
+      ),
+      nativeFocusWasPending: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, targetedWindowRetryRefresh: false,
+      consumePeriodicWindowRefresh: false
+    )
+
+    #expect(daemon.activelyResizedWindowID == nil)
+    #expect(daemon.proxyPreviewTarget == nil)
+    #expect(order() == [WindowID(rawValue: 2), dragged])
+  }
+
   /// A window whose title arrives just after it opens ends where it would have opened with that title.
   @Test(arguments: [
     "[[rules]]\ntitle = \"Web Inspector\"\nworkspace = \"web\"",
