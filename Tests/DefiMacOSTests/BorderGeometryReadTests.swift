@@ -375,4 +375,28 @@ struct BorderGeometryReadTests {
     platform.applyBorderAccessibility(trusted: true)
     #expect(!platform.bordersLackAccessibility)
   }
+
+  @Test @MainActor func accessibilityWatchRunsOnlyWhileBordersOrDimsDraw() {
+    let platform = NavigationActor.shared.queue.sync {
+      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: AXFrameCoordinator()) }
+    }
+    let style = { (enabled: Bool, dim: Float) in
+      WindowBorderStyle(enabled: enabled, width: 4, activeColor: 0,
+        inactiveEnabled: false, inactiveColor: 0, inactiveDim: dim, captureEnabled: false)
+    }
+    platform.borderStyle = style(false, 0)
+    platform.watchBorderAccessibility()
+    #expect(platform.borderTrustTimer == nil)
+    platform.borderStyle = style(false, 0.4)
+    platform.watchBorderAccessibility()
+    #expect(platform.borderTrustTimer?.isValid == true)
+    platform.borderStyle = style(true, 0)
+    platform.watchBorderAccessibility()
+    let timer = platform.borderTrustTimer
+    #expect(timer?.isValid == true)
+    platform.borderStyle = style(false, 0)
+    platform.watchBorderAccessibility()
+    #expect(platform.borderTrustTimer == nil)
+    #expect(timer?.isValid == false)
+  }
 }

@@ -23,10 +23,7 @@ extension MacOSPlatform {
   }
 
   public func acceptObservedFrame(_ frame: Rect, for windowID: WindowID) {
-    targetFrames[windowID] = nil
-    pendingFrameCorrections[windowID] = nil
-    frameCommitExpectations[windowID] = nil
-    latestObservedFrames[windowID] = frame
+    snapshotEngine.acceptObservedFrame(frame, for: windowID)
   }
 
   public var hasPendingMouseResizeGesture: Bool { mouseResizeGesturePending }

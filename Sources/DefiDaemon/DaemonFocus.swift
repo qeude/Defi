@@ -4,6 +4,14 @@ import DefiModel
 import DefiRuntime
 import Foundation
 
+struct PendingPointerRest {
+  let invocation: PointerMotionInvocation
+  let previousWindowID: WindowID?
+  let generation: UInt64
+  let session: UInt64
+  let deadline: DispatchTime
+}
+
 @NavigationActor
 extension Daemon {
   func handleEventTapReenabled(at timestamp: TimeInterval) {
@@ -43,18 +51,37 @@ extension Daemon {
       return
     }
     pointerHitTestTask?.cancel()
-    let generation = commandGeneration
-    let session = desktopSessionGeneration
-    let previousWindowID = lastPointerWindowID
-    let delayMS = config.input.focusFollowsMouseDelayMS
+    let rest = PendingPointerRest(
+      invocation: invocation, previousWindowID: lastPointerWindowID,
+      generation: commandGeneration, session: desktopSessionGeneration,
+      deadline: .now() + .milliseconds(config.input.focusFollowsMouseDelayMS)
+    )
+    let armed = pendingPointerRest != nil
+    pendingPointerRest = rest
+    // Each motion pushes the deadline back, so focus waits for the pointer to rest; one timer
+    // serves a whole burst of motions.
+    if !armed { armPointerRest(at: rest.deadline) }
+  }
+
+  private func armPointerRest(at deadline: DispatchTime) {
+    NavigationActor.shared.queue.asyncAfter(deadline: deadline) { [weak self] in
+      NavigationActor.assumeIsolated { self?.pointerRestDeadlineReached() }
+    }
+  }
+
+  private func pointerRestDeadlineReached() {
+    guard let rest = pendingPointerRest else { return }
+    guard rest.deadline <= .now() else { return armPointerRest(at: rest.deadline) }
+    pendingPointerRest = nil
+    guard desktopSessionGeneration == rest.session, commandGeneration == rest.generation else { return }
+    let invocation = rest.invocation
     pointerHitTestTask = Task { [weak self] in
-      // Each motion cancels the previous task, so focus waits for the pointer to rest.
-      guard await pointerFocusRestDelayElapsed(milliseconds: delayMS), let self else { return }
+      guard let self else { return }
       let hit = await platform.managedWindowID(
-        at: invocation.location, rawWindowID: invocation.windowID, retaining: previousWindowID
+        at: invocation.location, rawWindowID: invocation.windowID, retaining: rest.previousWindowID
       )
       guard !Task.isCancelled, desktopSessionActive, !shouldShutdown, !restorationInFlight,
-        desktopSessionGeneration == session, commandGeneration == generation,
+        desktopSessionGeneration == rest.session, commandGeneration == rest.generation,
         pointerFocusIntentIsCurrent(pointerTimestamp: invocation.timestamp,
           latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp,
           latestPointerMotionTimestamp: platform.pointerMotionTracker.latestTimestamp)
@@ -165,8 +192,9 @@ extension Daemon {
     activeMonitorID = monitorID
     platform.recordPerformanceTrace("\(trace) window=\(windowID.rawValue) inputAgeMs=\(inputAt.map { String(format: "%.1f", (ProcessInfo.processInfo.systemUptime - $0) * 1_000) } ?? "none")")
     platform.commitWindowBorderSelection(windowID)
-    startScrollAnimationsIfNeeded()
-    _ = dispatchScrollAnimationIfNeeded()
+    if startScrollAnimationsIfNeeded() {
+      dispatchScrollAnimation()
+    }
     needsDesktopSync = true
     updateMenuBar()
   }
@@ -288,8 +316,9 @@ extension Daemon {
             self.activeMonitorID = monitorID
             self.pointerFocusAppliedCount += 1
             self.platform.commitWindowBorderSelection(windowID)
-            self.startScrollAnimationsIfNeeded()
-            _ = self.dispatchScrollAnimationIfNeeded()
+            if self.startScrollAnimationsIfNeeded() {
+              self.dispatchScrollAnimation()
+            }
             self.needsDesktopSync = true
             self.updateMenuBar()
           case .resumeDisplaced:

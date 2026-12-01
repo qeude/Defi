@@ -30,4 +30,23 @@ package enum MotionSignpost {
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds) { end(kind, key) }
   }
+
+  /// Brackets work that can cost the compositor a frame, so the probe can name a late frame's cause.
+  package static func beginCause(_ name: StaticString) -> OSSignpostID? {
+    guard log.signpostsEnabled else { return nil }
+    let id = OSSignpostID(log: log)
+    os_signpost(.begin, log: log, name: name, signpostID: id)
+    return id
+  }
+
+  package static func endCause(_ name: StaticString, _ id: OSSignpostID?) {
+    guard let id else { return }
+    os_signpost(.end, log: log, name: name, signpostID: id)
+  }
+
+  package static func cause<T>(_ name: StaticString, _ body: () throws -> T) rethrows -> T {
+    let id = beginCause(name)
+    defer { endCause(name, id) }
+    return try body()
+  }
 }

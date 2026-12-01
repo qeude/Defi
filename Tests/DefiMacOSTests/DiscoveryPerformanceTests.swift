@@ -116,15 +116,15 @@ struct DiscoveryPerformanceTests {
     platform.applicationWindowCounts = [41: 0, 42: 0]
     let clock = VirtualObservationClock()
     clock.attach(platform)
-    for (time, pid) in [(0.0, pid_t(41)), (11.9, pid_t(42))] {
+    for (time, pid) in [(0.0, pid_t(41)), (3.4, pid_t(42))] {
       clock.advance(time, platform)
       platform.observationMeasurementAccess!.receive!(.focus, pid, nil)
       clock.flush(platform)
     }
-    clock.advance(23.9, platform)
+    clock.advance(6.9, platform)
     #expect(clock.timers.isEmpty)
-    #expect(clock.firedAt.contains { abs($0 - 12) < 0.001 })
-    #expect(clock.firedAt.contains { abs($0 - 23.9) < 0.001 })
+    #expect(clock.firedAt.contains { abs($0 - 3.5) < 0.001 })
+    #expect(clock.firedAt.contains { abs($0 - 6.9) < 0.001 })
     let creationPlatform = NavigationActor.shared.queue.sync {
       NavigationActor.assumeIsolated { MacOSPlatform() }
     }

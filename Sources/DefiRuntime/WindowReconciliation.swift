@@ -287,12 +287,18 @@ public func reconcileWindows(
         } else if window.minimumTiledWidth != nil
           || window.maximumTiledWidth != nil
         {
-          updated.minimumTiledWidth = window.minimumTiledWidth
+          // A width the app refused below its declared minimum stays learned (Finder declares 316, enforces 487).
+          updated.minimumTiledWidth = [window.minimumTiledWidth, existing.minimumTiledWidth].compactMap { $0 }.max()
           updated.maximumTiledWidth = window.maximumTiledWidth
         } else {
           // Keep learned width bounds, but retain the current snapshot's height capability.
           updated.minimumTiledWidth = existing.minimumTiledWidth
           updated.maximumTiledWidth = existing.maximumTiledWidth
+        }
+        if !fullscreenWindowIDs.contains(window.id) {
+          // A height the app refused stays learned, as widths do.
+          updated.minimumTiledHeight = [window.minimumTiledHeight, existing.minimumTiledHeight]
+            .compactMap { $0 }.max()
         }
         if let acceptance = existing.tiledSizeAcceptance,
           updated.maximumTiledHeight != nil || isTiledSizeSnap(acceptance),

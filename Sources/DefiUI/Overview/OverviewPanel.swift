@@ -149,18 +149,31 @@ final class OverviewPanel {
     cancelSurfaceTransition()
     restoreWallpaperFade()
     view.wantsLayer = true
-    if fadeDuration > 0 {
-      window.alphaValue = 0
-      window.orderFrontRegardless()
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = fadeDuration
-        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        window.animator().alphaValue = 1
+    window.alphaValue = 1
+    if fadeDuration > 0, let layer = rootView.layer {
+      let opaque = window.isOpaque
+      let background = window.backgroundColor
+      let generation = surfaceGeneration
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0
+      fade.duration = fadeDuration
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      fade.preferredFrameRateRange = overviewAnimationFrameRate
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      window.isOpaque = false
+      window.backgroundColor = .clear
+      layer.add(fade, forKey: "overview-wallpaper-fade")
+      CATransaction.commit()
+      surfaceTask = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(fadeDuration)) } catch { return }
+        guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
+        window.isOpaque = opaque
+        window.backgroundColor = background
+        surfaceTask = nil
       }
-    } else {
-      window.alphaValue = 1
-      window.orderFrontRegardless()
     }
+    window.orderFrontRegardless()
   }
 
   func hide() {

@@ -230,12 +230,12 @@ final class PlatformEventMonitor {
       workspaceTokens.append(
         center.addObserver(forName: name, object: nil, queue: .main) {
           [weak self] notification in
-          let processID = name == NSWorkspace.didLaunchApplicationNotification
-            ? (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
-              as? NSRunningApplication)?.processIdentifier
-            : nil
+          let processID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
+            as? NSRunningApplication)?.processIdentifier
+          let kind: PlatformEventKind = name == NSWorkspace.didLaunchApplicationNotification
+            ? .application : .applicationVisibility
           MainActor.assumeIsolated {
-            self?.handler(.application, processID)
+            self?.handler(kind, processID)
           }
         }
       )

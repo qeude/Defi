@@ -115,6 +115,7 @@ final class Daemon {
   var topologySaveWorkItem: DispatchWorkItem?
   var lastPersistedTopology: WorkspaceTopology?
   var pointerHitTestTask: Task<Void, Never>?
+  var pendingPointerRest: PendingPointerRest?
   var pointerResumeTask: Task<Void, Never>?
   @MainActor var overviewInputMode: @Sendable (Bool) -> Void = { _ in }
   var hotKeys: HotKeyManager?
@@ -195,7 +196,6 @@ final class Daemon {
   var presentedEdgeScrollOffset: Double?
   var mouseGestureInitialFrame: Rect?
   var mouseGestureScrollAnchor: WorkspaceScrollAnchor?
-  var mouseGestureDisplayedOriginFrames: [WindowID: Rect] = [:]
   var mouseGestureGeneration: UInt64 = 0
   var mouseGestureSettlement: MouseGestureSettlement?
   var mouseGesturePreempted = false
@@ -204,7 +204,6 @@ final class Daemon {
   var displayMovedFloatingWindowIDs: Set<WindowID> = []
   /// The shown scratchpad while it has the focus, so it is raised once each time it comes forward.
   var shownScratchpadWindowIDs: Set<WindowID> = []
-  var scrollAnimations: [ScrollAnimationKey: ScrollAnimation] = [:]
   var scrollPan: ScrollPan?
   var lastCommandDurationMS = 0.0
   var latestCommandInputTimestamp: TimeInterval = 0
@@ -249,8 +248,6 @@ final class Daemon {
   var pointerFocusAppliedCount = 0
   var pointerFocusIgnoredCount = 0
   var frameNotificationsSuspended = false
-  var displayedFrameRebaseCount = 0
-  var lastDisplayedFrameRebaseDelta = 0.0
   var displayConfigurationEventCount = 0
   var pendingDisplaySyncDeadlines: [TimeInterval] = []
   var followUpTickSignature: String?
@@ -278,15 +275,28 @@ final class Daemon {
     // An unavailable session identity must never match a previous process's state.
     topologySessionID = WorkspaceTopologyStore.currentSessionID()
       ?? "unavailable:\(UUID().uuidString)"
-    let restoredTopology = try? topologyStore.load(sessionID: topologySessionID)
+    let restoredTopology: WorkspaceTopology?
+    var topologyLoadError: (any Error)?
+    do {
+      restoredTopology = try topologyStore.load(sessionID: topologySessionID)
+    } catch {
+      restoredTopology = nil
+      topologyLoadError = error
+    }
     state = RuntimeState(config: config, topology: restoredTopology)
     lastPersistedTopology = restoredTopology
     floatingWindowFrames = restoredTopology?.floatingWindowFrames ?? [:]
+    if let topologyLoadError {
+      log("workspace topology restore failed; starting without it: \(topologyLoadError)")
+    }
     platform.setCommandDiagnosticHandler { [weak self, weak diagnostics] sample in
       diagnostics?.record(sample)
       if let reason = AutoMarkPolicy.reason(for: sample) {
         self?.autoMark(reason: reason)
       }
+    }
+    platform.setWindowProxyMotionStoppedHandler { [weak self] in
+      self?.scheduleTick()
     }
     platform.setDiagnosticAnomalyHandler { [weak diagnostics] uptime, event in
       diagnostics?.recordAnomaly(uptime: uptime, event: event)
@@ -359,7 +369,7 @@ final class Daemon {
         },
         mouseGestureHandler: { [weak self] in
           guard self?.desktopSessionActive == true else { return }
-          self?.cancelAnimationForMouseGesture()
+          self?.needsDesktopSync = true
         },
         activatedWindowHandler: { [weak self] windowID, activatedAt in
           guard self?.desktopSessionActive == true else { return }
@@ -409,7 +419,6 @@ final class Daemon {
       invalidateSubmittedWorkspaceFocus()
       cancelSubmittedPointerFocus()
       rearmPointerFocusTransition()
-      scrollAnimations.removeAll(keepingCapacity: true)
       finishMouseGestureTracking()
       frameNotificationsSuspended = false
     pendingDisplaySyncDeadlines.removeAll(keepingCapacity: true)
@@ -472,9 +481,6 @@ final class Daemon {
     let mouseGestureSyncPending =
       needsDesktopSync
       && (liveBorderGesture || activelyResizedWindowID != nil)
-    if mouseGestureSyncPending && !scrollAnimations.isEmpty {
-      cancelAnimationForMouseGesture()
-    }
     let nativeFocusSyncPending = platform.hasPendingNativeFocusEvent
     let pendingCommandFocusInputTimestamp = [
       pendingAnimatedFocus?.focusInputTimestamp,
@@ -497,8 +503,9 @@ final class Daemon {
       setTimerFrequency(min(activeDisplayRefreshRate, 120))
       advanceDragEdgeScroll()
     }
-    if scrollAnimations.isEmpty && !liveBorderGesture {
-      if frameNotificationsSuspended {
+    if !liveBorderGesture {
+      // Defi's own moves under the overlay would bounce back as notifications mid-motion.
+      if frameNotificationsSuspended && !platform.windowProxiesMoving {
         platform.enqueuePresentation { $0.presentSetFrameNotificationsEnabled(true) }
         frameNotificationsSuspended = false
         needsDesktopSync = true
@@ -571,10 +578,10 @@ final class Daemon {
     // AX reads and WindowServer queries mid-motion cost the overlay frames: they wait
     // until it stops, except while the pointer drives a gesture or the user focused
     // another window (a click, the Dock, Command-Tab).
-    if !platform.windowProxiesMoving || mouseGestureSyncPending || liveBorderGesture
-      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent),
+    platform.snapshotsInterruptMotion = mouseGestureSyncPending || liveBorderGesture
+      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent)
+    if !platform.windowProxiesMoving || platform.snapshotsInterruptMotion,
       desktopSynchronizationIsReady(
-      scrollAnimationActive: !scrollAnimations.isEmpty,
       mouseGestureSyncPending: mouseGestureSyncPending,
       needsDesktopSync: needsDesktopSync,
       periodicSyncDue:
@@ -583,7 +590,6 @@ final class Daemon {
         || applicationInventoryRefreshDue,
       commandQuietPeriodElapsed: commandQuietPeriodElapsed,
       nativeFocusSyncPending: nativeFocusSyncPending,
-      nativeFocusHasNewerHumanIntent: nativeFocusHasNewerHumanIntent,
       frameDebtPending: platform.hasPendingFrameDebt,
       lifecycleEventPending: platform.hasPendingWindowTopologyEvent
     ) {

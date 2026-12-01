@@ -149,6 +149,7 @@ extension AXFrameCoordinator {
       borderGeometries[windowID] = nil
       borderGeometryWrittenAt[windowID] = nil
       completedPositions[windowID] = nil
+      unconfirmedPositions[windowID] = nil
       completedSizes[windowID] = nil
     }
   }

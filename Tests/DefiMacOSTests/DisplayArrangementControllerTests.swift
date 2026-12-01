@@ -2,6 +2,7 @@ import CoreGraphics
 import DefiCore
 import DefiModel
 import Foundation
+import Synchronization
 import Testing
 @testable import DefiMacOS
 @testable import DefiUI
@@ -144,6 +145,9 @@ struct DisplayArrangementControllerTests {
       readFrames: { current }, applyFrames: { frames, _ in current = frames; return .success },
       primaryDisplay: { first }, pointerRouter: router
     )
+    // The input monitor enables its pointer tap only while the router can route.
+    let routing = Mutex<[Bool]>([])
+    router.onRoutingChange { routes in routing.withLock { $0.append(routes) } }
     func crossing() throws -> CGEvent {
       let event = try #require(CGEvent(
         mouseEventSource: nil, mouseType: .mouseMoved,
@@ -154,13 +158,16 @@ struct DisplayArrangementControllerTests {
     }
     #expect(controller.reconcile())
     #expect(router.route(try crossing()))
+    #expect(routing.withLock { $0 } == [false, true])
     router.invalidate()
     #expect(!router.route(try crossing())) // Navigation invalidates before main handles reconciliation.
+    #expect(routing.withLock { $0 } == [false, true, false])
     controller.invalidate()
     #expect(!router.route(try crossing()))
     #expect(!controller.reconcile()) // Unchanged geometry must republish the map.
     #expect(router.route(try crossing()))
     router.setActive(false)
+    #expect(routing.withLock { $0 } == [false, true, false, true, false])
     controller.invalidate()
     router.setActive(true)
     #expect(!router.route(try crossing()))

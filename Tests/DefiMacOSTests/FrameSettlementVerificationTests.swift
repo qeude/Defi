@@ -13,20 +13,27 @@ struct FrameSettlementVerificationTests {
   private let rollback = Rect(x: 25, y: 37, width: 752, height: 902)
 
   /// A slow app past the messaging timeout: the write reports failure, yet the app moves.
-  private final class MessagingTimeout: Sendable { let active = Mutex(false) }
+  private final class MessagingTimeout: Sendable {
+    let active = Mutex(false)
+    /// Runs after the app moved a window, outside the fixture lock; a non-nil result is the write's.
+    let afterMove = Mutex<(@Sendable (WindowID, CGPoint) -> Bool?)?>(nil)
+  }
 
   private nonisolated func accessibilityWriter(reads: DiscoveryReadFixture,
     timeout: MessagingTimeout = MessagingTimeout()) -> AXFrameAccessibilityWriter {
     AXFrameAccessibilityWriter(
       positionWriter: { @Sendable write, point in
-        reads.state.withLock { state in
+        let moved: WindowID? = reads.state.withLock { state in
           let hash = CFHash(write.element)
-          guard var window = state.windowsByHash[hash] else { return false }
+          guard var window = state.windowsByHash[hash] else { return nil }
           window.frame.x = point.x
           window.frame.y = point.y
           state.windowsByHash[hash] = window
-          return !timeout.active.withLock { $0 }
+          return window.id
         }
+        guard let moved else { return false }
+        if let result = timeout.afterMove.withLock({ $0 })?(moved, point) { return result }
+        return !timeout.active.withLock { $0 }
       },
       sizeWriter: { @Sendable write, size in
         reads.state.withLock { state in
@@ -253,37 +260,31 @@ struct FrameSettlementVerificationTests {
     #expect(final.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
   }
 
-  @MainActor @Test func failedReadsRetainObligationUntilWatchdogCanRepair() async {
+  /// Chromium can omit an on-screen window from its AX list or fail its attribute reads.
+  @MainActor @Test(arguments: [false, true], [false, true])
+  func retainedWindowSettlesFromWindowServer(unlisted: Bool, moved: Bool) async {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
     let engine = platform.snapshotEngine
-    var failedAccess = engine.discoveryMeasurementAccess!
-    failedAccess.windowAttributes = { _, _ in
-      AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)
+    if unlisted {
+      let element = engine.elements[id]!
+      reads.windowLists[41]?.removeAll { CFEqual($0, element) }
+    } else {
+      var failedAccess = engine.discoveryMeasurementAccess!
+      failedAccess.windowAttributes = { _, _ in
+        AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)
+      }
+      engine.discoveryMeasurementAccess = failedAccess
     }
-    engine.discoveryMeasurementAccess = failedAccess
-    for time in [0.9, 1.3, 1.8] {
-      reads.state.withLock { $0.now = start + time }
-      let failed = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-      #expect(failed.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
-      #expect(!failed.freshFrameObservationIDs.contains(id))
-      #expect(engine.frameCommitExpectations[id] != nil)
-    }
-    #expect(platform.nextFrameCommitVerificationAt == nil)
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 3)
-    var restored = reads.access()
-    restored.snapshotCGWindows = failedAccess.snapshotCGWindows
-    restored.nativeFocus = { _ in nil }
-    engine.discoveryMeasurementAccess = restored
-    setFrame(rollback, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 30 }
-    let watchdog = engine.snapshot(config: Config(), forceFullWindowRefresh: true)
-    #expect(watchdog.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
-    await apply(target, id: id, platform: platform)
-    reads.state.withLock { $0.now = start + 31 }
-    let verified = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(verified.windows.first { $0.id == id }?.frame == target)
+    if !moved { setFrame(rollback, id: id, reads: reads) }
+    reads.state.withLock { $0.now = start + 0.9 }
+    engine.recordObservation(.windows, processID: 41)
+    let retained = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    #expect(retained.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
+    #expect(!retained.freshFrameObservationIDs.contains(id))
     #expect(engine.frameCommitExpectations[id] == nil)
+    #expect(engine.pendingFrameCorrections[id] == (moved ? nil : rollback))
+    #expect(engine.pendingFrameDebtWindowIDs.contains(id) == !moved)
   }
 
   @MainActor @Test func unattemptedVerificationStillExhaustsAfterTheDeadline() async throws {
@@ -448,6 +449,59 @@ struct FrameSettlementVerificationTests {
     timeout.active.withLock { $0 = false }
     #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == shown)
     await move(parked)
+    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
+  }
+
+  /// A slow app applies a superseded write after it timed out, and the layout parking the
+  /// window again is itself superseded before reaching it: the next layout keeping that
+  /// parked target must still write it, not trust where the window was last confirmed.
+  @MainActor @Test func lateSupersededWriteIsRepairedWhenTheNextLayoutKeepsItsTarget() async {
+    let timeout = MessagingTimeout()
+    let (platform, reads, sibling, _) = await fixture(timeout: timeout)
+    defer { withExtendedLifetime(platform) {} }
+    let id = WindowID(rawValue: 4102)
+    let parked = Rect(x: 3999, y: 37, width: 752, height: 902)
+    let shown = Rect(x: 760, y: 37, width: 752, height: 902)
+    let siblingMoved = Rect(x: 1520, y: 37, width: 752, height: 902)
+    @Sendable func layout(_ siblingFrame: Rect, _ frame: Rect) {
+      NavigationActor.shared.queue.sync {
+        NavigationActor.assumeIsolated {
+          platform.apply([FrameAssignment(windowID: sibling, frame: siblingFrame),
+            FrameAssignment(windowID: id, frame: frame)],
+            hiddenWindowIDs: frame == parked ? [id] : [], positionsOnly: true, updateVisibility: false)
+        }
+      }
+    }
+    platform.frameCoordinator.running = true
+    await platform.apply([FrameAssignment(windowID: sibling, frame: target),
+      FrameAssignment(windowID: id, frame: parked)],
+      hiddenWindowIDs: [id], positionsOnly: true, updateVisibility: false)
+    platform.frameCoordinator.drain()
+    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
+
+    let planned = Mutex(Set<WindowID>())
+    timeout.afterMove.withLock {
+      $0 = { moved, point in
+        guard planned.withLock({ $0.insert(moved).inserted }) else { return nil }
+        if moved == id, point.x == shown.x {
+          // While the window's write to `shown` is in flight, a layout parks it again.
+          layout(siblingMoved, parked)
+          return false
+        }
+        if moved == sibling, point.x == siblingMoved.x {
+          // That layout is superseded while writing the sibling, before reaching the window.
+          layout(siblingMoved, parked)
+          return true
+        }
+        return nil
+      }
+    }
+    platform.frameCoordinator.running = true
+    await platform.apply([FrameAssignment(windowID: sibling, frame: target),
+      FrameAssignment(windowID: id, frame: shown)], positionsOnly: true, updateVisibility: false)
+    platform.frameCoordinator.drain()
+    #expect(planned.withLock { $0 } == [id, sibling])
+    #expect(reads.windowsByHash.values.first { $0.id == sibling }?.frame == siblingMoved)
     #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
   }
 

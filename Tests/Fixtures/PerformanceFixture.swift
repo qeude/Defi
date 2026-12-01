@@ -193,6 +193,10 @@ private final class PerformanceFixtureDelegate: NSObject, NSApplicationDelegate,
       window.collectionBehavior.insert(.fullScreenPrimary)
       window.toggleFullScreen(nil)
       completed += 1
+    case "minimize", "unminimize":
+      let window = try existing(value.id)
+      if value.command == "minimize" { window.miniaturize(nil) } else { window.deminiaturize(nil) }
+      completed += 1
     case "set-delay": delay = duration; completed += 1
     case "set-busy":
       // Blocks the main run loop like a busy app, so Accessibility requests to this process wait.

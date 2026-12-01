@@ -280,7 +280,10 @@ public final class UserInputTracker: @unchecked Sendable {
         )
       }
     }
-    guard latestCloseIntentTimestamp <= timestamp else { return nil }
+    // A command as the newest input owns native focus: falling back would undo its target.
+    guard latestCloseIntentTimestamp <= timestamp,
+      latestCapturedCommandTimestamp < latestTimestamp
+    else { return nil }
     if let fallbackWindowID, fallbackWindowID == excludingWindowID {
       return nil
     }

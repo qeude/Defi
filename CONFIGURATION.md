@@ -770,10 +770,11 @@ height command or a native resize gives its windows their own proportions.
 Dragging a stacked window's top or bottom edge moves only the neighbour across
 that edge; the stack's outer edges stay at the column edges. A height command
 scales all the other windows of the stack. Every window keeps at least 5% of the
-column, a window joining a resized stack gets the average share, and the
-proportions follow the windows when they are reordered or one closes. They are
-kept with the session state across daemon restarts. A single tiled window always
-fills the column, so height commands change nothing there.
+column and 60pt, the height below which Defi stops managing a window. A window
+joining a resized stack gets the average share, and the proportions follow the
+windows when they are reordered or one closes. They are kept with the session
+state across daemon restarts. A single tiled window always fills the column, so
+height commands change nothing there.
 
 A window's verified minimum height still forces a taller slot and its maximum
 still caps it; the others share the rest by their proportions. When every window
@@ -1136,6 +1137,10 @@ placement = "outside"
 
 Colors take exactly eight hex digits, alpha first, then red, green, and blue, in
 either case.
+
+With Increase Contrast on in Accessibility › Display, the focused-window border
+is drawn opaque and a nonzero `inactive_dim` is at least `0.3`; the Overview's
+selection ring follows. Width and layout do not change.
 
 With `placement = "outside"`, every tiled window reserves one border width on
 each side, drawn or not, and gaps start at the border's outer edge. With

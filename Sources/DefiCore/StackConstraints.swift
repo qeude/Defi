@@ -215,6 +215,10 @@ func cappedStackFrame(_ frame: Rect, window: Window?) -> Rect {
   return capped
 }
 
+/// Discovery treats a shorter window as transient and stops managing it, so a stack
+/// never shrinks a window below this height.
+public let minimumManagedWindowHeight = 60.0
+
 private func stackBounds(
   _ windowIDs: [WindowID],
   windowsByID: [WindowID: Window],
@@ -224,8 +228,7 @@ private func stackBounds(
     let edges = stackVerticalEdgeGaps(
       windowIndex: index, windowCount: windowIDs.count, settings: settings)
     let gaps = edges.top + edges.bottom
-    // `applyGaps` never emits a frame below 1pt, so every slot needs its gaps plus that.
-    let floor = 1 + gaps
+    let floor = minimumManagedWindowHeight + gaps
     guard let window = windowsByID[windowID], !window.intrinsicSize else {
       return (floor, .infinity)
     }

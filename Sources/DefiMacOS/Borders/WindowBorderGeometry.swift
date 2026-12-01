@@ -112,3 +112,41 @@ func windowBorderSegmentGeometries(
   return geometries
 }
 
+
+let windowBorderAuditTolerance = 2.0
+
+func windowBorderFrameError(_ expected: Rect, _ actual: Rect) -> Double {
+  max(
+    abs(expected.x - actual.x), abs(expected.y - actual.y),
+    abs(expected.width - actual.width), abs(expected.height - actual.height))
+}
+
+/// Compares each border's expected edge frames (from the target's WindowServer
+/// bounds) with the edges' WindowServer bounds, keyed by edge window number.
+func windowBorderAuditReport(
+  expected: [WindowID: [UInt32: Rect]],
+  actual: [UInt32: Rect],
+  backend: String
+) -> String {
+  var compared = 0
+  var mismatches = 0
+  var worst = 0.0
+  var worstWindowID: WindowID?
+  for windowID in expected.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+    let errors = expected[windowID, default: [:]].compactMap { number, frame in
+      actual[number].map { windowBorderFrameError(frame, $0) }
+    }
+    guard let error = errors.max() else { continue }
+    compared += 1
+    if error > windowBorderAuditTolerance { mismatches += 1 }
+    if error > worst {
+      worst = error
+      worstWindowID = windowID
+    }
+  }
+  guard compared > 0 else { return "backend=\(backend) no-comparable-borders" }
+  var result = "backend=\(backend) compared=\(compared) mismatches>2pt=\(mismatches)"
+  result += " worst=\(String(format: "%.2f", worst))pt"
+  if let worstWindowID { result += " wid=\(worstWindowID.rawValue)" }
+  return result
+}

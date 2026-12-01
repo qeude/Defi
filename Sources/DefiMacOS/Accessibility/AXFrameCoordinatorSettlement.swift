@@ -10,12 +10,14 @@ import OSLog
 extension AXFrameCoordinator {
   func scheduleParkingVerification(
     windowID: WindowID,
-    expectedPoint: CGPoint
+    expectedPoint: CGPoint,
+    monitorFrames: [Rect]
   ) {
     let now = ProcessInfo.processInfo.systemUptime
     let schedule = ParkingVerificationSchedule(
       expectedPoint: expectedPoint,
-      deadline: now + 1.4
+      deadline: now + 1.4,
+      monitorFrames: monitorFrames
     )
     lock.lock()
     guard parkingVerificationShouldSchedule(
@@ -302,6 +304,11 @@ extension AXFrameCoordinator {
         }
       }
       guard let actual = accessibilityWriter.readPosition(write.element) else { return }
+      // The spot assumed the window's last known size; an app that sized it otherwise shows more.
+      let target = parkedPointKeepingSliver(
+        expectedPoint, spotSize: write.size,
+        actualSize: accessibilityWriter.readSize(write.element) ?? write.size,
+        monitorFrames: schedule.monitorFrames)
       guard parkingVerificationIsCurrent(
         windowID: windowID,
         expectedPoint: expectedPoint,
@@ -310,7 +317,7 @@ extension AXFrameCoordinator {
       lock.lock()
       completedParkingChecks += 1
       lock.unlock()
-      guard !parkedPositionHolds(actual, target: expectedPoint) else {
+      guard !parkedPositionHolds(actual, target: target) else {
         verified = true
         return
       }
@@ -323,7 +330,7 @@ extension AXFrameCoordinator {
       guard
         accessibilityWriter.applyPosition(
           write,
-          point: expectedPoint,
+          point: target,
           forceOffscreenAccess: write.requiresVerifiedOffscreenWrite,
           shouldApply: {
             self.parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
@@ -333,7 +340,7 @@ extension AXFrameCoordinator {
         return
       }
       guard let repaired = accessibilityWriter.readPosition(write.element),
-        parkedPositionHolds(repaired, target: expectedPoint)
+        parkedPositionHolds(repaired, target: target)
       else { return }
       guard parkingVerificationIsCurrent(
         windowID: windowID,
@@ -345,7 +352,7 @@ extension AXFrameCoordinator {
       lock.lock()
       repairedParkingDrifts += 1
       appendTraceLocked(
-        "parking-repair wid=\(windowID.rawValue) sliver=\(write.requiresVerifiedOffscreenWrite ? 1 : 0) dx=\(String(format: "%.1f", actual.x - expectedPoint.x)) dy=\(String(format: "%.1f", actual.y - expectedPoint.y))"
+        "parking-repair wid=\(windowID.rawValue) sliver=\(write.requiresVerifiedOffscreenWrite ? 1 : 0) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y))"
       )
       lock.unlock()
     }
@@ -377,6 +384,7 @@ extension AXFrameCoordinator {
   ) {
     lock.lock()
     completedPositions[windowID] = point
+    unconfirmedPositions[windowID] = nil
     let now = ProcessInfo.processInfo.systemUptime
     borderGeometryWrittenAt[windowID] = now
     if positionWasReadBack, let geometry = borderGeometries[windowID] {

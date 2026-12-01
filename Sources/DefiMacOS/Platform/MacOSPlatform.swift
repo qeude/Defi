@@ -43,6 +43,13 @@ public final class MacOSPlatform {
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
   public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
+  /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
+  public var snapshotsInterruptMotion = false
+  public func setWindowProxyMotionStoppedHandler(
+    _ handler: @escaping @NavigationActor @Sendable () -> Void
+  ) {
+    RibbonProxyPresenter.onMotionStopped = handler
+  }
   /// The overlay holds the pointer's window (a carry or a stretch).
   public var windowProxyCarrying: Bool { RibbonProxyPresenter.isCarrying }
   public var windowProxyStretching: Bool { RibbonProxyPointerTrack.shared.isStretching }
@@ -318,6 +325,35 @@ public final class MacOSPlatform {
     forceApplicationInventoryRefresh: Bool,
     completion: @escaping @NavigationActor @Sendable (DesktopSnapshot) -> Void
   ) {
+    beginSnapshot(config: config, forceFullWindowRefresh: forceFullWindowRefresh,
+      forceWindowListRefresh: forceWindowListRefresh,
+      forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
+      requestedAt: ProcessInfo.processInfo.systemUptime, completion: completion)
+  }
+
+  private func beginSnapshot(
+    config: Config,
+    forceFullWindowRefresh: Bool,
+    forceWindowListRefresh: Bool,
+    forceApplicationInventoryRefresh: Bool,
+    requestedAt: TimeInterval,
+    completion: @escaping @NavigationActor @Sendable (DesktopSnapshot) -> Void
+  ) {
+    if snapshotWaitsForOverlayMotion(
+      forced: forceFullWindowRefresh || forceWindowListRefresh || forceApplicationInventoryRefresh,
+      interruptsMotion: snapshotsInterruptMotion,
+      overlayMoving: snapshotEngine.overlayMoving(),
+      waited: ProcessInfo.processInfo.systemUptime - requestedAt
+    ) {
+      NavigationActor.shared.queue.asyncAfter(deadline: .now() + Double(frameRefreshInterval)) { [weak self] in
+        NavigationActor.assumeIsolated {
+          self?.beginSnapshot(config: config, forceFullWindowRefresh: false,
+            forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
+            requestedAt: requestedAt, completion: completion)
+        }
+      }
+      return
+    }
     snapshotEngine.beginSnapshot(
       config: config,
       forceFullWindowRefresh: forceFullWindowRefresh,
@@ -416,7 +452,6 @@ public final class MacOSPlatform {
 
 
   @MainActor lazy var borderManager = WindowBorderManager()
-  @MainActor lazy var borderSync = makeWindowBorderSync()
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider
@@ -705,6 +740,7 @@ public final class MacOSPlatform {
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
   @MainActor var borderSettleTask: Task<Void, Never>?
+  @MainActor var borderConfig: BordersConfig?
   @MainActor var borderStyle = WindowBorderStyle(
     enabled: true,
     width: 4,
@@ -724,7 +760,6 @@ public final class MacOSPlatform {
   public var isPrivateWindowConstraintLookupAvailable: Bool { presentationStatus.constraintsAvailable }
   public var successfulPrivateWindowConstraintLookupCount: Int { presentationStatus.constraintsSuccesses }
   public var privateWindowConstraintLookupFallbackCount: Int { presentationStatus.constraintsFallbacks }
-  public var windowBorderSyncStatus: String { presentationStatus.borderSync }
   @MainActor var presentedNativeFullscreenWindowIDs = Set<WindowID>()
   @MainActor var presentedSelectedWindowID: WindowID?
 
@@ -778,14 +813,16 @@ public final class MacOSPlatform {
         frameCoordinator.invalidate(reason: "native-fullscreen")
       }
     }
-    for windowID in entered {
-      frameCommitExpectations[windowID] = nil
-      initialFrameSettlementDeadlines[windowID] = now + initialSettlementHorizon
-      pendingFrameCorrections[windowID] = nil
-      pendingFrameDebtWindowIDs.remove(windowID)
-    }
-    for windowID in exited {
-      initialFrameSettlementDeadlines[windowID] = now + initialSettlementHorizon
+    snapshotEngine.withLockedStorage {
+      for windowID in entered {
+        $0.frameCommitExpectations[windowID] = nil
+        $0.initialFrameSettlementDeadlines[windowID] = now + initialSettlementHorizon
+        $0.pendingFrameCorrections[windowID] = nil
+        $0.pendingFrameDebtWindowIDs.remove(windowID)
+      }
+      for windowID in exited {
+        $0.initialFrameSettlementDeadlines[windowID] = now + initialSettlementHorizon
+      }
     }
     enqueuePresentation { platform in
       platform.presentedNativeFullscreenWindowIDs = windowIDs

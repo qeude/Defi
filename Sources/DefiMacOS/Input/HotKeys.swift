@@ -41,6 +41,7 @@ public final class HotKeyManager {
   private let bindings: [Key: (accelerator: String, command: String)]
   private let handler: Handler
   public let tracksPointerMotion: Bool
+  private let mouseFollowsFocus: Bool
   public private(set) var bindingError: HotKeyError?
   /// Shortcuts whose chord another app reserves, as configured. The others keep working.
   public private(set) var heldByAnotherApp: [String] = []
@@ -111,6 +112,7 @@ public final class HotKeyManager {
     self.registrationHandler = registrationHandler
     tracksPointerMotion =
       displayPointerRouter != nil || config.input.focusFollowsMouse || config.input.mouseFollowsFocus
+    mouseFollowsFocus = config.input.mouseFollowsFocus
     self.pointerMotionHandler = config.input.focusFollowsMouse
       ? pointerMotionHandler
       : nil
@@ -171,16 +173,10 @@ public final class HotKeyManager {
     if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil {
       mask |= CGEventMask(1 << gestureEventType)
     }
-    if tracksPointerMotion {
-      for eventType in [
-        CGEventType.mouseMoved,
-        .leftMouseDragged,
-        .rightMouseDragged,
-        .otherMouseDragged,
-      ] {
-        mask |= CGEventMask(1 << eventType.rawValue)
-      }
-    }
+    let pointerMask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+      .reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
+    // Display routing has its own tap, enabled only while a staircase is up.
+    if pointerMotionHandler != nil || mouseFollowsFocus { mask |= pointerMask }
     let callback: CGEventTapCallBack = { _, type, event, userInfo in
       guard let userInfo else {
         return Unmanaged.passUnretained(event)
@@ -250,7 +246,7 @@ public final class HotKeyManager {
       | (1 << CGEventMask(CGEventType.otherMouseDown.rawValue))
       | (1 << CGEventMask(gestureEventType))
       | (scrollIntercepted ? 0 : 1 << CGEventMask(CGEventType.scrollWheel.rawValue))
-    let interceptorMask = mask & ~passive
+    let interceptorMask = mask & ~passive & ~pointerMask
     let interceptorCallback: CGEventTapCallBack = { _, type, event, userInfo in
       guard let userInfo else { return Unmanaged.passUnretained(event) }
       return Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
@@ -258,6 +254,11 @@ public final class HotKeyManager {
     }
     try context.installTap(options: .defaultTap, mask: interceptorMask, callback: interceptorCallback)
     do {
+      if let displayPointerRouter {
+        try context.installTap(options: .defaultTap, mask: pointerMask, callback: interceptorCallback,
+          routesPointer: true)
+        displayPointerRouter.onRoutingChange { [weak context] in context?.setPointerRouting($0) }
+      }
       try context.installTap(options: inputMonitorTapOptions, mask: mask, callback: callback)
     } catch {
       context.stop()
@@ -352,6 +353,8 @@ final class InputMonitor: @unchecked Sendable {
     let context: Unmanaged<InputMonitor>
   }
   private var taps: [Tap] = []
+  private var pointerTap: Tap?
+  private var routesPointer = false
   private var registeredHotKeys = false
   private var keyboardType: Int64 = 0
   private var keyboardTypeChanged: (@Sendable (UInt32) -> Void)?
@@ -440,7 +443,7 @@ final class InputMonitor: @unchecked Sendable {
 
   @discardableResult
   func installTap(
-    options: CGEventTapOptions, mask: CGEventMask, callback: CGEventTapCallBack
+    options: CGEventTapOptions, mask: CGEventMask, callback: CGEventTapCallBack, routesPointer: Bool = false
   ) throws -> CFMachPort {
     let reference = Unmanaged.passRetained(self)
     guard let port = CGEvent.tapCreate(
@@ -455,20 +458,38 @@ final class InputMonitor: @unchecked Sendable {
       reference.release()
       throw HotKeyError.eventTapUnavailable
     }
-    lock.withLock { taps.append(Tap(port: port, source: source, context: reference)) }
+    let tap = Tap(port: port, source: source, context: reference)
+    if routesPointer {
+      CGEvent.tapEnable(tap: port, enable: false)
+      lock.withLock { pointerTap = tap }
+    } else {
+      lock.withLock { taps.append(tap) }
+    }
     return port
+  }
+
+  func setPointerRouting(_ routes: Bool) {
+    let tap = lock.withLock {
+      routesPointer = routes
+      return pointerTap
+    }
+    if let tap { CGEvent.tapEnable(tap: tap.port, enable: routes) }
   }
 
   func run() {
     let runLoop = CFRunLoopGetCurrent()!
-    let taps = lock.withLock {
+    let (taps, pointerTap, routesPointer) = lock.withLock {
       self.runLoop = runLoop
-      return self.taps
+      return (self.taps, self.pointerTap, self.routesPointer)
     }
     guard !taps.isEmpty else { ready.signal(); return }
     for tap in taps {
       CFRunLoopAddSource(runLoop, tap.source, .commonModes)
       CGEvent.tapEnable(tap: tap.port, enable: true)
+    }
+    if let pointerTap {
+      CFRunLoopAddSource(runLoop, pointerTap.source, .commonModes)
+      CGEvent.tapEnable(tap: pointerTap.port, enable: routesPointer)
     }
     ready.signal()
     CFRunLoopRun()
@@ -541,7 +562,9 @@ final class InputMonitor: @unchecked Sendable {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       let timestamp = Double(event.timestamp) / 1_000_000_000
       lock.lock()
-      let taps = self.taps.filter { !CGEvent.tapIsEnabled(tap: $0.port) }
+      // The pointer tap is off on purpose while nothing needs routing.
+      let taps = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
+        .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
       guard !taps.isEmpty else {
         lock.unlock()
         return Unmanaged.passUnretained(event)
@@ -569,6 +592,7 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     let timestamp = Double(event.timestamp) / 1_000_000_000
+    wakeKeepWarmOnInput()
     if eventTracksPhysicalPointerMotion(type) {
       pointerMotionTracker.record(timestamp: timestamp)
       if type == .mouseMoved, tracksPointerWindowTransitions {
@@ -761,16 +785,24 @@ final class InputMonitor: @unchecked Sendable {
     if targetPID == getpid(), textInputFocused() { return Unmanaged.passUnretained(event) }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let key = Key(code: code, flags: event.flags.rawValue)
-    let (overview, cheatsheet, bindings, closeWindowKeyCode) = lock.withLock {
-      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
+    let (overview, cheatsheet, bindings, closeWindowKeyCode, recentWindows) = lock.withLock {
+      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close, recentWindowsOpen)
     }
     // Taken before the passive tap, so a held mod with an arrow never reaches its binding.
-    if let action = [53: "cancel", 123: "previous", 124: "next"][code], lock.withLock({ recentWindowsOpen }) {
-      if code == 53 { recentWindowsHoldBits = nil }
-      capturedModifierReleaseState.reset()
-      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
-      deliver(HotKeyInvocation(command: "recent-windows \(action)", timestamp: Double(event.timestamp) / 1_000_000_000))
-      return nil
+    if recentWindows {
+      let action: String? = switch code {
+      case 53: "cancel"
+      case 123: "previous"
+      case 124: "next"
+      default: nil
+      }
+      if let action {
+        if code == 53 { recentWindowsHoldBits = nil }
+        capturedModifierReleaseState.reset()
+        recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+        deliver(HotKeyInvocation(command: "recent-windows \(action)", timestamp: Double(event.timestamp) / 1_000_000_000))
+        return nil
+      }
     }
     if cheatsheet && code == 53 {
       capturedModifierReleaseState.reset()
@@ -978,8 +1010,9 @@ final class InputMonitor: @unchecked Sendable {
 
   func stop() {
     let (taps, runLoop) = lock.withLock {
-      let taps = self.taps
+      let taps = self.taps + [pointerTap].compactMap { $0 }
       self.taps = []
+      pointerTap = nil
       registeredHotKeys = false
       return (taps, self.runLoop)
     }

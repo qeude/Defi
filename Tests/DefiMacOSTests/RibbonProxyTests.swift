@@ -23,6 +23,14 @@ struct RibbonProxyTests {
     #expect(leaving.first?.to == Rect(x: 700, y: -760, width: 200, height: 300))
   }
 
+  @Test func screenFrameIntervalUsesReportedRefreshRate() {
+    let rect = Rect(x: 0, y: 0, width: 1512, height: 982)
+    let promotion = RibbonProxyScreen(displayID: 1, frame: rect, visibleFrame: rect, scale: 2, refreshRate: 120)
+    #expect(abs(promotion.frameInterval - 1.0 / 120.0) < 0.000_1)
+    let standard = RibbonProxyScreen(displayID: 2, frame: rect, visibleFrame: rect, scale: 2)
+    #expect(abs(standard.frameInterval - 1.0 / 60.0) < 0.000_1)
+  }
+
   @Test func overviewZoomHoldsCapturesApartFromRibbonMotion() {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
     store.setOverviewZooming(true, MonitorID(rawValue: 3))
@@ -290,6 +298,19 @@ struct RibbonProxyTests {
     #expect(ribbonProxySpringVelocity(from: from, to: to, elapsed: 0.6).x < 50)
   }
 
+  @Test func windowEnteringMidFlightStartsBesideItsDrawnNeighbour() {
+    func column(_ x: Double) -> CGRect { CGRect(x: x, y: 40, width: 744, height: 900) }
+    // The left neighbour is drawn 95 pt behind its planned start, moving left.
+    let left: RibbonProxyDrawn = (column(18), column(113), CGPoint(x: -3_000, y: 0), false)
+    let far: RibbonProxyDrawn = (column(-1_500), column(-1_480), CGPoint(x: -100, y: 0), false)
+    let above: RibbonProxyDrawn = (CGRect(x: 780, y: -900, width: 744, height: 900),
+      CGRect(x: 790, y: -900, width: 744, height: 900), .zero, false)
+    let entering = ribbonProxyEnteringStart(column(774), beside: [far, above, left])
+    #expect(entering?.from == column(869))
+    #expect(entering?.velocity == CGPoint(x: -3_000, y: 0))
+    #expect(ribbonProxyEnteringStart(column(774), beside: [above]) == nil)
+  }
+
   @Test func macOSActivatedSwitchSlidesLeavingWindowsOffVertically() {
     let leaving = WindowID(rawValue: 1), arriving = WindowID(rawValue: 2)
     let plan = windowProxyMotion(
@@ -403,6 +424,23 @@ struct RibbonProxyTests {
     #expect(blue[2] > 0.9 && blue[0] < 0.1)
     let split = try edge(blueBottomRows: 2)
     #expect(abs(split[0] - split[2]) < 0.1)
+  }
+
+  @Test func aBlackCaptureReadsBlackAndALitOneDoesNot() throws {
+    func image(_ red: CGFloat, dot: Bool = false) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(CGColor(srgbRed: red, green: 0, blue: 0, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+      if dot {
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 140, y: 90, width: 20, height: 20))
+      }
+      return try #require(context.makeImage())
+    }
+    #expect(ribbonProxyImageIsBlack(try image(0)))
+    #expect(!ribbonProxyImageIsBlack(try image(0.5)))
+    #expect(!ribbonProxyImageIsBlack(try image(0.5, dot: true)))
   }
 
   @Test func theEdgeColourOnlyFillsAFrameLargerThanItsPicture() throws {

@@ -99,6 +99,9 @@ public final class DefiSettingsModel {
   public private(set) var launchAtLoginNotice: String?
   public private(set) var screenCaptureAvailable = false
   public private(set) var applications: [SettingsApplicationOption] = []
+  /// Border colors shown at once and saved at most every 0.2 s: the color panel sends one per mouse move.
+  private(set) var pendingBorderColors: [String: String] = [:]
+  @ObservationIgnored private var borderColorSave: Task<Void, Never>?
   @ObservationIgnored private let configURL: URL
   @ObservationIgnored private var lastWrittenData: Data?
   @ObservationIgnored private var watcherTask: Task<Void, Never>?
@@ -106,6 +109,7 @@ public final class DefiSettingsModel {
   @ObservationIgnored private var directoryWatcher: DispatchSourceFileSystemObject?
   @ObservationIgnored private var layoutObserver: KeyboardLayoutObserver?
   @ObservationIgnored private var systemStatusGeneration = 0
+  @ObservationIgnored private var applicationsGeneration = 0
 
   public init(configURL: URL = Config.defaultURL) {
     self.configURL = configURL
@@ -278,6 +282,7 @@ public final class DefiSettingsModel {
   }
 
   public func stopWatching() {
+    savePendingBorderColors()
     if let textInputObserver { CFRunLoopObserverInvalidate(textInputObserver) }
     textInputObserver = nil
     settingsTextInputFocused.withLock { $0 = false }
@@ -304,43 +309,42 @@ public final class DefiSettingsModel {
     }
   }
 
+  /// Scans the application folders off the main thread: reading every bundle stalled Settings.
   public func refreshApplications() {
-    let counts = visibleWindowCounts()
-    var values: [String: SettingsApplicationOption] = [:]
-    for application in NSWorkspace.shared.runningApplications {
-      guard let identifier = application.bundleIdentifier,
-        let name = application.localizedName,
-        let path = application.bundleURL?.path
-      else { continue }
-      values[identifier] = SettingsApplicationOption(
-        id: identifier,
-        bundleIdentifier: identifier,
-        name: name,
-        path: path,
-        openWindowCount: counts[application.processIdentifier, default: 0]
-      )
-    }
-    for url in installedApplicationURLs() {
-      guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier,
-        values[identifier] == nil
-      else { continue }
-      let info = bundle.localizedInfoDictionary ?? bundle.infoDictionary ?? [:]
-      values[identifier] = SettingsApplicationOption(
-        id: identifier,
-        bundleIdentifier: identifier,
-        name: info["CFBundleDisplayName"] as? String
-          ?? info["CFBundleName"] as? String
-          ?? url.deletingPathExtension().lastPathComponent,
-        path: url.path,
-        openWindowCount: 0
-      )
-    }
-    applications = values.values.sorted {
-      if ($0.openWindowCount > 0) != ($1.openWindowCount > 0) {
-        return $0.openWindowCount > 0
+    applicationsGeneration += 1
+    let generation = applicationsGeneration
+    let running = NSWorkspace.shared.runningApplications.compactMap { application in
+      application.bundleIdentifier.flatMap { identifier in
+        application.localizedName.flatMap { name in
+          application.bundleURL.map { (identifier, name, $0.path, application.processIdentifier) }
+        }
       }
-      return $0.name.localizedStandardCompare($1.name) == .orderedAscending
     }
+    Task {
+      let applications = await Task.detached { readApplications(running: running) }.value
+      if generation == applicationsGeneration { self.applications = applications }
+    }
+  }
+
+  func setBorderColor(_ key: String, hex: String) {
+    pendingBorderColors[key] = hex
+    guard borderColorSave == nil else { return }
+    borderColorSave = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(200))
+      guard !Task.isCancelled else { return }
+      self?.savePendingBorderColors()
+    }
+  }
+
+  func savePendingBorderColors() {
+    borderColorSave?.cancel()
+    borderColorSave = nil
+    guard !pendingBorderColors.isEmpty else { return }
+    let operations = pendingBorderColors.map {
+      SettingsTOMLOperation.set(table: "decorations.borders", key: $0.key, value: tomlString($0.value))
+    }
+    pendingBorderColors = [:]
+    save(operations)
   }
 
   public func set(table: String, key: String, value: String?) {
@@ -1056,6 +1060,43 @@ private func visibleWindowCounts() -> [pid_t: Int] {
     counts[processID, default: 0] += 1
   }
   return counts
+}
+
+private func readApplications(
+  running: [(identifier: String, name: String, path: String, processID: pid_t)]
+) -> [SettingsApplicationOption] {
+  let counts = visibleWindowCounts()
+  var values: [String: SettingsApplicationOption] = [:]
+  for application in running {
+    values[application.identifier] = SettingsApplicationOption(
+      id: application.identifier,
+      bundleIdentifier: application.identifier,
+      name: application.name,
+      path: application.path,
+      openWindowCount: counts[application.processID, default: 0]
+    )
+  }
+  for url in installedApplicationURLs() {
+    guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier,
+      values[identifier] == nil
+    else { continue }
+    let info = bundle.localizedInfoDictionary ?? bundle.infoDictionary ?? [:]
+    values[identifier] = SettingsApplicationOption(
+      id: identifier,
+      bundleIdentifier: identifier,
+      name: info["CFBundleDisplayName"] as? String
+        ?? info["CFBundleName"] as? String
+        ?? url.deletingPathExtension().lastPathComponent,
+      path: url.path,
+      openWindowCount: 0
+    )
+  }
+  return values.values.sorted {
+    if ($0.openWindowCount > 0) != ($1.openWindowCount > 0) {
+      return $0.openWindowCount > 0
+    }
+    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+  }
 }
 
 private func installedApplicationURLs() -> [URL] {

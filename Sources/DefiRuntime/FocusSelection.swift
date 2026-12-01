@@ -367,12 +367,6 @@ public func pointerFocusRetryIsCurrent(
     && latestUserInputTimestamp <= pointerTimestamp
 }
 
-public func pointerFocusRestDelayElapsed(milliseconds: Int) async -> Bool {
-  guard milliseconds > 0 else { return !Task.isCancelled }
-  do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return false }
-  return true
-}
-
 public func pointerFocusIntentIsCurrent(
   pointerTimestamp: TimeInterval,
   latestUserInputTimestamp: TimeInterval,
@@ -451,26 +445,9 @@ public func nextCommandFocusRetryCount(
 /// pointer event is guaranteed after that sibling moves under the cursor.
 public func focusMonitorIsReady(
   targetMonitorID: MonitorID,
-  scrollingMonitorIDs: Set<MonitorID>,
   pendingFrameMonitorIDs: Set<MonitorID>
 ) -> Bool {
-  !scrollingMonitorIDs.contains(targetMonitorID)
-    && !pendingFrameMonitorIDs.contains(targetMonitorID)
-}
-
-/// Keyboard focus can proceed when target window is ready.
-///
-/// Frame debt from sibling windows must not block focus. A slow or delayed
-/// Accessibility response elsewhere on the monitor cannot make keyboard
-/// focus unresponsive for the selected window.
-public func focusTargetIsReady(
-  targetMonitorID: MonitorID,
-  targetWindowID: WindowID,
-  scrollingMonitorIDs: Set<MonitorID>,
-  pendingFrameWindowIDs: Set<WindowID>
-) -> Bool {
-  !scrollingMonitorIDs.contains(targetMonitorID)
-    && !pendingFrameWindowIDs.contains(targetWindowID)
+  !pendingFrameMonitorIDs.contains(targetMonitorID)
 }
 
 public func nativeFocusMutationIsReady(

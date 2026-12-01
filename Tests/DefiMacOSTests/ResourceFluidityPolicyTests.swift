@@ -30,9 +30,16 @@ struct ResourceFluidityPolicyTests {
     now = 1
     overlay.applyCompositorFallback()
     #expect(overlay.orderingCount == 8)
+    overlay.setPresentationHidden(true)
+    now = 2.5
+    overlay.applyCompositorFallback()
+    #expect(overlay.orderingCount == 8)
+    overlay.setPresentationHidden(false)
+    overlay.applyCompositorFallback()
+    #expect(overlay.orderingCount == 12)
     overlay.retarget(to: WindowID(rawValue: 2), preservingBacking: true)
     move(120)
-    #expect(overlay.orderingCount == 12)
+    #expect(overlay.orderingCount == 16)
     #expect(panels.allSatisfy { $0.isVisible && $0.alphaValue == 1 })
   }
 

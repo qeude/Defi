@@ -82,6 +82,16 @@ func cgWindowInventoryRetryIsRequired(
   return unmatchedWindowRetryIsPending(attempts: attempts)
 }
 
+/// An unforced snapshot waits out the overlay motion, at most one second: its WindowServer
+/// and Accessibility reads during the motion made the compositor miss frames.
+/// `interruptsMotion`: the daemon let this sync through mid-motion (a pointer gesture, or a
+/// click, the Dock or Command-Tab focusing another window).
+func snapshotWaitsForOverlayMotion(
+  forced: Bool, interruptsMotion: Bool, overlayMoving: Bool, waited: TimeInterval
+) -> Bool {
+  !forced && !interruptsMotion && overlayMoving && waited < 1
+}
+
 func cgWindowInventoryCanBeReused(
   snapshotUsesCachedWindows: Bool,
   snapshotRefreshesOnlyKnownFrames: Bool,

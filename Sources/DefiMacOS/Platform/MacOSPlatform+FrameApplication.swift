@@ -131,6 +131,7 @@ extension MacOSPlatform {
         // Only a kept target: a new target already differs from the previous one.
         previousTargetUnwritten: unwrittenWindowIDs.contains(assignment.windowID)
           && previousTargetFrames[assignment.windowID] == assignment.frame,
+        unconfirmedPosition: frameCoordinator.unconfirmedPosition(for: assignment.windowID),
         nativeReference: latestObservedFrames[assignment.windowID]
           ?? lastSnapshotWindows.first(where: { $0.id == assignment.windowID })?.frame
       )
@@ -153,11 +154,13 @@ extension MacOSPlatform {
     if !writeIntents.isEmpty {
       invalidatePointerHitTestCache()
     }
-    targetFrames = frameTargetsPreservingSkippedWindows(
-      previous: previousTargetFrames,
-      assignments: assignments,
-      skippedWindowIDs: skippedWindowIDs
-    )
+    snapshotEngine.withLockedStorage {
+      $0.targetFrames = frameTargetsPreservingSkippedWindows(
+        previous: $0.targetFrames,
+        assignments: assignments,
+        skippedWindowIDs: skippedWindowIDs
+      )
+    }
     if let commandPerformance {
       let performancePlan = commandPerformanceFramePlan(
         writeWindowIDs: Set(writeIntents.keys),
@@ -195,7 +198,9 @@ extension MacOSPlatform {
         monitorFrames: lastMonitorFrames
       )
     {
-      initialFrameSettlementDeadlines[assignment.windowID] = now + initialSettlementHorizon
+      snapshotEngine.withLockedStorage {
+        $0.initialFrameSettlementDeadlines[assignment.windowID] = now + initialSettlementHorizon
+      }
     }
     for assignment in assignments
     where !hiddenWindowIDs.contains(assignment.windowID)
@@ -282,7 +287,7 @@ extension MacOSPlatform {
       ) {
         asynchronousWrites[assignment.windowID] = write
       }
-      pendingFrameCorrections[assignment.windowID] = nil
+      snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[assignment.windowID] = nil }
     }
     frameCoordinator.updateParkingTargets(parkingTargets)
     frameCoordinator.updateInitialSettlementTargets(
@@ -332,7 +337,7 @@ extension MacOSPlatform {
           }
           guard result.completedLatest, self.frameSubmissionGeneration == submissionGeneration else {
             if let focusWindowIDAfterCommit {
-              self.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit)
+              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
             }
             focusCompletionAfterCommit?(.frameSuperseded)
             return
@@ -373,7 +378,7 @@ extension MacOSPlatform {
               observedFrame: self.latestObservedFrames[focusWindowIDAfterCommit],
               targetFrame: self.targetFrames[focusWindowIDAfterCommit]
             ) else {
-              self.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit)
+              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
               focusCompletionAfterCommit?(.frameSuperseded)
               return
             }
@@ -410,7 +415,7 @@ extension MacOSPlatform {
     if coordinatorWasBusy {
       // Keep superseded writes as readiness debt until fresh observations
       // confirm their targets; the next layout may omit equal optimistic frames.
-      pendingFrameDebtWindowIDs.formUnion(unwrittenWindowIDs)
+      snapshotEngine.withLockedStorage { $0.pendingFrameDebtWindowIDs.formUnion(unwrittenWindowIDs) }
     }
     let commandSuccessfulWrite:
       (@Sendable (WindowID, TimeInterval) -> Void)?
@@ -807,7 +812,9 @@ extension MacOSPlatform {
             guard let self else { return }
             // Rings shown again sit on the real frames from their first frame: a ring kept
             // from before the motion (a new window's spawn place) flashed there once.
-            if windowIDs.isEmpty { self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs) }
+            if windowIDs.isEmpty {
+              self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs, includingHidden: true)
+            }
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
             // A display landing settles every border on real frames, others still moving included.
             if windowIDs.isEmpty { self.settleWindowBordersOnRealFrames() } else { self.borderSettleTask?.cancel() }
@@ -895,9 +902,11 @@ extension MacOSPlatform {
 
   private func captureSpawnedWindows(_ windows: [RibbonProxyRefresh]) {
     guard !windows.isEmpty, RibbonProxyStore.shared.isAuthorized,
-      let capture = ribbonProxyWindowServerCapture else { return }
+      let capture = ribbonProxySpawnedWindowCapture else { return }
     let started = CACurrentMediaTime()
+    // A window missed here grows in and dissolves its own capture on arrival.
     for window in windows where WindowCaptureStore.shared.picture(window.id) == nil {
+      guard CACurrentMediaTime() - started < 0.04 else { break }
       guard let number = CGWindowID(exactly: window.id.rawValue), let images = capture([number]),
         images.count == 1, let image = images.first,
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }

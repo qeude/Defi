@@ -110,12 +110,21 @@ func frameApplicationReference(
   previousTarget: Rect?,
   prefersCompletedPosition: Bool = false,
   previousTargetUnwritten: Bool = false,
+  unconfirmedPosition: CGPoint? = nil,
   nativeReference: @autoclosure () -> Rect?
 ) -> Rect? {
   if let pendingCorrection {
     return pendingCorrection
   }
   guard var reference = previousTarget else { return nativeReference() }
+  // An earlier write the app may still apply elsewhere outlives the superseded one to this target.
+  if previousTargetUnwritten, let unconfirmedPosition,
+    abs(unconfirmedPosition.x - reference.x) >= 0.5 || abs(unconfirmedPosition.y - reference.y) >= 0.5
+  {
+    reference.x = unconfirmedPosition.x
+    reference.y = unconfirmedPosition.y
+    return reference
+  }
   // A position write still queued or running can be superseded: its target is not where
   // the window is. Superseded size writes survive in the coordinator, so the size stays.
   if prefersCompletedPosition || previousTargetUnwritten, let completedPosition {

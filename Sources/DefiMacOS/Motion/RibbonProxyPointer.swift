@@ -71,16 +71,12 @@ package let ribbonProxyShadowCenter: CGRect = {
 }()
 
 /// Commits and flushes now; a commit slow enough to cost the compositor a frame is logged.
-/// One refresh of `display`, 1/60 s when the mode reports none (some built-in panels).
-func ribbonProxyFrameInterval(_ display: CGDirectDisplayID) -> CFTimeInterval {
-  let rate = CGDisplayCopyDisplayMode(display)?.refreshRate ?? 0
-  return 1 / (rate > 0 ? rate : 60)
-}
-
 func ribbonProxyCommit(_ line: Int) {
   let start = CACurrentMediaTime()
-  CATransaction.commit()
-  CATransaction.flush()
+  MotionSignpost.cause("commit") {
+    CATransaction.commit()
+    CATransaction.flush()
+  }
   let ms = (CACurrentMediaTime() - start) * 1_000
   if ms > 2 { ribbonProxyLogger.notice("slow-commit line=\(line) ms=\(Int(ms))") }
 }
@@ -178,15 +174,10 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
 
   func setPanTravel(_ travel: (id: UInt64, travel: Double)?) { lock.withLock { panTravel = travel } }
 
-  func set(_ mode: Mode?) {
+  func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
     lock.withLock { self.mode = mode; if mode == nil { guests = [] } }
-    let area: Rect? = switch mode {
-    case .carry(_, _, let area, _): area
-    case .stretch(let stretch): stretch.area
-    case .pan(let pan): pan.area
-    case nil: nil
-    }
-    DispatchQueue.main.async { MainActor.assumeIsolated { RibbonProxyPointerTicker.shared.run(on: area) } }
+    let displayID: CGDirectDisplayID? = mode == nil ? nil : display
+    DispatchQueue.main.async { MainActor.assumeIsolated { RibbonProxyPointerTicker.shared.run(on: displayID) } }
   }
 
   var isStretching: Bool { lock.withLock { if case .stretch = mode { true } else { false } } }
@@ -280,17 +271,19 @@ func ribbonProxyTaggedImage(_ buffer: CVPixelBuffer) -> CGImage? {
 final class RibbonProxyPointerTicker: NSObject {
   package static let shared = RibbonProxyPointerTicker()
   private var link: CADisplayLink?
-  private var area: Rect?
+  private var displayID: CGDirectDisplayID?
 
   /// Ticks at the refresh of the display holding the window, none without one.
-  func run(on area: Rect?) {
-    guard area != self.area else { return }
+  func run(on displayID: CGDirectDisplayID?) {
+    guard displayID != self.displayID else { return }
     link?.invalidate(); link = nil
-    self.area = area
-    guard let area, let screen = NSScreen.screens.first(where: { cgRect($0.frame) == area })
-      ?? NSScreen.screens.first else { return }
+    self.displayID = displayID
+    guard let displayID, let screen = NSScreen.screens.first(where: {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    }) ?? NSScreen.screens.first else { return }
     let link = screen.displayLink(target: self, selector: #selector(tick))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    let rate = Float(max(screen.maximumFramesPerSecond, 60))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
     link.add(to: .main, forMode: .common)
     self.link = link
   }

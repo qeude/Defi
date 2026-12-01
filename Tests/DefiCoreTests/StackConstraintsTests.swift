@@ -277,13 +277,25 @@ struct StackConstraintsTests {
   }
 
   @Test
-  func `Stack fit reserves gaps and a drawable point for unconstrained windows`() {
+  func `Stack fit reserves gaps and the managed minimum height for unconstrained windows`() {
     let windows = [id(1): window(1, minimumHeight: 880), id(2): window(2)]
     let fit = stackFit(
       [id(1), id(2)], windowsByID: windows,
       viewport: Rect(x: 0, y: 0, width: 1_000, height: 900), settings: LayoutSettings())
 
-    #expect(fit == .rejected(StackRejection(requiredHeight: 905, availableHeight: 900)))
+    #expect(fit == .rejected(StackRejection(requiredHeight: 964, availableHeight: 900)))
+  }
+
+  @Test
+  func `A tall minimum never squeezes a neighbour below the managed minimum height`() {
+    let windows = [id(1): window(1, minimumHeight: 450), id(2): window(2, minimumHeight: 450), id(3): window(3)]
+    #expect(heights([1, 2, 3], windows: Array(windows.values)) == [450, 450, 100])
+    var workspace = Workspace(id: WorkspaceID(rawValue: "1"), columns: [stack([1, 2, 3])])
+    let short = Rect(x: 0, y: 0, width: 1_000, height: 950)
+
+    #expect(separateInfeasibleStacks(
+      in: &workspace, viewport: short, windowsByID: windows, settings: noGaps))
+    #expect(workspace.columns.map(\.windows) == [[id(1), id(2)], [id(3)]])
   }
 
   @Test

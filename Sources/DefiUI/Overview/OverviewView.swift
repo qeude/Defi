@@ -25,6 +25,8 @@ final class OverviewView: NSView {
   private var snapshot: OverviewSnapshot?
   private var projection: OverviewProjection?
   private var selection: OverviewSelection?
+  // Stable per window, so VoiceOver keeps its place across reads.
+  private var accessibilityCards: [WindowID: OverviewAccessibilityElement] = [:]
   private var drag: OverviewDragPresentation?
   private var borderStyle = WindowBorderStyle(config: BordersConfig())
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
@@ -226,9 +228,16 @@ final class OverviewView: NSView {
     else { return false }
     presentationUpdateCount += 1
     if self.snapshot != snapshot { titleCache.prune(windowIDs: Set(snapshot.windows.keys)) }
+    let selectionChanged = self.selection?.windowID != selection?.windowID
     self.snapshot = snapshot
     self.projection = projection
     self.selection = selection
+    if selectionChanged, !accessibilityCards.isEmpty {
+      for (windowID, element) in accessibilityCards {
+        element.setAccessibilitySelected(selection?.windowID == windowID)
+      }
+      NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+    }
     self.drag = drag
     self.borderStyle = borderStyle
     self.windowCornerRadius = windowCornerRadius
@@ -652,8 +661,15 @@ final class OverviewView: NSView {
     }
   }
 
+  override func accessibilitySelectedChildren() -> [Any]? {
+    _ = accessibilityChildren()
+    return selection?.windowID.flatMap { accessibilityCards[$0] }.map { [$0] } ?? []
+  }
+
   override func accessibilityChildren() -> [Any]? {
     guard let projection, let snapshot, let window else { return [] }
+    var cards: [WindowID: OverviewAccessibilityElement] = [:]
+    defer { accessibilityCards = cards }
     return projection.workspaces.flatMap { workspace -> [NSAccessibilityElement] in
       let workspaceElement = NSAccessibilityElement()
       workspaceElement.setAccessibilityParent(self)
@@ -667,7 +683,9 @@ final class OverviewView: NSView {
         guard let managedWindow = snapshot.windows[card.windowID] else { return nil }
         let visibleFrame = cgRect(card.frame).intersection(cgRect(workspace.frame))
         guard !visibleFrame.isEmpty else { return nil }
-        let element = OverviewAccessibilityElement { [weak self] in
+        let element = accessibilityCards[card.windowID] ?? OverviewAccessibilityElement()
+        cards[card.windowID] = element
+        element.press = { [weak self] in
           guard let self else { return }
           self.delegate?.overviewView(
             self,
@@ -1029,12 +1047,8 @@ func overviewWindowTitleLayout(
 
 @MainActor
 private final class OverviewAccessibilityElement: NSAccessibilityElement {
-  private nonisolated let press: @MainActor @Sendable () -> Void
-
-  init(press: @escaping @MainActor @Sendable () -> Void) {
-    self.press = press
-    super.init()
-  }
+  // Written on the main thread only; Accessibility reads it there too.
+  nonisolated(unsafe) var press: @MainActor @Sendable () -> Void = {}
 
   nonisolated override func accessibilityPerformPress() -> Bool {
     let press = press

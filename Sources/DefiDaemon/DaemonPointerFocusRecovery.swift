@@ -193,7 +193,6 @@ extension Daemon {
     }
     return focusMonitorIsReady(
       targetMonitorID: targetMonitorID,
-      scrollingMonitorIDs: Set(scrollAnimations.keys.map(\.monitorID)),
       pendingFrameMonitorIDs: Set(
         platform.pendingFrameWindowIDs.compactMap {
           state.monitorID(containing: $0)

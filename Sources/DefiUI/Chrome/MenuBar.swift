@@ -150,7 +150,8 @@ private let menuBarGroupGap: CGFloat = 8
 private let menuBarIconSize: CGFloat = 11
 
 @MainActor
-func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig) -> MenuBarLayout {
+func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, increaseContrast: Bool = false) -> MenuBarLayout {
+  let lift = { (alpha: CGFloat) in menuBarContrastAlpha(alpha, increaseContrast: increaseContrast) }
   struct Spec { var workspace: MenuWorkspace; var active: Bool; var dim: CGFloat; var label: String?; var icon: String?; var size: CGSize }
   let specs = monitors.map { monitor in
     monitor.workspaces.map { workspace -> Spec in
@@ -176,7 +177,7 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig) -> MenuBarL
       case .box: CGSize(width: max(menuBarCapsuleHeight + 1, content + 10), height: menuBarCapsuleHeight)
       case .dot, .pill: CGSize(width: max(menuBarCapsuleHeight + 5, content + 12), height: menuBarCapsuleHeight)
       }
-      return Spec(workspace: workspace, active: active, dim: monitor.isFocused || monitors.count == 1 ? 1 : 0.55,
+      return Spec(workspace: workspace, active: active, dim: monitor.isFocused || monitors.count == 1 ? 1 : lift(0.55),
         label: label, icon: icon, size: size)
     }
   }
@@ -197,8 +198,8 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig) -> MenuBarL
       let empty = spec.workspace.isEmpty
       let filled = config.inactiveStyle == .filled && !(config.indicator == .dot && empty)
       let fill: CGFloat = spec.active ? 1 : filled ? (empty ? 0.25 : 0.5) : 0
-      let stroke: CGFloat = spec.active || filled ? 0 : empty ? 0.35 : 0.65
-      let content: CGFloat = spec.active || filled ? 1 : empty ? 0.45 : 0.85
+      let stroke: CGFloat = spec.active || filled ? 0 : lift(empty ? 0.35 : 0.65)
+      let content: CGFloat = spec.active || filled ? 1 : lift(empty ? 0.45 : 0.85)
       marks.append(MenuBarMark(
         workspaceID: spec.workspace.id, rect: rect,
         radius: config.indicator == .box ? 4 : size.height / 2,
@@ -210,6 +211,11 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig) -> MenuBarL
   }
   return MenuBarLayout(size: CGSize(width: max(x - menuBarSpacing + 1, 2), height: menuBarHeight),
     marks: marks, dividers: dividers)
+}
+
+/// Increase Contrast darkens faint outlines and labels, staying below the active mark's full alpha.
+func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool) -> CGFloat {
+  increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + 0.25, 0.9) : alpha
 }
 
 /// Marks present in both layouts move and morph; marks only in `to` appear at their place.

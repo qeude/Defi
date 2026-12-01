@@ -237,63 +237,6 @@ extension Daemon {
     )
   }
 
-  func rebaseActiveScrollOffsetToDisplayedFrames(on requestedMonitorID: MonitorID? = nil) {
-    guard
-      let monitorID = requestedMonitorID ?? activeMonitorID,
-      let monitorIndex = state.monitors.firstIndex(where: { $0.id == monitorID }),
-      let viewport = viewportsByMonitor[monitorID],
-      let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(
-        where: { $0.id == state.monitors[monitorIndex].activeWorkspace }
-      )
-    else {
-      return
-    }
-    let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-    let windows = workspace.columns
-      .flatMap(\.windows)
-      .compactMap { state.windows[$0] }
-    let assignments = computeLayout(
-      workspace: workspace,
-      viewport: viewport,
-      windows: windows,
-      settings: state.layout,
-      excludingWindowIDs: state.nativeFullscreenWindowIDs
-    ).map(preserveIntrinsicSize)
-    let pinned = pinnedWindowIDs(workspace.columns)
-    let deltas = assignments.compactMap { assignment -> Double? in
-      guard !pinned.contains(assignment.windowID),
-        horizontalIntersection(assignment.frame, viewport) > 0.5,
-        let completed = platform.completedPosition(for: assignment.windowID)
-      else {
-        return nil
-      }
-      return assignment.frame.x - Double(completed.x)
-    }
-    guard
-      let rebase = rebaseScalarToDisplayedFrames(
-        logicalValue: workspace.scrollOffset,
-        expectedMinusDisplayedDeltas: deltas,
-        maximumAbsoluteDelta: viewport.width,
-        logicalScale: scrollingStripWidth(
-          workspace.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
-      )
-    else {
-      return
-    }
-    state.monitors[monitorIndex].workspaces[workspaceIndex].scrollOffset =
-      rebase.value
-    let key = ScrollAnimationKey(
-      monitorID: monitorID,
-      workspaceID: workspace.id
-    )
-    if var animation = scrollAnimations[key] {
-      animation.lastStepAt = ProcessInfo.processInfo.systemUptime
-      scrollAnimations[key] = animation
-    }
-    displayedFrameRebaseCount += 1
-    lastDisplayedFrameRebaseDelta = rebase.delta
-  }
-
   func acceptSettledTiledSizeClamps(_ mismatches: [FrameMismatch]) {
     // Commit reads in between see the clamp as deferred, so compare against the last
     // reported mismatch rather than the previous snapshot's.
@@ -329,7 +272,9 @@ extension Daemon {
           now: now
         ),
         state.windows[mismatch.windowID]?.intrinsicSize != true,
-        state.windows[mismatch.windowID]?.minimumTiledWidth == nil,
+        // A window wider than its target despite a declared minimum enforces a larger one.
+        state.windows[mismatch.windowID]?.minimumTiledWidth == nil
+          || mismatch.actual.width > mismatch.target.width,
         state.windows[mismatch.windowID]?.maximumTiledWidth == nil,
         !state.pendingNativeFullscreenWidthResetWindowIDs.contains(mismatch.windowID),
         !platform.isInitialFrameSettlementActive(for: mismatch.windowID)

@@ -755,7 +755,8 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           listedFrames: listedFrames,
           tabbedIDs: tabbedWindowIDs,
           hiddenMembersByVisibleID: previousTabGroups,
-          surfaces: surfaces
+          surfaces: surfaces,
+          retainedIDs: processRetainedWindowIDs
         )
         let hiddenTabWindowIDs = tabTransition.hiddenWindowIDs
           .union(tabTransition.replacements.keys)

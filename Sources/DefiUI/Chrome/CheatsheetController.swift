@@ -30,7 +30,6 @@ public final class CheatsheetController {
     }) ?? NSScreen.main else { return }
     panel?.close()
     panel = nil
-    finishClosing()
     let bounds = screen.visibleFrame
     let keyboardLayout = currentKeyboardLayout()
     let displayMod = UserDefaults.standard.object(forKey: displayModDefaultsKey) as? Bool ?? false
@@ -50,6 +49,16 @@ public final class CheatsheetController {
       x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
       width: size.width, height: size.height
     )
+    // Reopened during its closing fade: the same panel fades back from where it is.
+    if let closing = closingPanel, shown?.groups == groups, shown?.frame == frame,
+      let content = closing.contentView {
+      closingPanel = nil
+      closingEnd?.cancel()
+      panel = closing
+      if animates { Self.fade(content, to: 1, duration: 0.15, timing: .easeOut) } else { content.layer?.opacity = 1 }
+      return
+    }
+    finishClosing()
     shown = (groups, frame)
     if let reused = idle, reused.groups == groups, reused.frame == frame,
       let content = reused.panel.contentView {
@@ -72,7 +81,7 @@ public final class CheatsheetController {
     panel.setAccessibilityLabel(panel.title)
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
+    panel.hasShadow = false
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.isExcludedFromWindowsMenu = true

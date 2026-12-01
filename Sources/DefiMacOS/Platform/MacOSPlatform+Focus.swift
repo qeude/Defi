@@ -16,8 +16,8 @@ extension MacOSPlatform {
     submittedFocusRecoveryTimestamp = nil
     submittedFocusRecoveryGeneration = nil
     let now = ProcessInfo.processInfo.systemUptime
-    internalFocusSuppressions = internalFocusSuppressions.filter {
-      $0.value.deadline >= now
+    snapshotEngine.withLockedStorage {
+      $0.internalFocusSuppressions = $0.internalFocusSuppressions.filter { $0.value.deadline >= now }
     }
   }
 
@@ -45,11 +45,13 @@ extension MacOSPlatform {
     focusRecoveryIntentGeneration &+= 1
     focusRecoveryResolver.invalidate()
     let now = ProcessInfo.processInfo.systemUptime
-    internalFocusSuppressions = focusSuppressionsAfterRecoveryInvalidation(
-      internalFocusSuppressions,
-      now: now,
-      preservingCompleted: preservingCompletedSuppressions
-    )
+    snapshotEngine.withLockedStorage {
+      $0.internalFocusSuppressions = focusSuppressionsAfterRecoveryInvalidation(
+        $0.internalFocusSuppressions,
+        now: now,
+        preservingCompleted: preservingCompletedSuppressions
+      )
+    }
     let fallback = windowID.flatMap { fallbackWindowID in
       processIDs[fallbackWindowID].map {
         NativeFocusRecoveryFallback(
@@ -170,22 +172,22 @@ extension MacOSPlatform {
       let requestInputTimestamp = maximumUserInputTimestamp
         ?? userInputTracker.latestEventTimestamp
       let suppressionDeadline = ProcessInfo.processInfo.systemUptime + 2
-      if focusWriter.isBusy {
-        internalFocusSuppressions = internalFocusSuppressions.mapValues {
-          extendingInternalFocusSuppression(
-            $0,
-            through: requestInputTimestamp,
-            deadline: suppressionDeadline
-          )
-        }
-      }
+      let extendsSuppressions = focusWriter.isBusy
       nextInternalFocusRequestID &+= 1
-      internalFocusRequestID = nextInternalFocusRequestID
-      internalFocusSuppressions[windowID] = InternalFocusSuppression(
-        requestID: nextInternalFocusRequestID,
-        deadline: suppressionDeadline,
-        maximumInputTimestamp: requestInputTimestamp
-      )
+      let requestID = nextInternalFocusRequestID
+      internalFocusRequestID = requestID
+      snapshotEngine.withLockedStorage {
+        if extendsSuppressions {
+          $0.internalFocusSuppressions = $0.internalFocusSuppressions.mapValues {
+            extendingInternalFocusSuppression($0, through: requestInputTimestamp, deadline: suppressionDeadline)
+          }
+        }
+        $0.internalFocusSuppressions[windowID] = InternalFocusSuppression(
+          requestID: requestID,
+          deadline: suppressionDeadline,
+          maximumInputTimestamp: requestInputTimestamp
+        )
+      }
     } else {
       internalFocusRequestID = nil
     }
@@ -233,12 +235,13 @@ extension MacOSPlatform {
       NavigationActor.enqueue { [weak self] in
         let result = nativeCompletion.result
         if let internalFocusRequestID, let self {
-          self.internalFocusSuppressions[windowID] =
-            internalFocusSuppressionAfterCompletion(
-              self.internalFocusSuppressions[windowID],
+          self.snapshotEngine.withLockedStorage {
+            $0.internalFocusSuppressions[windowID] = internalFocusSuppressionAfterCompletion(
+              $0.internalFocusSuppressions[windowID],
               requestID: internalFocusRequestID,
               result: result
             )
+          }
         }
         if let recoveryRequest = nativeCompletion.recoveryRequest,
           let self,
@@ -257,7 +260,7 @@ extension MacOSPlatform {
           }
           self?.verifiedNativeFocusedWindowID = windowID
           // Native full-screen detection falls back on this before AX reports the new frame.
-          self?.lastFocusedWindowByProcess[processID] = windowID
+          self?.snapshotEngine.withLockedStorage { $0.lastFocusedWindowByProcess[processID] = windowID }
           self?.enqueuePresentation { $0.presentScheduleWindowBorderStackingRefresh() }
           self?.enqueuePresentation { $0.presentRevealWindowBordersIfReady() }
           if let cursorWarpInputTimestamp = cursorWarpTimestampAfterNativeFocus(
