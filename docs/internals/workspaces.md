@@ -41,7 +41,8 @@ transition as one reached by a command.
 
 The empty trailing workspace is focusable without a Defi-owned focus sink. macOS
 may therefore keep sending ordinary keys to the previously focused parked
-application until a new native focus intent occurs.
+application until a new native focus intent occurs. A window that opens into
+it, even from a background application, is selected and so takes that focus.
 
 ## Pinned columns
 

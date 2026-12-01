@@ -58,18 +58,6 @@ func workspaceFocusAfterNoOp(
   )
 }
 
-struct ScrollAnimationKey: Hashable {
-  let monitorID: MonitorID
-  let workspaceID: WorkspaceID
-}
-
-struct ScrollAnimation {
-  var target: Double
-  var velocity: Double
-  var lastStepAt: TimeInterval
-  var startedAt: TimeInterval
-}
-
 func workspaceTransitionPathIsClear(
   ownerFrame: Rect,
   otherMonitorFrames: [Rect]
@@ -157,45 +145,18 @@ extension Daemon {
     needsDesktopSync = true
   }
 
-  func startScrollAnimationsIfNeeded() {
-    let now = ProcessInfo.processInfo.systemUptime
-    for monitorIndex in state.monitors.indices {
-      let activeWorkspace = state.monitors[monitorIndex].activeWorkspace
-      for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
-        let key = ScrollAnimationKey(
-          monitorID: state.monitors[monitorIndex].id,
-          workspaceID: state.monitors[monitorIndex].workspaces[workspaceIndex].id
-        )
-        let current = state.monitors[monitorIndex].workspaces[workspaceIndex].scrollOffset
-        let target = state.monitors[monitorIndex].workspaces[workspaceIndex].targetScrollOffset
-        guard state.monitors[monitorIndex].workspaces[workspaceIndex].id == activeWorkspace,
-          animationsEnabled,
-          abs(current - target) >= 0.000_1
-        else {
-          state.monitors[monitorIndex].workspaces[workspaceIndex].scrollOffset = target
-          scrollAnimations[key] = nil
-          continue
-        }
-        if var animation = scrollAnimations[key] {
-          if animation.target != target {
-            animation.target = target
-            animation.lastStepAt = now
-            animation.startedAt = now
-            scrollAnimations[key] = animation
-          }
-        } else {
-          scrollAnimations[key] = ScrollAnimation(
-            target: target,
-            velocity: 0,
-            lastStepAt: now,
-            startedAt: now
-          )
-        }
+  /// Snaps every scroll offset to its target; true when an active workspace scrolls with animation.
+  func startScrollAnimationsIfNeeded() -> Bool {
+    let scrolls = animationsEnabled && state.monitors.contains { monitor in
+      monitor.workspaces.contains {
+        $0.id == monitor.activeWorkspace && abs($0.scrollOffset - $0.targetScrollOffset) >= 0.000_1
       }
     }
-    if !scrollAnimations.isEmpty {
+    snapScrollOffsetsToTargets()
+    if scrolls {
       beginFrameAnimationActivity()
     }
+    return scrolls
   }
 
   func beginFrameAnimationActivity() {
@@ -207,7 +168,6 @@ extension Daemon {
   }
 
   func snapScrollOffsetsToTargets() {
-    scrollAnimations.removeAll()
     for monitorIndex in state.monitors.indices {
       for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
         state.monitors[monitorIndex].workspaces[workspaceIndex].scrollOffset =
@@ -216,13 +176,11 @@ extension Daemon {
     }
   }
 
-  func dispatchScrollAnimationIfNeeded(
+  func dispatchScrollAnimation(
     monitorIDs: Set<MonitorID>? = nil,
     forcingFloatingFrameWritesFor forcedFloatingWindowIDs: Set<WindowID> = [],
     commandPerformance: CommandPerformanceContext? = nil
-  ) -> Bool {
-    guard !scrollAnimations.isEmpty else { return false }
-    snapScrollOffsetsToTargets()
+  ) {
     applyCurrentLayout(
       monitorIDs: monitorIDs,
       asynchronousPositions: true,
@@ -235,7 +193,6 @@ extension Daemon {
       source: "command-animation"
     )
     needsDesktopSync = true
-    return true
   }
 
   func dispatchManagedLayoutAnimation(
@@ -260,37 +217,6 @@ extension Daemon {
     return true
   }
 
-  func cancelAnimationForMouseGesture() {
-    needsDesktopSync = true
-    guard !scrollAnimations.isEmpty else { return }
-    rebaseActiveScrollOffsetToDisplayedFrames()
-    if activelyResizedWindowID == nil {
-      mouseGestureDisplayedOriginFrames = Dictionary(
-        uniqueKeysWithValues: state.windows.map { windowID, window in
-          let displayedPosition = platform.completedPosition(for: windowID)
-          let displayedSize = platform.completedSize(for: windowID)
-          return (
-            windowID,
-            resolvedMouseGestureOriginFrame(
-              observedFrame: window.frame,
-              displayedX: displayedPosition.map { Double($0.x) },
-              displayedY: displayedPosition.map { Double($0.y) },
-              displayedWidth: displayedSize.map { Double($0.width) },
-              displayedHeight: displayedSize.map { Double($0.height) }
-            )
-          )
-        }
-      )
-    }
-    scrollAnimations.removeAll(keepingCapacity: true)
-    focus.queueCommand(nil)
-    invalidateSubmittedCommandFocus()
-    invalidateSubmittedWorkspaceFocus()
-    focus.queueWorkspace(nil)
-    focus.cancelSubmittedWorkspace()
-    platform.cancelPendingFrameWrites()
-  }
-
   func beginMouseGesture() {
     mouseGestureGeneration &+= 1
     mouseGestureDroppedOnOverlay = false
@@ -303,7 +229,6 @@ extension Daemon {
     presentedEdgeScrollOffset = nil
     mouseGestureChangedWindowFrame = false
     mouseGestureScrollAnchor = nil
-    mouseGestureDisplayedOriginFrames.removeAll(keepingCapacity: true)
   }
 
   func preemptMouseGesture() {
@@ -325,16 +250,12 @@ extension Daemon {
     if !preservingScrollAnchor {
       mouseGestureScrollAnchor = nil
     }
-    mouseGestureDisplayedOriginFrames.removeAll(keepingCapacity: true)
   }
 
   func finishPendingAnimatedFocusIfReady() {
     discardSupersededPendingFocus()
     if let pendingAnimatedFocus,
-      focusIsReady(
-        on: pendingAnimatedFocus.monitorID,
-        targetWindowID: pendingAnimatedFocus.windowID
-      )
+      focusIsReady(pendingAnimatedFocus.windowID)
     {
       self.focus.queueCommand(nil)
       commitCommandFocus(
@@ -388,10 +309,7 @@ extension Daemon {
     discardSupersededPendingFocus()
     guard let request = pendingWorkspaceFocus,
       submittedWorkspaceFocusGeneration != request.commandGeneration,
-      focusIsReady(
-        on: request.monitorID,
-        targetWindowID: request.requestedWindowID
-      )
+      focusIsReady(request.requestedWindowID)
     else { return }
 
     let submission = focus.submitWorkspace(request)
@@ -429,16 +347,9 @@ extension Daemon {
     focus.discardSupersededPendingFocus(commandGeneration: commandGeneration)
   }
 
-  func focusIsReady(
-    on monitorID: MonitorID,
-    targetWindowID: WindowID
-  ) -> Bool {
-    focusTargetIsReady(
-      targetMonitorID: monitorID,
-      targetWindowID: targetWindowID,
-      scrollingMonitorIDs: Set(scrollAnimations.keys.map(\.monitorID)),
-      pendingFrameWindowIDs: platform.pendingFrameWindowIDs
-    )
+  /// Frame debt from sibling windows must not block keyboard focus on the selected window.
+  func focusIsReady(_ windowID: WindowID) -> Bool {
+    !platform.pendingFrameWindowIDs.contains(windowID)
   }
 
   func isSpeculativeRibbonNavigation(_ command: Command) -> Bool {

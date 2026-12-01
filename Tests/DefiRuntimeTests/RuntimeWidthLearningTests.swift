@@ -108,6 +108,41 @@ struct RuntimeWidthConstraintTests {
   }
 
   @Test
+  func `A width the app refuses beyond its native minimum stays learned and reflows`() throws {
+    let monitorID = MonitorID(rawValue: 1)
+    let finderID = WindowID(rawValue: 1)
+    let followingID = WindowID(rawValue: 2)
+    let viewport = Rect(x: 0, y: 0, width: 1_000, height: 700)
+    var state = RuntimeState(config: Config())
+    state.attachMonitor(monitorID)
+    state.layout = LayoutSettings()
+    // Finder declares 316 pt through window metadata but refuses anything below 487 pt.
+    let finder = Window(id: finderID, appID: "com.apple.finder", title: "Finder",
+      frame: Rect(x: 8, y: 8, width: 487, height: 684), monitorID: monitorID, minimumTiledWidth: 316)
+    state.windows = [
+      finderID: finder,
+      followingID: Window(id: followingID, appID: "editor", title: "Editor",
+        frame: Rect(x: 500, y: 8, width: 400, height: 684), monitorID: monitorID),
+    ]
+    state.monitors[0].workspaces[0].columns = [
+      Column(window: finderID, width: .fraction(0.2)),
+      Column(window: followingID, width: .fraction(0.4)),
+    ]
+
+    #expect(learnTiledWindowWidthConstraint(finderID, actualFrame: finder.frame,
+      state: &state, viewports: [monitorID: viewport]))
+    reconcileWindows([finder, state.windows[followingID]!], config: Config(), state: &state)
+
+    #expect(state.windows[finderID]?.minimumTiledWidth == 487)
+    let frames = computeLayout(workspace: state.monitors[0].workspaces[0], viewport: viewport,
+      windows: Array(state.windows.values), settings: state.layout)
+    let finderFrame = try #require(frames.first { $0.windowID == finderID }?.frame)
+    let followingFrame = try #require(frames.first { $0.windowID == followingID }?.frame)
+    #expect(finderFrame.width == 487)
+    #expect(followingFrame.x >= finderFrame.x + finderFrame.width)
+  }
+
+  @Test
   func cycleSkipsPresetWithTheSameEffectiveMinimumWidth() throws {
     let monitorID = MonitorID(rawValue: 1)
     let windowID = WindowID(rawValue: 1)

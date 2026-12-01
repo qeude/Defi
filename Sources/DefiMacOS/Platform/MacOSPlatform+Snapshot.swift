@@ -37,7 +37,10 @@ extension SnapshotEngine {
     forceApplicationInventoryRefresh: Bool = false
   ) -> DesktopSnapshot {
     defer { DispatchQueue.main.async { [weak host] in host?.publishPresentationStatus() } }
+    let signpost = MotionSignpost.beginCause("snapshot")
+    defer { MotionSignpost.endCause("snapshot", signpost) }
     let snapshotStartedAt = discoveryNow
+    let focusEventGeneration = nativeFocusEventGeneration
     requestDueFrameCommitVerification(now: snapshotStartedAt)
     let frameCommitReads = captureFrameCommitReads()
     let verificationWindowIDs = Set(frameCommitReads.compactMap { id, read in
@@ -635,18 +638,22 @@ extension SnapshotEngine {
     frameCoordinator.pruneProcessLatencyState(
       liveProcessIDs: Set(nextApplications.keys)
     )
-    targetFrames = targetFrames.filter { nextElements[$0.key] != nil }
-    pendingFrameCorrections = pendingFrameCorrections.filter { nextElements[$0.key] != nil }
-    latestObservedFrames = latestObservedFrames.filter {
-      freshObservationIDs.contains($0.key)
-        || cachedSnapshotWindowIDs.contains($0.key)
+    withLockedStorage {
+      $0.targetFrames = $0.targetFrames.filter { nextElements[$0.key] != nil }
+      $0.pendingFrameCorrections = $0.pendingFrameCorrections.filter { nextElements[$0.key] != nil }
+      $0.latestObservedFrames = $0.latestObservedFrames.filter {
+        freshObservationIDs.contains($0.key)
+          || cachedSnapshotWindowIDs.contains($0.key)
+      }
     }
     frameCoordinator.retainBorderGeometry(for: nextWindowIDs)
     let now = discoveryNow
-    initialFrameSettlementDeadlines = initialFrameSettlementDeadlines.filter {
-      $0.value > now
+    withLockedStorage {
+      $0.initialFrameSettlementDeadlines = $0.initialFrameSettlementDeadlines.filter {
+        $0.value > now
+      }
+      $0.lastHiddenWindowIDs = $0.lastHiddenWindowIDs.filter { nextElements[$0] != nil }
     }
-    lastHiddenWindowIDs = lastHiddenWindowIDs.filter { nextElements[$0] != nil }
     let leftMouseButtonDown = CGEventSource.buttonState(
       .combinedSessionState,
       button: .left
@@ -691,7 +698,7 @@ extension SnapshotEngine {
     where freshObservationIDs.contains(window.id)
       && !nativeFullscreenWindowIDs.contains(window.id)
     {
-      latestObservedFrames[window.id] = window.frame
+      recordObservedFrame(window.frame, for: window.id)
       frameCoordinator.recordObservedBorderFrame(
         window.frame, windowID: window.id, sampledAt: snapshotStartedAt
       )
@@ -753,6 +760,20 @@ extension SnapshotEngine {
         externallyChangedFrames[window.id] = window.frame
       }
     }
+    // A retained window (unlisted or unreadable in AX) keeps a stale frame: WindowServer still knows where it sits.
+    lazy var windowServerRecords = discoveryMeasurementAccess?.snapshotCGWindows.map { $0() }
+      ?? copyCGWindowsIfAvailable()
+    for (id, read) in frameCommitReads
+    where read.expectation.verification == .requested && snapshotStartedAt >= read.expectation.deadline
+      && nextRetainedWindowIDs.contains(id) && nextElements[id] != nil && !nativeFullscreenWindowIDs.contains(id)
+    {
+      guard let actual = frameCoordinator.borderNativeFrameReader(id)
+        ?? windowServerRecords?.first(where: { UInt64($0.id) == id.rawValue && $0.isOnscreen })?.frame
+      else { continue }
+      let observation = observeFrameCommit(read, actual: actual, sampledAt: snapshotStartedAt,
+        now: now, externalGesture: externalResizeGestureActive)
+      frameCoordinator.recordTrace("frame-commit-windowserver id=\(id.rawValue) \(observation)")
+    }
     finishFrameCommitReads(frameCommitReads,
       attemptedWindowIDs: discovery.attemptedFrameWindowIDs, sampledAt: snapshotStartedAt, now: now)
     if !commandObservations.isEmpty {
@@ -767,22 +788,29 @@ extension SnapshotEngine {
         }
       }
     }
-    pendingFrameDebtWindowIDs = prunedFrameDebtWindowIDs(
-      debtWindowIDs: pendingFrameDebtWindowIDs,
-      liveWindowIDs: Set(nextElements.keys),
-      targetFrames: targetFrames,
-      observedFrames: latestObservedFrames
+    let liveWindowIDs = Set(nextElements.keys)
+    let observedMismatches = Dictionary(
+      uniqueKeysWithValues: targetMismatches.map { ($0.windowID, $0.actual) }
     )
-    mouseResizeGesturePending = false
-    mouseFocusReleasePending = false
-    mouseFocusReleaseEventGeneration = nil
-    pendingFrameCorrections = frameCorrectionsPreservingDebt(
-      existing: pendingFrameCorrections,
-      observed: Dictionary(
-        uniqueKeysWithValues: targetMismatches.map { ($0.windowID, $0.actual) }
-      ),
-      debtWindowIDs: pendingFrameDebtWindowIDs
-    )
+    withLockedStorage {
+      $0.pendingFrameDebtWindowIDs = prunedFrameDebtWindowIDs(
+        debtWindowIDs: $0.pendingFrameDebtWindowIDs,
+        liveWindowIDs: liveWindowIDs,
+        targetFrames: $0.targetFrames,
+        observedFrames: $0.latestObservedFrames
+      )
+      // Clear only what this pass observed, so a gesture recorded since stays pending.
+      if mouseResizeGestureObserved { $0.mouseResizeGesturePending = false }
+      if mouseFocusReleaseObserved {
+        $0.mouseFocusReleasePending = false
+        $0.mouseFocusReleaseEventGeneration = nil
+      }
+      $0.pendingFrameCorrections = frameCorrectionsPreservingDebt(
+        existing: $0.pendingFrameCorrections,
+        observed: observedMismatches,
+        debtWindowIDs: $0.pendingFrameDebtWindowIDs
+      )
+    }
     let maximumSettledLatencyMS = settledCommitLatenciesMS.max() ?? 0
     frameCoordinator.recordCommitObservation(
       deferred: deferredMismatchCount,
@@ -838,13 +866,15 @@ extension SnapshotEngine {
       let processID = nextProcessIDs[focusedWindowID],
       !detectedNativeFullscreenProcessIDs.contains(processID)
     {
-      lastFocusedWindowByProcess[processID] = focusedWindowID
+      withLockedStorage { $0.lastFocusedWindowByProcess[processID] = focusedWindowID }
     }
-    lastFocusedWindowByProcess = lastFocusedWindowByProcess.filter {
-      nextProcessIDs[$0.value] == $0.key
-    }
-    internalFocusSuppressions = internalFocusSuppressions.filter {
-      $0.value.deadline >= now
+    withLockedStorage {
+      $0.lastFocusedWindowByProcess = $0.lastFocusedWindowByProcess.filter {
+        nextProcessIDs[$0.value] == $0.key
+      }
+      $0.internalFocusSuppressions = $0.internalFocusSuppressions.filter {
+        $0.value.deadline >= now
+      }
     }
     let focusedProcessID = focusedWindowID.flatMap { nextProcessIDs[$0] }
     let currentActivation = userInputTracker.pendingApplicationActivation(
@@ -880,7 +910,7 @@ extension SnapshotEngine {
           )
         }
       } else {
-        internalFocusSuppressions.removeValue(forKey: focusedWindowID)
+        withLockedStorage { _ = $0.internalFocusSuppressions.removeValue(forKey: focusedWindowID) }
       }
     }
     if !nativeFocusEventShouldRemainPending(
@@ -890,9 +920,12 @@ extension SnapshotEngine {
       sourceIsFrontmost: nativeFocusEventHasUnknownProcess
         || frontmostProcessID.map(nativeFocusEventProcessIDs.contains) == true
     ) {
-      nativeFocusEventPending = false
-      nativeFocusEventProcessIDs.removeAll(keepingCapacity: true)
-      nativeFocusEventHasUnknownProcess = false
+      withLockedStorage {
+        guard $0.nativeFocusEventGeneration == focusEventGeneration else { return }
+        $0.nativeFocusEventPending = false
+        $0.nativeFocusEventProcessIDs.removeAll(keepingCapacity: true)
+        $0.nativeFocusEventHasUnknownProcess = false
+      }
     }
     if nativeFocusChanged {
       userInputTracker.recordObservedFocus(

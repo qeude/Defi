@@ -436,6 +436,11 @@ extension AXFrameCoordinator {
           )
         }
         let positionStartedAt = ProcessInfo.processInfo.systemUptime
+        if generationIsCurrent, positionWriteRequired {
+          lock.lock()
+          unconfirmedPositions[item.key] = point
+          lock.unlock()
+        }
         var positionApplied = generationIsCurrent
           && (!positionWriteRequired || applyFinalPosition())
         let positionDurationMS =
@@ -593,7 +598,8 @@ extension AXFrameCoordinator {
       if requiresReadback {
         scheduleParkingVerification(
           windowID: item.key,
-          expectedPoint: item.value.point
+          expectedPoint: item.value.point,
+          monitorFrames: frame.monitorFrames
         )
       }
       if appliedWrite {

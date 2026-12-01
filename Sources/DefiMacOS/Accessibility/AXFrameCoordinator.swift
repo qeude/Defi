@@ -75,6 +75,8 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var skippedStaleWrites = 0
   var droppedFrameCount = 0
   var completedPositions: [WindowID: CGPoint] = [:]
+  /// The last position sent without a confirmation since; a slow app can still apply it.
+  var unconfirmedPositions: [WindowID: CGPoint] = [:]
   var borderGeometryWrittenAt: [WindowID: TimeInterval] = [:]
   var borderGeometries: [WindowID: (frame: Rect, sampledAt: TimeInterval)] = [:]
   var completedSizes: [WindowID: CGSize] = [:]
@@ -248,6 +250,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
     // The generation reset invalidates in-flight geometry too.
     activeWrites.removeAll(keepingCapacity: true)
     completedPositions.removeAll(keepingCapacity: true)
+    unconfirmedPositions.removeAll(keepingCapacity: true)
     borderGeometries.removeAll(keepingCapacity: true)
     borderGeometryWrittenAt.removeAll(keepingCapacity: true)
     completedSizes.removeAll(keepingCapacity: true)
@@ -459,6 +462,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
     borderGeometries = borderGeometries.filter { windowIDs.contains($0.key) }
     borderGeometryWrittenAt = borderGeometryWrittenAt.filter { windowIDs.contains($0.key) }
     completedPositions = completedPositions.filter { windowIDs.contains($0.key) }
+    unconfirmedPositions = unconfirmedPositions.filter { windowIDs.contains($0.key) }
     completedSizes = completedSizes.filter { windowIDs.contains($0.key) }
     lock.unlock()
   }
@@ -467,6 +471,12 @@ final class AXFrameCoordinator: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return completedPositions[windowID]
+  }
+
+  func unconfirmedPosition(for windowID: WindowID) -> CGPoint? {
+    lock.lock()
+    defer { lock.unlock() }
+    return unconfirmedPositions[windowID]
   }
 
   func completedSize(for windowID: WindowID) -> CGSize? {

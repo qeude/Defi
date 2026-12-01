@@ -29,7 +29,7 @@ final class SnapshotEngine: @unchecked Sendable {
   /// The overlay is drawing a motion; replaced in tests.
   var overlayMoving: @Sendable () -> Bool = { RibbonProxyStore.shared.isMoving }
 
-  private func withLockedStorage<T>(_ body: (inout Storage) -> T) -> T {
+  func withLockedStorage<T>(_ body: (inout Storage) -> T) -> T {
     lock.lock()
     defer { lock.unlock() }
     return body(&storage)
@@ -138,7 +138,7 @@ final class SnapshotEngine: @unchecked Sendable {
   ) {
     withLockedStorage { storage in
       switch kind {
-      case .application, .applicationTerminated, .windowCreated, .focus:
+      case .application, .applicationVisibility, .applicationTerminated, .windowCreated, .focus:
         storage.applicationFactsGeneration &+= 1
         // Assistive apps also turn AXEnhancedUserInterface on as an app activates, long after its launch.
         // A pending restore means Defi turned it off itself for a frame write, so the cached value still holds.
@@ -181,7 +181,7 @@ final class SnapshotEngine: @unchecked Sendable {
       case .full:
         storage.pendingObservations.topologyRequiresFullSnapshot = true
         if kind == .windowCreated || kind == .windows || kind == .application
-          || kind == .applicationTerminated
+          || kind == .applicationVisibility || kind == .applicationTerminated
         {
           storage.pendingObservations.topologyPending = true
         }
@@ -657,15 +657,25 @@ final class SnapshotEngine: @unchecked Sendable {
 
   var targetFrames: [WindowID: Rect] {
     get { withLockedStorage { $0.targetFrames } }
-    set { withLockedStorage { storage in
-      storage.targetFrames = newValue
-      storage.frameCommitExpectations = storage.frameCommitExpectations.filter { newValue[$0.key] == $0.value.target }
-    } }
+    set { withLockedStorage { $0.targetFrames = newValue } }
   }
 
   var latestObservedFrames: [WindowID: Rect] {
     get { withLockedStorage { $0.latestObservedFrames } }
     set { withLockedStorage { $0.latestObservedFrames = newValue } }
+  }
+
+  func recordObservedFrame(_ frame: Rect, for windowID: WindowID) {
+    withLockedStorage { $0.latestObservedFrames[windowID] = frame }
+  }
+
+  func acceptObservedFrame(_ frame: Rect, for windowID: WindowID) {
+    withLockedStorage {
+      $0.targetFrames[windowID] = nil
+      $0.pendingFrameCorrections[windowID] = nil
+      $0.frameCommitExpectations[windowID] = nil
+      $0.latestObservedFrames[windowID] = frame
+    }
   }
 
   var frameCommitExpectations: [WindowID: FrameCommitExpectation] {
@@ -878,10 +888,7 @@ final class SnapshotEngine: @unchecked Sendable {
 
   var lastHiddenWindowIDs: Set<WindowID> {
     get { withLockedStorage { $0.lastHiddenWindowIDs } }
-    set { withLockedStorage { storage in
-      storage.lastHiddenWindowIDs = newValue
-      for id in newValue { storage.frameCommitExpectations[id] = nil }
-    } }
+    set { withLockedStorage { $0.lastHiddenWindowIDs = newValue } }
   }
 
   var deferredFrameCommitMismatchCount: Int {

@@ -55,8 +55,7 @@ public final class OverviewController: NSObject {
   private let notificationCenter: NotificationCenter
   private let waitsForNativeSelectionCommit: Bool
   private var drag: OverviewDrag?
-  private var edgeScrollTimer: Timer?
-  private var edgeScrollDirection: Double?
+  private var edgeScroll: (monitorID: MonitorID, direction: Double, lastTime: CFTimeInterval)?
   public private(set) var sessionGeneration: UInt64 = 0
   private var windowPreviewsEnabled = false
   private var surfaceWindowIDs = Set<WindowID>()
@@ -359,7 +358,8 @@ public final class OverviewController: NSObject {
     for panel in panels.values { panel.view.clearFilter() }
     self.snapshot = snapshot
     self.layout = layout
-    borderStyle = WindowBorderStyle(config: borders)
+    borderStyle = WindowBorderStyle(config: borders,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     previewCacheExpiry?.cancel()
     previewCacheExpiry = nil
     animationsEnabled = animation.enabled
@@ -417,9 +417,10 @@ public final class OverviewController: NSObject {
     updatePanels(scheduleCaptures: false)
     deriveBlurs()
     openStateHandler(true)
-    let fadeDuration = animationsEnabled
-      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      ? overviewOpenFadeDuration : 0
+    // Reduce Motion dissolves instead of zooming.
+    let fadeDuration = !animationsEnabled ? 0
+      : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ? OverviewPanel.wallpaperFadeDuration : overviewOpenFadeDuration
     var zooming: [MonitorID: OverviewPanel] = [:]
     for (monitorID, panel) in panels {
       if animationsEnabled, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -511,7 +512,8 @@ public final class OverviewController: NSObject {
       snapshot.windows[id].map { $0.processID == picture.processID && $0.appID == picture.appID } == true
     }
     self.layout = layout
-    borderStyle = WindowBorderStyle(config: borders)
+    borderStyle = WindowBorderStyle(config: borders,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     animationsEnabled = animation.enabled
     overviewZoom = zoom
     self.windowCornerRadius = windowCornerRadius
@@ -543,9 +545,7 @@ public final class OverviewController: NSObject {
           )
     {
       self.drag = nil
-      edgeScrollTimer?.invalidate()
-      edgeScrollTimer = nil
-      edgeScrollDirection = nil
+      edgeScroll = nil
     }
     var viewportTargets: [MonitorID: OverviewViewport] = [:]
     if drag == nil, let windowID = selection?.windowID,
@@ -785,9 +785,7 @@ public final class OverviewController: NSObject {
     // Retain textures only through the closing handoff, zoom and fade, not for a minute afterward.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.22 + OverviewPanel.wallpaperFadeDuration + 0.1, execute: expiry)
     sessionGeneration &+= 1
-    edgeScrollTimer?.invalidate()
-    edgeScrollTimer = nil
-    edgeScrollDirection = nil
+    edgeScroll = nil
     drag = nil
     alignSelectionOnNextUpdate = false
     previewTask?.cancel()
@@ -837,6 +835,9 @@ public final class OverviewController: NSObject {
         panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest)
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
+      } else if animationsEnabled, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        panel.fadeOut()
+        recordOpeningTransition("close(dissolve)", monitorID: panel.monitorID)
       } else {
         panel.hide()
         recordOpeningTransition("close(cut,surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))", monitorID: panel.monitorID)
@@ -1803,7 +1804,9 @@ public final class OverviewController: NSObject {
     let started = CACurrentMediaTime()
     let view = panels[monitorID]?.view
     let rendersBefore = view?.renderCount ?? 0
+    let edgeScrolled = advanceEdgeScroll(on: monitorID, now: started)
     let geometryChanged = pendingViewportFrames.remove(monitorID) != nil
+      || edgeScrolled
       || viewportAnimations[monitorID] != nil
       || projectionAnimations[monitorID] != nil
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1841,7 +1844,8 @@ public final class OverviewController: NSObject {
       }
       lastRenderedRefresh[monitorID] = started
     }
-    if viewportAnimations[monitorID] == nil, projectionAnimations[monitorID] == nil
+    if viewportAnimations[monitorID] == nil, projectionAnimations[monitorID] == nil,
+      !edgeScrolled
     {
       link.isPaused = true
       lastRenderedRefresh[monitorID] = nil
@@ -1971,8 +1975,7 @@ extension OverviewController: OverviewViewDelegate {
   ) {
     guard isOpen, !selectionCommitPending else { return }
     guard let drag else { return }
-    edgeScrollTimer?.invalidate()
-    edgeScrollTimer = nil
+    edgeScroll = nil
     self.drag = nil
     updatePanels()
     guard let target = drag.target else { return }
@@ -2107,9 +2110,7 @@ extension OverviewController: OverviewViewDelegate {
     } else {
       drag.target = nil
       drag.targetMonitorID = nil
-      edgeScrollTimer?.invalidate()
-      edgeScrollTimer = nil
-      edgeScrollDirection = nil
+      edgeScroll = nil
     }
     self.drag = drag
     updatePanels()
@@ -2149,36 +2150,32 @@ extension OverviewController: OverviewViewDelegate {
     } else if localY > panel.view.bounds.height - margin {
       direction = 1
     } else {
-      edgeScrollTimer?.invalidate()
-      edgeScrollTimer = nil
-      edgeScrollDirection = nil
+      edgeScroll = nil
       return
     }
-    if edgeScrollDirection == direction { return }
-    edgeScrollTimer?.invalidate()
-    edgeScrollDirection = direction
-    edgeScrollTimer = Timer.scheduledTimer(
-      withTimeInterval: 0.15,
-      repeats: true
-    ) { [weak self, weak panel] _ in
-      MainActor.assumeIsolated {
-        guard let self, let panel,
-          var viewport = self.viewports[panel.monitorID],
-          let monitor = self.snapshot?.monitors.first(where: {
-            $0.id == panel.monitorID
-          })
-        else { return }
-        self.cancelAnimations(on: panel.monitorID)
-        let activeIndex = monitor.workspaces.firstIndex(where: {
-          $0.id == monitor.activeWorkspace
-        }) ?? 0
-        viewport.workspaceOffset = min(
-          max(viewport.workspaceOffset + direction * 0.2, Double(-activeIndex)),
-          Double(monitor.workspaces.count - activeIndex - 1)
-        )
-        self.viewports[panel.monitorID] = viewport
-        self.updatePanels()
-      }
-    }
+    if edgeScroll?.monitorID == panel.monitorID, edgeScroll?.direction == direction { return }
+    edgeScroll = (panel.monitorID, direction, CACurrentMediaTime())
+    requestViewportFrame(on: panel.monitorID)
+  }
+
+  private func advanceEdgeScroll(on monitorID: MonitorID, now: CFTimeInterval) -> Bool {
+    guard let scroll = edgeScroll, scroll.monitorID == monitorID else { return false }
+    edgeScroll?.lastTime = now
+    guard var viewport = viewports[monitorID],
+      let monitor = snapshot?.monitors.first(where: { $0.id == monitorID })
+    else { return false }
+    viewportAnimations[monitorID] = nil
+    projectionAnimations[monitorID] = nil
+    let activeIndex = monitor.workspaces.firstIndex(where: {
+      $0.id == monitor.activeWorkspace
+    }) ?? 0
+    // The cap keeps a late refresh from jumping.
+    let step = scroll.direction * overviewEdgeScrollSpeed * min(now - scroll.lastTime, 0.05)
+    viewport.workspaceOffset = min(
+      max(viewport.workspaceOffset + step, Double(-activeIndex)),
+      Double(monitor.workspaces.count - activeIndex - 1)
+    )
+    viewports[monitorID] = viewport
+    return true
   }
 }

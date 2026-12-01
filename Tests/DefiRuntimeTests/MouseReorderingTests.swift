@@ -427,32 +427,6 @@ struct MouseReorderingTests {
       ) == previousFrame)
   }
 
-  @Test(
-    arguments: [
-      (320.0, 40.0, nil, nil, Rect(x: 320, y: 40, width: 784, height: 684)),
-      (nil, nil, nil, nil, Rect(x: 0, y: 20, width: 784, height: 684)),
-      (320.0, 40.0, 640.0, 600.0, Rect(x: 320, y: 40, width: 640, height: 600)),
-    ] as [(Double?, Double?, Double?, Double?, Rect)]
-  )
-  func `Mouse gesture origin uses displayed animation geometry`(
-    displayedX: Double?,
-    displayedY: Double?,
-    displayedWidth: Double?,
-    displayedHeight: Double?,
-    expected: Rect
-  ) {
-    let observedFrame = Rect(x: 0, y: 20, width: 784, height: 684)
-
-    #expect(
-      resolvedMouseGestureOriginFrame(
-        observedFrame: observedFrame,
-        displayedX: displayedX,
-        displayedY: displayedY,
-        displayedWidth: displayedWidth,
-        displayedHeight: displayedHeight
-      ) == expected)
-  }
-
   @Test
   func `Live drag can cross multiple columns across updates`() throws {
     var state = try makeState(windowCount: 3)
@@ -1269,7 +1243,6 @@ struct DesktopSynchronizationTests {
   @Test
   func desktopSynchronizationWaitsForPendingWorkToSettle() {
     func ready(
-      scrollAnimationActive: Bool = false,
       commandQuietPeriodElapsed: Bool = false,
       lifecycleEventPending: Bool = false,
       nativeFocusSyncPending: Bool = false,
@@ -1278,7 +1251,6 @@ struct DesktopSynchronizationTests {
       periodicSyncDue: Bool = false
     ) -> Bool {
       desktopSynchronizationIsReady(
-        scrollAnimationActive: scrollAnimationActive,
         mouseGestureSyncPending: false,
         needsDesktopSync: needsDesktopSync,
         periodicSyncDue: periodicSyncDue,
@@ -1293,10 +1265,7 @@ struct DesktopSynchronizationTests {
     #expect(ready(commandQuietPeriodElapsed: true))
     #expect(ready(lifecycleEventPending: true), "a lifecycle event bypasses the command quiet period")
     #expect(ready(frameDebtPending: true), "frame debt bypasses the command quiet period")
-    #expect(
-      !ready(scrollAnimationActive: true, lifecycleEventPending: true),
-      "a lifecycle event never cuts into a scroll animation")
-    #expect(ready(scrollAnimationActive: true, nativeFocusSyncPending: true))
+    #expect(ready(nativeFocusSyncPending: true))
     #expect(
       !ready(commandQuietPeriodElapsed: true, needsDesktopSync: false),
       "nothing to synchronize stays idle")

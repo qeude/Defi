@@ -168,8 +168,10 @@ final class AXFrameAccessibilityWriter {
     guard let value = AXValueCreate(.cgPoint, &point) else {
       return .failure
     }
-    return performAccessibilityWrite(on: write.element) {
-      AXUIElementSetAttributeValue(write.element, kAXPositionAttribute as CFString, value)
+    return MotionSignpost.cause("ax-position") {
+      performAccessibilityWrite(on: write.element) {
+        AXUIElementSetAttributeValue(write.element, kAXPositionAttribute as CFString, value)
+      }
     }
   }
 
@@ -180,8 +182,10 @@ final class AXFrameAccessibilityWriter {
     if let sizeWriter { return sizeWriter(write, size) ? .success : .cannotComplete }
     var size = size
     guard let value = AXValueCreate(.cgSize, &size) else { return .failure }
-    return performAccessibilityWrite(on: write.element) {
-      AXUIElementSetAttributeValue(write.element, kAXSizeAttribute as CFString, value)
+    return MotionSignpost.cause("ax-size") {
+      performAccessibilityWrite(on: write.element) {
+        AXUIElementSetAttributeValue(write.element, kAXSizeAttribute as CFString, value)
+      }
     }
   }
 

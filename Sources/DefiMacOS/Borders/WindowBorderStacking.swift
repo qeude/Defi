@@ -181,3 +181,23 @@ func windowDimElevations(
     }
   }
 }
+
+/// After a reorder or front-app change WindowServer z-order settles over a few
+/// frames; re-resolve stacking at fixed delays after the latest trigger.
+@MainActor
+final class WindowBorderStackingSettle {
+  static let delaysMS = [16, 40, 80]
+  private let schedule: (Int, @escaping @MainActor () -> Void) -> () -> Void
+  private var cancels: [() -> Void] = []
+  var onPass: () -> Void = {}
+
+  init(schedule: @escaping (Int, @escaping @MainActor () -> Void) -> () -> Void) {
+    self.schedule = schedule
+  }
+
+  /// A newer trigger replaces pending passes, so at most three are ever queued.
+  func trigger() {
+    for cancel in cancels { cancel() }
+    cancels = Self.delaysMS.map { schedule($0) { [weak self] in self?.onPass() } }
+  }
+}

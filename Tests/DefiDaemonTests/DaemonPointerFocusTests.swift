@@ -15,10 +15,47 @@ struct DaemonPointerFocusTests {
     arrangement: String, follows: Bool
   ) async throws {
     let directory = URL(filePath: "/tmp/defi-pointer-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let daemon = try await makeDaemon(in: directory)
+    defer { daemon.flushPendingTopologyWrite() }
+    daemon.displayArrangementStatus = arrangement
+
+    let target = WindowID(rawValue: 2)
+    daemon.applyPointerMotion(
+      PointerMotionInvocation(windowID: target, timestamp: .greatestFiniteMagnitude),
+      pointerWindowID: target
+    )
+
+    #expect((daemon.lastPointerWindowID == target) == follows)
+  }
+
+  @Test
+  @NavigationActor
+  func aBurstOfMotionsFocusesOnceTheWindowUnderTheLast() async throws {
+    let directory = URL(filePath: "/tmp/defi-pointer-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let daemon = try await makeDaemon(in: directory, delayMS: 0)
+    defer { daemon.flushPendingTopologyWrite() }
+
+    for id in [1, 2, 1, 2] {
+      daemon.handlePointerMotion(
+        PointerMotionInvocation(windowID: WindowID(rawValue: UInt64(id)), timestamp: .greatestFiniteMagnitude))
+    }
+    // The rest timer fires before a later deadline; the hit test then runs once.
+    await withCheckedContinuation { done in
+      NavigationActor.shared.queue.asyncAfter(deadline: .now() + .milliseconds(1)) { done.resume() }
+    }
+    await daemon.pointerHitTestTask?.value
+
+    #expect(daemon.lastPointerWindowID == WindowID(rawValue: 2))
+    #expect(daemon.pointerFocusObservedCount == 1)
+  }
+
+  @NavigationActor
+  private func makeDaemon(in directory: URL, delayMS: Int = 50) async throws -> Daemon {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let configURL = directory.appending(path: "config.toml")
-    try "[input]\nfocus_follows_mouse = true\n[animation]\nenabled = false\n"
+    try "[input]\nfocus_follows_mouse = true\nfocus_follows_mouse_delay_ms = \(delayMS)\n[animation]\nenabled = false\n"
       .write(to: configURL, atomically: true, encoding: .utf8)
     let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
     let daemon = try Daemon(
@@ -31,7 +68,6 @@ struct DaemonPointerFocusTests {
       workspaceStatePublisher: { _ in },
       desktopSnapshotOverviewUpdater: { _ in }
     )
-    defer { daemon.flushPendingTopologyWrite() }
     let monitorID = MonitorID(rawValue: 1)
     let frame = Rect(x: 0, y: 0, width: 1_000, height: 700)
     daemon.latestMonitors = [MonitorSnapshot(id: monitorID, frame: frame)]
@@ -47,14 +83,6 @@ struct DaemonPointerFocusTests {
       )
     }
     focusWindow(WindowID(rawValue: 1), state: &daemon.state)
-    daemon.displayArrangementStatus = arrangement
-
-    let target = WindowID(rawValue: 2)
-    daemon.applyPointerMotion(
-      PointerMotionInvocation(windowID: target, timestamp: .greatestFiniteMagnitude),
-      pointerWindowID: target
-    )
-
-    #expect((daemon.lastPointerWindowID == target) == follows)
+    return daemon
   }
 }

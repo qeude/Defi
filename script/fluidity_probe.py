@@ -11,8 +11,16 @@ Per action and trial: time from the action to its first render, share of render 
 SYSTEM_SPIKE_MS, which macOS shows with Defi stopped, are counted apart), hitches, daemon CPU and
 wakeups (proc_pid_rusage), AX writes; per trial: idle CPU, idle wakeups and memory.
 Builds alternate ABBA... so drift hits both; run A against A first to learn each metric's noise.
+Each late gap (over LATE_MS) inside a motion lists the Defi work that overlapped it (`cause` signposts:
+AX writes, captures, commits, border panels, snapshots, landing polls), or "no Defi event".
+--native measures macOS's own animations instead, with the installed build left in place: Mission
+Control opened and closed with `open -a`, and a floating fixture window minimized and restored by the
+fixture itself. A native Space switch is not measured: every trigger is a keystroke or a private call.
+The renders come from the render server's kdebug events for every process, so attaching to the daemon
+suffices. Each native animation runs from the first render within NATIVE_SPAN_S of its mark to the last
+render before NATIVE_QUIET_S without one; `defi_motions` counts Defi motions that started meanwhile.
 Usage (under the desktop lock): script/fluidity_probe.py OUT --bundle LABEL=path [...] [--trials N]
-Restores the original bundle and session."""
+or script/fluidity_probe.py OUT --native [--trials N]. Restores the original bundle and session."""
 import argparse, ctypes, datetime, glob, json, os, re, shutil, statistics, subprocess, sys, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -23,6 +31,10 @@ import desktop_fixtures as pe  # noqa: E402
 
 SYSTEM_SPIKE_MS = 30
 SMOOTH_MS = 10
+# shortcut: two refresh intervals at 120 Hz; derive it from the display once other rates are probed.
+LATE_MS = 2 * 1000 / 120
+NATIVE_SPAN_S = 1.5
+NATIVE_QUIET_S = .1
 IDLE_S = 10
 
 
@@ -89,10 +101,28 @@ def render_gaps(windows, renders):
     for start, end in windows:
         inside = [t for t in merged if start <= t <= end]
         # The motion's end closes the last gap: renders that stop early are missing frames.
-        points = [start] + inside + ([end] if not inside or end - inside[-1] > .002 else [])
+        points = [start] + [t for t in inside if t > start] + ([end] if not inside or end - inside[-1] > .002 else [])
         result.append((start, [((b - a) * 1e3, (b - start) * 1e3) for a, b in zip(points, points[1:])],
                        inside[0] if inside else None))
     return result
+
+
+def native_windows(marks, renders):
+    """Per native action mark, its animation: from the first render within NATIVE_SPAN_S to the last
+    render before NATIVE_QUIET_S without one."""
+    renders, windows = sorted(renders), []
+    for at, action in marks:
+        inside = [t for t in renders if at <= t <= at + NATIVE_SPAN_S]
+        if action is None or not inside:
+            continue
+        end = next((a for a, b in zip(inside, inside[1:]) if b - a > NATIVE_QUIET_S), inside[-1])
+        windows.append((inside[0], end))
+    return windows
+
+
+def overlapping(causes, start, end):
+    """Names of the (name, begin, end) intervals that overlap [start, end]."""
+    return {name for name, a, b in causes if a <= end and b >= start}
 
 
 def owner(marks, at):
@@ -105,8 +135,9 @@ def owner(marks, at):
     return name
 
 
-def attribute(marks, windows, renders, hitches):
-    """Per action: render gaps inside its animations and hitches after its mark.
+def attribute(marks, windows, renders, hitches, causes=None):
+    """Per action: render gaps inside its animations and hitches after its mark, and with `causes`
+    ((name, begin, end) intervals) the Defi work overlapping each late gap.
     `marks` are (seconds, action); everything shares one clock."""
     marks = sorted(marks, key=lambda mark: mark[0])
     # A None mark ends the workload: fixture teardown after it belongs to no action.
@@ -128,6 +159,12 @@ def attribute(marks, windows, renders, hitches):
         if os.environ.get('DEFI_PROBE_TIMELINES'):
             entry.setdefault('timelines', []).append([round(offset, 1) for _, offset in gaps])
         for gap, offset in gaps:
+            if causes is not None and gap > LATE_MS:
+                late = entry.setdefault('late_causes', {})
+                at = start + offset / 1e3
+                for name in overlapping(causes, at - gap / 1e3, at) or ['no Defi event']:
+                    late[name] = late.get(name, 0) + 1
+                entry['late_gaps'] = entry.get('late_gaps', 0) + 1
             if gap > SMOOTH_MS:
                 entry.setdefault('late_at_ms', []).append(round(offset))
             if gap > SYSTEM_SPIKE_MS:
@@ -207,6 +244,18 @@ def scenario(out, label, rounds, on_ready, only=None):
             act('launch', launch, 1.5)
             act('quit', lambda: holder['app'].close(), 1.2)
 
+        if only == 'native':
+            pad = fixture.ask('create', id='float')
+            expected.append((0, 'float', next(w['windowNumber'] for w in pad['windows'] if w['id'] == 'float')))
+            pe.wait_owned([fixture], expected, empty['id'], discovered)
+            pe.command('focus-window-id', str(expected[-1][2]))
+            time.sleep(.8)
+            pe.command('toggle-floating')  # out of the columns: minimizing it reflows nothing
+            time.sleep(1.2)
+
+        def mission_control():
+            subprocess.run(['open', '-a', 'Mission Control'], check=True)  # toggles; no keystroke
+
         if only == 'scratchpad':
             pad = fixture.ask('create', id='pad')
             expected.append((0, 'pad', next(w['windowNumber'] for w in pad['windows'] if w['id'] == 'pad')))
@@ -216,6 +265,14 @@ def scenario(out, label, rounds, on_ready, only=None):
             pe.command('toggle-scratchpad-window')  # parks it: the scratchpad starts hidden
             time.sleep(1.2)
         for _ in range(rounds):
+            if only == 'native':
+                for _ in range(4):
+                    act('mission-control-open', mission_control, rest or 1.5)
+                    act('mission-control-close', mission_control, rest or 1.5)
+                for _ in range(4):
+                    act('minimize', lambda: fixture.ask('minimize', id='float'), rest or 1.5)
+                    act('unminimize', lambda: fixture.ask('unminimize', id='float'), rest or 1.5)
+                continue
             if only == 'scratchpad':
                 for _ in range(8):
                     go('scratchpad-show', 'toggle-scratchpad', pause=1)
@@ -235,6 +292,43 @@ def scenario(out, label, rounds, on_ready, only=None):
             if only == 'workspace':
                 for direction in ['down', 'up'] * 4:
                     go('workspace', 'focus-workspace', direction)
+                continue
+            if only == 'drag':
+                def drag(window_id, direction):
+                    frame = next(w['frame'] for w in fixture.ask()['windows'] if w['id'] == window_id)
+                    x, y = frame[0] + frame[2] / 2, frame[1] + 12  # the title bar
+                    scale = json.loads(subprocess.run(['cua-driver', 'call', 'get_screen_size', '{}'],
+                        check=True, capture_output=True, text=True).stdout)['scale_factor']  # desktop scope is in pixels
+                    # The real pointer, as a person drags: Defi reads the drag from its event tap.
+                    done = subprocess.run(['cua-driver', 'call', 'drag', json.dumps({
+                        'scope': 'desktop', 'from_x': x * scale, 'from_y': y * scale,
+                        'to_x': (x + direction * frame[2]) * scale, 'to_y': y * scale,
+                        'duration_ms': 900, 'steps': 108, 'post_action_wait': 'none', 'delivery_mode': 'foreground'})], capture_output=True, text=True)
+                    if done.returncode:
+                        raise RuntimeError(f'drag failed: {done.stdout} {done.stderr}')
+                if busy := os.environ.get('DEFI_PROBE_BUSY'):
+                    # A slow app, like an Electron window mid-drag: Accessibility and redraws wait.
+                    fixture.ask('set-busy', delay=float(busy), period=.1)
+                if os.environ.get('DEFI_PROBE_DROP_RESIZE'):
+                    # Out of a stack into its own column: the drop changes the window's height.
+                    w1 = next(w['windowNumber'] for w in fixture.ask()['windows'] if w['id'] == 'w1')
+                    for _ in range(4):
+                        pe.command('focus-window-id', str(w1))
+                        time.sleep(.8)
+                        pe.command('consume-or-expel-window', 'left')
+                        time.sleep(1.5)
+                        act('drop-resize', lambda: drag('w1', 1), rest or 1.5)
+                    continue
+                for _ in range(4):
+                    act('drag', lambda: drag('w0', 1), rest or 1.5)
+                    act('drag', lambda: drag('w0', -1), rest or 1.5)
+                continue
+            if only == 'resize':
+                for _ in range(4):
+                    go('maximize', 'maximize-column', pause=rest or 1)
+                    go('maximize', 'maximize-column', pause=rest or 1)
+                    go('move-column', 'move-column', 'right', pause=rest or 1)
+                    go('move-column', 'move-column', 'left', pause=rest or 1)
                 continue
             if only == 'cheatsheet':
                 for _ in range(8):
@@ -284,29 +378,50 @@ def export(trace, schema, path):
                                     capture_output=True, check=True).stdout)
 
 
-def analyze(directory, marks):
+def analyze(directory, marks, native=False):
     toc = ET.parse(directory / 'toc.xml').getroot()
     base = datetime.datetime.fromisoformat(next(toc.iter('start-date')).text.replace('Z', '+00:00')).timestamp()
-    signposts = []
+    signposts, causes, opened = [], [], {}
     for row in rows(directory / 'signposts.xml'):
-        message = row['message'].get('fmt') or ''
+        at = int(row['time'].text) / 1e9 + base
+        kind, name, subsystem = ((row[k].get('fmt') or '') if k in row else '' for k in ('event-type', 'name', 'subsystem'))
+        if kind.lower() in ('begin', 'end'):
+            # The Hitches template also records other processes' State Reporting intervals.
+            key = (name, row['identifier'].get('fmt'))
+            if subsystem != 'com.qeude.defi':
+                pass
+            elif kind.lower() == 'begin':
+                opened[key] = at
+            elif key in opened:
+                causes.append((name, opened.pop(key), at))
+            continue
+        message = row['message'].get('fmt') or '' if 'message' in row else ''
         match = re.match(r'(begin|end) (\S+ \d+)', message)
         if match:
-            signposts.append((int(row['time'].text) / 1e9 + base, match.group(1), match.group(2)))
+            signposts.append((at, match.group(1), match.group(2)))
     by_display = {}
     for row in rows(directory / 'renders.xml'):
         by_display.setdefault(row['display'].get('fmt'), []).append(int(row['start'].text) / 1e9 + base)
     windows = motion_windows(signposts)
+    spans = [(at, at + NATIVE_SPAN_S) for at, action in marks if action] if native else windows
 
     def inside(times):
-        return sum(any(a <= t <= b for a, b in windows) for t in times)
+        return sum(any(a <= t <= b for a, b in spans) for t in times)
     # shortcut: the display that renders most during motions, right for the one-display runs the
     # probe makes; match the workload display's ID once two-display runs are measured.
     renders = max(by_display.values(), key=inside) if by_display else []
     hitches = {}
     for row in rows(directory / 'hitches.xml'):
         hitches[int(row['start'].text)] = int(row['duration'].text) / 1e6
-    return attribute(marks, windows, renders, [(start / 1e9 + base, ms) for start, ms in hitches.items()]), len(signposts)
+    hitches = [(start / 1e9 + base, ms) for start, ms in hitches.items()]
+    # Old builds emit no cause signposts: every late gap would read "no Defi event".
+    result = attribute(marks, native_windows(marks, renders) if native else windows, renders, hitches,
+                       causes or None)
+    if native:
+        for start, _ in windows:
+            if (action := owner(sorted(marks), start)) in result:
+                result[action]['defi_motions'] = result[action].get('defi_motions', 0) + 1
+    return result, len(signposts)
 
 
 def remove_new_ktraces(existing):
@@ -346,10 +461,33 @@ def profile_summary(path, top=60):
     return {'samples': sum(leaf.values()), 'self': order(leaf), 'inclusive': order(total), 'defi': order(own, )}
 
 
-def trial(out, label, rounds, only=None, profile=False):
+def measure_idle(pid):
+    time.sleep(3)
+    before, started = usage(pid), time.monotonic()
+    time.sleep(IDLE_S)
+    after = usage(pid)
+    elapsed = time.monotonic() - started
+    result = {name: round(after[name], 1) for name in ('footprint_mib', 'resident_mib')}
+    if pe.idle_seconds() < elapsed:
+        result['idle_invalid'] = 'keyboard or mouse input'
+    else:
+        result['idle_cpu_pct'] = round((after['cpu_ms'] - before['cpu_ms']) / elapsed / 10, 3)
+        result['idle_wakeups_per_s'] = round((after['wakeups'] - before['wakeups']) / elapsed, 1)
+    return result
+
+
+def trial(out, label, rounds, only=None, profile=False, cost_only=False):
     directory, trace = out / label, out / f'{label}.trace'
     directory.mkdir()
     pid = daemon_pid()
+    if cost_only:
+        marks, costs = scenario(out, label, rounds, lambda: None, only)
+        for _, action in marks:
+            if action is not None:
+                costs[action]['events'] = costs[action].get('events', 0) + 1
+        result = {'label': label, 'actions': costs, **measure_idle(pid)}
+        (directory / 'result.json').write_text(json.dumps(result, indent=1))
+        return result
     recorders = []
     existing = set(glob.glob(os.environ.get('TMPDIR', '/tmp') + '/instruments*.ktrace'))
 
@@ -396,21 +534,13 @@ def trial(out, label, rounds, only=None, profile=False):
         shutil.rmtree(trace, ignore_errors=True)
         remove_new_ktraces(existing)
     (directory / 'marks.json').write_text(json.dumps(marks))
-    actions, signposts = analyze(directory, marks)
+    actions, signposts = analyze(directory, marks, only == 'native')
     for name, cost in costs.items():
         actions.setdefault(name, {}).update({k: round(v, 1) for k, v in cost.items()})
     for name in ('renders.xml', 'hitches.xml', 'signposts.xml'):
         (directory / name).unlink()
-    time.sleep(3)
-    before, started = usage(pid), time.monotonic()
-    time.sleep(IDLE_S)
-    after = usage(pid)
-    elapsed = time.monotonic() - started
     result = {'label': label, 'signposts': signposts,
-              'idle_cpu_pct': round((after['cpu_ms'] - before['cpu_ms']) / elapsed / 10, 3),
-              'idle_wakeups_per_s': round((after['wakeups'] - before['wakeups']) / elapsed, 1),
-              'footprint_mib': round(after['footprint_mib'], 1), 'resident_mib': round(after['resident_mib'], 1),
-              'actions': actions}
+              'actions': actions, **measure_idle(pid)}
     (directory / 'result.json').write_text(json.dumps(result, indent=1))
     return result
 
@@ -418,21 +548,28 @@ def trial(out, label, rounds, only=None, profile=False):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('output', type=Path)
-    p.add_argument('--bundle', action='append', required=True, help='LABEL=path')
+    p.add_argument('--bundle', action='append', default=[], help='LABEL=path')
     p.add_argument('--trials', type=int, default=2, help='trials per build, alternating ABBA')
     p.add_argument('--rounds', type=int, default=1, help='workload repetitions per trial')
-    p.add_argument('--only', choices=['column', 'overview', 'cheatsheet', 'workspace', 'window', 'scratchpad'], help='one action only')
-    p.add_argument('--profile', action='store_true', help='Time Profiler instead of render gaps')
+    p.add_argument('--only', choices=['column', 'overview', 'cheatsheet', 'workspace', 'window', 'scratchpad', 'resize', 'drag'], help='one action only')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--native', action='store_true', help="macOS's own animations, installed build kept")
+    mode.add_argument('--profile', action='store_true', help='Time Profiler instead of render gaps')
+    mode.add_argument('--cost-only', action='store_true', help='measure daemon CPU and work without Instruments')
     args = p.parse_args()
+    if bool(args.bundle) == args.native:
+        p.error('give --bundle, or --native alone')
     if not pe.locked():
         p.error('run under script/desktop_lock.sh --wait')
+    pe.wait_for_idle(timeout=60)
     out = args.output.resolve()
     out.mkdir(parents=True)
     installed = Path.home() / 'Applications/Defi.app'
     original = out / 'original.app'
-    pe.run(['ditto', installed, original])
+    if not args.native:
+        pe.run(['ditto', installed, original])
     pe.run(['swiftc', '-parse-as-library', ROOT / 'Tests/Fixtures/PerformanceFixture.swift', '-o', out / 'PerformanceFixture'])
-    bundles = [b.split('=', 1) for b in args.bundle]
+    bundles = [b.split('=', 1) for b in args.bundle] or [('native', None)]
 
     def install(bundle):
         pe.run([ROOT / 'script/check_signing.sh', installed, bundle])
@@ -448,18 +585,21 @@ def main():
         for index in range(args.trials):
             order = bundles if index % 2 == 0 else bundles[::-1]
             for label, path in order:
-                install(Path(path).resolve())
-                pe.wait_for_idle()
-                result = trial(out, f'{label}-{index}', args.rounds, args.only, args.profile)
+                if path:
+                    install(Path(path).resolve())
+                pe.wait_for_idle(timeout=60)
+                result = trial(out, f'{label}-{index}', args.rounds, 'native' if args.native else args.only,
+                               args.profile, args.cost_only)
                 result['build'] = label
                 results.append(result)
                 print(json.dumps(result), flush=True)
                 (out / 'results.json').write_text(json.dumps(results, indent=1))
     finally:
         try:
-            install(original)
-            # Kept when the reinstall fails: it is the only copy to retry from.
-            shutil.rmtree(original, ignore_errors=True)
+            if not args.native:
+                install(original)
+                # Kept when the reinstall fails: it is the only copy to retry from.
+                shutil.rmtree(original, ignore_errors=True)
         finally:
             pe.session('restore', checkpoint)
             print('daemons', pe.daemon_count(), flush=True)

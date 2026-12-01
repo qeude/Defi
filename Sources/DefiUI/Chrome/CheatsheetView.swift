@@ -22,8 +22,17 @@ struct CheatsheetView: View {
 private struct DefiPanelSurface: ViewModifier {
   let cornerRadius: CGFloat
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   func body(content: Content) -> some View {
+    if reduceTransparency {
+      content.background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: cornerRadius))
+    } else {
+      translucent(content)
+    }
+  }
+
+  @ViewBuilder private func translucent(_ content: Content) -> some View {
     // Solid at the top for legibility, then a smoothstep fade into the glass, with no kink where it starts.
     let core: Color = colorScheme == .dark ? .black : .white
     let tinted = content.background(

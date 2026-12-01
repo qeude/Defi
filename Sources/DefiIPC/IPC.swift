@@ -332,7 +332,7 @@ public final class UnixSocketServer: @unchecked Sendable {
     do {
       try configureNoSigPipe(client)
       try configureBlocking(client)
-      try configureReadTimeout(client)
+      try configureTimeouts(client)
     } catch {
       Darwin.close(client)
       throw error
@@ -457,7 +457,7 @@ private func connectAndSend(
     }
   }
   // Before the write: once the daemon has replied and closed, setsockopt fails.
-  if readTimeout { try configureReadTimeout(descriptor) }
+  if readTimeout { try configureTimeouts(descriptor) }
   var data = try JSONEncoder().encode(request)
   data.append(0x0A)
   try writeAll(data, to: descriptor)
@@ -532,18 +532,18 @@ func configureBlocking(_ descriptor: Int32) throws {
   }
 }
 
-func configureReadTimeout(_ descriptor: Int32) throws {
-  var timeout = timeval(tv_sec: __darwin_time_t(ipcResponseTimeoutSeconds), tv_usec: 0)
-  guard
-    setsockopt(
-      descriptor,
-      SOL_SOCKET,
-      SO_RCVTIMEO,
-      &timeout,
-      socklen_t(MemoryLayout<timeval>.size)
-    ) == 0
-  else {
-    throw IPCError.systemCall("setsockopt", errno)
+/// A blocked write then fails with EAGAIN, so a peer that stops reading cannot hang the writer.
+func configureTimeouts(_ descriptor: Int32, seconds: Double = ipcResponseTimeoutSeconds) throws {
+  var timeout = timeval(
+    tv_sec: __darwin_time_t(seconds),
+    tv_usec: __darwin_suseconds_t((seconds - seconds.rounded(.down)) * 1_000_000)
+  )
+  for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+    guard
+      setsockopt(descriptor, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0
+    else {
+      throw IPCError.systemCall("setsockopt", errno)
+    }
   }
 }
 

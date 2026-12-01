@@ -266,6 +266,10 @@ public final class EventStreamHub: @unchecked Sendable {
 
   private func flush() {
     guard let latest else { return }
+    guard !clients.isEmpty else {
+      sent = latest
+      return
+    }
     let events = sent.map { latest == $0 ? [] : streamEvents(from: $0, to: latest) } ?? []
     sent = latest
     let snapshot = encodedLines([.snapshot(latest)])

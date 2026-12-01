@@ -335,6 +335,7 @@ public final class DisplayPointerRouter: @unchecked Sendable {
   private var technical: [MonitorID: Rect] = [:]
   private var desk: [MonitorID: Rect] = [:]
   private var active = true
+  private var routingChanged: (@Sendable (Bool) -> Void)?
   private var warps = 0
   private let warpPointer: @Sendable (CGPoint) -> CGError
 
@@ -357,9 +358,22 @@ public final class DisplayPointerRouter: @unchecked Sendable {
 
   func update(technical: [MonitorID: Rect], desk: [MonitorID: Rect]) {
     lock.lock()
+    defer { lock.unlock() }
+    let routed = routesLocked
     self.technical = technical
     self.desk = desk
-    lock.unlock()
+    if routesLocked != routed { routingChanged?(routesLocked) }
+  }
+
+  /// Without a staircase or suspended routing, no pointer event needs to reach the router.
+  private var routesLocked: Bool { active && technical != desk }
+
+  /// `handler` hears now and on every change whether the router can move the pointer, under its lock.
+  func onRoutingChange(_ handler: @escaping @Sendable (Bool) -> Void) {
+    lock.lock()
+    defer { lock.unlock() }
+    routingChanged = handler
+    handler(routesLocked)
   }
 
   public func invalidate() {
@@ -368,8 +382,10 @@ public final class DisplayPointerRouter: @unchecked Sendable {
 
   public func setActive(_ active: Bool) {
     lock.lock()
+    defer { lock.unlock() }
+    let routed = routesLocked
     self.active = active
-    lock.unlock()
+    if routesLocked != routed { routingChanged?(routesLocked) }
   }
 
   public var warpCount: Int {

@@ -1,3 +1,4 @@
+import ApplicationServices
 import DefiConfig
 import DefiCore
 import DefiModel
@@ -420,6 +421,192 @@ struct DaemonDesktopSynchronizationTests {
     sync([windows[0], windows[2], windows[3]], focusPending: false)
     #expect(daemon.platform.lastHiddenWindowIDs == [windows[3].id])
     #expect((daemon.platform.targetFrames[third]?.x ?? .infinity) < monitor.frame.width)
+  }
+
+  /// With the keyboard left in a window parked on another workspace, a background app's window
+  /// opening alone into the active workspace is selected and must take the keyboard; one opening
+  /// next to a selected window stays unfocused.
+  @Test(arguments: [true, false])
+  @NavigationActor
+  func backgroundWindowOpeningIntoTheEmptyActiveWorkspaceTakesFocus(activeWorkspaceIsEmpty: Bool) async throws {
+    let directory = URL(filePath: "/tmp/defi-empty-open-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configURL = directory.appending(path: "config.toml")
+    try "[animation]\nenabled = false\n".write(to: configURL, atomically: true, encoding: .utf8)
+    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let daemon = try Daemon(
+      options: DaemonOptions(arguments: ["--config", configURL.path, "--socket", directory.appending(path: "d.sock").path]),
+      menuBar: menuBar,
+      instanceLockURL: directory.appending(path: "d.lock"),
+      topologyStore: WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    defer { daemon.flushPendingTopologyWrite() }
+    daemon.restorationInFlight = true
+    let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
+    daemon.latestMonitors = [monitor]
+    daemon.activeMonitorID = monitor.id
+    daemon.state.attachMonitor(monitor.id)
+    let editor = Window(id: WindowID(rawValue: 1), appID: "editor", title: "Editor",
+      frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: 1, monitorID: monitor.id)
+    let opened = Window(id: WindowID(rawValue: 2), appID: "background", title: "Opened",
+      frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: 2, monitorID: monitor.id)
+    func apply(_ windows: [Window]) {
+      daemon.applyDesktopSnapshot(
+        DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: editor.id, frontmostProcessID: 1),
+        nativeFocusWasPending: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+        forceApplicationInventoryRefresh: false, targetedWindowRetryRefresh: false,
+        consumePeriodicWindowRefresh: false)
+    }
+    apply([editor])
+    if activeWorkspaceIsEmpty {
+      daemon.state.monitors[0].activeWorkspace = try #require(daemon.state.monitors[0].workspaces.last?.id)
+    }
+
+    failNativeFocus(on: daemon.platform, except: editor, among: [editor, opened])
+
+    apply([editor, opened])
+    await settleNativeFocus(on: daemon.platform)
+
+    #expect(daemon.state.selectedWindowID(on: monitor.id) == (activeWorkspaceIsEmpty ? opened.id : editor.id))
+    #expect(daemon.platform.frameCoordinatorTrace.contains("opening-focus window=2") == activeWorkspaceIsEmpty)
+    #expect(!daemon.platform.frameCoordinatorTrace.contains("focus-recovery"),
+      "A failed opening focus keeps the opened window selected, so native focus stays off the editor")
+  }
+
+  /// The selected window's neighbor takes the reveal after a close; when that write fails, the window
+  /// the app chose itself must not get focus back from Defi.
+  @Test
+  @NavigationActor
+  func failedCloseRevealKeepsNativeFocusOffTheAppsChoice() async throws {
+    let directory = URL(filePath: "/tmp/defi-close-reveal-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configURL = directory.appending(path: "config.toml")
+    try "[layout]\ndefault_column_width = 0.5\n[animation]\nenabled = false\n".write(to: configURL, atomically: true, encoding: .utf8)
+    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let daemon = try Daemon(
+      options: DaemonOptions(arguments: ["--config", configURL.path, "--socket", directory.appending(path: "d.sock").path]),
+      menuBar: menuBar,
+      instanceLockURL: directory.appending(path: "d.lock"),
+      topologyStore: WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    defer { daemon.flushPendingTopologyWrite() }
+    daemon.restorationInFlight = true
+    let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
+    daemon.latestMonitors = [monitor]
+    daemon.activeMonitorID = monitor.id
+    daemon.state.attachMonitor(monitor.id)
+    let windows = (1...3).map { id in
+      Window(id: WindowID(rawValue: UInt64(id)), appID: "app\(id)", title: "Window \(id)",
+        frame: Rect(x: 0, y: 0, width: 500, height: 700), processID: pid_t(id), monitorID: monitor.id)
+    }
+    let (closed, neighbor, appChoice) = (windows[0], windows[1], windows[2])
+    for window in [neighbor, closed] {
+      try discoverWindow(window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &daemon.state)
+    }
+    #expect(daemon.state.selectedWindowID(on: monitor.id) == closed.id)
+    failNativeFocus(on: daemon.platform, except: appChoice, among: [neighbor, appChoice])
+
+    daemon.applyDesktopSnapshot(
+      DesktopSnapshot(monitors: [monitor], windows: [neighbor], focusedWindowID: nil, removedWindowIDs: [closed.id],
+        frontmostProcessID: appChoice.processID),
+      nativeFocusWasPending: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, targetedWindowRetryRefresh: false,
+      consumePeriodicWindowRefresh: false)
+    await settleNativeFocus(on: daemon.platform)
+
+    #expect(daemon.state.selectedWindowID(on: monitor.id) == neighbor.id)
+    #expect(daemon.platform.frameCoordinatorTrace.contains("close-focus-reveal window=2"))
+    #expect(!daemon.platform.frameCoordinatorTrace.contains("focus-recovery"),
+      "A failed reveal keeps the neighbor selected, so native focus stays off the app's choice")
+  }
+
+  /// The selected window closes while its own focus event is pending: the neighbor the close
+  /// reveals must move with the reveal, not a snapshot later after the hole stayed open.
+  @Test
+  @NavigationActor
+  func closeRevealWritesTheNeighborWhileTheClosedWindowsFocusEventIsPending() async throws {
+    let directory = URL(filePath: "/tmp/defi-close-reveal-pending-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configURL = directory.appending(path: "config.toml")
+    try "[layout]\ndefault_column_width = 0.75\ngaps = 0\n[animation]\nenabled = false\n"
+      .write(to: configURL, atomically: true, encoding: .utf8)
+    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let daemon = try Daemon(
+      options: DaemonOptions(arguments: ["--config", configURL.path, "--socket", directory.appending(path: "d.sock").path]),
+      menuBar: menuBar,
+      instanceLockURL: directory.appending(path: "d.lock"),
+      topologyStore: WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    defer { daemon.flushPendingTopologyWrite() }
+    let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
+    daemon.latestMonitors = [monitor]
+    daemon.activeMonitorID = monitor.id
+    daemon.state.attachMonitor(monitor.id)
+    let windows = (1...2).map { id in
+      Window(id: WindowID(rawValue: UInt64(id)), appID: "app\(id)", title: "Window \(id)",
+        frame: Rect(x: 0, y: 0, width: 750, height: 700), processID: pid_t(id), monitorID: monitor.id)
+    }
+    let (neighbor, closed) = (windows[0], windows[1])
+    for window in windows {
+      try discoverWindow(window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &daemon.state)
+    }
+    failNativeFocus(on: daemon.platform, except: closed, among: windows)
+    func sync(_ windows: [Window], removed: Set<WindowID> = [], focusPending: Bool) {
+      daemon.platform.nativeFocusEventPending = focusPending
+      daemon.applyDesktopSnapshot(
+        DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: removed.isEmpty ? closed.id : nil,
+          removedWindowIDs: removed, frontmostProcessID: closed.processID),
+        nativeFocusWasPending: focusPending, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+        forceApplicationInventoryRefresh: false, targetedWindowRetryRefresh: false,
+        consumePeriodicWindowRefresh: false)
+    }
+    sync(windows, focusPending: false)
+    let partlyHidden = try #require(daemon.platform.targetFrames[neighbor.id])
+    #expect(partlyHidden.x < 0)
+
+    sync([neighbor], removed: [closed.id], focusPending: true)
+
+    #expect(daemon.platform.frameCoordinatorTrace.contains("close-focus-reveal window=1"))
+    #expect(!daemon.platform.heldBackWindowIDs.contains(neighbor.id),
+      "The reveal writes the neighbor at once instead of holding it for the next snapshot")
+    #expect((daemon.platform.targetFrames[neighbor.id]?.x ?? -.infinity) >= 0)
+  }
+
+  /// Every app activates but never takes the window, as a slow app can; `answering` alone reports focus.
+  @NavigationActor
+  private func failNativeFocus(on platform: MacOSPlatform, except answering: Window, among windows: [Window]) {
+    let answeringElement = AXUIElementCreateApplication(-answering.processID!)
+    for window in windows {
+      let pid = window.processID!
+      platform.elements[window.id] = window.id == answering.id ? answeringElement : AXUIElementCreateApplication(-pid)
+      platform.processIDs[window.id] = pid
+      platform.applications[pid] = AXUIElementCreateApplication(-pid)
+    }
+    platform.lastNativeFocusedWindowID = answering.id
+    platform.presentationStatus.frontmostProcessID = answering.processID
+    platform.focusWriter.operations = AXFocusOperations(
+      targetIsFocused: { element, _ in CFEqual(element, answeringElement) },
+      setMain: { _ in .cannotComplete }, raise: { _ in .cannotComplete }, applicationIsActive: { _ in true },
+      awaitFrontmostProcess: { _, _ in }, prepareActivation: { { _ in .success } }, activateApplication: { _ in true },
+      withTimeout: { _, _, perform in perform() })
+  }
+
+  /// Lets a focus write complete and the recovery its completion may start submit.
+  @NavigationActor
+  private func settleNativeFocus(on platform: MacOSPlatform) async {
+    for _ in 0..<2 {
+      platform.focusWriter.queue.sync {}
+      await withCheckedContinuation { done in NavigationActor.enqueue { done.resume() } }
+    }
   }
 
   @Test func displayShowingAFullscreenSpaceGetsNoBorderOrDim() {

@@ -7,6 +7,7 @@ import CoreVideo
 import DefiModel
 import QuartzCore
 import ScreenCaptureKit
+import Synchronization
 import VideoToolbox
 
 package struct WindowPicture: @unchecked Sendable {
@@ -425,6 +426,8 @@ final package class WindowCaptureStore: @unchecked Sendable {
     locked {
       pictures = pictures.filter { ids.contains($0.key) }
       shown = shown.filter { ids.contains($0.key) }
+      // Keyed by process: a quit app's icon would otherwise stay for the whole session.
+      icons = icons.filter { kill($0.key, 0) == 0 || errno == EPERM }
     }
   }
   package func background(_ id: CGDirectDisplayID) -> CGImage? { locked { backgrounds[id] } }
@@ -489,6 +492,16 @@ final package class WindowCaptureStore: @unchecked Sendable {
       DispatchQueue.main.async { announceWindowCaptures() }
     }
   }
+}
+
+private let keepWarmParked = Atomic<Bool>(false)
+
+/// Called on the event tap thread for each input event: re-arms an idle-parked keep-warm loop once.
+func wakeKeepWarmOnInput() {
+  guard keepWarmParked.load(ordering: .relaxed),
+    keepWarmParked.exchange(false, ordering: .acquiringAndReleasing)
+  else { return }
+  DispatchQueue.main.async { MainActor.assumeIsolated { WindowCaptureCache.shared.keepWarm() } }
 }
 
 /// Main-thread side: decides what to capture and when, for every consumer.
@@ -586,20 +599,25 @@ final package class WindowCaptureCache {
 
   /// While someone uses the Mac, every window showing on a display is recaptured once its
   /// picture is a second old, so the next motion departs with what the user just saw and a
-  /// window opening can hold the screen (it needs pictures under 1.5 s). An idle desktop,
-  /// fresh pictures or a running motion capture nothing, and ScreenCaptureKit never
-  /// refreshes a picture that is merely old.
-  private func keepWarm() {
+  /// window opening can hold the screen (it needs pictures under 1.5 s). An idle desktop
+  /// parks the loop until the next input event; fresh pictures or a running motion capture
+  /// nothing, and ScreenCaptureKit never refreshes a picture that is merely old.
+  fileprivate func keepWarm() {
     guard warming == nil else { return }
     warming = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1.2))
         guard let self else { return }
         guard RibbonProxyRenderer.shared.enabled else { warming = nil; return }
+        guard CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+          eventType: CGEventType(rawValue: ~0)!) < ribbonProxyPictureFreshness
+        else {
+          warming = nil
+          keepWarmParked.store(true, ordering: .releasing)
+          return
+        }
         guard RibbonProxyStore.shared.isAuthorized, ribbonProxyWindowServerCapture != nil,
-          !RibbonProxyStore.shared.isMoving,
-          CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-            eventType: CGEventType(rawValue: ~0)!) < ribbonProxyPictureFreshness
+          !RibbonProxyStore.shared.isMoving
         else { continue }
         // Checked here, in memory, against the last pass's WindowServer list: a pass only
         // starts when a capture is due. Not `distance`: a staircase offsets it from the screen.

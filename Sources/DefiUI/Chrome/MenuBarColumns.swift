@@ -28,7 +28,7 @@ private let menuBarColumnMinimum: CGFloat = 2
 /// Points one screen width of columns takes while the item has room.
 private let menuBarColumnsPerScreen: CGFloat = 18
 
-func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat) -> MenuBarColumnsLayout {
+func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat, increaseContrast: Bool = false) -> MenuBarColumnsLayout {
   let height: CGFloat = 18
   guard let monitor, !monitor.columns.isEmpty, monitor.stripWidth > 0 else {
     return MenuBarColumnsLayout(size: CGSize(width: 12, height: height), bars: [],
@@ -44,7 +44,7 @@ func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat) -> MenuBar
     let rect = CGRect(x: x, y: 3, width: max(menuBarColumnMinimum, column.width * scale), height: 12)
     let center = column.x + column.width / 2
     let onScreen = center > 0 && center < monitor.stripWidth
-    var alpha: CGFloat = onScreen ? 0.55 : 0.28
+    var alpha = menuBarContrastAlpha(onScreen ? 0.55 : 0.28, increaseContrast: increaseContrast)
     if index == monitor.focusedColumn { alpha = 1 }
     bars.append(.init(windowID: column.windowID, rect: rect, windows: column.windows, alpha: alpha))
     x = rect.maxX + menuBarColumnGap

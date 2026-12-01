@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import DefiConfig
 import DefiCore
 import DefiModel
 import DefiRuntime
@@ -162,6 +163,23 @@ struct WindowBorderTests {
       displayedFrames: displayed, stacking: frontmostStacking(for: two))
     #expect(manager.dimmedWindowIDs == [one])
     #expect(manager.performance.allocated == allocated)
+  }
+
+  @Test
+  func increaseContrastMakesTheFocusRingOpaqueAndDeepensTheDim() {
+    let config = BordersConfig(color: "#80C099FF", inactiveEnabled: true, inactiveDim: 0.1)
+    let contrast = WindowBorderStyle(config: config, increaseContrast: true)
+    #expect(WindowBorderStyle(config: config).activeColor == 0x80c0_99ff)
+    #expect(contrast.activeColor == 0xffc0_99ff)
+    #expect(contrast.inactiveColor == WindowBorderStyle(config: config).inactiveColor)
+    #expect(contrast.inactiveDim == 0.3)
+    #expect(contrast.width == config.width)
+    #expect(overviewWindowBorderAppearance(isSelected: true, style: contrast, scale: 1)?.color == 0xffc0_99ff)
+    // A ring or dim turned off stays off.
+    let off = WindowBorderStyle(config: BordersConfig(color: "#00C099FF", inactiveDim: 0), increaseContrast: true)
+    #expect(off.activeColor == 0x00c0_99ff)
+    #expect(off.inactiveDim == 0)
+    #expect(WindowBorderStyle(config: BordersConfig(inactiveDim: 0.6), increaseContrast: true).inactiveDim == 0.6)
   }
 
   @Test
@@ -526,6 +544,10 @@ struct WindowBorderTests {
     #expect(manager.showsActiveRing(for: windowID))
     manager.setPresentationHidden([windowID], for: 1)
     #expect(!manager.showsActiveRing(for: windowID))
+    // A ring the overlay stands in for stays put until the refresh made just before it shows.
+    let moved = Rect(x: 300, y: 100, width: 800, height: 600)
+    #expect(!manager.updateGeometry(frames: [windowID: moved], style: style))
+    #expect(manager.updateGeometry(frames: [windowID: moved], style: style, includingHidden: true))
     manager.setPresentationHidden([windowID], for: 2)
     manager.setPresentationHidden([], for: 1)
     #expect(!manager.showsActiveRing(for: windowID))
@@ -924,82 +946,6 @@ struct WindowBorderTests {
     )
   }
 
-  /// Shows a border at `start`, then routes same-size moves through `mover`.
-  /// The fake mover never moves WindowServer, so AppKit's resync reads the old
-  /// position: only the authoritative frame can bring the edges to the target.
-  @MainActor
-  private func movedBorder(
-    start: Rect, mover: @escaping ([BorderSurfaceMove]) -> Bool
-  ) -> (WindowBorderManager, WindowID, [NSWindow]) {
-    let manager = WindowBorderManager()
-    let windowID = WindowID(rawValue: 1)
-    let plan = planWindowBorders(
-      frames: [FrameAssignment(windowID: windowID, frame: start)],
-      selectedWindowID: windowID, hiddenWindowIDs: [], monitorFrames: [monitor], style: style
-    )
-    manager.prepareForSelection(windowID, displayedFrame: start)
-    manager.sync(plan, displayedFrames: [windowID: start], stacking: frontmostStacking(for: windowID))
-    manager.revealPendingBorders()
-    manager.surfaceMover = mover
-    let panels = NSApp.windows.filter {
-      manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber))
-    }
-    return (manager, windowID, panels)
-  }
-
-  @MainActor
-  private func panelFrames(_ panels: [NSWindow]) -> [UInt32: Rect] {
-    let mainTop = NSScreen.screens.first?.frame.maxY ?? 0
-    return Dictionary(uniqueKeysWithValues: panels.map { panel in
-      (UInt32(panel.windowNumber), Rect(
-        x: panel.frame.minX, y: mainTop - panel.frame.maxY,
-        width: panel.frame.width, height: panel.frame.height))
-    })
-  }
-
-  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
-  func skyLightMoveStaysAuthoritativeAcrossStackingAndReveal() {
-    var batches: [[BorderSurfaceMove]] = []
-    let (manager, windowID, panels) = movedBorder(
-      start: Rect(x: 100, y: 100, width: 600, height: 600)
-    ) { batches.append($0); return true }
-    defer { manager.hide() }
-    // Fits a 1024-point display: an edge off every screen takes another scale, so it is redrawn, not moved.
-    let moved = Rect(x: 300, y: 120, width: 600, height: 600)
-    manager.updateGeometry(frames: [windowID: moved], style: style)
-    let expected = manager.expectedEdgeFrames { _ in moved }[windowID] ?? [:]
-    #expect(expected.count == 4)
-    #expect(batches.count == 1)
-    #expect(Set(batches[0].map(\.origin.x)) == [300, 887])
-
-    manager.updateActiveStacking(for: windowID, stacking: .inactive(for: windowID))
-    manager.updateActiveStacking(for: windowID, stacking: frontmostStacking(for: windowID))
-    manager.prepareForSelection(windowID, displayedFrame: moved)
-    manager.revealPendingBorders()
-
-    #expect(panelFrames(panels) == expected)
-  }
-
-  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
-  func failedMoveNeverReplaysAFrameCapturedBeforeANewerMove() {
-    var results = [false, true]
-    let (manager, windowID, panels) = movedBorder(
-      start: Rect(x: 100, y: 100, width: 800, height: 600)
-    ) { _ in results.removeFirst() }
-    defer { manager.hide() }
-    let first = Rect(x: 200, y: 100, width: 800, height: 600)
-    let latest = Rect(x: 400, y: 100, width: 800, height: 600)
-    manager.updateGeometry(frames: [windowID: first], style: style)
-    #expect(panelFrames(panels) == manager.expectedEdgeFrames { _ in first }[windowID])
-    manager.updateGeometry(frames: [windowID: latest], style: style)
-    manager.revealPendingBorders()
-    manager.updateActiveStacking(for: windowID, stacking: .inactive(for: windowID))
-    manager.revealPendingBorders()
-
-    #expect(results.isEmpty)
-    #expect(panelFrames(panels) == manager.expectedEdgeFrames { _ in latest }[windowID])
-  }
-
   private func frontmostStacking(
     for windowID: WindowID
   ) -> WindowBorderStacking {
@@ -1009,5 +955,56 @@ struct WindowBorderTests {
       upperBoundWindowID: nil,
       upperBoundLevel: nil
     )
+  }
+
+  /// Runs `triggers` (in ms) against a fake clock; returns the pass times.
+  @MainActor private func settlePasses(triggers: [Int], until end: Int) -> (passes: [Int], scheduled: Int) {
+    var now = 0
+    var pending: [(at: Int, cancelled: Bool, work: @MainActor () -> Void)] = []
+    let settle = WindowBorderStackingSettle { delay, work in
+      pending.append((now + delay, false, work))
+      let index = pending.count - 1
+      return { pending[index].cancelled = true }
+    }
+    var passes: [Int] = []
+    settle.onPass = { passes.append(now) }
+    for time in triggers + [end] {
+      while let next = pending.indices
+        .filter({ !pending[$0].cancelled && pending[$0].at <= time })
+        .min(by: { pending[$0].at < pending[$1].at })
+      {
+        now = pending[next].at
+        pending[next].cancelled = true
+        pending[next].work()
+      }
+      now = time
+      if time != end { settle.trigger() }
+    }
+    return (passes, pending.count)
+  }
+
+  @Test @MainActor func reorderSettlesAt16_40_80AndCoalescesALaterTrigger() {
+    #expect(settlePasses(triggers: [0], until: 200) == ([16, 40, 80], 3))
+    #expect(settlePasses(triggers: [0, 20], until: 200) == ([16, 36, 60, 100], 6))
+  }
+
+  @Test func borderAuditComparesEdgesWithWindowServerBounds() {
+    let id = { WindowID(rawValue: $0) }
+    let expected: [WindowID: [UInt32: Rect]] = [
+      id(1): [10: Rect(x: 0, y: 0, width: 800, height: 8), 11: Rect(x: 0, y: 592, width: 800, height: 8)],
+      id(2): [20: Rect(x: 900, y: 0, width: 800, height: 8)],
+      id(3): [30: Rect(x: 0, y: 0, width: 10, height: 10)],
+    ]
+    let actual: [UInt32: Rect] = [
+      10: Rect(x: 1, y: 0, width: 800, height: 8),
+      11: Rect(x: 0, y: 592, width: 800, height: 8),
+      20: Rect(x: 1_299, y: 0, width: 800, height: 8),
+    ]
+    #expect(
+      windowBorderAuditReport(expected: expected, actual: actual, backend: "windowserver")
+        == "backend=windowserver compared=2 mismatches>2pt=1 worst=399.00pt wid=2")
+    #expect(
+      windowBorderAuditReport(expected: [:], actual: [:], backend: "fallback:move")
+        == "backend=fallback:move no-comparable-borders")
   }
 }

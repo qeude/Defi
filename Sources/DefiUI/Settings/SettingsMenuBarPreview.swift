@@ -10,10 +10,12 @@ struct SettingsMenuBarPreview: View {
   let displayCount: Int
   @State private var from: MenuBarLayout?
   @State private var progress = 1.0
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     let menuBar = config.menuBar
-    let target = menuBarLayout(Self.sampleMonitors(config, displays: displayCount), config: menuBar)
+    let target = menuBarLayout(Self.sampleMonitors(config, displays: displayCount), config: menuBar,
+      increaseContrast: contrast == .increased)
     VStack(spacing: 0) {
       HStack(spacing: 14) {
         Image(systemName: "applelogo").font(.system(size: 14, weight: .semibold))
@@ -24,7 +26,7 @@ struct SettingsMenuBarPreview: View {
         Spacer(minLength: 12)
         if menuBar.columns {
           let columns = menuBarColumnsImage(menuBarColumnsLayout(Self.sampleMonitors(config, displays: 1).first,
-            maxWidth: menuBar.columnsWidth))
+            maxWidth: menuBar.columnsWidth, increaseContrast: contrast == .increased))
           Image(nsImage: columns)
             .resizable()
             .renderingMode(.template)

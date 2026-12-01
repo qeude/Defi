@@ -499,7 +499,7 @@ extension Daemon {
         }
       }
       let commandInputTimestamp = inputTimestamp ?? receivedAt ?? commandStartedAt
-      platform.userInputTracker.record(timestamp: commandInputTimestamp)
+      platform.userInputTracker.recordCapturedCommand(at: commandInputTimestamp)
       platform.nativeFullscreenActivationWindowID = nativeFullscreenActivationTarget(
         for: command, selectedWindowID: commandMonitorID.flatMap { state.selectedWindowID(on: $0) },
         state: state, placeholderWindowID: placeholderWindowID)
@@ -552,25 +552,18 @@ extension Daemon {
         targetWorkspaceID: intendedWorkspaceID,
         state: state
       )
-      // When frames are already in flight the reducer must run on the live
-      // state after the displayed-frame rebase, so skip the validation copy.
-      let rebasesPendingFrame = !scrollAnimations.isEmpty
-      let validationState =
-        try rebasesPendingFrame
-        ? nil
-        : changedState(
-          after: command,
-          on: commandMonitorID,
-          from: state,
-          monitorFrames: routingMonitorFrames,
-          viewports: commandViewports
-        )
+      let validationState = try changedState(
+        after: command,
+        on: commandMonitorID,
+        from: state,
+        monitorFrames: routingMonitorFrames,
+        viewports: commandViewports
+      )
       let workspaceFocusMonitorID = intendedWorkspaceID.flatMap { id in
         state.workspaceLocation(for: id).map { state.monitors[$0.monitorIndex].id }
       }
       if commandValidationIsNoOp(
         hasValidationState: validationState != nil,
-        rebasesPendingFrame: rebasesPendingFrame,
         command: command,
         workspaceFocusMonitorID: workspaceFocusMonitorID,
         activeMonitorID: activeMonitorID,
@@ -673,17 +666,6 @@ extension Daemon {
       let preCommandWindowMonitorIDs = state.windowLocationMap()
       let preCommandScratchpadWindowIDs = Set(state.scratchpadWindowIDs)
       let preCommandFloatingWindowIDs = Set(state.windows.filter(\.value.floating).keys)
-      let inFlightAnimationMonitorIDs = Set(scrollAnimations.keys.map(\.monitorID))
-      if rebasesPendingFrame {
-        var rebaseMonitorIDs = inFlightAnimationMonitorIDs
-        rebaseMonitorIDs.formUnion([commandMonitorID, activeMonitorID].compactMap { $0 })
-        if let workspaceFocusMonitorID {
-          rebaseMonitorIDs.insert(workspaceFocusMonitorID)
-        }
-        for monitor in state.monitors where rebaseMonitorIDs.contains(monitor.id) {
-          rebaseActiveScrollOffsetToDisplayedFrames(on: monitor.id)
-        }
-      }
       if switchesWorkspace {
         suppressNativeFocusUntil = commandStartedAt + 0.25
         focus.queueCommand(nil)
@@ -695,15 +677,7 @@ extension Daemon {
         movesAcrossMonitors
         ? monitorIDsByWindow(preCommandWindowMonitorIDs)
         : [:]
-      if rebasesPendingFrame {
-        try reduce(
-          command,
-          on: commandMonitorID,
-          state: &state,
-          monitorFrames: routingMonitorFrames,
-          viewports: commandViewports
-        )
-      } else if let validationState {
+      if let validationState {
         state = validationState
       }
       let nextWindowMonitorIDsMap = state.windowLocationMap()
@@ -810,10 +784,12 @@ extension Daemon {
       }
       let stateReadyAt = ProcessInfo.processInfo.systemUptime
       synchronizeScrollOffsets(state: &state, viewports: commandViewports)
+      let scrolls: Bool
       if switchesWorkspace {
         snapScrollOffsetsToTargets()
+        scrolls = false
       } else {
-        startScrollAnimationsIfNeeded()
+        scrolls = startScrollAnimationsIfNeeded()
       }
       let animationReadyAt = ProcessInfo.processInfo.systemUptime
       platform.recordPerformanceTrace(
@@ -825,19 +801,24 @@ extension Daemon {
           resultMonitorID: resultMonitorID,
           previousWindowMonitorIDs: previousWindowMonitorIDs,
           nextWindowMonitorIDs: nextWindowMonitorIDs
-        ).union(inFlightAnimationMonitorIDs)
-      let dispatchedAnimation =
-        animatedManagedLayout
-        ? dispatchManagedLayoutAnimation(
+        )
+      let dispatchedAnimation: Bool
+      if animatedManagedLayout {
+        dispatchedAnimation = dispatchManagedLayoutAnimation(
           monitorIDs: affectedMonitorIDs,
           forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
           commandPerformance: commandPerformance
         )
-        : dispatchScrollAnimationIfNeeded(
-          monitorIDs: affectedMonitorIDs,
-          forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
-          commandPerformance: commandPerformance
-        )
+      } else {
+        dispatchedAnimation = scrolls
+        if scrolls {
+          dispatchScrollAnimation(
+            monitorIDs: affectedMonitorIDs,
+            forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
+            commandPerformance: commandPerformance
+          )
+        }
+      }
       let workspaceFocusRequest: PendingWorkspaceFocus?
       if switchesWorkspace,
         let focusMonitorID = resultMonitorID,
@@ -948,8 +929,8 @@ extension Daemon {
           applyCurrentLayout(
             monitorIDs: affectedMonitorIDs,
             asynchronousPositions: true,
-            updateVisibility: scrollAnimations.isEmpty,
-            positionTimeoutSeconds: scrollAnimations.isEmpty ? 0.05 : 0.016,
+            updateVisibility: true,
+            positionTimeoutSeconds: 0.05,
             positionsOnly: speculativeRibbonNavigation,
             stagesVisibleBeforeParking: switchesWorkspace,
             postCommitFocus: postCommitFocus,
@@ -971,7 +952,7 @@ extension Daemon {
           movesAcrossMonitors: focusBearingMonitorMove
         )
       {
-        if focusIsReady(on: monitorID, targetWindowID: selected) {
+        if focusIsReady(selected) {
           commitCommandFocus(
             selected,
             previousSelectedWindowID: previouslySelectedWindowID,
@@ -1039,7 +1020,7 @@ extension Daemon {
       lastCommandDurationMS =
         (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
       performanceLogger.debug(
-        "command applied command=\(rawCommand, privacy: .public) duration_ms=\(self.lastCommandDurationMS, format: .fixed(precision: 2)) animations=\(self.scrollAnimations.count)"
+        "command applied command=\(rawCommand, privacy: .public) duration_ms=\(self.lastCommandDurationMS, format: .fixed(precision: 2))"
       )
       updateOverviewIfOpen()
       return .success()
@@ -1051,13 +1032,12 @@ extension Daemon {
 
 func commandValidationIsNoOp(
   hasValidationState: Bool,
-  rebasesPendingFrame: Bool,
   command: Command,
   workspaceFocusMonitorID: MonitorID? = nil,
   activeMonitorID: MonitorID? = nil,
   selectedWindowIsNativelyFocused: Bool? = nil
 ) -> Bool {
-  guard !hasValidationState, !rebasesPendingFrame, !command.explicitlyFocusesFloating else {
+  guard !hasValidationState, !command.explicitlyFocusesFloating else {
     return false
   }
   switch command {

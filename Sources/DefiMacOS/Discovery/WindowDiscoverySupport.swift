@@ -113,6 +113,7 @@ func nativeTabTransition(
   tabbedIDs: Set<WindowID>,
   hiddenMembersByVisibleID: [WindowID: Set<WindowID>],
   surfaces: [WindowID: NativeTabSurface],
+  retainedIDs: Set<WindowID> = [],
   maximumFrameDistance: Double = 2
 ) -> NativeTabTransition {
   func near(_ lhs: Rect, _ rhs: Rect) -> Bool {
@@ -121,7 +122,9 @@ func nativeTabTransition(
   let arrivals = listedFrames.filter { previousFrames[$0.key] == nil }
   let pairs = previousFrames.flatMap { member, lastFrame in
     let frame = surfaces[member]?.frame ?? lastFrame
-    let departed = listedFrames[member] == nil || surfaces[member]?.isOnscreen != true
+    // A window kept from the cache because its app stopped answering has not left.
+    let departed = listedFrames[member] == nil && !retainedIDs.contains(member)
+      || surfaces[member]?.isOnscreen != true
     let hidden = hiddenMembersByVisibleID[member] ?? []
     return arrivals.compactMap { arrived, arrivedFrame -> (WindowID, WindowID)? in
       // Only a new tab may claim a slot whose window is still listed; a known member
@@ -648,7 +651,7 @@ func windowGeometryDiscovery(
   guard let frame = frame() else {
     return .unavailable
   }
-  guard frame.width >= 80, frame.height >= 60 else {
+  guard frame.width >= 80, frame.height >= minimumManagedWindowHeight else {
     return .ignored
   }
   return .usable(frame)

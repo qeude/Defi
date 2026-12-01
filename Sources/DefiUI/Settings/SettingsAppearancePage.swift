@@ -127,8 +127,11 @@ struct AppearanceSettingsView: View {
 
   private func colorBinding(_ key: String) -> Binding<Color> {
     Binding(
-      get: { settingsColor(key == "color" ? model.config.decorations.borders.color : model.config.decorations.borders.inactiveColor) },
-      set: { model.set(table: "decorations.borders", key: key, value: tomlString(settingsHexColor($0))) }
+      get: {
+        settingsColor(model.pendingBorderColors[key] ?? (key == "color"
+          ? model.config.decorations.borders.color : model.config.decorations.borders.inactiveColor))
+      },
+      set: { model.setBorderColor(key, hex: settingsHexColor($0)) }
     )
   }
 }

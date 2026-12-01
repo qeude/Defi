@@ -36,13 +36,16 @@ func nativeFocusPendingSkippedWindowIDs(
   animatesLifecycle: Bool = false,
   focusMonitorID: MonitorID?,
   windowMonitorIDs: [WindowID: MonitorID?],
-  previouslyManagedWindowIDs: Set<WindowID>
+  previouslyManagedWindowIDs: Set<WindowID>,
+  parkedWindowIDs: Set<WindowID> = []
 ) -> Set<WindowID> {
   // An opened or closed window's own focus event is pending: holding its neighbours back
   // moved them a snapshot later, over the new window or after a hole stayed open.
+  // A window parked on an inactive workspace moves out of sight, so a re-park at the size
+  // its app settled at lands at once.
   guard nativeFocusWasPending, !animatesLifecycle else { return [] }
   return Set(windowMonitorIDs.compactMap { windowID, monitorID in
-    previouslyManagedWindowIDs.contains(windowID)
+    previouslyManagedWindowIDs.contains(windowID) && !parkedWindowIDs.contains(windowID)
       && (focusMonitorID == nil || monitorID != focusMonitorID) ? windowID : nil
   })
 }
@@ -225,11 +228,6 @@ extension Daemon {
       )
     }
     let previousObservedWindowFrames = state.windows.mapValues(\.frame)
-    let previousMouseGestureWindowFrames = previousObservedWindowFrames.merging(
-      mouseGestureDisplayedOriginFrames
-    ) { _, displayedFrame in
-      displayedFrame
-    }
     let tracesWindowCreation = platform.hasNewlyDiscoveredWindows
     if tracesWindowCreation {
       platform.recordPerformanceTrace("sync-snapshot-return")
@@ -291,7 +289,6 @@ extension Daemon {
       }
       invalidatePointerFocusIntent(recoveringTo: preservedLogicalFocusWindowID)
       rearmPointerFocusTransition()
-      scrollAnimations.removeAll(keepingCapacity: true)
       pendingWindowRemovalFocusGuard = nil
       consumeDeferredMouseFocusIntent()
       finishMouseGestureTracking()
@@ -410,8 +407,14 @@ extension Daemon {
       {
         ruleRelocatedFloatingMonitorIDs[windowID] = observedMonitorID
       }
+      // Alone in the active workspace a background app's new window is selected, while the keyboard
+      // still sits in a window parked elsewhere: it takes the keyboard, as Niri focuses it.
+      let opensIntoEmptyActiveWorkspace = previousSelectedWindowID == nil
+        && windowID.rawValue > latestWindowIDBeforeSnapshot
+        && window.processID != snapshot.frontmostProcessID
+        && state.monitorID(containing: windowID) == previousActiveMonitorID
       guard hasSynchronizedDesktop, !lateTitleRuledWindowIDs.contains(windowID),
-        let openFocused = decision.openFocused
+        let openFocused = decision.openFocused ?? (opensIntoEmptyActiveWorkspace ? true : nil)
       else { continue }
       if !openFocused {
         unfocusedOpenings[windowID] = snapshotCompletedAt
@@ -546,6 +549,8 @@ extension Daemon {
       )
       if let guardedRemovalFocus {
         nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
+        // Defi picks the reveal, so the closed window's pending focus event must not hold it back.
+        nativeFocusFrameMonitorID = guardedRemovalFocus.monitorID
         platform.recordPerformanceTrace(
           "close-focus-reveal window=\(guardedRemovalFocus.windowID.rawValue) monitor=\(guardedRemovalFocus.monitorID.rawValue)"
         )
@@ -789,7 +794,7 @@ extension Daemon {
         activeWindowID: activelyResizedWindowID,
         translatedWindowID: translatedWindowID,
         leftMouseButtonDown: snapshot.leftMouseButtonDown,
-        previousObservedFrames: previousMouseGestureWindowFrames,
+        previousObservedFrames: previousObservedWindowFrames,
         actualFrame: actualFrame
       )
       // Read before a release clears the gesture tracking below.
@@ -1035,17 +1040,22 @@ extension Daemon {
     let nativeWorkspaceTransition = overviewState.isOpen || mouseResizeGestureActive || displayGeometryChanged
       ? nil : nativeWorkspaceIntent.flatMap(safeWorkspaceVerticalTransition)
     if animatesNativeFocus || nativeWorkspaceTransition != nil { beginFrameAnimationActivity() }
+    let windowLocations = state.windowLocationMap()
+    let activeWorkspaceIDs = Set(state.monitors.map(\.activeWorkspace))
     let nativeFocusSkippedWindowIDs = nativeFocusPendingSkippedWindowIDs(
       // A focus event retired by this snapshot without a native focus change no longer gates writes.
       nativeFocusWasPending: nativeFocusWasPending
         && (platform.hasPendingNativeFocusEvent || snapshot.nativeFocusChanged),
       animatesLifecycle: animatesLifecycle,
       focusMonitorID: nativeFocusFrameMonitorID,
-      windowMonitorIDs: {
-        let locations = state.windowLocationMap()
-        return Dictionary(uniqueKeysWithValues: state.windows.keys.map { ($0, locations[$0]?.monitorID) })
-      }(),
-      previouslyManagedWindowIDs: previouslyManagedWindowIDs
+      windowMonitorIDs: Dictionary(uniqueKeysWithValues: state.windows.keys.map {
+        ($0, windowLocations[$0]?.monitorID)
+      }),
+      previouslyManagedWindowIDs: previouslyManagedWindowIDs,
+      parkedWindowIDs: Set(state.windows.keys.filter { windowID in
+        windowLocations[windowID].map { !activeWorkspaceIDs.contains($0.workspaceID) } == true
+          && platform.isWindowHidden(windowID)
+      })
     )
     // The Space change that ends the slide brings a fresh snapshot, which writes them unseen.
     let desktopWindowIDs = Set(state.windows.keys).subtracting(state.nativeFullscreenWindowIDs)
@@ -1104,14 +1114,19 @@ extension Daemon {
     // Nothing else may follow the focus that held these back: the next snapshot writes them.
     // The follow-up timer's back-off paces it while the focus stays pending.
     if !platform.heldBackWindowIDs.isDisjoint(with: nativeFocusSkippedWindowIDs) { needsDesktopSync = true }
+    // Both keep their selection when the write fails, so native focus must not fall back to
+    // the window the app chose and Defi refused.
     if let guardedRemovalFocus {
       platform.focus(
         guardedRemovalFocus.windowID,
-        unlessUserInputAfter: guardedRemovalFocus.inputTimestamp
+        unlessUserInputAfter: guardedRemovalFocus.inputTimestamp,
+        restoresPreviousFocusOnFailure: false
       )
     }
     if let windowID = refusedOpeningFocusWindowID ?? forcedOpeningFocusWindowID {
-      platform.focus(windowID, unlessUserInputAfter: snapshot.latestUserInputTimestamp)
+      platform.recordPerformanceTrace("opening-focus window=\(windowID.rawValue)")
+      platform.focus(
+        windowID, unlessUserInputAfter: snapshot.latestUserInputTimestamp, restoresPreviousFocusOnFailure: false)
     }
     persistTopology()
     updateMenuBar()

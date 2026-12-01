@@ -409,11 +409,9 @@ extension Daemon {
           inputTimestamp: inputTimestamp, overviewGeneration: overviewGeneration)
         return
       }
-      startScrollAnimationsIfNeeded()
-      let animated = dispatchScrollAnimationIfNeeded(
-        monitorIDs: [focusedMonitorID]
-      )
-      if !animated {
+      if startScrollAnimationsIfNeeded() {
+        dispatchScrollAnimation(monitorIDs: [focusedMonitorID])
+      } else {
         applyCurrentLayout(
           monitorIDs: [focusedMonitorID],
           asynchronousPositions: true,
@@ -423,7 +421,7 @@ extension Daemon {
           source: "overview-focus"
         )
       }
-      if focusIsReady(on: focusedMonitorID, targetWindowID: windowID) {
+      if focusIsReady(windowID) {
         commitCommandFocus(
           windowID,
           previousSelectedWindowID: previousSelectedWindowID,
@@ -502,7 +500,6 @@ extension Daemon {
     let affectedMonitorIDs = overviewEditedMonitorIDs.union([monitorID])
     overviewExitPreparationActive = true
     overviewState.usesWorkspaceParking = false
-    scrollAnimations = scrollAnimations.filter { !restoresAllMonitors && !affectedMonitorIDs.contains($0.key.monitorID) }
     for index in state.monitors.indices where restoresAllMonitors || affectedMonitorIDs.contains(state.monitors[index].id) {
       for workspaceIndex in state.monitors[index].workspaces.indices {
         state.monitors[index].workspaces[workspaceIndex].scrollOffset =

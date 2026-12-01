@@ -162,6 +162,23 @@ struct EventStreamTests {
   }
 
   @Test
+  func `Subscriber joining after changes nobody received starts from the latest state`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.publish(makeState())
+    hub.publish(makeState(focusedColumn: 1))
+    hub.subscribe(server)
+
+    let snapshot = try readEvents(from: client, count: 1)
+    #expect(snapshot.map(\.event) == ["snapshot"])
+    #expect(snapshot.first?.windows?.first(where: \.focused)?.id == 3)
+    hub.publish(makeState(focusedColumn: 1, titles: [3: "Renamed"]))
+    let events = try readEvents(from: client, count: 1)
+    #expect(events.map(\.event) == ["window-changed"])
+  }
+
+  @Test
   func `Subscriber that falls behind is disconnected`() throws {
     let (server, client) = try socketPair()
     defer { Darwin.close(client) }

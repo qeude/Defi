@@ -13,7 +13,7 @@ struct QueuedFocusRequest: @unchecked Sendable {
 }
 
 final class AXFocusWriter: @unchecked Sendable {
-  let operations: AXFocusOperations
+  var operations: AXFocusOperations
 
   init(operations: AXFocusOperations = AXFocusOperations()) {
     self.operations = operations

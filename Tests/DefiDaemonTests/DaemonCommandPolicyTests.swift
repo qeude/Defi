@@ -69,6 +69,11 @@ struct DaemonCommandPolicyTests {
     #expect(nativeFocusPendingSkippedWindowIDs(
       nativeFocusWasPending: true, animatesLifecycle: true, focusMonitorID: nil,
       windowMonitorIDs: windows, previouslyManagedWindowIDs: managed).isEmpty)
+    // A parked window re-parked at the size its app settled at must not stay half-shown.
+    #expect(nativeFocusPendingSkippedWindowIDs(
+      nativeFocusWasPending: true, focusMonitorID: nil,
+      windowMonitorIDs: windows, previouslyManagedWindowIDs: managed,
+      parkedWindowIDs: [old]) == [other, floating])
   }
 
   @Test func completedOverviewSelectionAllowsWarpUntilSuperseded() {
@@ -669,24 +674,6 @@ struct DaemonCommandPolicyTests {
     )
   }
 
-  @Test
-  func inFlightAnimationDoesNotTurnACommandIntoANoOp() {
-    #expect(
-      !commandValidationIsNoOp(
-        hasValidationState: false,
-        rebasesPendingFrame: true,
-        command: .focusColumn(.left)
-      )
-    )
-    #expect(
-      commandValidationIsNoOp(
-        hasValidationState: false,
-        rebasesPendingFrame: false,
-        command: .focusColumn(.left)
-      )
-    )
-  }
-
   @Test(arguments: [Command.switchWorkspace(WorkspaceID(rawValue: "dev-secondary")),
     .focusWorkspace(.named("dev-secondary")), .focusWindowID(WindowID(rawValue: 20))])
   func alreadyVisibleWorkspaceStillFocusesItsOwningMonitor(command: Command) throws {
@@ -713,7 +700,6 @@ struct DaemonCommandPolicyTests {
     for (activeMonitor, nativeFocus) in [(local, nil), (remote, nil), (remote, true), (remote, false)] as [(MonitorID, Bool?)] {
       #expect(commandValidationIsNoOp(
         hasValidationState: validationState != nil,
-        rebasesPendingFrame: false,
         command: command,
         workspaceFocusMonitorID: destination,
         activeMonitorID: activeMonitor,
@@ -776,7 +762,7 @@ struct DaemonCommandPolicyTests {
     #expect(workspaceTargetID(for: command, on: monitor, state: state) == WorkspaceID(rawValue: "one"))
     #expect(workspaceTransitionIntent(targetWorkspaceID: WorkspaceID(rawValue: "one"), state: state) == nil)
     #expect(commandValidationIsNoOp(
-      hasValidationState: false, rebasesPendingFrame: false, command: command,
+      hasValidationState: false, command: command,
       workspaceFocusMonitorID: monitor, activeMonitorID: monitor, selectedWindowIsNativelyFocused: true
     ))
   }
@@ -822,7 +808,7 @@ struct DaemonCommandPolicyTests {
     #expect(!commandActivatesWorkspace(.focusWindowID(a), state: state))
     #expect(commandActivatesWorkspace(.focusWindowID(b), state: state))
     #expect(!commandValidationIsNoOp(
-      hasValidationState: false, rebasesPendingFrame: false, command: command,
+      hasValidationState: false, command: command,
       workspaceFocusMonitorID: other, activeMonitorID: monitor, selectedWindowIsNativelyFocused: false
     ))
   }
@@ -865,7 +851,6 @@ struct DaemonCommandPolicyTests {
     let location = try #require(state.workspaceLocation(for: target))
     #expect(commandValidationIsNoOp(
       hasValidationState: changed != nil,
-      rebasesPendingFrame: false,
       command: command,
       workspaceFocusMonitorID: state.monitors[location.monitorIndex].id,
       activeMonitorID: trailing ? local : remote,

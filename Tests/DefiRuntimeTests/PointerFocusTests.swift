@@ -6,29 +6,6 @@ import Testing
 
 struct PointerFocusTests {
   @Test
-  func restDelayOfZeroSkipsTheWait() async {
-    let clock = ContinuousClock()
-    let start = clock.now
-    #expect(await pointerFocusRestDelayElapsed(milliseconds: 0))
-    #expect(start.duration(to: clock.now) < .milliseconds(100))
-  }
-
-  @Test
-  func restDelayWaitsBeforeCompleting() async {
-    let clock = ContinuousClock()
-    let start = clock.now
-    #expect(await pointerFocusRestDelayElapsed(milliseconds: 50))
-    #expect(start.duration(to: clock.now) >= .milliseconds(50))
-  }
-
-  @Test
-  func newerMotionCancelsThePendingWait() async {
-    let wait = Task { await pointerFocusRestDelayElapsed(milliseconds: 5_000) }
-    wait.cancel()
-    #expect(await wait.value == false)
-  }
-
-  @Test
   func pointerFocusRecoveryTargetsLogicalWindowAfterUnmanagedExit() {
     let logicalWindowID = WindowID(rawValue: 1)
 
@@ -648,21 +625,10 @@ struct PointerFocusTests {
   }
 
   @Test
-  func focusReadinessIsIsolatedPerMonitorWhilePointerReadinessIsMonitorWide() {
+  func pointerReadinessIsMonitorWide() {
     let other = MonitorID(rawValue: 2)
-    let target = WindowID(rawValue: 1), otherWindow = WindowID(rawValue: 2)
-    func ready(scrolling: Set<MonitorID>, pending: Set<WindowID>) -> Bool {
-      focusTargetIsReady(targetMonitorID: monitorID, targetWindowID: target, scrollingMonitorIDs: scrolling,
-        pendingFrameWindowIDs: pending)
-    }
-    #expect(ready(scrolling: [other], pending: [otherWindow]))
-    #expect(!ready(scrolling: [monitorID], pending: []))
-    #expect(!ready(scrolling: [], pending: [target]))
-    #expect(ready(scrolling: [], pending: [otherWindow]))
-    #expect(!focusMonitorIsReady(targetMonitorID: monitorID, scrollingMonitorIDs: [],
-      pendingFrameMonitorIDs: [monitorID]))
-    #expect(focusMonitorIsReady(targetMonitorID: monitorID, scrollingMonitorIDs: [other],
-      pendingFrameMonitorIDs: [other]))
+    #expect(!focusMonitorIsReady(targetMonitorID: monitorID, pendingFrameMonitorIDs: [monitorID]))
+    #expect(focusMonitorIsReady(targetMonitorID: monitorID, pendingFrameMonitorIDs: [other]))
   }
 
   private func makeState(

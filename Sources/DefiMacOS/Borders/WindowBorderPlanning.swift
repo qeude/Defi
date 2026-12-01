@@ -36,20 +36,27 @@ package struct WindowBorderStyle: Equatable, Sendable {
     self.placement = placement
   }
 
-  package init(config: BordersConfig) {
+  /// Increase Contrast makes a visible focus ring opaque and deepens a configured dim; the
+  /// width stays, since an outside ring reserves layout room.
+  package init(config: BordersConfig, increaseContrast: Bool = false) {
+    let activeColor = parseBorderColor(config.color) ?? 0xffc0_99ff
+    let inactiveDim = Float(config.inactiveDim)
     self.init(
       enabled: config.enabled,
       width: config.width,
-      activeColor: parseBorderColor(config.color) ?? 0xffc0_99ff,
+      activeColor: increaseContrast && windowBorderAlpha(of: activeColor) > 0
+        ? activeColor | 0xff00_0000 : activeColor,
       inactiveEnabled: config.inactiveEnabled,
       inactiveColor: parseBorderColor(config.inactiveColor) ?? 0x66c0_99ff,
-      inactiveDim: Float(config.inactiveDim),
+      inactiveDim: increaseContrast && inactiveDim > 0 ? max(inactiveDim, 0.3) : inactiveDim,
       captureEnabled: config.captureEnabled,
       placement: WindowBorderPlacement(configValue: config.placement)
     )
   }
 
   var drawsRings: Bool { enabled && width > 0 }
+
+  var drawsAnything: Bool { drawsRings || inactiveDim > 0 }
 
   var ringsFocusedWindow: Bool { drawsRings && windowBorderAlpha(of: activeColor) > 0 }
 
@@ -115,7 +122,7 @@ func planWindowBorders(
   monitorFrames: [Rect],
   style: WindowBorderStyle
 ) -> WindowBorderRenderPlan {
-  guard style.drawsRings || style.inactiveDim > 0 else {
+  guard style.drawsAnything else {
     return WindowBorderRenderPlan(active: nil, inactive: [], tracked: [], style: style)
   }
   let isVisible: (FrameAssignment) -> Bool = { assignment in

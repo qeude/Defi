@@ -124,6 +124,9 @@ package struct RibbonProxyScreen: Sendable {
   package let frame: Rect
   package let visibleFrame: Rect
   package let scale: Double
+  package let refreshRate: Double
+
+  package var frameInterval: CFTimeInterval { 1 / max(refreshRate, 1) }
 
   /// The overlay's surface: the whole screen below the menu bar. No window goes under the
   /// menu bar, and a surface there turned the transparent menu bar opaque.
@@ -132,11 +135,13 @@ package struct RibbonProxyScreen: Sendable {
     return Rect(x: frame.x, y: top, width: frame.width, height: frame.y + frame.height - top)
   }
 
-  package init(displayID: CGDirectDisplayID, frame: Rect, visibleFrame: Rect, scale: Double) {
+  package init(displayID: CGDirectDisplayID, frame: Rect, visibleFrame: Rect, scale: Double,
+    refreshRate: Double = 60) {
     self.displayID = displayID
     self.frame = frame
     self.visibleFrame = visibleFrame
     self.scale = scale
+    self.refreshRate = refreshRate
   }
 }
 

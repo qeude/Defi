@@ -61,6 +61,7 @@ enum FrameCommitObservation {
 struct ParkingVerificationSchedule: Equatable {
   let expectedPoint: CGPoint
   let deadline: TimeInterval
+  var monitorFrames: [Rect] = []
 }
 
 func parkingVerificationShouldSchedule(
@@ -561,6 +562,22 @@ func borderRefreshBlockedBySettling(
 func parkedPositionHolds(_ actual: CGPoint, target: CGPoint) -> Bool {
   abs(actual.x - target.x) <= 1
     && actual.y <= target.y + 1 && actual.y >= target.y - parkingVerticalSlack
+}
+
+/// Where a parked window the app sized differently from its spot keeps its sliver: a
+/// spot left of a display shows the window's right edge, so that edge stays put.
+func parkedPointKeepingSliver(
+  _ point: CGPoint, spotSize: CGSize, actualSize: CGSize, monitorFrames: [Rect]
+) -> CGPoint {
+  func hidden(_ x: Double) -> Bool {
+    requiresVerifiedOffscreenWrite(
+      frame: Rect(x: x, y: point.y, width: actualSize.width, height: actualSize.height),
+      monitorFrames: monitorFrames)
+  }
+  let keptRightEdge = point.x + spotSize.width - actualSize.width
+  guard abs(actualSize.width - spotSize.width) >= 1, !hidden(point.x), hidden(keptRightEdge)
+  else { return point }
+  return CGPoint(x: keptRightEdge, y: point.y)
 }
 
 func parkedFrameHolds(_ actual: Rect, target: Rect) -> Bool {

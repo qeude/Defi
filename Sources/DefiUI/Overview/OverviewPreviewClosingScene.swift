@@ -59,12 +59,12 @@ final class OverviewPreviewClosingScene {
       return
     }
     guard !desired.isEmpty else { return nil }
-    let infos = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [NSDictionary] ?? []
+    let infos = ribbonProxyWindowDescriptions(desired.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
     var observed: [WindowID: CGRect] = [:]
     for info in infos {
       guard let number = info[kCGWindowNumber as String] as? NSNumber,
         let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
-        let bounds = info[kCGWindowBounds as String] as? [String: Any],
+        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
         let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
       let id = WindowID(rawValue: number.uint64Value)
       if windows[id]?.processID == owner.int32Value { observed[id] = rect }

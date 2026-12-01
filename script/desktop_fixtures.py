@@ -109,9 +109,12 @@ def idle_seconds():
     return int(re.search(r'"HIDIdleTime" = (\d+)', output).group(1)) / 1e9
 
 
-def wait_for_idle(seconds=IDLE_S):
+def wait_for_idle(seconds=IDLE_S, timeout=None):
+    started = time.monotonic()
     announced = False
     while idle_seconds() < seconds:
+        if timeout is not None and time.monotonic() - started >= timeout:
+            raise RuntimeError('Desktop stayed active while waiting to start the probe')
         if not announced:
             print(f'waiting for {seconds:.0f}s without keyboard or mouse input', flush=True)
             announced = True

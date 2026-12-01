@@ -27,7 +27,6 @@ final class OverviewFilterField: NSView {
       addSubview(glass)
       self.glass = glass
     } else {
-      layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.6).cgColor
       layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
       layer?.borderWidth = 0.5
       layer?.cornerRadius = Self.height / 2
@@ -77,6 +76,10 @@ final class OverviewFilterField: NSView {
   override func layout() {
     super.layout()
     glass?.frame = bounds
+    if glass == nil {
+      let alpha = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.6
+      layer?.backgroundColor = NSColor(white: 0.08, alpha: alpha).cgColor
+    }
     content.frame = bounds
     icon.frame = NSRect(x: 12, y: (bounds.height - 16) / 2, width: 16, height: 16)
     count.frame = NSRect(x: bounds.width - 12 - countSize.width, y: (bounds.height - countSize.height) / 2,

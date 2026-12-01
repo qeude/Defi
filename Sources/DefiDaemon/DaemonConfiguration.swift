@@ -196,8 +196,10 @@ extension Daemon {
       if !bordersChanged, !viewportsChanged,
         configurationOnlyRecenters(from: previousConfig, to: nextConfig)
       {
-        startScrollAnimationsIfNeeded()
-        animated = dispatchScrollAnimationIfNeeded()
+        animated = startScrollAnimationsIfNeeded()
+        if animated {
+          dispatchScrollAnimation()
+        }
       }
       if !animated {
         snapScrollOffsetsToTargets()

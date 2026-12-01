@@ -88,6 +88,24 @@ struct MenuBarTests {
   }
 
   @Test
+  func increaseContrastDarkensFaintMarksBelowTheActiveOne() {
+    let left = MenuMonitor(id: 1, isFocused: false, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])
+    let right = MenuMonitor(id: 2, isFocused: true, activeWorkspace: "a",
+      workspaces: [MenuWorkspace(id: "a", label: "a"), MenuWorkspace(id: "b", label: "b", isEmpty: true)])
+    let config = MenuBarConfig(indicator: .pill, inactiveStyle: .outlined)
+    let plain = menuBarLayout([left, right], config: config)
+    let contrast = menuBarLayout([left, right], config: config, increaseContrast: true)
+    func mark(_ layout: MenuBarLayout, _ id: String) -> MenuBarMark? { layout.marks.first { $0.workspaceID == id } }
+    let (before, after) = (mark(plain, "b"), mark(contrast, "b"))
+    #expect(after!.stroke > before!.stroke && after!.stroke < 1)
+    #expect(after!.contentAlpha > before!.contentAlpha && after!.contentAlpha < 1)
+    // The unfocused display dims less.
+    #expect(mark(contrast, "1")!.fill > mark(plain, "1")!.fill)
+    #expect(mark(contrast, "a") == mark(plain, "a"))
+    #expect(menuBarContrastAlpha(0, increaseContrast: true) == 0)
+  }
+
+  @Test
   func idleDisplaysAndMissingDisplaysStayReadable() {
     let state = MenuBarState(accessibilityTrusted: { true })
     let busy = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])

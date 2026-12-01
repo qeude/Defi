@@ -314,6 +314,19 @@ struct OverviewPreviewTests {
   }
 
   @Test
+  func `Icons of quit apps are dropped with the pictures`() throws {
+    let icon = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: windowPixelsBitmapInfo.rawValue)?.makeImage())
+    let store = WindowCaptureStore()
+    let alive = getpid(), gone = Int32.max
+    store.setIcon(icon, for: alive)
+    store.setIcon(icon, for: gone)
+    store.retainPictures([])
+    #expect(store.icon(alive) != nil)
+    #expect(store.icon(gone) == nil)
+  }
+
+  @Test
   func `Cap holds three screens of the largest display`() async throws {
     let picture = try windowServerPicture(width: 2_600, height: 1_400)
     let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 1_300, height: 700),

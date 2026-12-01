@@ -28,6 +28,24 @@ struct IPCTests {
     }
   }
 
+  @Test
+  func `Write to a peer that stops reading fails after the send timeout`() throws {
+    var descriptors = [Int32](repeating: -1, count: 2)
+    #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0)
+    defer { descriptors.forEach { Darwin.close($0) } }
+    try configureNoSigPipe(descriptors[0])
+    try configureTimeouts(descriptors[0], seconds: 0.05)
+
+    let capturedError = #expect(throws: IPCError.self) {
+      try writeAll(Data(count: 8 << 20), to: descriptors[0])
+    }
+    let error = try #require(capturedError)
+    guard case IPCError.systemCall("write", EAGAIN) = error else {
+      Issue.record("expected EAGAIN, got \(error)")
+      return
+    }
+  }
+
 }
 
 struct IPCCompletionTests {

@@ -1,4 +1,5 @@
 import ApplicationServices
+import Dispatch
 import DefiConfig
 import DefiModel
 import DefiRuntime
@@ -67,6 +68,22 @@ struct WindowSnapshotStabilityTests {
     #expect(engine.preparedWindowReadRevisions.invalidatedProcessIDs(
       since: captured, candidates: [42, 43]
     ) == [42, 43])
+  }
+
+  @Test func concurrentObservedFrameWritesKeepEveryKey() {
+    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let frame = Rect(x: 0, y: 0, width: 1, height: 1)
+    DispatchQueue.concurrentPerform(iterations: 2) { lane in
+      for key in 0..<10_000 {
+        let id = WindowID(rawValue: UInt64(lane * 10_000 + key))
+        if lane == 0 {
+          engine.recordObservedFrame(frame, for: id)
+        } else {
+          engine.acceptObservedFrame(frame, for: id)
+        }
+      }
+    }
+    #expect(engine.latestObservedFrames.count == 20_000)
   }
 
   @Test(arguments: [false, true])
@@ -743,7 +760,7 @@ struct WindowSnapshotStabilityTests {
 
     tracker.completeRetries(
       processIDs: [42], now: 10.1,
-      unresolved: [original: "AX-window-list-empty"]
+      unresolved: [original: "AX-candidate-unmatched"]
     )
     #expect(tracker.entries[original]?.attempts == 1)
     #expect(tracker.dueProcessIDs(now: 10.299).isEmpty)
@@ -751,11 +768,11 @@ struct WindowSnapshotStabilityTests {
 
     tracker.completeRetries(
       processIDs: [42], now: 10.3,
-      unresolved: [original: "AX-window-list-empty"]
+      unresolved: [original: "AX-candidate-unmatched"]
     )
     tracker.completeRetries(
       processIDs: [42], now: 10.71,
-      unresolved: [original: "AX-window-list-empty"]
+      unresolved: [original: "AX-candidate-unmatched"]
     )
     #expect(tracker.entries[original]?.attempts == 3)
     #expect(tracker.entries[original]?.nextRetryAt == nil)
@@ -950,6 +967,13 @@ struct WindowSnapshotStabilityTests {
     #expect([reused(cached: true, knownFrames: false), reused(cached: false, knownFrames: true),
       reused(cached: false, knownFrames: false), reused(cached: true, knownFrames: true, available: false)]
       == [true, true, false, false])
+  }
+
+  @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {
+    #expect(snapshotWaitsForOverlayMotion(forced: false, overlayMoving: true, waited: 0.2))
+    #expect(!snapshotWaitsForOverlayMotion(forced: true, overlayMoving: true, waited: 0))
+    #expect(!snapshotWaitsForOverlayMotion(forced: false, overlayMoving: false, waited: 0))
+    #expect(!snapshotWaitsForOverlayMotion(forced: false, overlayMoving: true, waited: 1))
   }
 
   @Test func geometryDiscoveryIgnoresMinimizedAndTinyWindowsAndKeepsFailuresUnavailable() {

@@ -41,12 +41,11 @@ final class OverviewSurfaceScene {
     var order: [WindowID: Int] = [:]
     var owners: [WindowID: Int32] = [:]
     for (index, info) in infos.enumerated() {
-      guard let number = info[kCGWindowNumber as String] as? NSNumber,
-        let bounds = info[kCGWindowBounds as String] as? [String: Any],
-        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
-      else { continue }
+      // Every window of the session is listed: skip the others before reading their bounds.
+      guard let number = info[kCGWindowNumber as String] as? NSNumber else { continue }
       let id = WindowID(rawValue: number.uint64Value)
-      guard workspaceIDs.contains(id),
+      guard workspaceIDs.contains(id), let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: bounds),
         let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
         windows[id]?.processID == owner.int32Value else { continue }
       owners[id] = owner.int32Value

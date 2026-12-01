@@ -72,7 +72,9 @@ struct Storage {
   var windowManagementMetadataReuseCount = 0
   var privateWindowIDLookupCount = 0
   var publicWindowIDFallbackCount = 0
-  var targetFrames: [WindowID: Rect] = [:]
+  var targetFrames: [WindowID: Rect] = [:] {
+    didSet { frameCommitExpectations = frameCommitExpectations.filter { targetFrames[$0.key] == $0.value.target } }
+  }
   var latestObservedFrames: [WindowID: Rect] = [:]
   var frameCommitExpectations: [WindowID: FrameCommitExpectation] = [:]
   var pendingFrameCorrections: [WindowID: Rect] = [:]
@@ -115,7 +117,9 @@ struct Storage {
   var deferredFrameCommitMismatchCount = 0
   var observedFrameCommitCount = 0
   var maximumObservedFrameCommitLatencyMS = 0.0
-  var lastHiddenWindowIDs = Set<WindowID>()
+  var lastHiddenWindowIDs = Set<WindowID>() {
+    didSet { for id in lastHiddenWindowIDs { frameCommitExpectations[id] = nil } }
+  }
   var deferredFreshReadProcessIDs = Set<pid_t>()
   var deferredFreshReadsStartedAt: TimeInterval?
   var chunkedFullRefreshRemainingProcessIDs: Set<pid_t>?

@@ -9,6 +9,7 @@ import DefiMacOS
 let overviewTransitionDuration: TimeInterval = 0.16
 let overviewOpenFadeDuration: TimeInterval = 0.14
 let overviewDesktopFadeDuration: TimeInterval = 0.25
+let overviewEdgeScrollSpeed = 0.2 / 0.15
 
 struct OverviewViewportAnimation {
   let from: OverviewViewport

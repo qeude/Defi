@@ -5,6 +5,7 @@ import DefiModel
 
 enum PlatformEventKind: Equatable {
   case application
+  case applicationVisibility
   case applicationTerminated
   case focus
   case frame
@@ -115,6 +116,9 @@ func applicationLifecycleRefreshDelays(for kind: PlatformEventKind) -> [Int] {
   case .applicationTerminated:
     // A quit app shows no late window; each retry is a full snapshot of every app.
     return [50, 150, 350, 700]
+  case .applicationVisibility:
+    // Hidden state is read live from NSRunningApplication; retries only reread that app's windows.
+    return [50, 150, 350, 700]
   case .space:
     // Leaving a full-screen Space, apps put their window back a beat after the slide
     // and report nothing Defi observes.
@@ -133,7 +137,9 @@ func applicationLifecycleRetryInvalidation(
   processID: pid_t?,
   knownWindowCount: Int?
 ) -> WindowSnapshotInvalidation {
-  guard kind == .application, let processID, (knownWindowCount ?? 0) == 0 else { return .full }
+  guard let processID else { return .full }
+  if kind == .applicationVisibility { return .process(processID) }
+  guard kind == .application, (knownWindowCount ?? 0) == 0 else { return .full }
   return .process(processID)
 }
 
@@ -194,7 +200,7 @@ func updatedWindowTopologyInputTimestamp(
   switch kind {
   case .windowCreated, .windows, .applicationTerminated:
     return latestInputTimestamp
-  case .application, .focus, .frame, .mouse, .mouseRelease, .screens, .space:
+  case .application, .applicationVisibility, .focus, .frame, .mouse, .mouseRelease, .screens, .space:
     return previousTimestamp
   }
 }
@@ -250,6 +256,9 @@ func nativeFocusEventMatchesTarget(
 /// An unmatched focus event stops gating layout once it cannot be satisfied:
 /// a background app's own focus change never becomes the frontmost focus, and
 /// any other event is bounded like a pending application activation.
+// A snapshot drops a focus event older than 2 s, so later stages would find nothing pending.
+let nativeFocusRefreshDelays = [50, 150, 350, 700, 1_200, 2_000, 3_500]
+
 func nativeFocusEventShouldRemainPending(
   eventPending: Bool,
   targetMatched: Bool,
@@ -267,9 +276,9 @@ func windowSnapshotInvalidation(
   switch kind {
   case .windowCreated, .windows:
     return processID.map(WindowSnapshotInvalidation.process) ?? .full
-  case .application:
-    // Only launches carry a PID; reading the launching app alone skips a full
-    // snapshot that would block on its not-yet-responsive Accessibility server.
+  case .application, .applicationVisibility:
+    // Launch, hide and unhide name their app; reading it alone skips a full
+    // snapshot that would block on a not-yet-responsive Accessibility server.
     return processID.map(WindowSnapshotInvalidation.process) ?? .full
   case .applicationTerminated, .screens, .space:
     return .full

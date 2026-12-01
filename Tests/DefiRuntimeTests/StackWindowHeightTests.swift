@@ -68,14 +68,15 @@ struct StackWindowHeightTests {
 
   @Test
   func `A preset the stack cannot hold still wraps`() throws {
-    // Eight windows leave the focused one at most 65%, below the 0.66 preset.
+    // Eight windows leave the focused one at most 65%, below the 0.66 preset; the
+    // others keep the 60pt managed minimum, so it shows at 580.
     var state = stackState(count: 8)
     var focused: [Double] = []
     for _ in 0..<4 {
       try apply("switch-preset-window-height", &state)
       focused.append(heights(state)[0])
     }
-    #expect(focused == [330, 500, 650, 330])
+    #expect(focused == [330, 500, 580, 330])
   }
 
   @Test

@@ -38,6 +38,9 @@ public final class MenuBarController: NSObject {
       button.setAccessibilityLabel("Defi columns")
     }
     state.onChange = { [weak self] in self?.render() }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(accessibilityDisplayOptionsChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     render()
   }
 
@@ -46,7 +49,8 @@ public final class MenuBarController: NSObject {
     renderColumns()
     item.button?.setAccessibilityLabel("Defi workspace \(state.activeLabel)")
     item.button?.toolTip = "Defi workspace \(state.activeLabel)"
-    let next = menuBarLayout(state.displayedMonitors, config: state.config)
+    let next = menuBarLayout(state.displayedMonitors, config: state.config,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
     target = next
     animation?.timer.invalidate()
@@ -80,7 +84,8 @@ public final class MenuBarController: NSObject {
   private func renderColumns() {
     columnsItem.isVisible = state.isInserted && state.config.columns
     guard columnsItem.isVisible else { return }
-    let next = menuBarColumnsLayout(state.focusedMonitor, maxWidth: state.config.columnsWidth)
+    let next = menuBarColumnsLayout(state.focusedMonitor, maxWidth: state.config.columnsWidth,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
     columnsAnimation?.timer.invalidate()
@@ -110,6 +115,8 @@ public final class MenuBarController: NSObject {
     shownColumns = layout
     columnsItem.button?.image = menuBarColumnsImage(layout)
   }
+
+  @objc private func accessibilityDisplayOptionsChanged() { render() }
 
   @objc private func columnsClicked(_ sender: NSStatusBarButton) {
     if let event = NSApp.currentEvent, event.type == .leftMouseUp, !event.modifierFlags.contains(.control),

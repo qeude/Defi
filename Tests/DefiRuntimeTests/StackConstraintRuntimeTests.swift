@@ -97,4 +97,43 @@ struct StackConstraintRuntimeTests {
       state: &state, viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)]))
     #expect(state == before)
   }
+
+  @Test
+  func `A stacked height the app keeps taller than asked becomes its minimum`() throws {
+    var state = RuntimeState(config: Config())
+    state.attachMonitor(monitorID)
+    let ids = (1...3).map { WindowID(rawValue: $0) }
+    for id in ids {
+      try discoverWindow(
+        Window(id: id, appID: id.rawValue == 2 ? "com.apple.finder" : "editor", title: "Window",
+          frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID),
+        decision: RuleDecision(), state: &state)
+    }
+    state.monitors[0].workspaces[0].columns = [Column(windows: ids, focusedWindow: 1, width: .fraction(0.5))]
+    let viewport = Rect(x: 0, y: 0, width: 1_000, height: 714)
+    func target(_ id: WindowID) -> Rect {
+      computeLayout(workspace: state.monitors[0].workspaces[0], viewport: viewport,
+        windows: Array(state.windows.values), settings: state.layout)
+        .first { $0.windowID == id }!.frame
+    }
+    let finder = ids[1]
+    let requested = target(finder)
+    var refused = requested
+    refused.height = 252
+    #expect(requested.height < 230)
+
+    // Finder answers every write with 252 pt: retrying the request would never converge.
+    state.acceptTiledWindowFrame(refused, requested: requested, for: finder, settled: true)
+    // The next snapshot's metadata declares no minimum height.
+    let observed = ids.compactMap { state.windows[$0] }.map { window -> Window in
+      var window = window
+      window.minimumTiledHeight = nil
+      return window
+    }
+    reconcileWindows(observed, config: Config(), state: &state)
+
+    #expect(state.windows[finder]?.minimumTiledHeight == 252)
+    #expect(target(finder).height >= 252)
+    #expect(ids.map { target($0).y + target($0).height }.max()! <= viewport.height)
+  }
 }

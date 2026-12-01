@@ -230,21 +230,6 @@ public func resolvedMouseGestureInitialFrame(
   return previousObservedFrames[gestureWindowID] ?? actualFrame
 }
 
-public func resolvedMouseGestureOriginFrame(
-  observedFrame: Rect,
-  displayedX: Double?,
-  displayedY: Double?,
-  displayedWidth: Double? = nil,
-  displayedHeight: Double? = nil
-) -> Rect {
-  return Rect(
-    x: displayedX ?? observedFrame.x,
-    y: displayedY ?? observedFrame.y,
-    width: displayedWidth ?? observedFrame.width,
-    height: displayedHeight ?? observedFrame.height
-  )
-}
-
 public func mouseTranslatedTiledWindowID(
   candidateWindowIDs: [WindowID],
   externallyChangedFrames: [WindowID: Rect],
@@ -526,21 +511,16 @@ public func reorderTiledWindowAfterCompletedMouseDrag(
 }
 
 public func desktopSynchronizationIsReady(
-  scrollAnimationActive: Bool,
   mouseGestureSyncPending: Bool,
   needsDesktopSync: Bool,
   periodicSyncDue: Bool,
   commandQuietPeriodElapsed: Bool,
   nativeFocusSyncPending: Bool = false,
-  nativeFocusHasNewerHumanIntent: Bool = true,
   frameDebtPending: Bool = false,
   lifecycleEventPending: Bool = false
 ) -> Bool {
-  let nativeFocusPreemptsAnimation =
-    nativeFocusSyncPending && nativeFocusHasNewerHumanIntent
-  return (!scrollAnimationActive || nativeFocusPreemptsAnimation)
-    && (commandQuietPeriodElapsed || mouseGestureSyncPending || nativeFocusSyncPending
-      || frameDebtPending || lifecycleEventPending)
+  (commandQuietPeriodElapsed || mouseGestureSyncPending || nativeFocusSyncPending
+    || frameDebtPending || lifecycleEventPending)
     && (needsDesktopSync || periodicSyncDue)
 }
 

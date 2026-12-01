@@ -523,6 +523,40 @@ struct FrameCommitTests {
     #expect((coordinator.parkingVerificationSchedules[windowID] == nil) == (repairs == 0))
   }
 
+  @Test(arguments: [
+    // Left edge: a wider window keeps its right edge on the sliver.
+    (CGPoint(x: -447, y: 42), CGPoint?(CGPoint(x: -486, y: 42))),
+    // Right edge: the sliver is the left edge, which stays.
+    (CGPoint(x: 1_439, y: 42), CGPoint?.none),
+  ])
+  func parkedWindowWiderThanItsSpotKeepsTheSliver(point: CGPoint, repaired: CGPoint?) {
+    let display = Rect(x: 0, y: 0, width: 1_440, height: 900)
+    let position = Mutex(point)
+    let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
+      positionWriter: { _, written in position.withLock { $0 = written }; return true },
+      sizeReader: { _ in CGSize(width: 487, height: 714) },
+      positionReader: { _ in position.withLock { $0 } }))
+    let windowID = WindowID(rawValue: 1)
+    let element = AXUIElementCreateApplication(-1)
+    let size = CGSize(width: 448, height: 714)
+    coordinator.parkingTargets[windowID] = AsyncPositionWrite(
+      element: element, application: element, processID: -1,
+      fromPoint: point, point: point, fromSize: size, size: size,
+      positionChanged: true, sizeChanged: false,
+      synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false,
+      timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: true
+    )
+    let schedule = ParkingVerificationSchedule(
+      expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4,
+      monitorFrames: [display])
+    coordinator.parkingVerificationSchedules[windowID] = schedule
+
+    coordinator.verifyParkingTarget(
+      windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
+    #expect(position.withLock { $0 } == repaired ?? point)
+    #expect(coordinator.parkingVerificationSchedules[windowID] == nil)
+  }
+
   @Test
   func interruptedRibbonDoesNotMistakeUncommittedParkingTargetForAppliedPosition() {
     let target = Rect(x: -1505, y: 37, width: 1506, height: 902)

@@ -24,6 +24,8 @@ final class WindowBorderManager {
   /// of their old place arrives after the overlay lifts.
   private var departedFrames: [WindowID: Rect?] = [:]
   private var presentationHiddenWindowIDs: Set<WindowID> = []
+  /// Windows some display's overlay draws now: their rings need no geometry until it lands.
+  private var motionHiddenWindowIDs: Set<WindowID> = []
   func setPresentationHidden(
     _ windowIDs: Set<WindowID>, for display: UInt32, departed: Set<WindowID> = [], landed: Set<WindowID> = []
   ) {
@@ -46,6 +48,8 @@ final class WindowBorderManager {
   var fullscreenHiddenWindowIDs: Set<WindowID> { presentationHiddenByDisplay[fullscreenHiddenKey] ?? [] }
 
   private func updatePresentationHidden() {
+    motionHiddenWindowIDs = presentationHiddenByDisplay.filter { $0.key != fullscreenHiddenKey }
+      .values.reduce(into: []) { $0.formUnion($1) }
     let hidden = presentationHiddenByDisplay.values.reduce(into: Set(departedFrames.keys)) { $0.formUnion($1) }
     guard hidden != presentationHiddenWindowIDs else { return }
     presentationHiddenWindowIDs = hidden
@@ -57,11 +61,6 @@ final class WindowBorderManager {
   private var appliedPlans = 0
   private var skippedPlans = 0
   private var geometryUpdateCount = 0
-  /// Moves border surfaces atomically; returns false to request the AppKit path.
-  var surfaceMover: (([BorderSurfaceMove]) -> Bool)?
-  /// WindowServer bounds of an edge surface; nil skips the stale-edge check.
-  var surfaceBounds: ((UInt32) -> Rect?)?
-  var trace: ((String) -> Void)?
 
   var performance: WindowBorderPerformance {
     let visible = overlays.values.lazy.filter(\.isVisible).count
@@ -233,29 +232,25 @@ final class WindowBorderManager {
   @discardableResult
   func updateGeometry(
     frames: [WindowID: Rect],
-    style: WindowBorderStyle
+    style: WindowBorderStyle,
+    includingHidden: Bool = false
   ) -> Bool {
     guard !isSuppressed else { return false }
     var geometryChanged = false
-    let moveBatch = surfaceMover.map { _ in BorderSurfaceMoveBatch() }
     for (windowID, frame) in frames {
-      guard let overlay = overlays[windowID], overlay.isVisible else { continue }
+      guard let overlay = overlays[windowID], overlay.isVisible,
+        includingHidden || !motionHiddenWindowIDs.contains(windowID) else { continue }
       let changed = overlay.syncGeometry(
         frame: frame,
         width: style.width,
         windowRadius: radius(for: windowID),
         captureEnabled: style.captureEnabled,
-        placement: style.placement,
-        moveBatch: moveBatch
+        placement: style.placement
       )
       if changed {
         geometryChanged = true
         geometryUpdateCount += 1
       }
-    }
-    if let moveBatch, let surfaceMover {
-      if !moveBatch.moves.isEmpty { moveBatch.complete(moved: surfaceMover(moveBatch.moves)) }
-      traceStaleEdges(moveBatch.commits)
     }
     if compositorCommitPending || geometryChanged {
       commitVisibleOverlays()
@@ -404,18 +399,6 @@ final class WindowBorderManager {
     overlays.reduce(into: [:]) { result, entry in
       guard entry.value.isVisible, let frame = windowFrame(entry.key) else { return }
       result[entry.key] = entry.value.expectedEdgeFrames(for: frame)
-    }
-  }
-
-  private func traceStaleEdges(_ commits: [BorderSurfaceMoveBatch.Commit]) {
-    guard let surfaceBounds, let trace else { return }
-    for commit in commits {
-      guard let actual = surfaceBounds(commit.windowNumber) else { continue }
-      let error = windowBorderFrameError(commit.frame, actual)
-      guard error > windowBorderAuditTolerance else { continue }
-      trace(
-        "border-stale wid=\(commit.targetWindowNumber) edge=\(commit.windowNumber)"
-          + " err=\(String(format: "%.1f", error))")
     }
   }
 

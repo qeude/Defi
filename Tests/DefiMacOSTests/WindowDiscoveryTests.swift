@@ -416,6 +416,8 @@ struct NativeWindowTabDiscoveryTests {
     let listed: [UInt64: Rect]
     var tabbed: Set<UInt64> = []
     var hidden: [UInt64: Set<UInt64>] = [:]
+    /// Kept from the cache: the app's Accessibility could not be read.
+    var retained: Set<UInt64> = []
     /// WindowServer records: on screen, or ordered out. Absent IDs are destroyed.
     let onscreen: [UInt64: Rect]
     var orderedOut: [UInt64: Rect] = [:]
@@ -457,6 +459,9 @@ struct NativeWindowTabDiscoveryTests {
     TabTransitionCase(name: "a new window at the same frame without tabs keeps its own column",
       previous: [1: groupFrame], listed: [1: groupFrame, 3: groupFrame],
       onscreen: [1: groupFrame, 3: groupFrame], replacements: [:], nextHidden: [:]),
+    TabTransitionCase(name: "a window kept from the cache while its app stops answering keeps its column",
+      previous: [1: groupFrame], listed: [3: groupFrame], retained: [1],
+      onscreen: [1: groupFrame, 3: groupFrame], replacements: [:], nextHidden: [:]),
     TabTransitionCase(name: "a tab dragged out of its group becomes an ordinary window",
       previous: [1: groupFrame], listed: [1: elsewhere, 2: groupFrame], hidden: [1: [2]],
       onscreen: [1: elsewhere, 2: groupFrame], replacements: [:], nextHidden: [:]),
@@ -478,7 +483,7 @@ struct NativeWindowTabDiscoveryTests {
       .merging(ids(scenario.orderedOut.mapValues { NativeTabSurface(frame: $0, isOnscreen: false) })) { $1 }
     let transition = nativeTabTransition(previousFrames: ids(scenario.previous), listedFrames: ids(scenario.listed),
       tabbedIDs: set(scenario.tabbed), hiddenMembersByVisibleID: ids(scenario.hidden).mapValues(set),
-      surfaces: surfaces)
+      surfaces: surfaces, retainedIDs: set(scenario.retained))
     #expect(transition.replacements == ids(scenario.replacements).mapValues(WindowID.init(rawValue:)))
     #expect(transition.hiddenMembersByVisibleID == ids(scenario.nextHidden).mapValues(set))
   }

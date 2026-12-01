@@ -455,6 +455,10 @@ struct PlatformEventTests {
     #expect(applicationLifecycleRetryInvalidation(for: .application, processID: 7, knownWindowCount: 1) == .full)
     #expect(applicationLifecycleRetryInvalidation(for: .application, processID: nil, knownWindowCount: nil) == .full)
     #expect(applicationLifecycleRetryInvalidation(for: .applicationTerminated, processID: 7, knownWindowCount: nil) == .full)
+    #expect(applicationLifecycleRefreshDelays(for: .applicationVisibility) == [50, 150, 350, 700])
+    #expect(nativeFocusRefreshDelays.last == 3_500)
+    #expect(applicationLifecycleRetryInvalidation(for: .applicationVisibility, processID: 7, knownWindowCount: 3) == .process(7))
+    #expect(applicationLifecycleRetryInvalidation(for: .applicationVisibility, processID: nil, knownWindowCount: nil) == .full)
     #expect(!windowTopologyRefreshDelays(for: .windowCreated).isEmpty)
     #expect(windowTopologyRefreshDelays(for: .windows).isEmpty)
     #expect(windowTopologyRefreshDelays(for: .focus).isEmpty)
@@ -1144,6 +1148,7 @@ struct PlatformEventTests {
     // timestamp, focus intent, close intent
     let inputs: [(Double, UserInputTracker.FocusIntentSource?, Bool)]
     var observed: [(UInt64?, pid_t)] = []
+    var commands: [Double] = []
     var after: Double = 10
     var excluding: (UInt64?, pid_t?) = (nil, nil)
     var fallback: (UInt64?, pid_t?) = (nil, nil)
@@ -1183,6 +1188,10 @@ struct PlatformEventTests {
       excluding: (42, nil), fallback: (42, 400), target: nil),
     FocusRecoveryCase(name: "a close intent never falls back", inputs: [(12, nil, true)], fallback: (42, 400),
       target: nil),
+    FocusRecoveryCase(name: "a newer command owns focus and never falls back", inputs: [], commands: [12],
+      fallback: (42, 400), target: nil),
+    FocusRecoveryCase(name: "typing after a command still falls back", inputs: [(13, nil, false)], commands: [12],
+      fallback: (42, 400), target: RecoveryTarget(timestamp: 13, windowID: 42, processID: 400)),
   ]
 
   @Test(arguments: focusRecoveryCases)
@@ -1191,6 +1200,7 @@ struct PlatformEventTests {
     for (timestamp, intent, close) in scenario.inputs {
       tracker.record(timestamp: timestamp, focusIntent: intent, closeIntent: close)
     }
+    for timestamp in scenario.commands { tracker.recordCapturedCommand(at: timestamp) }
     for (windowID, processID) in scenario.observed {
       tracker.recordObservedFocus(windowID: windowID.map(WindowID.init(rawValue:)), processID: processID)
     }
@@ -1812,6 +1822,8 @@ struct PlatformEventTests {
       (.windows, nil, .full),
       (.application, 7, .process(7)),
       (.application, nil, .full),
+      (.applicationVisibility, 7, .process(7)),
+      (.applicationVisibility, nil, .full),
       (.focus, 7, .process(7)),
       (.focus, nil, .full),
     ] as [(PlatformEventKind, pid_t?, WindowSnapshotInvalidation)]

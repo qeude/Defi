@@ -106,6 +106,20 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func borderColorChangesSaveOnceWithTheLatestValue() throws {
+    let url = configURL()
+    defer { removeConfig(url) }
+    let model = DefiSettingsModel(configURL: url)
+    model.setBorderColor("color", hex: "#FF112233")
+    model.setBorderColor("color", hex: "#FF445566")
+    #expect(model.pendingBorderColors["color"] == "#FF445566")
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+    model.stopWatching()
+    #expect(model.pendingBorderColors.isEmpty)
+    #expect(DefiSettingsModel(configURL: url).config.decorations.borders.color == "#FF445566")
+  }
+
+  @Test
   func workspaceIconsPersistAndFollowRenameAndDeletion() throws {
     let url = try configFile()
     defer { removeConfig(url) }

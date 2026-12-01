@@ -852,6 +852,15 @@ public struct RuntimeState: Equatable, Sendable {
     {
       windows[windowID]?.tiledSizeAcceptance = acceptance
     }
+    // Settled taller than asked beyond a snap: the app enforces a minimum height its
+    // metadata does not declare (Finder declares none, keeps 252 pt), so the stack plans for it.
+    if settled, !window.floating, !window.intrinsicSize,
+      !nativeFullscreenWindowIDs.contains(windowID), frame.height.isFinite,
+      frame.height - requested.height > tiledWidthRoundingLimit,
+      frame.height > (window.minimumTiledHeight ?? 0)
+    {
+      windows[windowID]?.minimumTiledHeight = frame.height
+    }
     updateWindowFrame(frame, for: windowID)
   }
 
