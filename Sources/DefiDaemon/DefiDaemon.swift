@@ -578,8 +578,9 @@ final class Daemon {
     // AX reads and WindowServer queries mid-motion cost the overlay frames: they wait
     // until it stops, except while the pointer drives a gesture or the user focused
     // another window (a click, the Dock, Command-Tab).
-    if !platform.windowProxiesMoving || mouseGestureSyncPending || liveBorderGesture
-      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent),
+    platform.snapshotsInterruptMotion = mouseGestureSyncPending || liveBorderGesture
+      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent)
+    if !platform.windowProxiesMoving || platform.snapshotsInterruptMotion,
       desktopSynchronizationIsReady(
       mouseGestureSyncPending: mouseGestureSyncPending,
       needsDesktopSync: needsDesktopSync,

@@ -43,6 +43,8 @@ public final class MacOSPlatform {
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
   public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
+  /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
+  public var snapshotsInterruptMotion = false
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {
@@ -339,6 +341,7 @@ public final class MacOSPlatform {
   ) {
     if snapshotWaitsForOverlayMotion(
       forced: forceFullWindowRefresh || forceWindowListRefresh || forceApplicationInventoryRefresh,
+      interruptsMotion: snapshotsInterruptMotion,
       overlayMoving: snapshotEngine.overlayMoving(),
       waited: ProcessInfo.processInfo.systemUptime - requestedAt
     ) {

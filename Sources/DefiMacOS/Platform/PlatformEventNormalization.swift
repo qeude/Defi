@@ -253,11 +253,12 @@ func nativeFocusEventMatchesTarget(
   return eventProcessIDs.contains(focusedProcessID)
 }
 
+// A snapshot drops a focus event older than 2 s, so later stages would find nothing pending.
+let nativeFocusRefreshDelays = [50, 150, 350, 700, 1_200, 2_000, 3_500]
+
 /// An unmatched focus event stops gating layout once it cannot be satisfied:
 /// a background app's own focus change never becomes the frontmost focus, and
 /// any other event is bounded like a pending application activation.
-// A snapshot drops a focus event older than 2 s, so later stages would find nothing pending.
-let nativeFocusRefreshDelays = [50, 150, 350, 700, 1_200, 2_000, 3_500]
 
 func nativeFocusEventShouldRemainPending(
   eventPending: Bool,

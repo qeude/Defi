@@ -970,10 +970,12 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {
-    #expect(snapshotWaitsForOverlayMotion(forced: false, overlayMoving: true, waited: 0.2))
-    #expect(!snapshotWaitsForOverlayMotion(forced: true, overlayMoving: true, waited: 0))
-    #expect(!snapshotWaitsForOverlayMotion(forced: false, overlayMoving: false, waited: 0))
-    #expect(!snapshotWaitsForOverlayMotion(forced: false, overlayMoving: true, waited: 1))
+    #expect(snapshotWaitsForOverlayMotion(forced: false, interruptsMotion: false, overlayMoving: true, waited: 0.2))
+    #expect(!snapshotWaitsForOverlayMotion(forced: true, interruptsMotion: false, overlayMoving: true, waited: 0))
+    #expect(!snapshotWaitsForOverlayMotion(forced: false, interruptsMotion: false, overlayMoving: false, waited: 0))
+    #expect(!snapshotWaitsForOverlayMotion(forced: false, interruptsMotion: false, overlayMoving: true, waited: 1))
+    #expect(!snapshotWaitsForOverlayMotion(forced: false, interruptsMotion: true, overlayMoving: true, waited: 0),
+      "A click or pointer gesture mid-motion is read at once")
   }
 
   @Test func geometryDiscoveryIgnoresMinimizedAndTinyWindowsAndKeepsFailuresUnavailable() {
