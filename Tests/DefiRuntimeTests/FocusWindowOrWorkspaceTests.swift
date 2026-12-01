@@ -164,6 +164,57 @@ struct FocusWindowOrWorkspaceTests {
   }
 
   @Test
+  func `Move inside a stack swaps the window with its neighbour`() throws {
+    var state = makeState()
+    #expect(
+      resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: state)
+        == .moveWindow(.down))
+
+    try reduce(.moveWindowOrToWorkspace(.down), on: monitorID, state: &state)
+
+    #expect(active(state) == second)
+    #expect(state.monitors[0].workspaces[1].columns[0].windows == [21, 20].map { WindowID(rawValue: $0) })
+  }
+
+  @Test(arguments: [(Direction.down, 1), (.up, 0)])
+  func `Move at a stack end takes only the window to the adjacent workspace and follows it`(
+    direction: Direction, focusedWindow: Int
+  ) throws {
+    var state = makeState()
+    state.monitors[0].workspaces[1].columns[0].focusedWindow = focusedWindow
+    let moved = state.monitors[0].workspaces[1].columns[0].windows[focusedWindow]
+    #expect(
+      resolvedCommand(.moveWindowOrToWorkspace(direction), on: monitorID, state: state)
+        == .moveWindowToWorkspaceTarget(.relative(direction), follow: true))
+
+    try reduce(.moveWindowOrToWorkspace(direction), on: monitorID, state: &state)
+
+    #expect(active(state) == (direction == .down ? third : first))
+    #expect(state.selectedWindowID(on: monitorID) == moved)
+    #expect(state.monitors[0].workspaces[1].columns.flatMap(\.windows).count == 1)
+  }
+
+  @Test
+  func `Move from a floating selection behaves as move-window`() {
+    var state = makeState()
+    state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
+    state.monitors[0].workspaces[1].focusedLayer = .floating
+    state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
+
+    #expect(
+      resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: state)
+        == .moveWindow(.down))
+  }
+
+  @Test
+  func `Move up from the topmost workspace leaves the window in place`() throws {
+    var state = makeState()
+    state.monitors[0].activeWorkspace = first
+
+    #expect(try changedState(after: .moveWindowOrToWorkspace(.up), on: monitorID, from: state) == nil)
+  }
+
+  @Test
   func `Focusing a window by ID activates its workspace and selects it`() throws {
     var state = makeState()
 

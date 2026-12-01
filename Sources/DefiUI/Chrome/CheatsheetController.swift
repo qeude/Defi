@@ -205,6 +205,8 @@ private let shortcutLabels: [(command: String, label: String)] = [
   ("focus-workspace up", "Workspace up"), ("focus-workspace down", "Workspace down"),
   ("focus-window-or-workspace up", "Window or workspace up"),
   ("focus-window-or-workspace down", "Window or workspace down"),
+  ("move-window-or-to-workspace up", "Move window or to workspace up"),
+  ("move-window-or-to-workspace down", "Move window or to workspace down"),
   ("focus-workspace-previous", "Previous workspace"),
   ("focus-window-previous", "Previous window"),
   ("recent-windows next", "Recent windows"), ("recent-windows previous", "Recent windows, backward"),

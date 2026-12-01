@@ -640,6 +640,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `send-column-to-workspace up\|down\|<name>` | Move the focused column without following it. | unset |
 | `move-window-to-workspace up\|down\|<name>` | Move only the focused window and follow it. | unset |
 | `move-window-to-workspace-position <n>` | Same, by position. | unset |
+| `move-window-or-to-workspace up\|down` | Like `move-window`, but past the top or bottom of the stack, move the window to the adjacent workspace and follow it. | unset |
 | `send-window-to-workspace up\|down\|<name>` | Move only the focused window, without following it. | unset |
 | `send-window-to-workspace-position <n>` | Same, by position. | unset |
 | `move-column-to-monitor left\|right\|up\|down` | Move the focused column to the nearest monitor. | `mod-shift-cmd-<arrow>`, `mod-shift-cmd-h/j/k/l` |
@@ -732,7 +733,8 @@ next` opens the switcher until `recent-windows confirm` or `cancel`.
 `focus-window-or-workspace` gives the new workspace its remembered selection. It
 also switches workspace with no tiled window selected, stops at the first
 workspace without wrapping, and moves a floating selection beside tiled columns
-to the tiled layer like `focus-window`.
+to the tiled layer like `focus-window`. `move-window-or-to-workspace` follows the
+same rules for when it crosses, and a window alone in its column crosses at once.
 
 **Columns or monitors.** `focus-column-or-monitor` also switches monitor from an
 empty workspace, and that monitor keeps its remembered selection. A floating
