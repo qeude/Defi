@@ -163,6 +163,9 @@ public let commandSpecs: [CommandSpec] = [
   layout("focus-window-or-workspace", .workspace, .keywords( ["up", "down"])) { arguments, _ in
     .focusWindowOrWorkspace(try verticalDirection(arguments))
   },
+  layout("move-window-or-to-workspace", .workspace, .keywords( ["up", "down"])) { arguments, _ in
+    .moveWindowOrToWorkspace(try verticalDirection(arguments))
+  },
   layout("focus-window-previous", .workspace) { _, _ in .focusWindowPrevious },
   layout(
     "recent-windows", .workspace, .keywords(["next", "previous"])

@@ -45,6 +45,7 @@ public enum Command: Equatable, Codable, Sendable {
   case moveWindowToMonitor(Direction)
   case focusWindow(Direction)
   case focusWindowOrWorkspace(Direction)
+  case moveWindowOrToWorkspace(Direction)
   case focusWindowPrevious
   case focusWindowID(WindowID)
   /// Presses the window's close button: the focused window, or the one named.
@@ -124,7 +125,7 @@ public enum Command: Equatable, Codable, Sendable {
     case .activateFloating, .focusFloating:
       return CommandEffects(explicitlyFocusesFloating: true)
     case .focusColumn, .focusColumnOrMonitor, .moveColumnOrToMonitor, .focusWindow,
-      .focusWindowOrWorkspace, .focusWindowPrevious, .recentWindows, .centerColumn,
+      .focusWindowOrWorkspace, .moveWindowOrToWorkspace, .focusWindowPrevious, .recentWindows, .centerColumn,
       .centerVisibleColumns, .activateWindow, .reorderWorkspace, .toggleCheatsheet,
       .toggleOverview, .openSettings, .spawnShell, .closeWindow:
       return CommandEffects()

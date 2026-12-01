@@ -124,6 +124,9 @@ func overviewKeyAction(
     // shortcut: the overview keeps the move inside the strip; crossing monitors there
     // needs overview drops that carry a column.
     case .moveColumnOrToMonitor(let direction): return .layout(.moveColumn(direction))
+    // shortcut: the overview keeps the move inside the stack, like move-window.
+    case .moveWindowOrToWorkspace(.up): return .moveUp
+    case .moveWindowOrToWorkspace(.down): return .moveDown
     default:
       if command.editsSelectedLayout { return .layout(command) }
     }

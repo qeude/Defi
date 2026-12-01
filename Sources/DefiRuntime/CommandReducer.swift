@@ -82,10 +82,23 @@ public func resolvedCommand(
   default:
     break
   }
-  guard case .focusWindowOrWorkspace(let direction) = command,
-    let monitor = state.monitors.first(where: { $0.id == monitorID }) ?? state.monitors.first
+  let direction: Direction
+  let inStack: Command
+  let crossesWorkspace: Command
+  switch command {
+  case .focusWindowOrWorkspace(let value):
+    direction = value
+    inStack = .focusWindow(value)
+    crossesWorkspace = .focusWorkspace(.relative(value))
+  case .moveWindowOrToWorkspace(let value):
+    direction = value
+    inStack = .moveWindow(value)
+    crossesWorkspace = .moveWindowToWorkspaceTarget(.relative(value), follow: true)
+  default:
+    return command
+  }
+  guard let monitor = state.monitors.first(where: { $0.id == monitorID }) ?? state.monitors.first
   else { return command }
-  let crossesWorkspace = Command.focusWorkspace(.relative(direction))
   guard
     let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
     workspace.columns.indices.contains(workspace.focusedColumn)
@@ -95,7 +108,7 @@ public func resolvedCommand(
     direction == .up
     ? column.focusedWindow <= 0
     : column.focusedWindow >= column.windows.count - 1
-  return atStackEnd && workspace.focusedLayer == .tiled ? crossesWorkspace : .focusWindow(direction)
+  return atStackEnd && workspace.focusedLayer == .tiled ? crossesWorkspace : inStack
 }
 
 /// Crosses to the neighbouring monitor on the desk only from the strip edge in
@@ -456,7 +469,8 @@ public func reduce(
         throw ReducerError.unknownWindow(windowID)
       }
       focusWindow(windowID, state: &state)
-    case .focusMonitor, .focusWindowOrWorkspace, .focusColumnOrMonitor, .moveColumnOrToMonitor:
+    case .focusMonitor, .focusWindowOrWorkspace, .moveWindowOrToWorkspace, .focusColumnOrMonitor,
+      .moveColumnOrToMonitor:
       break
     case .joinWindow(let direction), .consumeOrExpelWindow(let direction),
       .swapWindow(let direction):
@@ -719,7 +733,7 @@ private func commandMutatesNativeFullscreenSelection(_ command: Command) -> Bool
   switch command {
   case .moveColumn, .moveWindow, .moveColumnToMonitor, .moveColumnOrToMonitor, .moveWindowToMonitor,
     .moveWindowToWorkspace, .sendWindowToWorkspace, .cycleWidth,
-    .moveColumnToWorkspace, .moveWindowToWorkspaceTarget,
+    .moveColumnToWorkspace, .moveWindowToWorkspaceTarget, .moveWindowOrToWorkspace,
     .reorderWorkspace, .moveWorkspaceToMonitor,
     .maximizeColumn, .setColumnWidth, .expandColumnToAvailableWidth, .centerColumn, .centerVisibleColumns,
     .pinColumn,
