@@ -45,6 +45,7 @@ extension MacOSPlatform {
     displayConfigurationHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseGestureStartedHandler: @escaping @NavigationActor @Sendable (WindowID?) -> Void = { _ in },
     mouseGestureHandler: @escaping @NavigationActor @Sendable () -> Void = {},
+    mouseReleaseHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     activatedWindowHandler: @escaping @NavigationActor @Sendable (WindowID, TimeInterval) -> Void = { _, _ in }
   ) {
     guard eventMonitor == nil else { return }
@@ -354,6 +355,9 @@ extension MacOSPlatform {
       }
       if platformEventCancelsMouseAnimation(kind) {
         NavigationActor.enqueue { mouseGestureHandler() }
+      }
+      if kind == .mouseRelease {
+        NavigationActor.enqueue { mouseReleaseHandler() }
       }
       self?.deliverObservation { handler() }
     }

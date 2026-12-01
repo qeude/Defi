@@ -371,6 +371,10 @@ final class Daemon {
           guard self?.desktopSessionActive == true else { return }
           self?.needsDesktopSync = true
         },
+        mouseReleaseHandler: { [weak self] in
+          guard self?.desktopSessionActive == true else { return }
+          self?.dropPreviewedWindowOnRelease()
+        },
         activatedWindowHandler: { [weak self] windowID, activatedAt in
           guard self?.desktopSessionActive == true else { return }
           self?.focusActivatedWindow(windowID, activatedAt: activatedAt)

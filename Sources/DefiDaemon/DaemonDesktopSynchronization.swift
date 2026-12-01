@@ -811,7 +811,11 @@ extension Daemon {
         } else {
           false
         }
-      if snapshot.leftMouseButtonDown {
+      // A drop the release already applied ends the gesture: a snapshot read before the
+      // release must not carry the window again, nor drop it a second time.
+      if mouseGestureDroppedOnOverlay, activelyResizedWindowID == nil {
+        finishMouseGestureTracking()
+      } else if snapshot.leftMouseButtonDown {
         activelyResizedWindowID = gestureWindowID
         if let gestureWindowID, state.windows[gestureWindowID]?.floating == false,
           let actualFrame, let mouseGestureInitialFrame
