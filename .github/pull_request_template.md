@@ -6,8 +6,8 @@
 
 <!-- Name the commands you ran and what they showed. See CONTRIBUTING.md. -->
 
-- [ ] `make verify`
-- [ ] Desktop tests (`make verify-desktop FILTER='…'`): which ones, and why those
+- [ ] `script/dev.sh verify`
+- [ ] Desktop tests (`script/dev.sh verify-desktop '…'`): which ones, and why those
 - [ ] Tried the installed build by hand (animation, focus, parking, hotkeys, Dock,
       Command-Tab, mouse, or multiple displays)
 - [ ] Not needed: documentation only

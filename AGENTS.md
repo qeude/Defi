@@ -21,7 +21,7 @@ sign-off before breaking it.
 
 ## Ways to hurt the maintainer's session
 
-1. **Showing things on their desktop.** `make verify` must stay invisible: a
+1. **Showing things on their desktop.** `script/dev.sh verify` must stay invisible: a
    test that orders a real window or panel on screen runs only in CI or with
    `DEFI_E2E=1`. Run repros in the `defi-e2e` VM, or under the desktop
    reservation described under Verification.
@@ -267,10 +267,10 @@ Choose verification by the changed behavior:
 
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
-- Code, tests, or build configuration: run `make verify`.
+- Code, tests, or build configuration: run `script/dev.sh verify`.
   This runs `swift build`, non-desktop Swift tests, and workflow tests.
 - Platform integration, daemon startup, packaging, or desktop-visible behavior:
-  `make verify-desktop FILTER='DesktopE2ETests/(testA|testB)$'` prepares a signed
+  `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` prepares a signed
   bundle, waits for the desktop, then installs it and runs native tests. By
   default, run only the desktop tests covering the interactions you changed.
   Widen the selection, up to the whole suite, wherever you suspect a side
@@ -278,10 +278,10 @@ Choose verification by the changed behavior:
   maps to. Report the chosen tests and why. To prepare first and take the
   desktop later, run `script/verify.sh local --stage`, then
   `script/verify.sh desktop <run-directory> --filter …`. Before tagging a
-  release, run `make verify-desktop` unfiltered on the release commit; it
+  release, run `script/dev.sh verify-desktop` unfiltered on the release commit; it
   certifies the batch of changes the scoped runs let through. Also run
-  `make perf-release` on the version bump and commit `perf/releases/v<version>.*`. Inspect progress
-  with `make verify-status` or `script/verify.sh status [run-directory]`.
+  `script/dev.sh perf-release` on the version bump and commit `perf/releases/v<version>.*`. Inspect progress
+  with `script/dev.sh verify-status` or `script/verify.sh status [run-directory]`.
   Desktop tests use Defi-owned fixture windows only. A run with one display
   reports the two-display lane under `desktop.not_run`; that lane is not
   covered, so name it in the handoff. The render budget is an opt-in perf
@@ -315,7 +315,7 @@ Each VM session boots a throwaway clone, `defi-e2e-session`, and deletes it on e
 session writes in the guest survives it. Do manual guest work in `script/vm.sh shell [CMD]`: never
 `tart run defi-e2e` itself, which writes to the image every session clones. Only
 `script/vm.sh prepare` changes the image; it keeps it at its bare minimum, points the guest's developer
-tools (including `/usr/bin/python3`) at the host's Xcode in the shared folder, and keeps macOS from
+tools at the host's Xcode in the shared folder, and keeps macOS from
 staging updates. Never install tools in the image (Homebrew packages, Command Line Tools, browsers), and
 never remove `/opt/homebrew/bin/tart-guest-agent`, which `tart exec` needs.
 
@@ -366,7 +366,16 @@ Default to no comment. Write one only for a constraint, a platform quirk, or an
 invariant the code cannot show, in one line where you can. Leave history and
 the fix you just made to the commit message.
 
+Write developer scripts in bash, or as a `defi-dev` command in Swift: a module
+under `script/tools/`, run with `script/dev.sh COMMAND`. Never Python: CI
+rejects any `.py` file.
+
 ## Agent skills
+
+### Visual proof
+
+Before calling an animation, overlay, gesture or glitch fix smooth, or showing
+a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
 
 ### Issue tracker
 

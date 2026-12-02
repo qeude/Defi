@@ -64,7 +64,7 @@ meta="$(jq --arg guest "macOS $(vm 'sw_vers -productVersion') $(vm 'sysctl -n hw
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {guest: $guest, measured_at: $at}' "$run/meta.json")"
 printf '%s\n' "$meta" > "$run/meta.json"
 
-python3 script/perf_report.py "$run" "$base" "$candidate"
+script/dev.sh perf-report "$run" "$base" "$candidate"
 base_version="$(jq -r --arg l "$base" '.builds[$l].version' "$run/results.json")"
 candidate_version="$(jq -r --arg l "$candidate" '.builds[$l].version' "$run/results.json")"
 if [[ "$candidate_version" != "$base_version" ]]; then
