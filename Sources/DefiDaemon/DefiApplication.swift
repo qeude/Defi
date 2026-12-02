@@ -12,6 +12,8 @@ struct DefiDaemonMain: App {
   private let menuBarController: MenuBarController
 
   init() {
+    // macOS 15 aborts on a status item created before NSApplication connects to the WindowServer.
+    _ = NSApplication.shared
     Self.migrateLegacyPreferences()
     do {
       let options = try DaemonOptions(arguments: Array(CommandLine.arguments.dropFirst()))
