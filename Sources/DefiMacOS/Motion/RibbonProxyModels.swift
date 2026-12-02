@@ -104,6 +104,12 @@ func ribbonProxyShows(_ frame: CGRect, in bounds: CGRect) -> Bool {
   return visible.width > 4 && visible.height > 4
 }
 
+/// A window the layout keeps parked (another workspace's) moves with a released gesture's
+/// stack, not to its parking slot: retargeted there, it crossed the screen.
+func ribbonProxySettlesWithStack(_ from: CGRect, _ to: CGRect, in bounds: CGRect) -> Bool {
+  from == to && !ribbonProxyShows(to, in: bounds)
+}
+
 func ribbonProxyDistance(_ frame: Rect, _ area: Rect) -> Double {
   let gap = max(area.x - frame.x - frame.width, frame.x - area.x - area.width, 0)
   guard gap == 0 else { return gap }

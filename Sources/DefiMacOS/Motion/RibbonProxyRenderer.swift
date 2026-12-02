@@ -226,6 +226,10 @@ final class RibbonProxyPresenter {
   /// the drawn ribbon at that speed.
   private var panRelease: CGPoint?
   var releasesPan: Bool { panRelease != nil }
+  /// One window of the gesture and where it rests: how far the fingers drew the stack.
+  private var panAnchor: (layer: CALayer, rest: CGPoint)?
+  /// What brings the released stack back to rest, when nothing shown moves it (an empty workspace).
+  private var panReturn = CGPoint.zero
   /// Resized windows whose fresh capture the landing waits for.
   private var awaitingFresh: Set<WindowID> = []
   /// Windows shown with their icon, until a picture newer than `veiledSince` arrives.
@@ -317,8 +321,10 @@ final class RibbonProxyPresenter {
     var shown = windows.filter {
       $0.id != draggedWindowID
         && (keepsOffscreen || drawnOnScreen.contains($0.id) || $0.from.ribbonIntersects(area) || $0.to.ribbonIntersects(area))
+        && !(panRelease != nil && ribbonProxySettlesWithStack(local($0.from, area), local($0.to, area),
+          in: layers.root.bounds))
     }
-    guard !shown.isEmpty || holds else {
+    guard !shown.isEmpty || holds || panRelease != nil else {
       // Windows moving off screen under a running hold stay hidden; the hold goes on.
       if presenting, holdUntil > CACurrentMediaTime() { lastFallback = "held"; return false }
       return fallback("no-visible-window")
@@ -433,7 +439,7 @@ final class RibbonProxyPresenter {
       var velocity = inFlight[window.id]?.velocity ?? .zero
       // Entering mid-flight, it rides with its drawn neighbour: from rest, a gap opened between them.
       let carried = current == nil && !window.appears && !window.pinned && !window.floats
-        ? ribbonProxyEnteringStart(from, beside: inFlight.values.filter { !$0.floats }) : nil
+        ? ribbonProxyEnteringStart(from, to: local(window.to, area), beside: inFlight.values.filter { !$0.floats }) : nil
       if let carried { (from, velocity) = carried }
       var to = local(window.to, area)
       // Already leaving the screen (a switch cut short by a focus change): it keeps its
@@ -509,9 +515,12 @@ final class RibbonProxyPresenter {
       }
     }
     if let releasedPan {
+      // Nothing shown moves (an empty workspace, or only stills): the stack returns by itself.
+      if hypot(rigid.x, rigid.y) < 1 { rigid = panReturn }
       for (id, layer) in windowLayers where !shownIDs.contains(id) {
         let from = (layer.presentation() ?? layer).frame
-        ribbonProxyMove(layer, from: from, to: from.offsetBy(dx: rigid.x, dy: rigid.y), velocity: releasedPan)
+        let launched = ribbonProxyMove(layer, from: from, to: from.offsetBy(dx: rigid.x, dy: rigid.y), velocity: releasedPan)
+        stop = max(stop, ribbonProxyVisualStop(travel: hypot(rigid.x, rigid.y), velocity: launched))
       }
     }
     if case .dropping = drag { drag = .idle }
@@ -1168,6 +1177,7 @@ final class RibbonProxyPresenter {
         if !vertical, abs(frame.minY - rest.minY) < 1 { shift = Double(frame.minX - rest.minX) }
       }
     }
+    panAnchor = rests.first.map { (layer: $0.0, rest: $0.1) }
     RibbonProxyPointerTrack.shared.set(.pan(RibbonProxyPan(id: id, area: layers.area, ribbon: rests,
       vertical: vertical, start: shift, scale: scale, bounds: ribbonPanBounds(bounds, start: shift),
       dimension: dimension, stiffness: stiffness)), display: display)
@@ -1181,6 +1191,10 @@ final class RibbonProxyPresenter {
   /// `velocity` points per second (global coordinates). Without one soon, the overlay lifts.
   func endPan(velocity: Double, vertical: Bool) {
     guard drag == .panning else { return }
+    panReturn = panAnchor.map { anchor in
+      let drawn = (anchor.layer.presentation() ?? anchor.layer).position
+      return CGPoint(x: anchor.rest.x - drawn.x, y: anchor.rest.y - drawn.y)
+    } ?? .zero
     releasePointerTrack()
     drag = .idle
     panRelease = vertical ? CGPoint(x: 0, y: -velocity) : CGPoint(x: velocity, y: 0)
@@ -1859,8 +1873,10 @@ func ribbonProxySpringVelocity(from: CGPoint, to: CGPoint, elapsed: TimeInterval
 typealias RibbonProxyDrawn = (from: CGRect, drawn: CGRect, velocity: CGPoint, floats: Bool)
 
 /// Where a window entering mid-flight starts: as far from its planned start as its nearest
-/// drawn neighbour in its row, at the edge they share, moving with it.
-func ribbonProxyEnteringStart(_ from: CGRect, beside drawn: [RibbonProxyDrawn]) -> (from: CGRect, velocity: CGPoint)? {
+/// drawn neighbour in its row, at the edge they share, moving with it. A window that stays
+/// put (parked on another workspace) rides nothing: carried, it crossed the screen back to its slot.
+func ribbonProxyEnteringStart(_ from: CGRect, to: CGRect, beside drawn: [RibbonProxyDrawn]) -> (from: CGRect, velocity: CGPoint)? {
+  guard from != to else { return nil }
   func gap(_ other: CGRect) -> Double { max(other.minX - from.maxX, from.minX - other.maxX) }
   guard let neighbour = drawn.filter({ $0.from.minY < from.maxY && from.minY < $0.from.maxY })
     .min(by: { gap($0.from) < gap($1.from) }) else { return nil }
