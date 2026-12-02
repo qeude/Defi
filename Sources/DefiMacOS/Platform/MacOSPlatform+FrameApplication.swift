@@ -683,7 +683,8 @@ extension MacOSPlatform {
         skippedWindowIDs: skippedWindowIDs, hiddenWindowIDs: hiddenWindowIDs, allWindows: allWindows,
         toggledScratchpad: toggled, isLifecycle: source == "window-lifecycle-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
-          hasRibbon: !ribbon.isEmpty || !toggled.isEmpty, workspaceShift: monitor.workspaceShift))
+          hasRibbon: !ribbon.isEmpty || !toggled.isEmpty || presenter.releasesPan,
+          workspaceShift: monitor.workspaceShift))
       if released, !shown { presenter.landDrop() }
       if monitor.workspaceShift != nil, !shown { slid = false }
     }
