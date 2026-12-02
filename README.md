@@ -23,7 +23,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-https://github.com/user-attachments/assets/1b1a4250-9940-42c3-b99b-614b77b053b7
+https://github.com/user-attachments/assets/677f3d5e-28ca-412a-9380-e9df3eed48e6
 
 Defi lays out your windows as columns on a strip that scrolls sideways. Each new
 window adds a column, and focusing one off screen scrolls it into view. Clicks,
