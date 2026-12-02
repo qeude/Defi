@@ -75,6 +75,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case overviewSearchBar
   case namedWorkspaces
   case defaultWorkspace
+  case workspaceNameOnSwitch
   case addAppRule
   case appRules
 
@@ -146,6 +147,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .overviewSearchBar: (.appearance, "Show search bar", "overview.search_bar filter type to filter")
     case .namedWorkspaces: (.workspaces, "Named workspaces", "workspaces.names workspace name rename reorder add delete")
     case .defaultWorkspace: (.workspaces, "Default workspace", "workspaces.default startup workspace")
+    case .workspaceNameOnSwitch: (.workspaces, "Show the workspace name when switching", "workspaces.show_name_on_switch hud overlay announce lost")
     case .addAppRule: (.appRules, "Add App Rule", "rules application rule add")
     case .appRules: (.appRules, "Application rules", "rules app rules add edit reorder remove")
     }

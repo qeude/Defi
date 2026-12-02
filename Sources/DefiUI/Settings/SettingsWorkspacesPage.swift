@@ -56,6 +56,13 @@ struct WorkspaceSettingsView: View {
         }
         .settingsSearchTarget(.defaultWorkspace)
       }
+      Section("Switching", symbol: "arrow.up.arrow.down", color: .orange) {
+        settingsToggle(
+          model, title: SettingsOption.workspaceNameOnSwitch.title, table: "workspaces",
+          key: "show_name_on_switch", value: model.config.workspaces.showNameOnSwitch
+        )
+          .settingsSearchTarget(.workspaceNameOnSwitch)
+      }
       if model.displays.isEmpty {
         Section("Displays", symbol: "display", color: .cyan) {
           Text("No display identity is available. Display affinity remains unchanged.")

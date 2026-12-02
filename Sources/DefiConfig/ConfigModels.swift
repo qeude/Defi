@@ -459,14 +459,17 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
   public var defaultName: String?
   public var monitors: [String: Int]
   public var monitorIDs: [String: String]
+  public var showNameOnSwitch: Bool
 
   public init(
     names: [String] = [],
     icons: [String: String] = [:],
     defaultName: String? = nil,
     monitors: [String: Int] = [:],
-    monitorIDs: [String: String] = [:]
+    monitorIDs: [String: String] = [:],
+    showNameOnSwitch: Bool = false
   ) {
+    self.showNameOnSwitch = showNameOnSwitch
     self.icons = icons
     self.names = names
     self.defaultName = defaultName ?? names.first
@@ -480,6 +483,7 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
     case defaultName = "default"
     case monitors
     case monitorIDs = "monitor_ids"
+    case showNameOnSwitch = "show_name_on_switch"
   }
 
   public init(from decoder: Decoder) throws {
@@ -498,6 +502,8 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
     monitorIDs =
       try values.decodeIfPresent([String: String].self, forKey: .monitorIDs)
       ?? defaults.monitorIDs
+    showNameOnSwitch =
+      try values.decodeIfPresent(Bool.self, forKey: .showNameOnSwitch) ?? defaults.showNameOnSwitch
   }
 }
 
