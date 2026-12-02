@@ -431,6 +431,9 @@ func usageError(_ message: String) -> Never {
   exit(2)
 }
 
+// Ctrl-C ends the trials but still reinstalls the original bundle and restores the session, as Python did.
+nonisolated(unsafe) var interrupted: sig_atomic_t = 0
+
 func probe(_ arguments: [String]) throws {
   var output: String?, bundles: [String] = [], trials = 2, rounds = 1, only: String?
   var native = false, profile = false, costOnly = false
@@ -502,10 +505,12 @@ func probe(_ arguments: [String]) throws {
   try session("checkpoint", checkpoint)
   try session("start")
   var results: [JSON] = []
+  signal(SIGINT) { _ in interrupted = 1 }
   var failure: Error?
   do {
     for index in 0..<trials {
       for (label, path) in index % 2 == 0 ? builds : builds.reversed() {
+        if interrupted != 0 { throw ProbeError("interrupted") }
         if let path { try install(realpath(path) ?? URL(fileURLWithPath: path).standardizedFileURL.path) }
         try waitForIdle(timeout: 60)
         var result = try trial(out, "\(label)-\(index)", rounds, native ? "native" : only, profile: profile, costOnly: costOnly)

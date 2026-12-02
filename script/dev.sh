@@ -10,8 +10,8 @@ command="${1:-help}"
 script="$ROOT/script/${command//-/_}.sh"
 
 build_tools() {
-  swift build -c release --package-path "$TOOLS" -q >&2
-  echo "$TOOLS/.build/release/defi-dev"
+  # set -e does not apply inside $(build_tools), so chain the build to the path.
+  swift build -c release --package-path "$TOOLS" -q >&2 && echo "$TOOLS/.build/release/defi-dev"
 }
 
 case "$command" in
