@@ -71,9 +71,9 @@ vm_prepare() {
 vm 'defaults write com.apple.WindowManager StandardHideWidgets -int 1; rm -rf ~/Library/Caches/* 2>/dev/null; true'
 vm 'sudo -n sh -s' <<'GUEST'
 mdutil -a -i off >/dev/null 2>&1
-# Guest tools such as /usr/bin/python3 resolve through the shared host Xcode, not Command Line Tools.
+# Guest developer tools resolve through the shared host Xcode, not Command Line Tools.
 ln -sfn "/Volumes/My Shared Files/xcode" /Applications/Xcode.app && xcode-select -s /Applications/Xcode.app ||
-  echo "The guest could not select the shared Xcode; /usr/bin/python3 will not work in it" >&2
+  echo "The guest could not select the shared Xcode; its developer tools will not work" >&2
 for k in AutomaticDownload ConfigDataInstall CriticalUpdateInstall AutomaticallyInstallMacOSUpdates; do
   defaults write /Library/Preferences/com.apple.SoftwareUpdate "$k" -bool false
 done

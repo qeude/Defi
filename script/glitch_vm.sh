@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs script/glitch_bench.py in the defi-e2e VM for one or more staged bundles, leaving the user's desktop alone.
+# Runs the glitch bench (script/tools/glitch_bench) in the defi-e2e VM for one or more staged bundles, leaving the user's desktop alone.
 # Usage: script/glitch_vm.sh OUT LABEL=BUNDLE... [-- BENCH ARGS]
 # Each bundle runs from ~/defi-glitch/LABEL/Defi.app with its own TCC rows; the guest's installed app,
 # config and grants are restored afterwards. DEFI_VM_SECOND_DISPLAY=1 adds a virtual display.
@@ -23,6 +23,7 @@ if [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
   mkdir -p .build/glitch
   swiftc -O -parse-as-library Tests/Fixtures/PerformanceFixture.swift -o .build/glitch/PerformanceFixture
   swiftc -O Tests/Fixtures/GlitchCamera.swift -o .build/glitch/GlitchCamera
+  script/dev.sh --build >/dev/null
   if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
     clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
       Tests/Fixtures/VirtualDisplayFixture.m -o .build/glitch/DefiVirtualDisplay
@@ -54,8 +55,9 @@ vm "[ -f ~/.glitch-daemon-was-running ] || ! pgrep -x defi-daemon >/dev/null || 
 # A config without its backup is never overwritten: cleanup would then delete it.
 printf '[layout]\ndefault_column_width = %s\n\n[menu_bar]\nenabled = false\n%b' "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" |
   vm "[ -f ~/.glitch-config.orig ] || [ -f ~/.glitch-config-created ] || [ ! -f ~/.config/defi/config.toml ] || { echo 'config.toml has no backup' >&2; exit 1; }; [ -f ~/.config/defi/config.toml ] || touch ~/.glitch-config-created; cat > ~/.config/defi/config.toml"
-for tool in PerformanceFixture GlitchCamera; do vm "cat > $G/tools/$tool && chmod +x $G/tools/$tool" < ".build/glitch/$tool"; done
-vm "cat > $G/glitch_bench.py" < script/glitch_bench.py
+for tool in .build/glitch/PerformanceFixture .build/glitch/GlitchCamera script/tools/.build/release/defi-dev; do
+  vm "cat > $G/tools/${tool##*/} && chmod +x $G/tools/${tool##*/}" < "$tool"
+done
 
 grant() { # grant CLIENT SERVICE...: copies the installed daemon's row shape for a path client
   local client="$1"; shift
@@ -76,18 +78,7 @@ for entry in "${BUNDLES[@]}"; do
 done
 # macOS's monthly "bypass the private window picker" alert would cover the windows the camera reads.
 APPROVALS='/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'
-vm "[ -f ~/.glitch-approvals.orig ] || cp '$APPROVALS' ~/.glitch-approvals.orig; /usr/bin/python3 -c \"
-import plistlib, sys, datetime
-path = sys.argv[1]
-data = plistlib.load(open(path, 'rb'))
-now = datetime.datetime.utcnow()
-entry = {'kScreenCaptureAlertableUsageCount': 1, 'kScreenCaptureApprovalLastAlerted': now,
-         'kScreenCaptureApprovalLastUsed': now, 'kScreenCapturePrivacyHintDate': now + datetime.timedelta(days=30),
-         'kScreenCapturePrivacyHintPolicy': 2592000}
-for key in sys.argv[2:]:
-    data[key] = dict(entry)
-plistlib.dump(data, open(path, 'wb'))
-\" '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
+vm "[ -f ~/.glitch-approvals.orig ] || cp '$APPROVALS' ~/.glitch-approvals.orig; $G/tools/defi-dev glitch-bench approve-capture '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
 # A staged daemon opened by its bundle also needs the bundle-id row for Screen Recording.
 CAPTURE=2; [[ "${DEFI_GLITCH_NO_CAPTURE:-0}" != 1 ]] || CAPTURE=0
 # Saved once, so a killed run keeps the first copy; cleanup restores it.
@@ -107,7 +98,7 @@ for entry in "${BUNDLES[@]}"; do
   echo "== $label"
   vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c '\"$app/Contents/MacOS/defi\" service start >/dev/null; for i in \$(seq 60); do \"$app/Contents/MacOS/defi\" status 2>/dev/null | grep -q ^running && break; sleep 0.5; done; \"$app/Contents/MacOS/defi\" status | tr \" \" \"\\n\" | grep -E \"^(running|windows|overviewPermission|displayHz)\"'"
   vm "killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
-  vm "sudo -n launchctl asuser 501 sudo -n -u admin /usr/bin/python3 -u $G/glitch_bench.py $app $G/out-$label ${BENCH_ARGS[*]:-}" 2>&1 | tee "$OUT/$label.log" || failed=1
+  vm "sudo -n launchctl asuser 501 sudo -n -u admin $G/tools/defi-dev glitch-bench $app $G/out-$label ${BENCH_ARGS[*]:-}" 2>&1 | tee "$OUT/$label.log" || failed=1
   vm "sudo -n launchctl asuser 501 sudo -n -u admin \"$app/Contents/MacOS/defi\" service stop >/dev/null 2>&1; pkill -x defi-daemon; log show --last 30m --style compact --predicate 'process == \"defi-daemon\" and messageType == fault' 2>/dev/null | tail -20 > $G/out-$label/faults.txt; ls ~/Library/Logs/DiagnosticReports | grep -i defi > $G/out-$label/crashes.txt; true"
   vm "cd $G/out-$label && tar -cf - --exclude fixtures ." | (mkdir -p "$OUT/$label" && tar -C "$OUT/$label" -xf -)
 done

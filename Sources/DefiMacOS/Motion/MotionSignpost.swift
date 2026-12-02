@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Brackets every animation in Points of Interest so `script/fluidity_probe.py` judges render
+/// Brackets every animation in Points of Interest so `script/tools/fluidity_probe` judges render
 /// gaps only while something moves; a still screen renders nothing and is not a dropped frame.
 package enum MotionSignpost {
   private static let log = OSLog(subsystem: "com.qeude.defi", category: .pointsOfInterest)

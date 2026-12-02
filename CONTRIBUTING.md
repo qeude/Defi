@@ -6,8 +6,8 @@ behavior, and configuration may change before the first stable release.
 ```sh
 git clone https://github.com/qeude/Defi.git
 cd Defi
-make run       # build, sign, install, and launch
-make verify    # build, tests, and workflow checks; never touches your desktop
+script/dev.sh run     # build, sign, install, and launch
+script/dev.sh verify  # build, tests, and workflow checks; never touches your desktop
 ```
 
 **Contents**: [Prerequisites](#prerequisites) · [Build and run](#build-and-run) ·
@@ -24,7 +24,7 @@ make verify    # build, tests, and workflow checks; never touches your desktop
 
 ## Build and run
 
-`make run` (`./script/build_and_run.sh`) installs `~/Applications/Defi.app` and
+`script/dev.sh run` (`script/build_and_run.sh`) installs `~/Applications/Defi.app` and
 launches it. It needs a full Xcode installation and a signing identity:
 
 - **One Apple Development identity**: nothing to do.
@@ -47,26 +47,26 @@ config, Defi uses its built-in Control-Option shortcuts and unnamed workspaces.
 
 ## Checks
 
-Every check runs through `make` and needs only the Swift toolchain and tools
+Every check runs through `script/dev.sh` and needs only the Swift toolchain and tools
 macOS ships, such as `jq` and `lockf`.
 
 | Command | What it does | Touches your desktop |
 | --- | --- | --- |
-| `make test` | Swift tests; desktop tests skip themselves. | No |
-| `make verify` | Build, Swift tests without `DesktopE2ETests`, and the workflow checks in `Tests/Verification`, recorded under `dist/verification/`. | No |
-| `make verify-desktop FILTER='…'` | `make verify`, then installs the signed build and runs the selected desktop tests. | Yes |
-| `make verify-status` | Shows the progress of a running verification. | No |
-| `make install` | Builds, installs, and checks the installed daemon starts. | Yes |
+| `script/dev.sh test` | Swift tests; desktop tests skip themselves. | No |
+| `script/dev.sh verify` | Build, Swift tests without `DesktopE2ETests`, and the workflow checks in `Tests/Verification`, recorded under `dist/verification/`. | No |
+| `script/dev.sh verify-desktop '…'` | `script/dev.sh verify`, then installs the signed build and runs the selected desktop tests. | Yes |
+| `script/dev.sh verify-status` | Shows the progress of a running verification. | No |
+| `script/dev.sh install` | Builds, installs, and checks the installed daemon starts. | Yes |
 
 Run the desktop tests that cover the interactions you changed, and widen the
 selection, up to the whole suite, wherever a side effect is plausible:
 
 ```sh
-make verify-desktop FILTER='DesktopE2ETests/(testFocusFollowsLatestNativeIntent|testTiledFocusKeepsFloatingWindowAboveIt)$'
+script/dev.sh verify-desktop 'DesktopE2ETests/(testFocusFollowsLatestNativeIntent|testTiledFocusKeepsFloatingWindowAboveIt)$'
 ```
 
-Omit `FILTER` for the full suite, which is required on the release commit before
-tagging. `make verify-desktop` runs `script/verify.sh full`: it prepares locally,
+Omit the filter for the full suite, which is required on the release commit before
+tagging. `script/dev.sh verify-desktop` runs `script/verify.sh full`: it prepares locally,
 never installs after a failed preparation, then waits for the shared desktop
 reservation. It needs exactly one installed daemon running, for its session
 checkpoint. Desktop tests drive only Defi-owned fixture windows. They need
@@ -75,7 +75,7 @@ otherwise. Automated checks do not certify animation quality or realistic Dock
 and Command-Tab interactions, so inspect those by hand when your change affects
 them.
 
-`make verify` forces `DEFI_E2E=0` even if your shell enabled it. Tests using
+`script/dev.sh verify` forces `DEFI_E2E=0` even if your shell enabled it. Tests using
 AppKit notification centers or fake AX elements stay local; real window changes,
 event posting, and global hotkey capture belong in `DesktopE2ETests`.
 
@@ -98,7 +98,7 @@ script/verify.sh desktop dist/verification/<run-directory> --wait --filter Deskt
 
 This installs that exact bundle without rebuilding, and rejects it if the
 sources or the bundle changed. Follow progress from another terminal with
-`make verify-status` or `script/verify.sh status dist/verification/<run-directory>`.
+`script/dev.sh verify-status` or `script/verify.sh status dist/verification/<run-directory>`.
 
 <details>
 <summary>Reading a verification report</summary>
@@ -167,7 +167,7 @@ script/desktop_lock.sh --wait bash
 # Restore the original workspace, confirm one daemon, then exit to release the desktop.
 ```
 
-`make install` and `./script/test_desktop.sh [DesktopE2ETests/testName]` use the
+`script/dev.sh install` and `./script/test_desktop.sh [DesktopE2ETests/testName]` use the
 same reservation. The test script restores a previously running service on
 success, failure, or interruption.
 
@@ -277,7 +277,7 @@ may only live in a protected GitHub Actions secret for automated signing.
 ### Automated releases
 
 1. On the branch that bumps the version and build number in
-   `Support/Defi-Info.plist`, run `make perf-release` and commit the
+   `Support/Defi-Info.plist`, run `script/dev.sh perf-release` and commit the
    `perf/releases/v<version>.json` and `.md` it writes (see
    [Release performance check](PERFORMANCE.md#release-performance-check)). The
    Release workflow refuses a tag without them.
@@ -362,6 +362,11 @@ stanza, remove `com.apple.quarantine` in `postflight`, and zap:
 
 ## Development scripts
 
+`script/dev.sh` is the single entry point: `script/dev.sh` alone lists every
+command. Besides its built-ins (`build`, `test`, `run`, `install`, `verify`,
+`verify-desktop`, `verify-status`), it runs each script below by name, with
+dashes, such as `script/dev.sh glitch-vm`, and each Swift tool in `script/tools`.
+
 | Script | Purpose |
 | --- | --- |
 | `build_and_run.sh` | Build, sign, install, and launch Defi; `--install-staged` reuses a prepared bundle. |
@@ -376,9 +381,9 @@ stanza, remove `com.apple.quarantine` in `postflight`, and zap:
 | `setup_release_certificate.sh` | Create the stable local release certificate. |
 | `package_release.sh` | Package the signed app as a ZIP and DMG with checksums. |
 | `update_homebrew_release.sh` | Open a Cask update PR from a published release checksum. |
-| `install.sh` | The end-user install script the README points to. |
-| `perf_release.sh` | Release performance check: previous release against the candidate, in the VM (needs Tart, jq, Python 3). |
-| `glitch_vm.sh` | Optional: count visible glitches, focus errors and incoherent states per scenario for one or more staged bundles, in the VM; `glitch_table.py` compares runs side by side. |
-| `fluidity_probe.py` | Optional: A/B of two builds per user action on the real display: render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost (needs Python 3); `fluidity_report.py` tables a run against pooled base trials. |
+| `install.sh` | The end-user install script the README points to; not a `dev.sh` command. |
+| `perf_release.sh` | Release performance check: previous release against the candidate, in the VM (needs Tart and jq). |
+| `glitch_vm.sh` | Optional: count visible glitches, focus errors and incoherent states per scenario for one or more staged bundles, in the VM; `script/dev.sh glitch-table` compares runs side by side. |
+| `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against pooled base trials, `perf-report` summarizes a `perf_release.sh` run. |
 
 See [PERFORMANCE.md](PERFORMANCE.md) for performance investigation.

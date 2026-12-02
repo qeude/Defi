@@ -128,7 +128,7 @@ promotion.
 
 ## Release performance check
 
-Before tagging, `make perf-release` (`script/perf_release.sh [BASE [CANDIDATE]]`)
+Before tagging, `script/dev.sh perf-release [BASE [CANDIDATE]]`
 measures the candidate against the previous release tag and writes
 `dist/perf/<run>/report.md` and `results.json`. A candidate whose version
 differs from the base also writes `perf/releases/v<version>.json` and `.md`.

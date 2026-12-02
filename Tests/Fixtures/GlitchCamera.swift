@@ -1,4 +1,4 @@
-// Test-only observer for script/glitch_bench.py, run in the defi-e2e VM: logs what the screen shows.
+// Test-only observer for the glitch bench (script/tools/glitch_bench), run in the defi-e2e VM: logs what the screen shows.
 // Usage: GlitchCamera OUT.jsonl HUE,HUE,...   records until stdin closes
 //        GlitchCamera click X Y               a real left click at CG coordinates
 //        GlitchCamera key PID KEYCODE         one key press delivered to that process only

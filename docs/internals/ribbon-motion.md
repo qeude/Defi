@@ -17,7 +17,7 @@ Zero hitches is not reached on any overlay motion, and no public API or tested
 private call removes the rest. On a 5K 120 Hz display (M1 Pro), a replica of the
 overlay alone drops about 0.4 frames per motion; Defi drops about 3.5. The
 difference is the real windows moving under the overlay, translucent or opaque.
-`script/fluidity_probe.py` shows native moves account for about half the
+`script/tools/fluidity_probe` shows native moves account for about half the
 hitches, mostly in the first 100 ms and after 300 ms; the rest belongs to the
 start and the landing. Instruments labels about a third "potentially expensive
 app update", few "expensive render", and gives the rest no cause.
@@ -27,7 +27,7 @@ cannot judge a change: compare several runs of each variant against several
 controls. The probe now also judges cadence: the share of render gaps of at most
 10 ms inside each `motion` signpost, and the worst gap. Base runs drift more
 between runs than within one, so a gain counts only when every trial lies beyond
-every pooled base trial (`script/fluidity_report.py`).
+every pooled base trial (`script/tools/fluidity_report`).
 
 ## Lead before a motion from rest
 
