@@ -53,6 +53,9 @@ struct ParkingTests {
     (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [rightFrame], -1_199, 40),
     (externalFrame, Rect(x: 0, y: 30, width: 2_514, height: 1_367), [Rect(x: -1_512, y: 0, width: 1_512, height: 982)],
       2_559, 40),
+    // a display below the far edge, clear of the window's rows, leaves that edge free
+    (externalFrame, Rect(x: 0, y: 30, width: 2_514, height: 1_367), [Rect(x: -1_512, y: 1_440, width: 1_512, height: 982)],
+      -1_199, 40),
   ] as [(Rect, Rect, [Rect], Double, Double)])
   func `Each display parks at a free side edge`(display: Rect, visible: Rect, others: [Rect], x: Double,
     y: Double) {
@@ -64,6 +67,15 @@ struct ParkingTests {
   func `A window on the right half parks at the right edge`() {
     #expect(park(Rect(x: 2_000, y: 40, width: 1_200, height: 900), on: external, among: [])
       == Rect(x: 2_559, y: 40, width: 1_200, height: 900))
+  }
+
+  @Test
+  func `A free corner beats the edge under a side Dock`() {
+    // Measured in the VM: the staircase puts the second display below-left and moves the Dock to the right.
+    let main = Display(frame: Rect(x: 0, y: 0, width: 1_024, height: 768), visible: Rect(x: 0, y: 30, width: 978, height: 738))
+    let below = Rect(x: -1_280, y: 768, width: 1_280, height: 800)
+    #expect(park(Rect(x: 169, y: 114, width: 640, height: 714), on: main, among: [Display(frame: below, visible: below)])
+      == Rect(x: -639, y: 30, width: 640, height: 714))
   }
 
   @Test

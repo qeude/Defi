@@ -947,7 +947,9 @@ final class DesktopE2ETests: XCTestCase {
     NSApplication.shared.sendEvent(down)
     XCTAssertTrue(pumpRunLoop(until: { sidebar.selectedRow == 1 && descendants().contains { $0 is NSStepper } }, timeout: 2),
       "Layout must be open before searching")
-    let search = try XCTUnwrap(descendants().compactMap { $0 as? NSSearchField }.first)
+    // The Keyboard page, prebuilt hidden while the window idles, has a search field of its own.
+    let search = try XCTUnwrap(descendants().compactMap { $0 as? NSSearchField }
+      .first { $0.placeholderString == "Search settings" })
     // Pumping leaves a stale window-less NSApp.currentEvent, which the field's focus guard refuses.
     search.selectText(nil)
     let editor = try XCTUnwrap(search.currentEditor() as? NSTextView)
@@ -1360,7 +1362,8 @@ final class DesktopE2ETests: XCTestCase {
       }
     }
     for monitor in snapshot.monitors {
-      let target = parkedFrame(window.frame, display: monitor.physicalFrame, visibleFrame: monitor.frame,
+      // Parking keeps the window's current size, which the transfers above changed.
+      let target = parkedFrame(try XCTUnwrap(platform.frame(of: element)), display: monitor.physicalFrame, visibleFrame: monitor.frame,
         otherDisplays: snapshot.monitors.filter { $0.id != monitor.id }.map(\.physicalFrame))
       onNavigation { platform.apply([FrameAssignment(windowID: id, frame: target)], hiddenWindowIDs: [id]) }
       XCTAssertTrue(settleFrames(platform))

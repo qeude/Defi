@@ -265,6 +265,11 @@ extension DesktopE2ETests {
 
   func testColumnMoveCarriesTheFocusedFloatingWindow() throws {
     let lane = try daemonLane()
+    // Commands follow the desk. Once the daemon applies its staircase, CoreGraphics reports the
+    // technical layout and NSScreen catches up whenever AppKit next delivers the change.
+    var displays = [CGDirectDisplayID](repeating: 0, count: 8), count: UInt32 = 0
+    CGGetActiveDisplayList(8, &displays, &count)
+    let desk = displays.prefix(Int(count)).map(CGDisplayBounds)
     let daemon = try lane.startDaemon(config: "[workspaces]\nnames = [\"a\", \"b\"]\n")
     defer { daemon.stop() }
     try daemon.run("workspace a")
@@ -296,11 +301,12 @@ extension DesktopE2ETests {
     XCTAssertTrue(pumpRunLoop(until: { (try? daemon.status("overview")) != "open" && daemon.settled() }, timeout: 5))
     XCTAssertEqual(try daemon.status("focused"), "\(floating.windowID)")
 
-    guard let main = NSScreen.screens.first?.frame, let other = NSScreen.screens.dropFirst().first?.frame else {
-      try notRun(lane: "two-display", reason: "requires 2 displays, found \(NSScreen.screens.count)")
+    // The first active display is the main one.
+    guard let main = desk.first, let other = desk.dropFirst().first else {
+      try notRun(lane: "two-display", reason: "requires 2 displays, found \(desk.count)")
     }
     let (dx, dy) = (other.midX - main.midX, other.midY - main.midY)
-    let direction = abs(dx) >= abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "up" : "down")
+    let direction = abs(dx) >= abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up")
     func monitor(of id: UInt64) throws -> UInt64? {
       try daemon.workspaces().monitors.first { $0.workspaces.contains { $0.windows.contains { $0.id == id } } }?.id
     }
