@@ -226,8 +226,6 @@ final class RibbonProxyPresenter {
   /// the drawn ribbon at that speed.
   private var panRelease: CGPoint?
   var releasesPan: Bool { panRelease != nil }
-  /// Where the last scroll gesture drew each window at rest, in layer space.
-  private var panRests: [WindowID: CGPoint] = [:]
   /// Resized windows whose fresh capture the landing waits for.
   private var awaitingFresh: Set<WindowID> = []
   /// Windows shown with their icon, until a picture newer than `veiledSince` arrives.
@@ -319,6 +317,8 @@ final class RibbonProxyPresenter {
     var shown = windows.filter {
       $0.id != draggedWindowID
         && (keepsOffscreen || drawnOnScreen.contains($0.id) || $0.from.ribbonIntersects(area) || $0.to.ribbonIntersects(area))
+        && !(panRelease != nil && ribbonProxySettlesWithStack(local($0.from, area), local($0.to, area),
+          in: layers.root.bounds))
     }
     guard !shown.isEmpty || holds else {
       // Windows moving off screen under a running hold stay hidden; the hold goes on.
@@ -443,8 +443,6 @@ final class RibbonProxyPresenter {
       if current != nil, !ribbonProxyShows(to, in: layers.root.bounds),
         !ribbonProxyShows(layer.frame, in: layers.root.bounds) {
         to = layer.frame
-      } else if releasedPan != nil, current != nil, let rest = panRests[window.id] {
-        to = ribbonProxyReleasedPanTarget(to, rest: rest, bounds: layers.root.bounds)
       }
       // Off screen at both ends across two edges: the straight path would cut through
       // the screen, so it jumps instead. A ribbon sweep (horizontal) still passes by.
@@ -1161,13 +1159,11 @@ final class RibbonProxyPresenter {
     // overlay at each frame of it (measured: about one hitch in three frames until then).
     letWindowsDraw(false)
     var rests: [(CALayer, CGPoint)] = []
-    panRests = [:]
     var shift = 0.0
     for window in windows where ribbon.contains(window.id) {
       guard let layer = windowLayers[window.id] else { continue }
       let rest: CGRect = local(window.to, layers.area)
       rests.append((layer, CGPoint(x: rest.midX, y: rest.midY)))
-      panRests[window.id] = CGPoint(x: rest.midX, y: rest.midY)
       // A motion still running continues from where it is drawn, if it only runs along this axis.
       if window.id == selectedWindowID, let frame = drawn[window.id] {
         if vertical, abs(frame.minX - rest.minX) < 1 { shift = Double(rest.minY - frame.minY) }

@@ -23,19 +23,14 @@ struct RibbonProxyTests {
     #expect(leaving.first?.to == Rect(x: 700, y: -760, width: 200, height: 300))
   }
 
-  @Test func `A released swipe sends a neighbour workspace's window back, not to its parking slot`() {
+  @Test func `A released swipe moves a parked window with the stack, not to its parking slot`() {
     let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
-    let rest = CGPoint(x: 300, y: -400)
     let parked = CGRect(x: 999, y: 100, width: 400, height: 600)
-    #expect(ribbonProxyReleasedPanTarget(parked, rest: rest, bounds: bounds)
-      == CGRect(x: 100, y: -700, width: 400, height: 600))
-    // Along the gesture's axis (a switch, a column scrolled off) and in view: the layout's target.
-    let leaving = CGRect(x: 100, y: 900, width: 400, height: 600)
-    #expect(ribbonProxyReleasedPanTarget(leaving, rest: rest, bounds: bounds) == leaving)
-    let scrolledOff = CGRect(x: 1200, y: -700, width: 400, height: 600)
-    #expect(ribbonProxyReleasedPanTarget(scrolledOff, rest: rest, bounds: bounds) == scrolledOff)
-    let arriving = CGRect(x: 500, y: 100, width: 400, height: 600)
-    #expect(ribbonProxyReleasedPanTarget(arriving, rest: rest, bounds: bounds) == arriving)
+    #expect(ribbonProxySettlesWithStack(parked, parked, in: bounds))
+    // In view at rest, or moving: the layout's own motion.
+    let shown = CGRect(x: 100, y: 100, width: 400, height: 600)
+    #expect(!ribbonProxySettlesWithStack(shown, shown, in: bounds))
+    #expect(!ribbonProxySettlesWithStack(shown, parked, in: bounds))
   }
 
   @Test func screenFrameIntervalUsesReportedRefreshRate() {
