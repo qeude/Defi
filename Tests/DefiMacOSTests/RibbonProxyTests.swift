@@ -23,6 +23,21 @@ struct RibbonProxyTests {
     #expect(leaving.first?.to == Rect(x: 700, y: -760, width: 200, height: 300))
   }
 
+  @Test func `A released swipe sends a neighbour workspace's window back, not to its parking slot`() {
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let rest = CGPoint(x: 300, y: -400)
+    let parked = CGRect(x: 999, y: 100, width: 400, height: 600)
+    #expect(ribbonProxyReleasedPanTarget(parked, rest: rest, bounds: bounds)
+      == CGRect(x: 100, y: -700, width: 400, height: 600))
+    // Along the gesture's axis (a switch, a column scrolled off) and in view: the layout's target.
+    let leaving = CGRect(x: 100, y: 900, width: 400, height: 600)
+    #expect(ribbonProxyReleasedPanTarget(leaving, rest: rest, bounds: bounds) == leaving)
+    let scrolledOff = CGRect(x: 1200, y: -700, width: 400, height: 600)
+    #expect(ribbonProxyReleasedPanTarget(scrolledOff, rest: rest, bounds: bounds) == scrolledOff)
+    let arriving = CGRect(x: 500, y: 100, width: 400, height: 600)
+    #expect(ribbonProxyReleasedPanTarget(arriving, rest: rest, bounds: bounds) == arriving)
+  }
+
   @Test func screenFrameIntervalUsesReportedRefreshRate() {
     let rect = Rect(x: 0, y: 0, width: 1512, height: 982)
     let promotion = RibbonProxyScreen(displayID: 1, frame: rect, visibleFrame: rect, scale: 2, refreshRate: 120)
@@ -305,10 +320,12 @@ struct RibbonProxyTests {
     let far: RibbonProxyDrawn = (column(-1_500), column(-1_480), CGPoint(x: -100, y: 0), false)
     let above: RibbonProxyDrawn = (CGRect(x: 780, y: -900, width: 744, height: 900),
       CGRect(x: 790, y: -900, width: 744, height: 900), .zero, false)
-    let entering = ribbonProxyEnteringStart(column(774), beside: [far, above, left])
+    let entering = ribbonProxyEnteringStart(column(774), to: column(18), beside: [far, above, left])
     #expect(entering?.from == column(869))
     #expect(entering?.velocity == CGPoint(x: -3_000, y: 0))
-    #expect(ribbonProxyEnteringStart(column(774), beside: [above]) == nil)
+    #expect(ribbonProxyEnteringStart(column(774), to: column(18), beside: [above]) == nil)
+    // Parked on another workspace, it stays put: riding a neighbour would fly it across the screen.
+    #expect(ribbonProxyEnteringStart(column(774), to: column(774), beside: [far, above, left]) == nil)
   }
 
   @Test func macOSActivatedSwitchSlidesLeavingWindowsOffVertically() {
