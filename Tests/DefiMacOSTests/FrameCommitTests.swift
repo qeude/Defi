@@ -1170,6 +1170,13 @@ struct FrameCommitTests {
       defers: true
     ),
     DeferredSizeCase(
+      name: "growth past the bottom edge defers size until the window moves up",
+      displays: [Rect(x: 0, y: 0, width: 1_024, height: 768)],
+      source: Rect(x: 169, y: 97, width: 640, height: 472),
+      target: Rect(x: 0, y: 30, width: 640, height: 738),
+      defers: true
+    ),
+    DeferredSizeCase(
       name: "growth that fits at its start position commits before motion",
       displays: [Rect(x: 0, y: 0, width: 1_512, height: 982)],
       source: Rect(x: 0, y: 25, width: 756, height: 910),

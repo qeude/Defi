@@ -77,13 +77,14 @@ func shouldDeferAnimatedSizeUntilMovementCompletes(
     return true
   }
   // macOS clamps an Accessibility resize to the display at the window's current
-  // position, so growth past its right edge only fits once the window has moved.
+  // position, so growth past its right or bottom edge only fits once the window has moved.
   // Locate by the leading edge: a stale start size can push the center off the display.
   let leadingEdge = Rect(x: source.x, y: source.y, width: 0, height: source.height)
   guard let display = displayFrames.first(where: { $0.contains(centerOf: leadingEdge) }) else {
     return false
   }
   return source.x + target.width > display.x + display.width + 1
+    || source.y + target.height > display.y + display.height + 1
 }
 
 struct AsyncPositionWrite: @unchecked Sendable {

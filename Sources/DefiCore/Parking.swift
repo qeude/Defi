@@ -6,8 +6,8 @@ public let parkingVerticalSlack = 60.0
 /// Where a hidden window waits: at its own size and height, one point inside
 /// the side edge of its display nearest to it, so any uncovered motion is a
 /// short horizontal slide. Corners, then the bottom edge, are the fallback when
-/// both side edges touch another display; the first spot clear of every other
-/// display wins.
+/// both side edges touch another display, and spots on a side Dock's edge come
+/// just before the bottom edge; the first spot clear of every other display wins.
 ///
 /// macOS keeps a window's title bar between the menu bar and the visible bottom
 /// of the display under most of its width, so a spot under another display would
@@ -22,15 +22,16 @@ public func parkedFrame(
   let bottom = visibleFrame.y + visibleFrame.height - 32
   let width = frame.width, height = frame.height
   let y = min(max(frame.y, top), bottom)
-  let rightEdge = (right - sliver, y), leftEdge = (left - width + sliver, y)
-  // macOS pulls a window out from under a side Dock until part of it shows, so the other edge comes first.
-  let leftFirst = visibleFrame.x + visibleFrame.width < right
-    || (visibleFrame.x == left && frame.x + width / 2 < left + display.width / 2)
-  let sides = leftFirst ? [leftEdge, rightEdge] : [rightEdge, leftEdge]
-  let candidates = (sides + [
-    (right - sliver, bottom), (left - width + sliver, bottom),
-    (right - sliver, top), (left - width + sliver, top), (left, bottom),
-  ]).map { Rect(x: $0.0, y: $0.1, width: width, height: height) }
+  let rightX = right - sliver, leftX = left - width + sliver
+  let sides = frame.x + width / 2 < left + display.width / 2 ? [leftX, rightX] : [rightX, leftX]
+  // macOS pulls a window out from under a side Dock until part of it shows, so that side
+  // waits until every other free spot is taken, though it still beats the bottom edge.
+  let dockX: Double? =
+    if visibleFrame.x > left { leftX } else if visibleFrame.x + visibleFrame.width < right { rightX } else { nil }
+  let corners = [(rightX, bottom), (leftX, bottom), (rightX, top), (leftX, top)]
+  let spots = sides.map { ($0, y) } + corners
+  let candidates = (spots.filter { $0.0 != dockX } + spots.filter { $0.0 == dockX } + [(left, bottom)])
+    .map { Rect(x: $0.0, y: $0.1, width: width, height: height) }
   func overlap(_ candidate: Rect) -> Double {
     let probe = Rect(
       x: candidate.x, y: candidate.y - parkingVerticalSlack,
@@ -39,7 +40,9 @@ public func parkedFrame(
     let own = horizontalOverlap(candidate, display)
     return otherDisplays.reduce(0) { total, other in
       let shared = horizontalOverlap(candidate, other)
-      return total + (shared > own ? shared * height : intersectionArea(probe, other))
+      // A display under most of the width pulls the window onto it, unless the window sits wholly above it.
+      let pulled = shared > own && candidate.y + height > other.y
+      return total + (pulled ? shared * height : intersectionArea(probe, other))
     }
   }
   return candidates.min { overlap($0) < overlap($1) }!
