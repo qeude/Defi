@@ -6,8 +6,8 @@ public let parkingVerticalSlack = 60.0
 /// Where a hidden window waits: at its own size and height, one point inside
 /// the side edge of its display nearest to it, so any uncovered motion is a
 /// short horizontal slide. Corners, then the bottom edge, are the fallback when
-/// both side edges touch another display; the first spot clear of every other
-/// display wins.
+/// both side edges touch another display, and spots on a side Dock's edge come
+/// just before the bottom edge; the first spot clear of every other display wins.
 ///
 /// macOS keeps a window's title bar between the menu bar and the visible bottom
 /// of the display under most of its width, so a spot under another display would
