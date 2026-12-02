@@ -663,7 +663,9 @@ final class OverviewView: NSView {
 
   override func accessibilitySelectedChildren() -> [Any]? {
     _ = accessibilityChildren()
-    return selection?.windowID.flatMap { accessibilityCards[$0] }.map { [$0] } ?? []
+    // Swift 6.3's CopyPropagation crashes on the optional-chain form of this lookup in release builds.
+    guard let windowID = selection?.windowID, let card = accessibilityCards[windowID] else { return [] }
+    return [card]
   }
 
   override func accessibilityChildren() -> [Any]? {
