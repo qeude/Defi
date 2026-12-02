@@ -168,7 +168,10 @@ extension Daemon {
 
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
-    DispatchQueue.main.async { [self] in cheatsheetController = nil }
+    DispatchQueue.main.async { [self] in
+      cheatsheetController = nil
+      if !nextConfig.workspaces.showNameOnSwitch { workspaceNameController?.close() }
+    }
     if hotKeyConfigurationChanged(from: previousConfig, to: nextConfig) {
       hotKeys?.stop()
       hotKeys = nil

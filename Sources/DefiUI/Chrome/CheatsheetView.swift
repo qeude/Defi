@@ -18,9 +18,11 @@ struct CheatsheetView: View {
   }
 }
 
-/// The surface of Defi's floating panels, the cheat sheet and the recent windows switcher.
+/// The surface of Defi's floating panels: the cheat sheet, the recent windows switcher, the workspace name.
 private struct DefiPanelSurface: ViewModifier {
   let cornerRadius: CGFloat
+  /// How many panel heights the fade spans: a short panel keeps a taller panel's fade, cut off.
+  let fadeHeight: Double
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -41,7 +43,7 @@ private struct DefiPanelSurface: ViewModifier {
           let t = Double(step) / 10
           return .init(color: core.opacity(0.94 * (1 - t * t * (3 - 2 * t))), location: 0.25 + 0.75 * t)
         },
-        startPoint: .top, endPoint: .bottom
+        startPoint: .top, endPoint: UnitPoint(x: 0.5, y: fadeHeight)
       ),
       in: .rect(cornerRadius: cornerRadius)
     )
@@ -54,8 +56,8 @@ private struct DefiPanelSurface: ViewModifier {
 }
 
 extension View {
-  func defiPanelSurface(cornerRadius: CGFloat = 20) -> some View {
-    modifier(DefiPanelSurface(cornerRadius: cornerRadius))
+  func defiPanelSurface(cornerRadius: CGFloat = 20, fadeHeight: Double = 1) -> some View {
+    modifier(DefiPanelSurface(cornerRadius: cornerRadius, fadeHeight: fadeHeight))
   }
 }
 

@@ -129,6 +129,8 @@ final class Daemon {
   var recentWindowsVisible = false
   var recentWindowsShowTask: Task<Void, Never>?
   @MainActor var recentWindowsController: RecentWindowsController?
+  @MainActor var workspaceNameController: WorkspaceNameController?
+  var lastActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   nonisolated let hotKeyGeneration = Mutex<UInt64>(0)
   var overviewEditedMonitorIDs: Set<MonitorID> = []
   var overviewFloatingFrameWriteIDs: Set<WindowID> = []

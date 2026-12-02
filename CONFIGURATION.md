@@ -250,6 +250,7 @@ icons = { dev = "terminal", web = "globe" }
 | `monitors` | `{}` | name → 1-based display index | Puts a named workspace on a display by position. Others use the primary display. |
 | `monitor_ids` | `{}` | name → display UUID | Same, by display identity. Settings writes it when you pick a screen there. |
 | `icons` | `{}` | name → SF Symbol name | Icon shown in the menu bar, see [`[menu_bar]`](#menu_bar), and reported as `icon` by `list-workspaces --json` and the event stream. |
+| `show_name_on_switch` | `false` | boolean | Shows the workspace's name, or its number, briefly in the middle of the display that switched. Not while the Overview is open. |
 
 Use names without spaces: command arguments are split on whitespace, so a name
 with a space cannot be used in shortcuts or the CLI. The `__defi_dynamic_`

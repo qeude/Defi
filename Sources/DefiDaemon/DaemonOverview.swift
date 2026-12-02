@@ -243,6 +243,7 @@ extension Daemon {
         overviewToggleState.recordControllerState(isOpen,
           sessionGeneration: overviewController?.sessionGeneration)
         overviewInputMode(isOpen)
+        if isOpen { workspaceNameController?.close() }
         publishOverviewState()
         let parksWindows = overviewController?.usesWorkspaceParking == true
         let timestamp = ProcessInfo.processInfo.systemUptime

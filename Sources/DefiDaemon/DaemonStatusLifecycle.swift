@@ -242,6 +242,7 @@ extension Daemon {
     DispatchQueue.main.async { [menuBar] in
       menuBar.update(monitors: monitors, config: menuBarConfig)
     }
+    announceWorkspaceSwitch()
     publishWorkspaceStateIfNeeded()
   }
 

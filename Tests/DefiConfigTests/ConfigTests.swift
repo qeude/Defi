@@ -242,6 +242,9 @@ struct ConfigTests {
       [layout.monitors.LG]
       default_column_width = 0.6
 
+      [workspaces]
+      show_name_on_switch = true
+
       [menu_bar]
       enabled = false
       indicator = "pill"
@@ -275,6 +278,7 @@ struct ConfigTests {
     #expect(InputConfig(scrollGestures: false, scrollGestureFingers: 3, overviewGesture: true,
       overviewGestureFingers: 3).overviewGestureActive)
     #expect(!config.overview.windowPreviews)
+    #expect(config.workspaces.showNameOnSwitch && !Config().workspaces.showNameOnSwitch)
     #expect(config.overview.windowCornerRadius == 18)
     #expect(!config.overview.searchBar)
     #expect(config.decorations.borders.width == 3.5)
