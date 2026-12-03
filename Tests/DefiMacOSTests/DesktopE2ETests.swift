@@ -1750,7 +1750,7 @@ final class DesktopE2ETests: XCTestCase {
     // Activation arrives as an AppKit event, so only the application event loop observes it.
     XCTAssertTrue(pumpApplicationEvents(until: {
       NSRunningApplication.current.activate(from: source, options: [])
-      return NSApplication.shared.isActive
+      return NSApplication.shared.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
     }, timeout: 2), "The frontmost fixture must yield activation to the test runner")
   }
 
