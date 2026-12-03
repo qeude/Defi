@@ -359,6 +359,8 @@ extension SnapshotEngine {
           previous: nativeFullscreenProcessIDsByWindowID,
           observedProcessIDs: processIDs.merging(nextProcessIDs) { _, next in next },
           fullscreenProcessIDs: detectedNativeFullscreenProcessIDs,
+          fullscreenSurfaceProcessIDs: nativeFullscreenSurfaceProcessIDs(
+            cgWindows: fullscreenCGWindows, monitors: monitors),
           explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs
         )
     }

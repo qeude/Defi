@@ -796,6 +796,12 @@ public final class MacOSPlatform {
     }
   }
 
+  /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps
+  /// the ones the session store knew; snapshots drop those whose surface no longer covers a display.
+  public func restoreNativeFullscreenWindows(_ processIDsByWindowID: [WindowID: pid_t]) {
+    snapshotEngine.nativeFullscreenProcessIDsByWindowID.merge(processIDsByWindowID) { current, _ in current }
+  }
+
   public func updateNativeFullscreenWindowIDs(
     _ windowIDs: Set<WindowID>,
     activeWindowIDs: Set<WindowID> = []

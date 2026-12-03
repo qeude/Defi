@@ -425,6 +425,9 @@ extension Daemon {
   func saveTopologyForHandoff() {
     var topology = state.topology
     topology.floatingWindowFrames = floatingWindowFrames
+    if platform.frontmostProcessID == getpid() {
+      topology.keyedNativeFullscreenWindowID = activeMonitorID.flatMap { state.selectedWindowID(on: $0) }
+    }
     do { try topologyStore.save(topology, sessionID: topologySessionID) } catch {
       log("workspace topology persistence failed: \(error)")
     }

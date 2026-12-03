@@ -262,21 +262,40 @@ func retainedNativeFullscreenProcessIDsByWindowID(
   previous: [WindowID: pid_t],
   observedProcessIDs: [WindowID: pid_t],
   fullscreenProcessIDs: Set<pid_t>,
+  fullscreenSurfaceProcessIDs: [WindowID: pid_t] = [:],
   explicitlyRemovedWindowIDs: Set<WindowID>
 ) -> [WindowID: pid_t] {
   let detectedProcessIDs = Set(detectedWindowIDs.compactMap { observedProcessIDs[$0] })
   var retained = previous.filter {
-    !detectedProcessIDs.contains($0.value)
+    !detectedProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value
   }
   for windowID in detectedWindowIDs {
     if let processID = observedProcessIDs[windowID] {
       retained[windowID] = processID
     }
   }
+  // The window's own surface still covering a display holds it even while another
+  // window of its app shows on the desktop.
   return retained.filter {
-    fullscreenProcessIDs.contains($0.value)
+    (fullscreenProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value)
       && !explicitlyRemovedWindowIDs.contains($0.key)
   }
+}
+
+/// Layer-0 surfaces exactly covering a display, by window: a fullscreen window keeps
+/// its display-sized surface while its Space is hidden.
+func nativeFullscreenSurfaceProcessIDs(
+  cgWindows: [CGWindowRecord],
+  monitors: [MonitorSnapshot]
+) -> [WindowID: pid_t] {
+  Dictionary(
+    cgWindows.compactMap { record in
+      guard record.layer == 0,
+        monitors.contains(where: { fullscreenFrameMatches(record.frame, $0.physicalFrame) })
+      else { return nil }
+      return (WindowID(rawValue: UInt64(record.id)), record.processID)
+    }
+  ) { first, _ in first }
 }
 
 func fullscreenMaskedWindowIDs(

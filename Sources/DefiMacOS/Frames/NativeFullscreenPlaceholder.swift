@@ -136,6 +136,38 @@ final class NativeFullscreenPlaceholderManager {
   }
   private var anchorMismatchSince: [MonitorID: TimeInterval] = [:]
 
+  /// A panel ordered in mid-switch lands on the fullscreen Space: over the app there and missing
+  /// from the desktop. Once that outlasts any switch, order it out; the desktop orders it in again.
+  private func repairPanelsOnWrongSpace(away: Set<MonitorID>) {
+    let now = ProcessInfo.processInfo.systemUptime
+    for (windowID, panel) in panels {
+      guard panel.isVisible, panel.isOnActiveSpace == away.contains(panel.monitorID) else {
+        panelMismatchSince[windowID] = nil
+        continue
+      }
+      let since = panelMismatchSince[windowID] ?? now
+      panelMismatchSince[windowID] = since
+      guard now - since > 1 else { continue }
+      panel.orderOut()
+      panelMismatchSince[windowID] = nil
+      if !away.contains(panel.monitorID) { panel.orderIn() }
+    }
+    // Nothing may sync again soon: check once more after the grace.
+    guard !panelMismatchSince.isEmpty, !panelRepairScheduled else { return }
+    panelRepairScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.panelRepairScheduled = false
+        let monitorIDs = Set(self.panels.values.map(\.monitorID))
+        self.repairPanelsOnWrongSpace(away: self.monitorsAwayFromDesktop(monitorIDs)
+          .union(self.suppressedMonitorIDs.filter { self.anchors[$0] == nil }))
+      }
+    }
+  }
+  private var panelMismatchSince: [WindowID: TimeInterval] = [:]
+  private var panelRepairScheduled = false
+
   private func ensureAnchor(on monitorID: MonitorID) {
     guard anchors[monitorID] == nil, let screen = NSScreen.screens.first(where: {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint64Value
@@ -233,6 +265,7 @@ final class NativeFullscreenPlaceholderManager {
       ) || surfacesChanged
     }
     self.suppressedMonitorIDs = suppressedMonitorIDs
+    repairPanelsOnWrongSpace(away: suppressedMonitorIDs)
     selectedPlaceholderID = selectedWindowID.flatMap { panels[$0] == nil ? nil : $0 }
     WindowCaptureCache.shared.setFullscreenDisplays(
       Set(suppressedMonitorIDs.compactMap { CGDirectDisplayID(exactly: $0.rawValue) }))
@@ -385,6 +418,13 @@ private final class NativeFullscreenPlaceholderPanel {
     anchor.removeChildWindow(panel)
     stackingWindowID = nil
     orderedIn = true
+  }
+
+  var isOnActiveSpace: Bool { panel.isOnActiveSpace }
+
+  func orderOut() {
+    panel.orderOut(nil)
+    orderedIn = false
   }
 
   func makeKey() {

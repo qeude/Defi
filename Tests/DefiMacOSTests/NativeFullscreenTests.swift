@@ -428,6 +428,28 @@ struct NativeFullscreenTests {
   }
 
   @Test
+  func `A fullscreen window on a hidden Space stays while its app shows another window on the desktop`() {
+    let hidden = CGWindowRecord(id: 79, processID: 10, layer: 0, title: "full.txt",
+      frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: false)
+    let desktop = CGWindowRecord(id: 46, processID: 10, layer: 0, title: "other.txt",
+      frame: Rect(x: 12, y: 42, width: 469, height: 714), isOnscreen: true)
+    let records = [hidden, desktop]
+    let fullscreen = WindowID(rawValue: 79)
+    func retained(_ records: [CGWindowRecord], processID: Int32 = 10) -> [WindowID: Int32] {
+      retainedNativeFullscreenProcessIDsByWindowID(detectedWindowIDs: [], previous: [fullscreen: processID],
+        observedProcessIDs: [:],
+        fullscreenProcessIDs: nativeFullscreenProcessIDs(cgWindows: records, monitors: [monitor]),
+        fullscreenSurfaceProcessIDs: nativeFullscreenSurfaceProcessIDs(cgWindows: records, monitors: [monitor]),
+        explicitlyRemovedWindowIDs: [])
+    }
+
+    #expect(nativeFullscreenProcessIDs(cgWindows: records, monitors: [monitor]).isEmpty)
+    #expect(retained(records) == [fullscreen: 10])
+    #expect(retained(records, processID: 11).isEmpty)
+    #expect(retained([desktop]).isEmpty)
+  }
+
+  @Test
   func `Element fullscreen keeps the browser window it ordered out`() {
     let browser = CGWindowRecord(id: 108, processID: 7, layer: 0, title: "Page",
       frame: Rect(x: -999, y: 42, width: 1000, height: 657), isOnscreen: false)
