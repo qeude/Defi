@@ -41,7 +41,7 @@ struct DaemonOverviewSnapshotTests {
       state: &daemon.state)
 
     let strip = daemon.state.monitors[0].workspaces[0].columns.map(\.windows)
-    #expect(strip.last == [WindowID(rawValue: 1)])
+    #expect(strip.first == [WindowID(rawValue: 1)])
     let overview = daemon.makeOverviewSnapshot().monitors[0].workspaces[0].columns.map(\.windows)
     #expect(overview == strip)
   }

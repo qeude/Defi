@@ -166,8 +166,7 @@ public func learnStackedWindowHeight(
       workspace: workspace,
       viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout,
-      excludingWindowIDs: state.nativeFullscreenWindowIDs
+      settings: state.layout
     ).first(where: { $0.windowID == windowID })?.frame
   else { return false }
   let delta = actualFrame.height - target.height
@@ -273,8 +272,7 @@ private func tiledWindowWidthLearning(
         workspace: workspace,
         viewport: viewport,
         windows: windows,
-        settings: state.layout,
-        excludingWindowIDs: state.nativeFullscreenWindowIDs
+        settings: state.layout
       ).first(where: { $0.windowID == windowID })?.frame
       guard let target else { return nil }
 

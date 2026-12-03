@@ -153,7 +153,7 @@ public struct DragEdgeScroll: Equatable, Sendable {
     let extents = scrollGestureExtents(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs)
+      settings: state.layout)
     guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
     else { return start...start }
     return min(lowest, start)...max(highest, start)

@@ -350,14 +350,18 @@ extension SnapshotEngine {
       monitors: monitors,
       lastFocusedWindowByProcess: lastFocusedWindowByProcess
     )
-    nativeFullscreenProcessIDsByWindowID =
-      retainedNativeFullscreenProcessIDsByWindowID(
-        detectedWindowIDs: detectedNativeFullscreenWindowIDs,
-        previous: nativeFullscreenProcessIDsByWindowID,
-        observedProcessIDs: processIDs.merging(nextProcessIDs) { _, next in next },
-        fullscreenProcessIDs: detectedNativeFullscreenProcessIDs,
-        explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs
-      )
+    // Mission Control scales every window in place: until it closes, frames say nothing about fullscreen.
+    let missionControlShown = missionControlIsShown(cgWindows: fullscreenCGWindows, monitors: monitors)
+    if !missionControlShown {
+      nativeFullscreenProcessIDsByWindowID =
+        retainedNativeFullscreenProcessIDsByWindowID(
+          detectedWindowIDs: detectedNativeFullscreenWindowIDs,
+          previous: nativeFullscreenProcessIDsByWindowID,
+          observedProcessIDs: processIDs.merging(nextProcessIDs) { _, next in next },
+          fullscreenProcessIDs: detectedNativeFullscreenProcessIDs,
+          explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs
+        )
+    }
     detectedNativeFullscreenWindowIDs.formUnion(
       nativeFullscreenProcessIDsByWindowID.keys
     )
@@ -365,7 +369,8 @@ extension SnapshotEngine {
       detectedWindowIDs: detectedNativeFullscreenWindowIDs,
       previousExitDeadlines: nativeFullscreenExitDeadlines,
       explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs,
-      restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors),
+      restoredWindowIDs: missionControlShown
+        ? [] : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors),
       now: snapshotStartedAt
     )
     nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines
@@ -381,14 +386,17 @@ extension SnapshotEngine {
     nextProcessIDs.merge(processIDs.filter { maskedWindowIDs.contains($0.key) }) {
       current, _ in current
     }
-    let activeNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs(
-      processIDsByWindowID: nativeFullscreenProcessIDsByWindowID,
-      cgWindows: fullscreenCGWindows,
-      monitors: monitors
-    ).intersection(nativeFullscreenWindowIDs)
-      // In the exit grace the real window is back on the desktop: its placeholder
-      // would show around the window's rounded corners.
-      .union(nativeFullscreenWindowIDs.subtracting(detectedNativeFullscreenWindowIDs))
+    let activeNativeFullscreenWindowIDs = missionControlShown
+      ? lastActiveNativeFullscreenWindowIDs.intersection(nativeFullscreenWindowIDs)
+      : activeNativeFullscreenWindowIDs(
+        processIDsByWindowID: nativeFullscreenProcessIDsByWindowID,
+        cgWindows: fullscreenCGWindows,
+        monitors: monitors
+      ).intersection(nativeFullscreenWindowIDs)
+        // In the exit grace the real window is back on the desktop: its placeholder
+        // would show around the window's rounded corners.
+        .union(nativeFullscreenWindowIDs.subtracting(detectedNativeFullscreenWindowIDs))
+    lastActiveNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
     var retries = cgWindowDiscoveryRetries
     var diagnostics = cgWindowDiscoveryDiagnostics
     var unresolvedOutcomes: [CGWindowDiscoveryIdentity: String] = [:]

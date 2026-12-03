@@ -614,7 +614,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `focus-floating previous\|next` | Focus the previous or next floating window, wrapping. | `mod-shift-comma` / `mod-shift-period` |
 | `focus-floating first\|last` | Focus the first or last floating window. | unset |
 | `activate-floating` | Select the floating layer and bring its selected window forward. | `mod-shift-v` |
-| `activate-window` | Bring the selected window forward. On a [native fullscreen](#native-macos-fullscreen) window, switch to its Space. | `mod-return` |
+| `activate-window` | Bring the selected window forward. On a [native fullscreen](#native-macos-fullscreen) placeholder, switch to its Space; inside that Space, return to the placeholder. | `mod-return` |
 | `focus-monitor left\|right\|up\|down` | Focus the nearest monitor in that direction. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
 | `focus-column-or-monitor left\|right` | Like `focus-column`, but past the first or last column, focus the next monitor. | unset |
 
@@ -1296,6 +1296,9 @@ the app:
   `activate-window`, `focus-window-id`, `focus-window-previous`, the recent
   windows switcher, and choosing it in the Overview, as Command-Tab and the
   Dock do.
+- `activate-window` inside a fullscreen Space returns to the window's placeholder
+  and selects it, leaving the window in fullscreen, so `mod-return` toggles
+  between both even when the window is alone on its workspace.
 - When it exits, Defi puts it back in its slot, or on a fallback monitor if the
   original one is gone.
 - A late fullscreen event never restores an older layout, visibility, or focus.

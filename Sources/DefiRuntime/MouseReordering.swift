@@ -259,8 +259,7 @@ public func mouseTranslatedTiledWindowID(
         workspace: workspace,
         viewport: viewport,
         windows: windows,
-        settings: state.layout,
-        excludingWindowIDs: state.nativeFullscreenWindowIDs
+        settings: state.layout
       ).map { ($0.windowID, $0.frame) }
     )
     guard let actual = externallyChangedFrames[windowID],
@@ -336,8 +335,7 @@ public func reorderTiledWindowAfterMouseDrag(
       workspace: workspace,
       viewport: viewport,
       windows: windows,
-      settings: state.layout,
-      excludingWindowIDs: state.nativeFullscreenWindowIDs
+      settings: state.layout
     ).map { ($0.windowID, $0.frame) }
   )
 
@@ -613,7 +611,7 @@ private func mouseDropLayout(
     computeLayout(
       workspace: closed, viewport: viewport,
       windows: closed.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs
+      settings: state.layout
     ).map { ($0.windowID, $0.frame) }) { first, _ in first }
   return MouseDropLayout(monitorID: monitor.id, viewport: viewport, workspace: workspace,
     sourceColumnIndex: sourceColumnIndex, leavesColumn: workspace.columns[sourceColumnIndex].windows == [windowID],
@@ -796,7 +794,9 @@ private func rawMouseDropTarget(
   guard let gap = closestIndex(gaps, to: pointer.x) else { return .column(index: 0) }
   // At a strip's edge every column passes under the pointer: only new columns are offered.
   guard allowsStacking,
-    let index = gaps.indices.dropLast().first(where: { pointer.x >= gaps[$0] && pointer.x <= gaps[$0 + 1] })
+    let index = gaps.indices.dropLast().first(where: { pointer.x >= gaps[$0] && pointer.x <= gaps[$0 + 1] }),
+    // A fullscreen window's placeholder keeps its own column.
+    !layout.columns[index].windows.contains(where: state.nativeFullscreenWindowIDs.contains)
   else { return .column(index: gap) }
   let tiles = mouseDropColumnTiles(layout.columns[index], frames: layout.frames)
   let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
@@ -882,7 +882,7 @@ public func mouseDropPreviewFrames(in state: RuntimeState, viewports: [MonitorID
     for placement in computeLayout(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs
+      settings: state.layout
     ) where frames[placement.windowID] == nil {
       frames[placement.windowID] = placement.frame
     }
@@ -1002,7 +1002,7 @@ private func mouseDisplayDropTarget(
     computeLayout(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs
+      settings: state.layout
     ).map { ($0.windowID, $0.frame) }) { first, _ in first }
   let gap = workspace.columns.firstIndex {
     centerX(for: $0, frames: frames).map { $0 >= pointer.x } ?? false

@@ -556,6 +556,38 @@ struct WindowBorderTests {
   }
 
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func bordersLeaveMissionControlOnceTheDesktopReturnsAfterTheSpaceSwitch() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let windowID = WindowID(rawValue: 1)
+    let frame = Rect(x: 100, y: 100, width: 800, height: 600)
+    manager.sync(
+      planWindowBorders(frames: [FrameAssignment(windowID: windowID, frame: frame)], selectedWindowID: windowID,
+        hiddenWindowIDs: [], monitorFrames: [monitor], style: style),
+      displayedFrames: [windowID: frame], stacking: frontmostStacking(for: windowID))
+    manager.setFullscreenOrderingSuspended([windowID])
+    #expect(manager.collectionBehaviors(for: windowID).allSatisfy { !$0.contains(.transient) })
+    // The desktop Space already shows when the daemon releases the suspension.
+    manager.setFullscreenOrderingSuspended([])
+    let behaviors = manager.collectionBehaviors(for: windowID)
+    #expect(!behaviors.isEmpty && behaviors.allSatisfy { $0.contains(.transient) })
+
+    // A window that closes while suspended leaves a spare that a later window reuses.
+    manager.setFullscreenOrderingSuspended([windowID])
+    let next = WindowID(rawValue: 2)
+    for id in [nil, next] {
+      let frames = id.map { [FrameAssignment(windowID: $0, frame: frame)] } ?? []
+      manager.sync(
+        planWindowBorders(frames: frames, selectedWindowID: id, hiddenWindowIDs: [], monitorFrames: [monitor],
+          style: style),
+        displayedFrames: id.map { [$0: frame] } ?? [:], stacking: frontmostStacking(for: id ?? windowID))
+    }
+    manager.setFullscreenOrderingSuspended([])
+    let reused = manager.collectionBehaviors(for: next)
+    #expect(!reused.isEmpty && reused.allSatisfy { $0.contains(.transient) })
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func closingWindowRingStaysHiddenWhilePlansStillTrackIt() {
     let manager = WindowBorderManager()
     defer { manager.hide() }

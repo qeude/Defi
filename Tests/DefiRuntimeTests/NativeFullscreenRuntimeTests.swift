@@ -9,10 +9,21 @@ struct NativeFullscreenRuntimeTests {
   private let monitorID = MonitorID(rawValue: 1)
 
   @Test
-  func `Entry compacts strip and keeps target after right edge`() throws {
+  func `Entry keeps the target in its slot at its width`() throws {
     var state = try makeState()
     let fullscreenID = WindowID(rawValue: 2)
     state.monitors[0].workspaces[0].columns[1].width = .pixels(420)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(500)
+    state.monitors[0].workspaces[0].columns[2].width = .pixels(400)
+    let frames = { (state: RuntimeState) in
+      computeLayout(
+        workspace: state.monitors[0].workspaces[0],
+        viewport: Rect(x: 0, y: 0, width: 1_000, height: 800),
+        windows: orderedWindows(in: state),
+        settings: state.layout
+      ).filter { $0.windowID != fullscreenID }
+    }
+    let before = frames(state)
     state.windows[fullscreenID]?.minimumTiledWidth = 900
 
     reconcileWindows(
@@ -22,20 +33,14 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
 
-    #expect(columnWindowIDs(in: state) == [[1], [3], [2]])
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
     #expect(state.nativeFullscreenWindowIDs == [fullscreenID])
     #expect(state.windows[fullscreenID]?.minimumTiledWidth == nil)
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex == 1)
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.column.width == .pixels(420))
-    #expect(state.monitors[0].workspaces[0].columns[2].width == .fraction(1))
-    let layout = computeLayout(
-      workspace: state.monitors[0].workspaces[0],
-      viewport: Rect(x: 0, y: 0, width: 1_000, height: 800),
-      windows: orderedWindows(in: state),
-      settings: state.layout,
-      excludingWindowIDs: state.nativeFullscreenWindowIDs
-    )
-    #expect(layout.map(\.windowID) == [WindowID(rawValue: 1), WindowID(rawValue: 3)])
+    #expect(state.monitors[0].workspaces[0].columns[1].width == .pixels(420))
+    // The desk behind the fullscreen Space stays as the user left it.
+    #expect(frames(state) == before)
   }
 
   @Test
@@ -66,7 +71,7 @@ struct NativeFullscreenRuntimeTests {
     )
 
     #expect(Set(state.windows.keys) == Set([1, 2, 3].map { WindowID(rawValue: $0) }))
-    #expect(columnWindowIDs(in: state) == [[1], [3], [2]])
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
   }
 
   @Test
@@ -126,7 +131,7 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
 
-    #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex == 0)
+    #expect(columnWindowIDs(in: state) == [[2], [3]])
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.scrollOffset == 120)
   }
 
@@ -151,7 +156,7 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
 
-    #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex == 0)
+    #expect(columnWindowIDs(in: state) == [[2], [3]])
 
     reconcileWindows(
       [try #require(state.windows[fullscreenID]), try #require(state.windows[remainingID])],
@@ -295,7 +300,7 @@ struct NativeFullscreenRuntimeTests {
       nativeFullscreenWindowIDs: [fullscreenID],
       state: &state
     )
-    _ = focusWindow(WindowID(rawValue: 3), state: &state)
+    _ = focusWindow(WindowID(rawValue: 1), state: &state)
 
     try reduce(.focusColumn(.right), on: monitorID, state: &state)
     #expect(state.selectedWindowID(on: monitorID) == fullscreenID)
@@ -304,7 +309,7 @@ struct NativeFullscreenRuntimeTests {
     #expect(state == beforeMutation)
 
     try reduce(.focusColumn(.left), on: monitorID, state: &state)
-    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 3))
+    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 1))
   }
 
   @Test
@@ -336,7 +341,7 @@ struct NativeFullscreenRuntimeTests {
   }
 
   @Test
-  func `Exit returns the strip to its scroll before the entry`() throws {
+  func `The strip keeps its scroll across a fullscreen round trip`() throws {
     var state = try makeState()
     let fullscreenID = WindowID(rawValue: 2)
     let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)]
@@ -346,7 +351,7 @@ struct NativeFullscreenRuntimeTests {
     reconcileWindows(
       orderedWindows(in: state), config: Config(), nativeFullscreenWindowIDs: [fullscreenID], state: &state)
     synchronizeScrollOffsets(state: &state, viewports: viewports)
-    #expect(state.monitors[0].workspaces[0].targetScrollOffset != scroll)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == scroll)
 
     reconcileWindows(
       orderedWindows(in: state), config: Config(), nativeFullscreenWindowIDs: [], state: &state)
@@ -360,6 +365,8 @@ struct NativeFullscreenRuntimeTests {
     var state = try makeState()
     let fullscreenID = WindowID(rawValue: 2)
     state.monitors[0].workspaces[0].columns[1].width = .pixels(420)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(500)
+    state.monitors[0].workspaces[0].columns[2].width = .pixels(400)
     reconcileWindows(
       orderedWindows(in: state),
       config: Config(),
@@ -367,6 +374,11 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
     _ = focusWindow(WindowID(rawValue: 3), state: &state)
+    let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)]
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    try reduce(.centerVisibleColumns, on: monitorID, state: &state, viewports: viewports)
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    let scrolled = state.monitors[0].workspaces[0]
 
     reconcileWindows(
       orderedWindows(in: state),
@@ -376,6 +388,11 @@ struct NativeFullscreenRuntimeTests {
     )
 
     #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
+    // The slot left of the selection comes back where it was: the strip does not move.
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].scrollFocus == scrolled.scrollFocus)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == scrolled.targetScrollOffset)
+    #expect(state.monitors[0].workspaces[0].scrollOffset == scrolled.scrollOffset)
     #expect(state.monitors[0].workspaces[0].columns[1].width == .pixels(420))
     #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 3))
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID] == nil)
@@ -417,7 +434,7 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
 
-    #expect(columnWindowIDs(in: state) == [[2], [1], [3]])
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
   }
 
   @Test
@@ -439,7 +456,7 @@ struct NativeFullscreenRuntimeTests {
       nativeFullscreenWindowIDs: [fullscreenID],
       state: &state
     )
-    #expect(columnWindowIDs(in: state) == [[1], [3], [2]])
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
 
     reconcileWindows(
       orderedWindows(in: state),
@@ -474,12 +491,11 @@ struct NativeFullscreenRuntimeTests {
     reconcileWindows(
       orderedWindows(in: state),
       config: Config(),
-      nativeFullscreenWindowIDs: [WindowID(rawValue: 2)],
+      nativeFullscreenWindowIDs: [WindowID(rawValue: 3)],
       state: &state
     )
-    // The fullscreen column sits at the end of the strip, right of window 4.
-    #expect(columnWindowIDs(in: state) == [[1], [3], [4], [2]])
-    _ = focusWindow(WindowID(rawValue: 4), state: &state)
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3], [4]])
+    _ = focusWindow(WindowID(rawValue: 2), state: &state)
     let before = state
 
     try reduce(.consumeOrExpelWindow(.right), on: monitorID, state: &state)
@@ -488,7 +504,7 @@ struct NativeFullscreenRuntimeTests {
 
     try reduce(.joinWindow(.left), on: monitorID, state: &state)
     try reduce(.consumeOrExpelWindow(.right), on: monitorID, state: &state)
-    #expect(columnWindowIDs(in: state) == [[1], [3], [4], [2]])
+    #expect(columnWindowIDs(in: state) == [[1], [2], [3], [4]])
   }
 
   @Test(arguments: [1, 2, 3, 4], [[], [1], [3], [1, 3], [1, 2, 3, 4]])

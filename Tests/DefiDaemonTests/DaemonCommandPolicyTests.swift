@@ -34,6 +34,28 @@ struct DaemonCommandPolicyTests {
       state: state, placeholderWindowID: named) == nil)
   }
 
+  @Test func activateWindowReturnsFromTheShownFullscreenSpace() {
+    let tiled = WindowID(rawValue: 1), first = WindowID(rawValue: 2), second = WindowID(rawValue: 3)
+    let monitorID = MonitorID(rawValue: 1)
+    let workspaceID = WorkspaceID(rawValue: "active")
+    let workspace = Workspace(id: workspaceID, columns: [
+      Column(window: tiled, width: .fraction(1)), Column(window: second, width: .fraction(1)),
+      Column(window: first, width: .fraction(1)),
+    ])
+    var state = RuntimeState(config: Config())
+    state.monitors = [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspaceID)]
+    state.nativeFullscreenWindowIDs = [first, second]
+    let target = { nativeFullscreenReturnTarget(on: monitorID, shownWindowIDs: $0, state: state) }
+    #expect(target([]) == nil, "On the desktop, activate-window keeps opening the Space")
+    #expect(target([tiled]) == nil, "A regular window is never a fullscreen Space")
+    #expect(target([second, first]) == first, "Without the selection among them, the lowest ID")
+    #expect(nativeFullscreenReturnTarget(on: MonitorID(rawValue: 2), shownWindowIDs: [first], state: state) == nil)
+    state.monitors[0].workspaces[0].focusedColumn = 1
+    #expect(target([first, second]) == second, "The selected window's placeholder wins")
+    state.monitors[0].activeWorkspace = WorkspaceID(rawValue: "other")
+    #expect(target([first, second]) == nil)
+  }
+
   @Test func onlyACenteringChangeUsesTheScrollAnimation() {
     let base = Config()
     var centerMode = base

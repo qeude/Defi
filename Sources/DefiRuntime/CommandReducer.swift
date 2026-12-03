@@ -336,7 +336,7 @@ public func reduce(
           let available = focusedColumnAvailableWidth(
             workspace: workspace, viewport: viewport,
             windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-            settings: layout, excludingWindowIDs: state.nativeFullscreenWindowIDs,
+            settings: layout,
             maximumWidth: maximumFraction.map { $0 / room })
         {
           state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
@@ -385,8 +385,7 @@ public func reduce(
             viewport: viewports[state.monitors[monitorIndex].id]
               ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
             windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-            settings: layout,
-            excludingWindowIDs: state.nativeFullscreenWindowIDs
+            settings: layout
           )
         {
           state.monitors[monitorIndex].workspaces[index].targetScrollOffset = offset

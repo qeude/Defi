@@ -827,7 +827,6 @@ extension MacOSPlatform {
           guard let self else { return true }
           // Windows that get no dim: native fullscreen, hidden, closing, or of a hidden app.
           let dimming = windowIDs.subtracting(self.presentedNativeFullscreenWindowIDs)
-            .subtracting(self.borderManager.fullscreenHiddenWindowIDs)
             .subtracting(self.borderHiddenWindowIDs).filter { windowID in
               !self.borderManager.isClosing(windowID)
                 && self.processIDs[windowID].map { NSRunningApplication(processIdentifier: $0)?.isHidden != true } ?? true
@@ -864,8 +863,8 @@ extension MacOSPlatform {
       borderWindowIDs: monitor.windowIDs)
   }
 
-  /// Once every full-screen window has left full screen, the borders hidden on its
-  /// display show again: the desktop slides back before the Space change
+  /// Once every full-screen window has left full screen, the borders on its display
+  /// order again: the desktop slides back before the Space change
   /// lands, while the window's own frame events already come in.
   /// Nothing covers the return: macOS animates it, and a picture of the window would show
   /// its content as it was before full screen.
@@ -885,7 +884,7 @@ extension MacOSPlatform {
     }
     guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
     returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
-    enqueuePresentation { $0.presentHideBordersOnFullscreenDisplays([]) }
+    enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
   }
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show

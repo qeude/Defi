@@ -4,13 +4,8 @@ public func focusedColumnLeftScrollOffset(
   workspace: Workspace,
   viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1),
   windows: [Window] = [],
-  settings: LayoutSettings = LayoutSettings(),
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings = LayoutSettings()
 ) -> Double {
-  let workspace = workspaceForLayout(
-    workspace,
-    excludingWindowIDs: excludingWindowIDs
-  )
   let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
   let widths = columnWidthsInViewports(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings
@@ -26,15 +21,13 @@ public func focusedColumnTargetScrollOffset(
   workspace: Workspace,
   viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1),
   windows: [Window] = [],
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) -> Double {
   focusedColumnScrollTarget(
     workspace: workspace,
     viewport: viewport,
     windows: windows,
-    settings: settings,
-    excludingWindowIDs: excludingWindowIDs
+    settings: settings
   ).offset
 }
 
@@ -45,8 +38,7 @@ public func focusedColumnScrollTarget(
   workspace: Workspace,
   viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1),
   windows: [Window] = [],
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) -> (offset: Double, focus: ScrollFocus?) {
   let selectedColumn = workspace.columns.indices.contains(workspace.focusedColumn)
     ? workspace.columns[workspace.focusedColumn] : nil
@@ -54,10 +46,6 @@ public func focusedColumnScrollTarget(
     $0.windows.indices.contains($0.focusedWindow) ? $0.windows[$0.focusedWindow] : nil
   }
   let recordedFocus = workspace.scrollFocus
-  let workspace = workspaceForLayout(
-    workspace,
-    excludingWindowIDs: excludingWindowIDs
-  )
   let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
   let widths = columnWidthsInViewports(
     workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings
@@ -164,10 +152,8 @@ public func focusedColumnAvailableWidth(
   viewport: Rect,
   windows: [Window] = [],
   settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = [],
   maximumWidth: Double? = nil
 ) -> (width: Double, offset: Double)? {
-  let workspace = workspaceForLayout(workspace, excludingWindowIDs: excludingWindowIDs)
   let pinned = Set(pinnedColumnIndices(workspace.columns).values)
   guard workspace.columns.indices.contains(workspace.focusedColumn),
     !pinned.contains(workspace.focusedColumn)
@@ -200,11 +186,9 @@ public func visibleColumnsCenteredOffset(
   workspace: Workspace,
   viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1),
   windows: [Window] = [],
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) -> Double? {
   let offset = workspace.targetScrollOffset
-  let workspace = workspaceForLayout(workspace, excludingWindowIDs: excludingWindowIDs)
   let pinned = Set(pinnedColumnIndices(workspace.columns).values)
   guard settings.centerFocusedColumn != .always,
     !(settings.alwaysCenterSingleColumn && workspace.columns.count - pinned.count <= 1),
@@ -248,13 +232,11 @@ func columnWidthsInViewports(
 
 public func repairWorkspaceScroll(
   _ workspace: inout Workspace,
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) {
   workspace.targetScrollOffset = focusedColumnTargetScrollOffset(
     workspace: workspace,
-    settings: settings,
-    excludingWindowIDs: excludingWindowIDs
+    settings: settings
   )
 }
 
@@ -369,8 +351,7 @@ public func scrollGestureExtents(
   workspace: Workspace,
   viewport: Rect,
   windows: [Window] = [],
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) -> [ClosedRange<Double>] {
   workspace.columns.indices.map { column in
     var candidate = workspace
@@ -381,7 +362,7 @@ public func scrollGestureExtents(
       candidate.scrollOffset = start
       return focusedColumnScrollTarget(
         workspace: candidate, viewport: viewport, windows: windows,
-        settings: settings, excludingWindowIDs: excludingWindowIDs
+        settings: settings
       ).offset
     }
     return min(offsets[0], offsets[1])...max(offsets[0], offsets[1])

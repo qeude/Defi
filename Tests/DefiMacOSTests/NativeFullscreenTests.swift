@@ -368,6 +368,22 @@ struct NativeFullscreenTests {
   }
 
   @Test
+  func `Mission Control is told apart by its Spaces bar`() {
+    let spacesBar = CGWindowRecord(id: 1, processID: 5, ownerName: "WindowManager", layer: 14, title: "",
+      frame: Rect(x: 0, y: 0, width: 1_512, height: 220))
+    let backdrop = CGWindowRecord(id: 2, processID: 5, ownerName: "WindowManager", layer: -2_147_483_622,
+      title: "", frame: monitor.physicalFrame)
+    let strip = CGWindowRecord(id: 3, processID: 5, ownerName: "WindowManager", layer: 14, title: "",
+      frame: Rect(x: 0, y: 80, width: 200, height: 800))
+    #expect(missionControlIsShown(cgWindows: [backdrop, spacesBar], monitors: [monitor]))
+    #expect(!missionControlIsShown(cgWindows: [backdrop, strip], monitors: [monitor]))
+    #expect(!missionControlIsShown(cgWindows: [CGWindowRecord(id: 4, processID: 5, ownerName: "WindowManager",
+      layer: 14, title: "", frame: monitor.physicalFrame, isOnscreen: true)], monitors: [monitor]))
+    #expect(!missionControlIsShown(cgWindows: [CGWindowRecord(id: 1, processID: 5, ownerName: "WindowManager",
+      layer: 14, title: "", frame: spacesBar.frame, isOnscreen: false)], monitors: [monitor]))
+  }
+
+  @Test
   func `Fullscreen exit ends once the window is back at its own size`() {
     let windowID = WindowID(rawValue: 1)
     let entered = stabilizedNativeFullscreenWindowIDs(
@@ -376,9 +392,16 @@ struct NativeFullscreenTests {
       frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: true)
     let restored = CGWindowRecord(id: 1, processID: 7, layer: 0, title: "",
       frame: Rect(x: 762, y: 37, width: 746, height: 895), isOnscreen: true)
+    // Mid Space switch, WindowServer reports the fullscreen surface on screen, offset sideways.
+    let sliding = CGWindowRecord(id: 1, processID: 7, layer: 0, title: "",
+      frame: Rect(x: 738, y: 0, width: 1512, height: 982), isOnscreen: true)
     let stillCovering = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
       restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [fullscreen], monitors: [monitor]),
+      now: 10.1)
+    let slidingAway = stabilizedNativeFullscreenWindowIDs(
+      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
+      restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [sliding], monitors: [monitor]),
       now: 10.1)
     let back = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
@@ -386,6 +409,7 @@ struct NativeFullscreenTests {
       now: 10.1)
 
     #expect(stillCovering.windowIDs == [windowID])
+    #expect(slidingAway.windowIDs == [windowID])
     #expect(back.windowIDs.isEmpty)
   }
 

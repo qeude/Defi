@@ -98,6 +98,93 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertEqual(activated, [windowID])
   }
 
+  func testActivateWindowReturnsFromFullscreenSpace() throws {
+    try assertReturnFromFullscreenSpace(placeholderShownFirst: true)
+  }
+
+  /// A window entering fullscreen before Defi ever showed a placeholder on its display.
+  func testActivateWindowReturnsFromFirstFullscreenSpace() throws {
+    try assertReturnFromFullscreenSpace(placeholderShownFirst: false)
+  }
+
+  func testActivateWindowReturnsFromFullscreenSpaceOnSecondDisplay() throws {
+    try requireTwoDisplays()
+    try assertReturnFromFullscreenSpace(placeholderShownFirst: true, secondDisplay: true)
+  }
+
+  private func assertReturnFromFullscreenSpace(placeholderShownFirst: Bool, secondDisplay: Bool = false) throws {
+    _ = try preflight()
+    let application = NSApplication.shared
+    let originalPolicy = application.activationPolicy()
+    XCTAssertTrue(application.setActivationPolicy(.regular))
+    defer { application.setActivationPolicy(originalPolicy) }
+    let screen = try XCTUnwrap(secondDisplay ? NSScreen.screens.first { $0 != NSScreen.main } : NSScreen.main)
+    let monitorID = try XCTUnwrap(monitorID(of: screen))
+    let window = NSWindow(
+      contentRect: CGRect(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.minY + 40,
+        width: 400, height: 300),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.collectionBehavior = [.fullScreenPrimary]
+    window.title = "Defi fullscreen fixture"
+    application.activate()
+    window.makeKeyAndOrderFront(nil)
+    defer {
+      if window.styleMask.contains(.fullScreen) {
+        window.toggleFullScreen(nil)
+        pumpApplicationEvents(until: { !window.styleMask.contains(.fullScreen) && window.isOnActiveSpace }, timeout: 5)
+      }
+      window.close()
+    }
+    let windowID = WindowID(rawValue: UInt64(window.windowNumber))
+    let manager = NativeFullscreenPlaceholderManager()
+    defer { manager.hide() }
+    manager.activationHandler = { _ in }
+    func sync(suppressed: Set<MonitorID>) {
+      manager.sync([
+        NativeFullscreenPlaceholder(
+          windowID: windowID, monitorID: monitorID, appID: "com.apple.Finder", title: window.title,
+          frame: Rect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200))
+      ], selectedWindowID: windowID, stackingWindowID: nil, suppressedMonitorIDs: suppressed,
+        fullscreenWindows: [windowID: getpid()], accentColor: 0xffc0_99ff)
+    }
+    if placeholderShownFirst {
+      sync(suppressed: [])
+    } else {
+      // The daemon syncs on every tick, with no placeholder before the first fullscreen window.
+      manager.sync([], selectedWindowID: nil, stackingWindowID: nil, accentColor: 0xffc0_99ff)
+    }
+    pumpApplicationEvents(until: { false }, timeout: 0.5)
+
+    window.toggleFullScreen(nil)
+    XCTAssertTrue(pumpApplicationEvents(until: {
+      window.styleMask.contains(.fullScreen)
+        && !monitorsShowingFullscreenSpace([windowID: getpid()], matchingProcess: false).isEmpty
+    }, timeout: 10), "The fixture must show its fullscreen Space")
+    pumpApplicationEvents(until: { false }, timeout: 1)
+    sync(suppressed: [monitorID])
+
+    manager.focus(windowID, leavingFullscreenSpace: true)
+    // The desktop must slide in laid out: the placeholder shows while the fullscreen window slides out.
+    var placeholderShownWhileSliding = false
+    XCTAssertTrue(pumpApplicationEvents(until: {
+      let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+      let bounds = { (info: [String: Any]) in
+        (info[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+      }
+      let sliding = onScreen.contains {
+        ($0[kCGWindowNumber as String] as? Int) == window.windowNumber && bounds($0).minX - screen.frame.minX > bounds($0).width / 4
+      }
+      let placeholder = onScreen.contains {
+        ($0[kCGWindowOwnerPID as String] as? pid_t) == getpid() && bounds($0).size == CGSize(width: 300, height: 200)
+      }
+      if sliding, placeholder { placeholderShownWhileSliding = true }
+      return monitorsShowingFullscreenSpace([windowID: getpid()], matchingProcess: false).isEmpty
+    }, timeout: 5), "activate-window must leave the fullscreen Space")
+    XCTAssertTrue(placeholderShownWhileSliding, "The placeholder must show during the slide, not after it")
+    XCTAssertTrue(window.styleMask.contains(.fullScreen), "The window must stay in native fullscreen")
+  }
+
   func testFocusFollowsLatestNativeIntent() throws {
     let platform = try preflight()
     let fixtures = try openFixtures(platform)
