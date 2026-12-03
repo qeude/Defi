@@ -98,13 +98,14 @@ extension Daemon {
         let workspaceWindows = workspace.columns
           .flatMap(\.windows)
           .compactMap { state.windows[$0] }
-        let layout = computeLayout(
+        // A fullscreen window keeps its column, drawn by its placeholder; only its own frame is not written.
+        let fullLayout = computeLayout(
           workspace: workspace,
           viewport: viewport,
           windows: workspaceWindows,
-          settings: state.layout,
-          excludingWindowIDs: state.nativeFullscreenWindowIDs
+          settings: state.layout
         )
+        let layout = fullLayout.filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) }
         let sizedFrames = layout.map(preserveIntrinsicSize)
         if workspace.id == monitor.activeWorkspace && !overviewParksWindows {
           ribbonFrames.append(contentsOf: sizedFrames)
@@ -124,17 +125,11 @@ extension Daemon {
           }
 
           if !state.nativeFullscreenWindowIDs.isEmpty {
-            let fullscreenLayout = computeLayout(
-              workspace: workspace,
-              viewport: viewport,
-              windows: workspaceWindows,
-              settings: state.layout
-            )
-            monitorNativeFullscreenRibbonFrames.append(contentsOf: fullscreenLayout.filter {
+            monitorNativeFullscreenRibbonFrames.append(contentsOf: fullLayout.filter {
               state.nativeFullscreenWindowIDs.contains($0.windowID)
             })
             let fullscreenStrip = continuousStripFramesForActiveWorkspace(
-              fullscreenLayout, viewport: viewport, park: park
+              fullLayout, viewport: viewport, park: park
             )
             monitorNativeFullscreenPlaceholderAssignments.append(
               contentsOf: fullscreenStrip.frames.filter {
@@ -295,17 +290,16 @@ extension Daemon {
     if timerFrequencyHz == 0 { scheduleIdleTick() }
     let liveWindowID = activelyResizedWindowID
     let borderConfig = config.decorations.borders
-    // A display showing a fullscreen Space draws no border or dim over it.
-    let fullscreenHiddenWindowIDs = Set(borderAssignments.map(\.windowID)).subtracting(
+    // Borders and dims of a display showing a fullscreen Space wait on the desktop Space.
+    let fullscreenSuspendedWindowIDs = Set(borderAssignments.map(\.windowID)).subtracting(
       borderAssignmentsOutsideFullscreen(
         borderAssignments,
         fullscreenWindowIDs: platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs),
         monitorOf: state.monitorID(containing:)
       ).map(\.windowID))
     platform.enqueuePresentation {
-      // Hidden in place, not dropped: panels ordered in again appear only after macOS's
-      // Space slide back.
-      $0.presentHideBordersOnFullscreenDisplays(fullscreenHiddenWindowIDs)
+      // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
+      $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
       $0.presentUpdateWindowBorders(
         frames: borderAssignments,
         selectedWindowID: selectedWindowID,

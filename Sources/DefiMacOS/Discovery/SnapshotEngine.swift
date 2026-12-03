@@ -344,6 +344,10 @@ final class SnapshotEngine: @unchecked Sendable {
     get { withLockedStorage { $0.nativeFullscreenProcessIDsByWindowID } }
     set { withLockedStorage { $0.nativeFullscreenProcessIDsByWindowID = newValue } }
   }
+  var lastActiveNativeFullscreenWindowIDs: Set<WindowID> {
+    get { withLockedStorage { $0.lastActiveNativeFullscreenWindowIDs } }
+    set { withLockedStorage { $0.lastActiveNativeFullscreenWindowIDs = newValue } }
+  }
 
   var internalFocusSuppressions: [WindowID: InternalFocusSuppression] {
     get { withLockedStorage { $0.internalFocusSuppressions } }

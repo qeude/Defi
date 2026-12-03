@@ -243,6 +243,20 @@ func activeNativeFullscreenWindowIDs(
   })
 }
 
+/// Mission Control scales every window in place, on screen or not. Its Spaces bar, a
+/// WindowManager window across the top of the display, shows before the first window
+/// shrinks and leaves after the last one is back.
+func missionControlIsShown(cgWindows: [CGWindowRecord], monitors: [MonitorSnapshot]) -> Bool {
+  cgWindows.contains { record in
+    record.isOnscreen && record.layer > 0 && record.ownerName == "WindowManager"
+      && monitors.contains {
+        abs(record.frame.x - $0.physicalFrame.x) <= 2 && abs(record.frame.y - $0.physicalFrame.y) <= 2
+          && abs(record.frame.width - $0.physicalFrame.width) <= 2
+          && record.frame.height < $0.physicalFrame.height / 2
+      }
+  }
+}
+
 func retainedNativeFullscreenProcessIDsByWindowID(
   detectedWindowIDs: Set<WindowID>,
   previous: [WindowID: pid_t],
@@ -349,8 +363,9 @@ func restoredNativeFullscreenWindowIDs(
   monitors: [MonitorSnapshot]
 ) -> Set<WindowID> {
   Set(cgWindows.compactMap { record in
+    // A Space switch slides the fullscreen surface sideways at full size: not a restored window.
     guard record.isOnscreen, record.layer == 0,
-      !monitors.contains(where: { activeFullscreenSurfaceMatches(record.frame, $0.physicalFrame) })
+      !monitors.contains(where: { activeFullscreenSurfaceMatches(record.frame, $0.physicalFrame, anyX: true) })
     else { return nil }
     return WindowID(rawValue: UInt64(record.id))
   })
@@ -359,9 +374,10 @@ func restoredNativeFullscreenWindowIDs(
 private func activeFullscreenSurfaceMatches(
   _ candidate: Rect,
   _ physicalFrame: Rect,
-  tolerance: Double = 2
+  tolerance: Double = 2,
+  anyX: Bool = false
 ) -> Bool {
-  abs(candidate.x - physicalFrame.x) <= tolerance
+  (anyX || abs(candidate.x - physicalFrame.x) <= tolerance)
     && abs(candidate.width - physicalFrame.width) <= tolerance
     && abs(candidate.y + candidate.height - physicalFrame.y - physicalFrame.height)
       <= tolerance

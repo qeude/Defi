@@ -93,6 +93,18 @@ final class BorderOverlay {
     for segment in surfaces { segment.setPresentationHidden(hidden) }
   }
 
+  private var orderingSuspended = false
+  func setOrderingSuspended(_ suspended: Bool) {
+    orderingSuspended = suspended
+    for segment in surfaces { segment.orderingSuspended = suspended }
+  }
+  func spaceDidSettle() {
+    for segment in surfaces { segment.spaceDidSettle() }
+  }
+  var collectionBehaviors: [NSWindow.CollectionBehavior] { surfaces.map(\.panelCollectionBehavior) }
+  /// Off-screen panels count: they cannot fade in.
+  var isOnActiveSpace: Bool { surfaces.allSatisfy(\.panelIsOnActiveSpace) }
+
   func retarget(to windowID: WindowID, preservingBacking: Bool = false) {
     if preservingBacking {
       // Reuse only during a synchronous selection handoff, never as a hidden cache.
@@ -160,6 +172,7 @@ final class BorderOverlay {
     if opacity > 0, dimSurface == nil {
       let surface = BorderSegment(targetWindowNumber: targetWindowNumber, now: now, fills: true)
       surface.setPresentationHidden(isPresentationHidden)
+      surface.orderingSuspended = orderingSuspended
       if let dimStacking { surface.setStacking(dimStacking) }
       dimSurface = surface
       syncDimGeometry(drawingChanged: true)
@@ -393,6 +406,24 @@ private final class BorderSegment {
   private var backingScale = 1.0
   private var orderedIn = false
   private let now: () -> TimeInterval
+  /// While its display shows a fullscreen Space, ordering would move the panel onto that Space:
+  /// the order waits for the desktop, where the panel slides back in with its window.
+  var orderingSuspended = false {
+    didSet {
+      if orderingSuspended { panel.collectionBehavior = Self.fullscreenSpaceBehavior }
+      if !orderingSuspended, orderedIn, reorderPending { orderForCurrentStacking() }
+    }
+  }
+  /// Transient keeps the panel out of Mission Control, but macOS fades transient panels back in
+  /// after a Space switch: around a fullscreen Space they stay stationary until the desktop settles.
+  static let behavior: NSWindow.CollectionBehavior = [.ignoresCycle, .stationary, .transient]
+  static let fullscreenSpaceBehavior: NSWindow.CollectionBehavior = [.ignoresCycle, .stationary]
+  var panelCollectionBehavior: NSWindow.CollectionBehavior { panel.collectionBehavior }
+  var panelIsOnActiveSpace: Bool { !panel.isVisible || panel.isOnActiveSpace }
+  func spaceDidSettle() {
+    if !orderingSuspended { panel.collectionBehavior = Self.behavior }
+  }
+  private var reorderPending = false
   private var lastOrderedAt = -TimeInterval.infinity
   private(set) var orderingCount = 0
   private(set) var upperBoundWindowNumber: Int?
@@ -424,13 +455,10 @@ private final class BorderSegment {
     panel.hasShadow = false
     panel.sharingType = .none
     panel.level = .normal
-    // No .fullScreenAuxiliary: borders of other windows must stay off fullscreen Spaces.
-    panel.collectionBehavior = [
-      .canJoinAllSpaces,
-      .stationary,
-      .ignoresCycle,
-      .transient,
-    ]
+    // On the desktop Space only, so borders and dims slide with it and stay off fullscreen Spaces.
+    panel.collectionBehavior = Self.behavior
+    // AppKit fades a panel ordered back in on the desktop after a Space switch.
+    panel.animationBehavior = .none
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.isExcludedFromWindowsMenu = true
@@ -610,7 +638,7 @@ private final class BorderSegment {
   }
 
   func ensureOrderedIn() {
-    guard !orderedIn else { return }
+    guard !orderedIn, !orderingSuspended else { return }
     panel.alphaValue = 0
     orderForCurrentStacking()
     orderedIn = true
@@ -691,6 +719,11 @@ private final class BorderSegment {
   }
 
   private func orderForCurrentStacking() {
+    guard !orderingSuspended else {
+      reorderPending = true
+      return
+    }
+    reorderPending = false
     lastOrderedAt = now()
     orderingCount += 1
     MotionSignpost.cause("border-order") {

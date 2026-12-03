@@ -5,13 +5,8 @@ public func computeLayout(
   workspace: Workspace,
   viewport: Rect,
   windows: [Window] = [],
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) -> [FrameAssignment] {
-  let workspace = workspaceForLayout(
-    workspace,
-    excludingWindowIDs: excludingWindowIDs
-  )
   let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
   let slots = columnSlots(workspace, viewport: viewport, windowsByID: windowsByID, settings: settings)
   let pinned = !pinnedColumnIndices(workspace.columns).isEmpty
@@ -90,48 +85,6 @@ public func computeLayout(
   }
 
   return frames
-}
-
-func workspaceForLayout(
-  _ workspace: Workspace,
-  excludingWindowIDs: Set<WindowID>
-) -> Workspace {
-  guard !excludingWindowIDs.isEmpty else { return workspace }
-  var result = workspace
-  var columns: [Column] = []
-  var focusedColumn: Int?
-  var visibleColumnsBeforeFocus = 0
-  for (columnIndex, column) in workspace.columns.enumerated() {
-    let windows = column.windows.filter { !excludingWindowIDs.contains($0) }
-    guard !windows.isEmpty else { continue }
-    if columnIndex < workspace.focusedColumn {
-      visibleColumnsBeforeFocus += 1
-    }
-    var visible = column
-    let focusedWindowID =
-      column.windows.indices.contains(column.focusedWindow)
-      ? column.windows[column.focusedWindow]
-      : nil
-    visible.windows = windows
-    visible.focusedWindow =
-      focusedWindowID.flatMap(windows.firstIndex(of:))
-      ?? min(
-        column.windows.prefix(column.focusedWindow).filter {
-          !excludingWindowIDs.contains($0)
-        }.count,
-        windows.count - 1
-      )
-    if columnIndex == workspace.focusedColumn {
-      focusedColumn = columns.count
-    }
-    columns.append(visible)
-  }
-  result.columns = columns
-  result.focusedColumn =
-    columns.isEmpty
-    ? 0
-    : min(focusedColumn ?? visibleColumnsBeforeFocus, columns.count - 1)
-  return result
 }
 
 /// The strip the columns tile, in which scroll offsets count. Every column holds the

@@ -509,8 +509,8 @@ func windowRestorationAssignments(
       let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
       assignments.append(contentsOf: computeLayout(
         workspace: workspace, viewport: viewport, windows: windows,
-        settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs
-      ))
+        settings: state.layout
+      ).filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) })
       for windowID in workspace.floatingWindows + (workspace.scratchpadWindows ?? []) {
         guard !state.nativeFullscreenWindowIDs.contains(windowID),
           let frame = floatingFrames[windowID] ?? state.windows[windowID]?.frame

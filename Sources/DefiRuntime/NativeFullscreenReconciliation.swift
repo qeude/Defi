@@ -92,39 +92,22 @@ private func suspendNativeFullscreenWindow(
     state.nativeFullscreenTiledPlacements[$0]
   }.first { $0.column.windows.contains(windowID) }
   let originalColumn = priorPlacement?.column ?? workspace.columns[columnIndex]
-  let visibleColumnIndex = workspace.columns[..<columnIndex].filter { column in
-    column.windows.contains { !state.nativeFullscreenWindowIDs.contains($0) }
-  }.count
-  let removedColumnIndices = state.nativeFullscreenWindowIDs.compactMap {
-    state.nativeFullscreenTiledPlacements[$0]?.columnIndex
-  }.sorted()
-  let originalColumnIndex = removedColumnIndices.reduce(visibleColumnIndex) {
-    index, removed in removed <= index ? index + 1 : index
-  }
   state.nativeFullscreenTiledPlacements[windowID] =
     (priorPlacement
       ?? SuspendedTiledPlacement(
         monitorID: location.monitorID,
         workspaceID: location.workspaceID,
-        columnIndex: originalColumnIndex,
+        columnIndex: columnIndex,
         windowIndex: windowIndex,
         column: originalColumn,
         scrollOffset: targetScrollOffset
       )).relocated(
         monitorID: location.monitorID,
         workspaceID: location.workspaceID,
-        columnIndex: priorPlacement?.columnIndex ?? originalColumnIndex,
+        columnIndex: priorPlacement?.columnIndex ?? columnIndex,
         windowIndex: originalColumn.windows.firstIndex(of: windowID) ?? windowIndex,
         column: originalColumn
       )
-  removeWindow(windowID, from: &workspace, settings: state.layout)
-  workspace.columns.append(
-    Column(
-      window: windowID,
-      width: originalColumn.width,
-      preMaximizedWidth: originalColumn.preMaximizedWidth
-    )
-  )
   state.nativeFullscreenWindowIDs.insert(windowID)
   normalizeNativeFullscreenColumns(
     &workspace,
@@ -167,6 +150,7 @@ private func resumeNativeFullscreenWindow(
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let selectedWindowID = workspace.selectedWindowID
   let targetScrollOffset = workspace.targetScrollOffset
+  let slot = workspace.columns.firstIndex { $0.windows.contains(windowID) }
   removeWindow(windowID, from: &workspace, settings: state.layout)
   normalizeNativeFullscreenColumns(
     &workspace,
@@ -191,20 +175,7 @@ private func resumeNativeFullscreenWindow(
     workspace.columns[columnIndex].width = placement.column.width
     workspace.columns[columnIndex].preMaximizedWidth = placement.column.preMaximizedWidth
   } else {
-    let suspendedBefore = state.nativeFullscreenWindowIDs.compactMap {
-      state.nativeFullscreenTiledPlacements[$0]
-    }.filter {
-      $0.monitorID == placement.monitorID
-        && $0.workspaceID == placement.workspaceID
-        && $0.columnIndex < placement.columnIndex
-    }.count
-    let visibleColumnCount = workspace.columns.filter { column in
-      column.windows.contains { !state.nativeFullscreenWindowIDs.contains($0) }
-    }.count
-    let insertionIndex = min(
-      max(placement.columnIndex - suspendedBefore, 0),
-      visibleColumnCount
-    )
+    let insertionIndex = min(slot ?? workspace.columns.count, workspace.columns.count)
     var column = Column(
       window: windowID,
       width: placement.column.width,
@@ -247,31 +218,23 @@ private func normalizeNativeFullscreenColumns(
   placements: [WindowID: SuspendedTiledPlacement]
 ) {
   let selectedWindowID = workspace.selectedWindowID
-  var visibleColumns: [Column] = []
-  var fullscreenColumns: [Column] = []
+  var columns: [Column] = []
   for column in workspace.columns {
     let visibleWindowIDs = column.windows.filter { !fullscreenWindowIDs.contains($0) }
     if !visibleWindowIDs.isEmpty {
       var visible = column
       visible.windows = visibleWindowIDs
       visible.focusedWindow = min(visible.focusedWindow, visibleWindowIDs.count - 1)
-      visibleColumns.append(visible)
+      columns.append(visible)
     }
-    // A full-screen window spans the display, so its column spans the viewport; the
-    // placement keeps the width it returns to.
+    // The placeholder holds the window's slot at the width it returns to, beside its stacked siblings.
     for windowID in column.windows where fullscreenWindowIDs.contains(windowID) {
-      fullscreenColumns.append(Column(window: windowID, width: .fraction(1)))
+      var placeholder = visibleWindowIDs.isEmpty && column.windows.count == 1 ? column : Column(window: windowID, width: column.width)
+      placeholder.width = placements[windowID]?.column.width ?? column.width
+      columns.append(placeholder)
     }
   }
-  fullscreenColumns.sort {
-    let lhsID = $0.windows[0]
-    let rhsID = $1.windows[0]
-    let lhs = placements[lhsID]
-    let rhs = placements[rhsID]
-    return (lhs?.columnIndex ?? .max, lhs?.windowIndex ?? .max, lhsID.rawValue)
-      < (rhs?.columnIndex ?? .max, rhs?.windowIndex ?? .max, rhsID.rawValue)
-  }
-  workspace.columns = visibleColumns + fullscreenColumns
+  workspace.columns = columns
   restoreSelection(selectedWindowID, in: &workspace)
 }
 

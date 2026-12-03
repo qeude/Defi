@@ -197,6 +197,21 @@ func nativeFullscreenActivationTarget(
   }
 }
 
+/// From a fullscreen Space, `activate-window` goes back to the placeholder of the window shown
+/// there. An app's fullscreen windows all read as shown, so the selection wins.
+func nativeFullscreenReturnTarget(
+  on monitorID: MonitorID, shownWindowIDs: Set<WindowID>, state: RuntimeState
+) -> WindowID? {
+  guard let monitor = state.monitors.first(where: { $0.id == monitorID }) else { return nil }
+  let candidates = shownWindowIDs.intersection(state.nativeFullscreenWindowIDs).filter {
+    state.location(containing: $0).map {
+      $0.monitorID == monitorID && $0.workspaceID == monitor.activeWorkspace
+    } == true
+  }
+  if let selected = state.selectedWindowID(on: monitorID), candidates.contains(selected) { return selected }
+  return candidates.min { $0.rawValue < $1.rawValue }
+}
+
 /// Focusing a given window switches workspaces only when the window's workspace is inactive;
 /// otherwise it scrolls like any focus command.
 func commandActivatesWorkspace(_ command: Command, state: RuntimeState) -> Bool {
@@ -500,6 +515,17 @@ extension Daemon {
       }
       let commandInputTimestamp = inputTimestamp ?? receivedAt ?? commandStartedAt
       platform.userInputTracker.recordCapturedCommand(at: commandInputTimestamp)
+      if command == .activateWindow, placeholderWindowID == nil, let commandMonitorID,
+        let windowID = nativeFullscreenReturnTarget(
+          on: commandMonitorID,
+          shownWindowIDs: platform.activeNativeFullscreenWindowIDs
+            .subtracting(platform.returnedNativeFullscreenWindowIDs),
+          state: state)
+      {
+        if state.selectedWindowID(on: commandMonitorID) != windowID { focusClickedWindow(windowID) }
+        platform.returnToNativeFullscreenPlaceholder(windowID)
+        return .success()
+      }
       platform.nativeFullscreenActivationWindowID = nativeFullscreenActivationTarget(
         for: command, selectedWindowID: commandMonitorID.flatMap { state.selectedWindowID(on: $0) },
         state: state, placeholderWindowID: placeholderWindowID)

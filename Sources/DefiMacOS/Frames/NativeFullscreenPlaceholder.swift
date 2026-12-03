@@ -40,11 +40,12 @@ final class NativeFullscreenPlaceholderManager {
   private var keyObservers: [NSObjectProtocol] = []
 
   /// The selected placeholder takes the keyboard, so Return reaches it instead of the window left behind.
-  func focus(_ windowID: WindowID) {
+  /// `leavingFullscreenSpace` is an explicit request to go back from the window's own Space.
+  func focus(_ windowID: WindowID, leavingFullscreenSpace: Bool = false) {
     // Without a handler Return opens nothing.
     guard activationHandler != nil else { return }
     // On its own Space, a refocus must not pull the user out, nor let an older request do it.
-    guard monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false).isEmpty else {
+    guard leavingFullscreenSpace || monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false).isEmpty else {
       pendingKey = nil
       return
     }
@@ -93,7 +94,8 @@ final class NativeFullscreenPlaceholderManager {
       // The strip is hidden behind a fullscreen Space; fronting the desktop anchor switches back.
       // Only once Defi is active: otherwise the switch reactivates the desktop's last app.
       // And once the target has its panel in the strip, so the desktop slides in laid out.
-      if NSApplication.shared.isActive, panels[pending.windowID] != nil {
+      if NSApplication.shared.isActive, let panel = panels[pending.windowID] {
+        panel.orderIn(onSpaceOf: anchor)
         anchor.makeKeyAndOrderFront(nil)
       }
     }
@@ -192,8 +194,14 @@ final class NativeFullscreenPlaceholderManager {
     // The daemon learns of a Space switch a beat late, and a panel or anchor ordered in
     // meanwhile lands on the fullscreen Space: where an anchor exists it answers instead.
     let monitorIDs = Set(placeholders.map(\.monitorID))
-    let suppressedMonitorIDs = monitorsAwayFromDesktop(monitorIDs)
-      .union(suppressedMonitorIDs.filter { anchors[$0] == nil })
+    let screenIDs = Set(NSScreen.screens.compactMap {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { MonitorID(rawValue: $0.uint64Value) }
+    })
+    let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs))
+    let anchorless = suppressedMonitorIDs.filter { anchors[$0] == nil }
+    // Every display showing its desktop gets an anchor, so a first fullscreen Space has a way back.
+    for monitorID in screenIDs.subtracting(away).subtracting(anchorless) { ensureAnchor(on: monitorID) }
+    let suppressedMonitorIDs = away.intersection(monitorIDs).union(anchorless)
     let desiredWindowIDs = Set(placeholders.map(\.windowID))
     let removedWindowIDs = panels.keys.filter {
       !desiredWindowIDs.contains($0)
@@ -223,9 +231,6 @@ final class NativeFullscreenPlaceholderManager {
         suppressed: suppressedMonitorIDs.contains(placeholder.monitorID),
         accentColor: accentColor
       ) || surfacesChanged
-      if !suppressedMonitorIDs.contains(placeholder.monitorID) {
-        ensureAnchor(on: placeholder.monitorID)
-      }
     }
     self.suppressedMonitorIDs = suppressedMonitorIDs
     selectedPlaceholderID = selectedWindowID.flatMap { panels[$0] == nil ? nil : $0 }
@@ -369,6 +374,16 @@ private final class NativeFullscreenPlaceholderPanel {
       panel.orderBack(nil)
     }
     stackingWindowID = desiredStackingWindowID
+    orderedIn = true
+  }
+
+  /// Ordered in from a fullscreen Space, a panel would land there; as a child it joins the desktop
+  /// anchor's Space instead, so the strip slides in laid out. The next sync stacks it.
+  func orderIn(onSpaceOf anchor: NSWindow) {
+    guard !orderedIn else { return }
+    anchor.addChildWindow(panel, ordered: .above)
+    anchor.removeChildWindow(panel)
+    stackingWindowID = nil
     orderedIn = true
   }
 

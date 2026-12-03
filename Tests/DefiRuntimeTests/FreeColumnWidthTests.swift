@@ -114,14 +114,14 @@ struct FreeColumnWidthTests {
   }
 
   @Test
-  func expandIgnoresANativeFullscreenColumn() throws {
+  func expandLeavesANativeFullscreenPlaceholderItsRoom() throws {
     var state = state(widths: [0.5, 0.5], focused: 0)
     state.nativeFullscreenWindowIDs = [WindowID(rawValue: 2)]
     try reduce(.expandColumnToAvailableWidth, on: monitorID, state: &state, viewports: [monitorID: viewport])
     guard case .fraction(let width) = state.monitors[0].workspaces[0].columns[0].width else {
       Issue.record("expected a fraction"); return
     }
-    #expect(abs(width - 1) < 1e-9)
+    #expect(abs(width - 0.5) < 1e-9)
   }
 
   @Test

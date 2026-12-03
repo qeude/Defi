@@ -493,8 +493,7 @@ public struct RuntimeState: Equatable, Sendable {
       if pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns).isEmpty {
         let column = removePinnedColumn(from: &monitors[monitorIndex].workspaces[workspaceIndex])!
         insertPinnedColumn(
-          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: layout,
-          excludingWindowIDs: nativeFullscreenWindowIDs)
+          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: layout)
       } else {
         monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = nil
       }

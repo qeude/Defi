@@ -39,18 +39,38 @@ final class WindowBorderManager {
     updatePresentationHidden()
   }
 
-  /// Windows on a display that shows a full-screen Space.
-  func setFullscreenHidden(_ windowIDs: Set<WindowID>) {
-    presentationHiddenByDisplay[fullscreenHiddenKey] = windowIDs.isEmpty ? nil : windowIDs
-    updatePresentationHidden()
+  /// Windows on a display that shows a full-screen Space. Their panels stay on the desktop
+  /// Space, out of sight, and slide back with it; only their ordering waits.
+  func setFullscreenOrderingSuspended(_ windowIDs: Set<WindowID>) {
+    guard windowIDs != fullscreenSuspendedWindowIDs else { return }
+    let released = fullscreenSuspendedWindowIDs.subtracting(windowIDs).compactMap { overlays[$0] }
+    // Before lifting suspension, whose pending reorder could join the fullscreen Space.
+    let desktopShows = !released.isEmpty && released.allSatisfy(\.isOnActiveSpace)
+    fullscreenSuspendedWindowIDs = windowIDs
+    for (windowID, overlay) in overlays { overlay.setOrderingSuspended(windowIDs.contains(windowID)) }
+    if !windowIDs.isEmpty, spaceObserver == nil {
+      spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in MainActor.assumeIsolated { self?.spaceDidSettle() } }
+    }
+    // The daemon sees the desktop return before or after the Space switch lands: settle once it shows.
+    if desktopShows { spaceDidSettle() }
   }
-  private let fullscreenHiddenKey = UInt32.max
-  var fullscreenHiddenWindowIDs: Set<WindowID> { presentationHiddenByDisplay[fullscreenHiddenKey] ?? [] }
+  private(set) var fullscreenSuspendedWindowIDs: Set<WindowID> = []
+  func collectionBehaviors(for windowID: WindowID) -> [NSWindow.CollectionBehavior] {
+    overlays[windowID]?.collectionBehaviors ?? []
+  }
+  private var spaceObserver: NSObjectProtocol?
+  private func spaceDidSettle() {
+    for overlay in overlays.values { overlay.spaceDidSettle() }
+    guard fullscreenSuspendedWindowIDs.isEmpty, let spaceObserver else { return }
+    NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+    self.spaceObserver = nil
+  }
 
   private func updatePresentationHidden() {
-    motionHiddenWindowIDs = presentationHiddenByDisplay.filter { $0.key != fullscreenHiddenKey }
-      .values.reduce(into: []) { $0.formUnion($1) }
-    let hidden = presentationHiddenByDisplay.values.reduce(into: Set(departedFrames.keys)) { $0.formUnion($1) }
+    motionHiddenWindowIDs = presentationHiddenByDisplay.values.reduce(into: []) { $0.formUnion($1) }
+    let hidden = motionHiddenWindowIDs.union(departedFrames.keys)
     guard hidden != presentationHiddenWindowIDs else { return }
     presentationHiddenWindowIDs = hidden
     for (windowID, overlay) in overlays { overlay.setPresentationHidden(hidden.contains(windowID)) }
@@ -189,6 +209,7 @@ final class WindowBorderManager {
       {
         overlay.retarget(to: windowID, preservingBacking: true)
         overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
+        overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
         overlays[previousActiveWindowID] = nil
         overlays[windowID] = overlay
       } else {
@@ -354,6 +375,9 @@ final class WindowBorderManager {
     for windowID in removedWindowIDs {
       // A workspace shows a handful of borders; spares beyond that are released.
       guard let overlay = overlays.removeValue(forKey: windowID) else { continue }
+      // Hidden, a spare cannot fade in: it leaves Mission Control now.
+      overlay.setOrderingSuspended(false)
+      overlay.spaceDidSettle()
       if spareOverlays.count < 4 { spareOverlays.append(overlay) } else { overlay.close() }
     }
     compositorCommitPending = true
@@ -437,17 +461,20 @@ final class WindowBorderManager {
       overlays[previousWindowID] = nil
       overlay.retarget(to: windowID)
       overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
+      overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
       overlays[windowID] = overlay
       return overlay
     }
     if let overlay = spareOverlays.popLast() {
       overlay.retarget(to: windowID)
       overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
+      overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
       overlays[windowID] = overlay
       return overlay
     }
     let overlay = BorderOverlay(windowID: windowID)
     overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
+    overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
     overlays[windowID] = overlay
     return overlay
   }

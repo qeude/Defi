@@ -128,13 +128,12 @@ extension Daemon {
         // Laid out as it will show, beside the pinned column that stays put.
         if let pinned {
           insertPinnedColumn(
-            pinned, into: &other, settings: state.layout,
-            excludingWindowIDs: state.nativeFullscreenWindowIDs)
+            pinned, into: &other, settings: state.layout)
         }
         let shift = Double(neighbor - index) * height
         let frames = computeLayout(workspace: other, viewport: viewport,
           windows: other.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-          settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs)
+          settings: state.layout)
           + floatingAssignments(in: other)
         for assignment in frames where !(pinned?.windows.contains(assignment.windowID) ?? false) {
           var frame = assignment.frame

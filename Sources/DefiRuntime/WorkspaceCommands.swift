@@ -404,7 +404,7 @@ func moveActiveWorkspaceToMonitor(
     if let pinned {
       insertPinnedColumn(
         pinned, into: &state.monitors[sourceMonitorIndex].workspaces[activeIndex],
-        settings: state.layout, excludingWindowIDs: state.nativeFullscreenWindowIDs)
+        settings: state.layout)
     }
   }
   let movedWindowIDs = workspace.columns.flatMap(\.windows) + workspace.floatingWindows

@@ -36,8 +36,7 @@ public func clearingPinnedEdge(
 public func insertPinnedColumn(
   _ column: Column,
   into workspace: inout Workspace,
-  settings: LayoutSettings,
-  excludingWindowIDs: Set<WindowID> = []
+  settings: LayoutSettings
 ) {
   if column.pin == .left {
     workspace.columns.insert(column, at: 0)
@@ -45,7 +44,7 @@ public func insertPinnedColumn(
   } else {
     workspace.columns.append(column)
   }
-  repairWorkspaceScroll(&workspace, settings: settings, excludingWindowIDs: excludingWindowIDs)
+  repairWorkspaceScroll(&workspace, settings: settings)
   workspace.scrollOffset = workspace.targetScrollOffset
 }
 

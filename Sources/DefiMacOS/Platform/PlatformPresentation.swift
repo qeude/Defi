@@ -201,6 +201,10 @@ extension MacOSPlatform {
         fullscreenWindows: fullscreenWindows)
     }
   }
+  /// Leaves the fullscreen Space showing this window for its placeholder in the strip; the window stays fullscreen.
+  public func returnToNativeFullscreenPlaceholder(_ windowID: WindowID) {
+    enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID, leavingFullscreenSpace: true) }
+  }
   /// Called when Return is pressed on a focused placeholder.
   public func setNativeFullscreenActivationHandler(_ handler: @escaping @MainActor (WindowID?) -> Void) {
     enqueuePresentation { $0.nativeFullscreenPlaceholderManager.activationHandler = handler }

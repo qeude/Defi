@@ -136,6 +136,7 @@ struct Storage {
   var lastFocusedWindowByProcess: [pid_t: WindowID] = [:]
   var nativeFullscreenExitDeadlines: [WindowID: TimeInterval] = [:]
   var nativeFullscreenProcessIDsByWindowID: [WindowID: pid_t] = [:]
+  var lastActiveNativeFullscreenWindowIDs: Set<WindowID> = []
   var internalFocusSuppressions: [WindowID: InternalFocusSuppression] = [:]
   var lastMonitorFrames: [Rect] = []
   var pendingFrameDebtWindowIDs: Set<WindowID> = Set<WindowID>()

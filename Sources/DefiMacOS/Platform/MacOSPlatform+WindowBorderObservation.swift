@@ -520,8 +520,8 @@ extension MacOSPlatform {
     presentRevealWindowBordersIfReady()
   }
 
-  public func presentHideBordersOnFullscreenDisplays(_ windowIDs: Set<WindowID>) {
-    borderManager.setFullscreenHidden(windowIDs)
+  public func presentSuspendBorderOrderingOnFullscreenDisplays(_ windowIDs: Set<WindowID>) {
+    borderManager.setFullscreenOrderingSuspended(windowIDs)
   }
 
   public func presentStageWindowBorderSelection(_ selectedWindowID: WindowID?) {
