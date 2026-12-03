@@ -373,7 +373,7 @@ extension Daemon {
       windowIDReplacements: snapshot.windowIDReplacements,
       externallyChangedWindowIDs: Set(snapshot.externallyChangedFrames.keys),
       nativeFullscreenWindowIDs: snapshot.nativeFullscreenWindowIDs,
-      explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs,
+      explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs.union(windowsClosedWhileStopped),
       pendingWindowIDs: snapshot.pendingWindowIDs,
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
@@ -432,6 +432,7 @@ extension Daemon {
       platform.focus(windowID)
     }
     handedOffKeyedNativeFullscreenWindowID = nil
+    windowsClosedWhileStopped = []
     hasSynchronizedDesktop = true
     let relocatedFloatingWindowIDs =
       displayGeometryChanged

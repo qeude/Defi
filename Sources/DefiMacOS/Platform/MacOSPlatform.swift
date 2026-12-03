@@ -796,6 +796,11 @@ public final class MacOSPlatform {
     }
   }
 
+  /// Windows restored from the session store that closed while no daemon ran.
+  public func closedWindowIDs(among windowIDs: Set<WindowID>) -> Set<WindowID> {
+    missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
+  }
+
   /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps
   /// the ones the session store knew; snapshots drop those whose surface no longer covers a display.
   public func restoreNativeFullscreenWindows(_ processIDsByWindowID: [WindowID: pid_t]) {
