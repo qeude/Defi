@@ -788,3 +788,9 @@ func targetIntersects(_ frame: Rect, monitor: Rect) -> Bool {
 func approximatelyEqual(_ lhs: Rect, _ rhs: Rect) -> Bool {
   frameDistance(lhs, rhs) < 2
 }
+
+/// WindowServer lists windows on every Space, so one missing from it closed.
+func missingWindowIDs(_ windowIDs: Set<WindowID>, cgWindows: [CGWindowRecord]?) -> Set<WindowID> {
+  guard let cgWindows else { return [] }
+  return windowIDs.subtracting(cgWindows.map { WindowID(rawValue: UInt64($0.id)) })
+}

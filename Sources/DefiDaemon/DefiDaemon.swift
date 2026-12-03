@@ -203,6 +203,8 @@ final class Daemon {
   var mouseGesturePreempted = false
   var floatingWindowFrames: [WindowID: Rect] = [:]
   var handedOffKeyedNativeFullscreenWindowID: WindowID?
+  // A fullscreen Space keeps hidden windows; these closed while no daemon ran.
+  var windowsClosedWhileStopped: Set<WindowID> = []
   /// Floating windows Defi moved to another display as they opened, until the move lands.
   var displayMovedFloatingWindowIDs: Set<WindowID> = []
   /// The shown scratchpad while it has the focus, so it is raised once each time it comes forward.
@@ -290,8 +292,9 @@ final class Daemon {
     lastPersistedTopology = restoredTopology
     floatingWindowFrames = restoredTopology?.floatingWindowFrames ?? [:]
     handedOffKeyedNativeFullscreenWindowID = restoredTopology?.keyedNativeFullscreenWindowID
+    windowsClosedWhileStopped = platform.closedWindowIDs(among: Set(state.windows.keys))
     platform.restoreNativeFullscreenWindows(Dictionary(uniqueKeysWithValues:
-      state.nativeFullscreenWindowIDs.compactMap { id in state.windows[id]?.processID.map { (id, $0) } }))
+      state.nativeFullscreenWindowIDs.subtracting(windowsClosedWhileStopped).compactMap { id in state.windows[id]?.processID.map { (id, $0) } }))
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }

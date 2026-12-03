@@ -450,6 +450,15 @@ struct NativeFullscreenTests {
   }
 
   @Test
+  func `A restored window WindowServer no longer lists closed while no daemon ran`() {
+    let hidden = CGWindowRecord(id: 79, processID: 10, layer: 0, title: "full.txt",
+      frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: false)
+    let restored: Set<WindowID> = [WindowID(rawValue: 79), WindowID(rawValue: 80)]
+    #expect(missingWindowIDs(restored, cgWindows: [hidden]) == [WindowID(rawValue: 80)])
+    #expect(missingWindowIDs(restored, cgWindows: nil).isEmpty)
+  }
+
+  @Test
   func `Element fullscreen keeps the browser window it ordered out`() {
     let browser = CGWindowRecord(id: 108, processID: 7, layer: 0, title: "Page",
       frame: Rect(x: -999, y: 42, width: 1000, height: 657), isOnscreen: false)
