@@ -705,6 +705,21 @@ struct MouseReorderingTests {
   }
 
   @Test
+  func `A fullscreen window's placeholder is never a stack target`() throws {
+    var state = try makeState(windowCount: 3)
+    narrowColumns(&state)
+    state.nativeFullscreenWindowIDs = [WindowID(rawValue: 2)]
+    let dragged = WindowID(rawValue: 1)
+    let host = try heldFrame(WindowID(rawValue: 2), holding: dragged, state: state)
+    let target = mouseDropTarget(dragged, pointer: (host.x + host.width / 2, host.y + host.height - 20),
+      state: state, viewports: [monitorID: viewport])
+    guard case .column = target else {
+      Issue.record("expected a column target, got \(String(describing: target))")
+      return
+    }
+  }
+
+  @Test
   func `Dropping into a stack that cannot fit its minimum heights does not stack`() throws {
     var state = try makeState(windowCount: 3)
     narrowColumns(&state)

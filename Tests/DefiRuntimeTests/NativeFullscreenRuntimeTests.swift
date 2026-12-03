@@ -13,6 +13,8 @@ struct NativeFullscreenRuntimeTests {
     var state = try makeState()
     let fullscreenID = WindowID(rawValue: 2)
     state.monitors[0].workspaces[0].columns[1].width = .pixels(420)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(500)
+    state.monitors[0].workspaces[0].columns[2].width = .pixels(400)
     let frames = { (state: RuntimeState) in
       computeLayout(
         workspace: state.monitors[0].workspaces[0],
@@ -363,6 +365,8 @@ struct NativeFullscreenRuntimeTests {
     var state = try makeState()
     let fullscreenID = WindowID(rawValue: 2)
     state.monitors[0].workspaces[0].columns[1].width = .pixels(420)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(500)
+    state.monitors[0].workspaces[0].columns[2].width = .pixels(400)
     reconcileWindows(
       orderedWindows(in: state),
       config: Config(),
@@ -370,6 +374,11 @@ struct NativeFullscreenRuntimeTests {
       state: &state
     )
     _ = focusWindow(WindowID(rawValue: 3), state: &state)
+    let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)]
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    try reduce(.centerVisibleColumns, on: monitorID, state: &state, viewports: viewports)
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    let scrolled = state.monitors[0].workspaces[0]
 
     reconcileWindows(
       orderedWindows(in: state),
@@ -379,6 +388,11 @@ struct NativeFullscreenRuntimeTests {
     )
 
     #expect(columnWindowIDs(in: state) == [[1], [2], [3]])
+    // The slot left of the selection comes back where it was: the strip does not move.
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    #expect(state.monitors[0].workspaces[0].scrollFocus == scrolled.scrollFocus)
+    #expect(state.monitors[0].workspaces[0].targetScrollOffset == scrolled.targetScrollOffset)
+    #expect(state.monitors[0].workspaces[0].scrollOffset == scrolled.scrollOffset)
     #expect(state.monitors[0].workspaces[0].columns[1].width == .pixels(420))
     #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 3))
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID] == nil)

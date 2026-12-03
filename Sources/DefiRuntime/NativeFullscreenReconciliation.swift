@@ -149,7 +149,8 @@ private func resumeNativeFullscreenWindow(
   else { return }
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let selectedWindowID = workspace.selectedWindowID
-  let targetScrollOffset = workspace.targetScrollOffset
+  let scroll = (offset: workspace.scrollOffset, target: workspace.targetScrollOffset, focus: workspace.scrollFocus)
+  let columnCount = workspace.columns.count
   let slot = workspace.columns.firstIndex { $0.windows.contains(windowID) }
   removeWindow(windowID, from: &workspace, settings: state.layout)
   normalizeNativeFullscreenColumns(
@@ -193,9 +194,12 @@ private func resumeNativeFullscreenWindow(
     placements: state.nativeFullscreenTiledPlacements
   )
   restoreSelection(selectedWindowID, in: &workspace)
+  // Back in its own slot, the window undoes the shift its removal made; rejoining siblings keeps it.
+  if workspace.columns.count == columnCount {
+    (workspace.scrollOffset, workspace.targetScrollOffset, workspace.scrollFocus) = scroll
+  }
   // macOS puts the window back on the desk it left; the strip returns there too.
-  workspace.targetScrollOffset = selectedWindowID == windowID
-    ? placement.scrollOffset ?? targetScrollOffset : targetScrollOffset
+  if selectedWindowID == windowID, let offset = placement.scrollOffset { workspace.targetScrollOffset = offset }
   state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
 }
 

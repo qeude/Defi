@@ -794,7 +794,9 @@ private func rawMouseDropTarget(
   guard let gap = closestIndex(gaps, to: pointer.x) else { return .column(index: 0) }
   // At a strip's edge every column passes under the pointer: only new columns are offered.
   guard allowsStacking,
-    let index = gaps.indices.dropLast().first(where: { pointer.x >= gaps[$0] && pointer.x <= gaps[$0 + 1] })
+    let index = gaps.indices.dropLast().first(where: { pointer.x >= gaps[$0] && pointer.x <= gaps[$0 + 1] }),
+    // A fullscreen window's placeholder keeps its own column.
+    !layout.columns[index].windows.contains(where: state.nativeFullscreenWindowIDs.contains)
   else { return .column(index: gap) }
   let tiles = mouseDropColumnTiles(layout.columns[index], frames: layout.frames)
   let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
