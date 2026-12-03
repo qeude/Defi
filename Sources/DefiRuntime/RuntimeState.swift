@@ -33,6 +33,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var floatingWindowFrames: [WindowID: Rect]?
   // A new key: stores written before the scratchpad decode and start without one.
   public var scratchpadWindowIDs: [WindowID]?
+  /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
+  public var keyedNativeFullscreenWindowID: WindowID?
 
   public init(state: RuntimeState) {
     monitorStableIDs = state.monitorStableIDs

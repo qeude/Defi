@@ -301,6 +301,23 @@ struct DaemonDesktopSynchronizationTests {
     #expect(next.floatingWindowFrames[parked.id] == frame)
   }
 
+  @Test func restartHandsTheKeyboardBackOnlyToTheSelectedHiddenPlaceholder() {
+    let placeholder = WindowID(rawValue: 1), other = WindowID(rawValue: 2)
+    let workspaceID = WorkspaceID(rawValue: "active")
+    var state = RuntimeState(config: Config())
+    state.monitors = [Monitor(id: MonitorID(rawValue: 1), workspaces: [Workspace(id: workspaceID, columns: [
+      Column(window: placeholder, width: .fraction(1)), Column(window: other, width: .fraction(1)),
+    ])], activeWorkspace: workspaceID)]
+    state.nativeFullscreenWindowIDs = [placeholder]
+    let key = { keyboardPlaceholderAfterRestart($0, state: state, activeNativeFullscreenWindowIDs: $1) }
+    #expect(key(placeholder, []) == placeholder)
+    #expect(key(nil, []) == nil)
+    #expect(key(placeholder, [placeholder]) == nil, "its Space shows")
+    #expect(key(other, []) == nil, "not fullscreen")
+    state.monitors[0].workspaces[0].focusedColumn = 1
+    #expect(key(placeholder, []) == nil, "no longer selected")
+  }
+
   /// A release over a stack the window cannot join changes nothing, also when a late
   /// mouse event makes the next snapshot look like a release-only gesture.
   @Test

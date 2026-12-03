@@ -426,6 +426,12 @@ extension Daemon {
         activeMonitorID = monitorID
       }
     }
+    if let windowID = keyboardPlaceholderAfterRestart(handedOffKeyedNativeFullscreenWindowID,
+      state: state, activeNativeFullscreenWindowIDs: snapshot.activeNativeFullscreenWindowIDs)
+    {
+      platform.focus(windowID)
+    }
+    handedOffKeyedNativeFullscreenWindowID = nil
     hasSynchronizedDesktop = true
     let relocatedFloatingWindowIDs =
       displayGeometryChanged
@@ -1146,3 +1152,14 @@ func mouseFrameWasResized(from initial: Rect, to actual: Rect) -> Bool {
   abs(actual.width - initial.width) > 2 || abs(actual.height - initial.height) > 2
 }
 
+/// A restart hands the keyboard back to the placeholder that held it while it stays
+/// selected and its Space hidden; the new process starts inactive otherwise.
+func keyboardPlaceholderAfterRestart(
+  _ windowID: WindowID?, state: RuntimeState, activeNativeFullscreenWindowIDs: Set<WindowID>
+) -> WindowID? {
+  guard let windowID, state.nativeFullscreenWindowIDs.contains(windowID),
+    !activeNativeFullscreenWindowIDs.contains(windowID),
+    let monitorID = state.monitorID(containing: windowID), state.selectedWindowID(on: monitorID) == windowID
+  else { return nil }
+  return windowID
+}

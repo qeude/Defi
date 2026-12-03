@@ -99,6 +99,15 @@ extension MacOSPlatform {
   ) -> NativeFocusRequestID? {
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID
     if activatesNativeFullscreen { nativeFullscreenActivationWindowID = nil }
+    // Restored by a restart while its Space was hidden, the window has no element yet:
+    // activating its app opens that Space when it is the app's only window.
+    if activatesNativeFullscreen, elements[windowID] == nil,
+      let processID = snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID]
+    {
+      let activated = NSRunningApplication(processIdentifier: processID)?.activate() == true
+      completion?(activated ? .completed : .failed)
+      return nil
+    }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
       enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
       completion?(.completedWithoutMutation)
