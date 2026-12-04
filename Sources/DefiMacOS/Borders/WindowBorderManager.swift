@@ -196,6 +196,7 @@ final class WindowBorderManager {
     guard !isSuppressed, activeWindowID != windowID else { return }
     let previousActiveWindowID = activeWindowID
     activeWindowID = windowID
+    var handedOff = false
     guard let style = lastPlan?.style else {
       return
     }
@@ -212,6 +213,7 @@ final class WindowBorderManager {
         overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
         overlays[previousActiveWindowID] = nil
         overlays[windowID] = overlay
+        handedOff = true
       } else {
         overlay.setStacking(.inactive(for: previousActiveWindowID))
         if style.inactiveEnabled {
@@ -237,7 +239,9 @@ final class WindowBorderManager {
       } else {
         overlay = reusableOrNewOverlay(for: windowID)
       }
-      overlay.setStacking(.inactive(for: windowID))
+      // A ring handed off stays transparent until the new window's stacking is read:
+      // restacking it in between cost every panel two WindowServer level changes and orders.
+      if !handedOff { overlay.setStacking(.inactive(for: windowID)) }
       _ = overlay.syncGeometry(
         frame: displayedFrame,
         width: style.width,

@@ -1814,12 +1814,28 @@ struct PlatformEventTests {
     #expect(!engine.pendingObservations.frameIncludesUnscopedRefresh)
   }
 
+  @Test(arguments: [PlatformEventKind.focus, .mainWindow])
+  func ownFocusEchoLeavesTheApplicationWindowListAlone(kind: PlatformEventKind) {
+    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let focused = WindowID(rawValue: 42)
+    engine.internalFocusSuppressions[focused] = InternalFocusSuppression(
+      requestID: 1, deadline: .infinity, maximumInputTimestamp: 0)
+    engine.recordObservation(kind, processID: 7, windowID: focused)
+    #expect(!engine.consumeObservations().topologyPending)
+    engine.recordObservation(kind, processID: 7, windowID: WindowID(rawValue: 43))
+    #expect(engine.consumeObservations().topologyProcessIDs == [7])
+    engine.lastHiddenWindowIDs = [focused]
+    engine.recordObservation(kind, processID: 7, windowID: focused)
+    #expect(engine.consumeObservations().topologyPending)
+  }
+
   @Test(
     arguments: [
       (PlatformEventKind.applicationTerminated, pid_t(42), WindowSnapshotInvalidation.full),
       (.applicationTerminated, nil, .full),
       (.windows, 7, .process(7)),
       (.windows, nil, .full),
+      (.mainWindow, 7, .process(7)),
       (.application, 7, .process(7)),
       (.application, nil, .full),
       (.applicationVisibility, 7, .process(7)),

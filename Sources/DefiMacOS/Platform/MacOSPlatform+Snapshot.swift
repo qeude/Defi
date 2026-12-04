@@ -239,21 +239,63 @@ extension SnapshotEngine {
       && !hadDeferredFreshReads
       && retainedProcessIDs.isEmpty
       && dueWindowRetryProcessIDs.isEmpty
+    let cgRetryRequired = cgWindowInventoryRetryIsRequired(
+      attempts: cgWindowInventoryRetryAttempts,
+      forceWindowListRefresh: forceWindowListRefresh
+    )
+    let usesOnScreenOnlyCGWindows = incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: hasCompletedWindowSnapshot,
+      chunkedFullRefreshActive: chunkedFullActive,
+      forceFullWindowRefresh: forceFullWindowRefresh,
+      forceWindowListRefresh: forceWindowListRefresh,
+      forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
+      eventRequiresFullSnapshot: eventRequiresFullSnapshot,
+      hasCreatedElements: !observations.createdElements.isEmpty,
+      hasFallbackOrRetryProcesses:
+        !fallbackFreshReadProcessIDs.isEmpty || !dueWindowRetryProcessIDs.isEmpty
+    )
     func publicCGWindows() -> [CGWindowRecord]? {
       if hasResolvedCGWindows { return cachedCGWindows }
-      let reusableCGWindows = lastCGWindowInventory
+      let copyStartedAt = ProcessInfo.processInfo.systemUptime
+      let inventoryGeneration = windowSnapshotObservationGeneration
+      let reusableInventory = lastCGWindowInventorySnapshot
+      let continuingChunkedFull =
+        chunkedFullActive
+        && !forceFullWindowRefresh
+        && !forceWindowListRefresh
+        && !forceApplicationInventoryRefresh
+        && !tracesWindowTopology
+        && !eventRequiresFullSnapshot
+        && (reusableInventory.map {
+          $0.generation == inventoryGeneration
+            && copyStartedAt >= $0.capturedAt
+            && copyStartedAt - $0.capturedAt <= 1.0
+        } == true)
       if cgWindowInventoryCanBeReused(
         snapshotUsesCachedWindows: effectiveIncrementalProcessIDs?.isEmpty == true,
         snapshotRefreshesOnlyKnownFrames: refreshesOnlyKnownFrames,
-        cachedInventoryAvailable: reusableCGWindows != nil
+        continuingChunkedFullWithCurrentInventory: continuingChunkedFull,
+        cachedInventoryAvailable: reusableInventory != nil
       ) {
         hasResolvedCGWindows = true
-        cachedCGWindows = reusableCGWindows
+        cachedCGWindows = reusableInventory?.records
         return cachedCGWindows
       }
-      let copyStartedAt = ProcessInfo.processInfo.systemUptime
-      let inventoryGeneration = windowSnapshotObservationGeneration
-      let copied = discoveryMeasurementAccess?.snapshotCGWindows.map { $0() } ?? copyCGWindowsIfAvailable()
+      let copied: [CGWindowRecord]?
+      if let mock = discoveryMeasurementAccess?.snapshotCGWindows {
+        copied = mock()
+      } else if usesOnScreenOnlyCGWindows {
+        copied = copyOnScreenAndKnownCGWindows(
+          knownWindowIDs: incrementalCGWindowKnownIDs(
+            managedWindowIDs: Set(elements.keys),
+            fullscreenWindowIDs: Set(nativeFullscreenProcessIDsByWindowID.keys),
+            hiddenNativeTabMemberIDs: Set(nativeTabHiddenMembersByWindowID.values.joined())
+          ),
+          trackedFullscreenWindowIDs: Set(nativeFullscreenProcessIDsByWindowID.keys)
+        )
+      } else {
+        copied = copyCGWindowsIfAvailable()
+      }
       let copyDurationMS =
         (ProcessInfo.processInfo.systemUptime - copyStartedAt) * 1_000
       snapshotCGWindowCopyCount += 1
@@ -274,10 +316,7 @@ extension SnapshotEngine {
         )
       return copied
     }
-    if cgWindowInventoryRetryIsRequired(
-      attempts: cgWindowInventoryRetryAttempts,
-      forceWindowListRefresh: forceWindowListRefresh
-    ) {
+    if cgRetryRequired {
       _ = publicCGWindows()
     }
     // Recheck at each process boundary: motion can start after partitioning.
@@ -832,10 +871,11 @@ extension SnapshotEngine {
         "frame commit observed settled=\(settledCommitLatenciesMS.count) deferred=\(deferredMismatchCount) max_latency_ms=\(maximumSettledLatencyMS, format: .fixed(precision: 2))"
       )
     }
-    let frontmostApplication = onMain { _ in
-      let application = NSWorkspace.shared.frontmostApplication
-      return (application?.processIdentifier, application?.bundleIdentifier)
-    }
+    let frontmostApplication: (pid_t?, String?) = userInputTracker.activeProcessID.map { ($0, nil) }
+      ?? onMain { _ in
+        let application = NSWorkspace.shared.frontmostApplication
+        return (application?.processIdentifier, application?.bundleIdentifier)
+      }
     let frontmostProcessID = currentFrontmostProcessID(
       appKitProcessID: frontmostApplication.0,
       appKitBundleID: frontmostApplication.1,

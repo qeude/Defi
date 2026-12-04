@@ -73,6 +73,7 @@ extension AXFrameCoordinator {
           acceptedObservations: completedLatest ? acceptedObservations : []
         )
       )
+      writeSettledHandler?()
     }
   }
 

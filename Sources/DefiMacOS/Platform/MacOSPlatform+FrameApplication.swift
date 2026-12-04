@@ -829,7 +829,7 @@ extension MacOSPlatform {
           let dimming = windowIDs.subtracting(self.presentedNativeFullscreenWindowIDs)
             .subtracting(self.borderHiddenWindowIDs).filter { windowID in
               !self.borderManager.isClosing(windowID)
-                && self.processIDs[windowID].map { NSRunningApplication(processIdentifier: $0)?.isHidden != true } ?? true
+                && self.processIDs[windowID].map { !self.applicationIsHidden($0) } ?? true
             }
           return self.borderManager.showsNativeBorders(ring: ringWindowID, dimming: dimming)
         }

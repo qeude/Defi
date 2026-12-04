@@ -960,13 +960,54 @@ struct WindowSnapshotStabilityTests {
     #expect(!cgWindowInventoryRetryIsRequired(attempts: nil, forceWindowListRefresh: true))
     #expect(!cgWindowInventoryRetryIsRequired(attempts: 3, forceWindowListRefresh: true))
     #expect(!cgWindowInventoryRetryIsRequired(attempts: 0, forceWindowListRefresh: false))
-    func reused(cached: Bool, knownFrames: Bool, available: Bool = true) -> Bool {
+    func reused(cached: Bool, knownFrames: Bool, chunked: Bool = false, available: Bool = true) -> Bool {
       cgWindowInventoryCanBeReused(snapshotUsesCachedWindows: cached, snapshotRefreshesOnlyKnownFrames: knownFrames,
-        cachedInventoryAvailable: available)
+        continuingChunkedFullWithCurrentInventory: chunked, cachedInventoryAvailable: available)
     }
     #expect([reused(cached: true, knownFrames: false), reused(cached: false, knownFrames: true),
+      reused(cached: false, knownFrames: false, chunked: true),
       reused(cached: false, knownFrames: false), reused(cached: true, knownFrames: true, available: false)]
-      == [true, true, false, false])
+      == [true, true, true, false, false])
+    #expect(incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
+    ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
+    ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: true, hasFallbackOrRetryProcesses: false
+    ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: true,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
+    ), "An unscoped mouse or frame event reads the full list")
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, chunkedFullRefreshActive: true, forceFullWindowRefresh: false,
+      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
+      eventRequiresFullSnapshot: false, hasCreatedElements: false,
+      hasFallbackOrRetryProcesses: false
+    ), "A chunk of a full refresh that cannot reuse its inventory reads the full list")
+    #expect(!cgInventoryNeedsFullCopy(trackedFullscreenWindowIDs: [], onscreenWindowIDs: [1, 2]))
+    #expect(!cgInventoryNeedsFullCopy(
+      trackedFullscreenWindowIDs: [WindowID(rawValue: 1)], onscreenWindowIDs: [1, 2]),
+      "A fullscreen window on this Space needs no companion surface")
+    #expect(cgInventoryNeedsFullCopy(
+      trackedFullscreenWindowIDs: [WindowID(rawValue: 1), WindowID(rawValue: 9)],
+      onscreenWindowIDs: [1, 2]),
+      "A fullscreen window on another Space reads the full list")
+    #expect(incrementalCGWindowKnownIDs(
+      managedWindowIDs: [WindowID(rawValue: 1)],
+      fullscreenWindowIDs: [WindowID(rawValue: 2)],
+      hiddenNativeTabMemberIDs: [WindowID(rawValue: 3), WindowID(rawValue: 1)]
+    ) == [WindowID(rawValue: 1), WindowID(rawValue: 2), WindowID(rawValue: 3)],
+      "An ordered-out native-tab member keeps its surface describing off screen")
   }
 
   @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {

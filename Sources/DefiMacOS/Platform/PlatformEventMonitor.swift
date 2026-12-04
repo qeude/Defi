@@ -122,7 +122,9 @@ final class PlatformEventMonitor {
           // the notification's bundle against CG or AX; AppKit's frontmost app
           // may still describe the previous activation.
           let notificationBundleID = application?.bundleIdentifier
-          if let processID = positiveProcessID(application?.processIdentifier) {
+          let notificationProcessID = positiveProcessID(application?.processIdentifier)
+          self.userInputTracker.activeProcessID = notificationProcessID
+          if let processID = notificationProcessID {
             self.userInputTracker.recordApplicationActivation(processID: processID)
             self.handler(.focus, processID)
             return
@@ -144,6 +146,7 @@ final class PlatformEventMonitor {
                   input: self.userInputTracker.snapshot
                 )
               else { return }
+              self.userInputTracker.activeProcessID = processID
               if let processID {
                 let resolvedAt = ProcessInfo.processInfo.systemUptime
                 self.userInputTracker.recordApplicationActivation(
@@ -177,6 +180,7 @@ final class PlatformEventMonitor {
             self.desktopSessionActive = change == .becameActive
             if !self.desktopSessionActive {
               self.activationGeneration &+= 1
+              self.userInputTracker.activeProcessID = nil
               self.resetAccessibilityObservers()
             }
             self.desktopSessionHandler(change)
@@ -212,6 +216,7 @@ final class PlatformEventMonitor {
         guard let self, NSApplication.shared.activationPolicy() == .regular else { return }
         self.activationGeneration &+= 1
         let processID = ProcessInfo.processInfo.processIdentifier
+        self.userInputTracker.activeProcessID = processID
         self.userInputTracker.recordApplicationActivation(processID: processID)
         self.handler(.focus, processID)
       }
@@ -251,6 +256,7 @@ final class PlatformEventMonitor {
             NSWorkspace.applicationUserInfoKey
           ] as? NSRunningApplication)?.processIdentifier
         MainActor.assumeIsolated {
+          self?.userInputTracker.forgetActiveProcess(processID)
           self?.handler(.applicationTerminated, processID)
         }
       }
@@ -679,7 +685,9 @@ final class PlatformEventMonitor {
             : nil
           switch notification as String {
           case kAXFocusedWindowChangedNotification:
-            monitor.handler(.focus, normalizedProcessID)
+            monitor.windowEventHandler(.focus, normalizedProcessID, element)
+          case kAXMainWindowChangedNotification:
+            monitor.windowEventHandler(.mainWindow, normalizedProcessID, element)
           case kAXMovedNotification, kAXResizedNotification:
             guard monitor.frameNotificationsEnabled else {
               monitor.recordSuppressedFrameNotification(
@@ -770,6 +778,7 @@ final class PlatformEventMonitor {
 
   func stop() {
     activationGeneration &+= 1
+    userInputTracker.activeProcessID = nil
     if displayCallbackRegistered {
       CGDisplayRemoveReconfigurationCallback(
         displayReconfigurationCallback,

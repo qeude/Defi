@@ -179,11 +179,17 @@ struct FrameCommitTests {
     ))
     coordinator.running = true
     let id = WindowID(rawValue: 1)
+    // Focus waiting on the write is woken, not polled, and finds it settled.
+    let pendingAtWake = Mutex<[Set<WindowID>]>([])
+    coordinator.writeSettledHandler = { [unowned coordinator] in
+      pendingAtWake.withLock { $0.append(coordinator.pendingWindowIDs) }
+    }
     coordinator.submit(
       [id: makeMotionWrite(fromX: 2568, toX: 1700, processID: -1)],
       source: "command-animation", monitorFrames: [Rect(x: 0, y: 0, width: 2560, height: 1440)])
     coordinator.drain()
     #expect(writes.withLock { $0 } == [CGPoint(x: 1700, y: 40)])
+    #expect(pendingAtWake.withLock { $0.first } == [])
   }
 
   @Test

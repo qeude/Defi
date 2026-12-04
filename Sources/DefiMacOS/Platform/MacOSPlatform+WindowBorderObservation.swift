@@ -55,6 +55,7 @@ extension MacOSPlatform {
       object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated {
+        self?.cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // Increase Contrast restyles borders and dims without waiting for a layout.
         if let self, let config = self.borderConfig {
           self.presentUpdateWindowBorders(frames: self.borderFrames,
@@ -394,7 +395,8 @@ extension MacOSPlatform {
       for: borderManager.activeWindowID
     )
     borderStackingRefreshTask?.cancel()
-    guard let request else { return }
+    // Only rings and dims use the stacking: without them, skip the window-list copy.
+    guard let request, drawnBorderStyle.drawsAnything else { return }
     borderStackingRefreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       // The window-list read below waits on a WindowServer transaction; during an overlay
@@ -655,7 +657,7 @@ extension MacOSPlatform {
       return
     }
     let hiddenProcessIDs = Set(Set(borderFrames.compactMap { processIDs[$0.windowID] }).filter {
-      NSRunningApplication(processIdentifier: $0)?.isHidden == true
+      applicationIsHidden($0)
     })
     let plan = planWindowBorders(
       frames: hiddenProcessIDs.isEmpty
@@ -973,4 +975,15 @@ private func isStandardWindow(_ element: AXUIElement) -> Bool {
   var subrole: CFTypeRef?
   return AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success
     && subrole as? String == kAXStandardWindowSubrole
+}
+
+extension MacOSPlatform {
+  /// A kept instance follows its app; a new one asks LaunchServices on every read.
+  @MainActor func applicationIsHidden(_ processID: pid_t) -> Bool {
+    if let application = runningApplications[processID], !application.isTerminated {
+      return application.isHidden
+    }
+    runningApplications[processID] = NSRunningApplication(processIdentifier: processID)
+    return runningApplications[processID]?.isHidden == true
+  }
 }

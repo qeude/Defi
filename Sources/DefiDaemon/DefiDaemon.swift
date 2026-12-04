@@ -307,6 +307,9 @@ final class Daemon {
     platform.setWindowProxyMotionStoppedHandler { [weak self] in
       self?.scheduleTick()
     }
+    platform.setFrameWriteSettledHandler { [weak self] in
+      self?.scheduleTick()
+    }
     platform.setDiagnosticAnomalyHandler { [weak diagnostics] uptime, event in
       diagnostics?.recordAnomaly(uptime: uptime, event: event)
     }

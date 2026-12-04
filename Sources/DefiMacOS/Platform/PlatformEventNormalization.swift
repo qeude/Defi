@@ -11,6 +11,7 @@ enum PlatformEventKind: Equatable {
   case frame
   case windowCreated
   case windows
+  case mainWindow
   case mouse
   case mouseRelease
   case screens
@@ -123,7 +124,7 @@ func applicationLifecycleRefreshDelays(for kind: PlatformEventKind) -> [Int] {
     // Leaving a full-screen Space, apps put their window back a beat after the slide
     // and report nothing Defi observes.
     return [50, 150, 300, 500, 800]
-  case .focus, .frame, .windowCreated, .windows, .mouse, .mouseRelease, .screens:
+  case .focus, .frame, .windowCreated, .windows, .mainWindow, .mouse, .mouseRelease, .screens:
     return []
   }
 }
@@ -198,7 +199,7 @@ func updatedWindowTopologyInputTimestamp(
   previousTimestamp: TimeInterval?
 ) -> TimeInterval? {
   switch kind {
-  case .windowCreated, .windows, .applicationTerminated:
+  case .windowCreated, .windows, .mainWindow, .applicationTerminated:
     return latestInputTimestamp
   case .application, .applicationVisibility, .focus, .frame, .mouse, .mouseRelease, .screens, .space:
     return previousTimestamp
@@ -275,7 +276,7 @@ func windowSnapshotInvalidation(
   processID: pid_t?
 ) -> WindowSnapshotInvalidation {
   switch kind {
-  case .windowCreated, .windows:
+  case .windowCreated, .windows, .mainWindow:
     return processID.map(WindowSnapshotInvalidation.process) ?? .full
   case .application, .applicationVisibility:
     // Launch, hide and unhide name their app; reading it alone skips a full
@@ -290,4 +291,17 @@ func windowSnapshotInvalidation(
   case .frame, .mouse, .mouseRelease:
     return .none
   }
+}
+
+/// Defi's own focus write makes the app report the window Defi asked for. Its window
+/// list did not change, so the echo needs no read of all the app's windows. A tab
+/// switch or a close names another window and still does.
+func focusEventEchoesInternalFocus(
+  _ kind: PlatformEventKind, windowID: WindowID?,
+  suppressions: [WindowID: InternalFocusSuppression], hiddenWindowIDs: Set<WindowID>, now: TimeInterval
+) -> Bool {
+  guard kind == .focus || kind == .mainWindow, let windowID, !hiddenWindowIDs.contains(windowID),
+    let suppression = suppressions[windowID]
+  else { return false }
+  return suppression.deadline >= now
 }

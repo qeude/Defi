@@ -268,8 +268,8 @@ final class OverviewSurfaceScene {
     var current: [WindowID: CGRect] = [:]
     for info in infos {
       guard let id = info[kCGWindowNumber as String] as? NSNumber,
-        let bounds = info[kCGWindowBounds as String] as? [String: Any],
-        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: bounds)
       else { continue }
       let windowID = WindowID(rawValue: id.uint64Value)
       if nativeFrames[windowID] != nil {

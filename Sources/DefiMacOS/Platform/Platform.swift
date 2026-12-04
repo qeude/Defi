@@ -75,6 +75,66 @@ func copyCGWindowsIfAvailable(
   return info.compactMap(cgWindowRecord)
 }
 
+func copyCGWindowsByID(_ windowIDs: [CGWindowID]) -> [CGWindowRecord]? {
+  guard !windowIDs.isEmpty else { return [] }
+  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+  let raw: CFArray? = pointers.withUnsafeBufferPointer { buffer in
+    guard let baseAddress = buffer.baseAddress,
+      let array = CFArrayCreate(
+        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
+      )
+    else { return nil }
+    return CGWindowListCreateDescriptionFromArray(array)
+  }
+  guard let info = raw as? [NSDictionary] else { return nil }
+  return info.compactMap(cgWindowRecord)
+}
+
+/// Fetches onscreen windows (fast) plus any known offscreen/fullscreen windows by ID,
+/// avoiding WindowServer's full-system `.optionAll` dump on incremental snapshots.
+/// A tracked fullscreen window on another Space needs the full copy: its companion
+/// surface is not in the known set, and fullscreen detection reads the whole display.
+func copyOnScreenAndKnownCGWindows(
+  knownWindowIDs: Set<WindowID>,
+  trackedFullscreenWindowIDs: Set<WindowID> = []
+) -> [CGWindowRecord]? {
+  guard var records = copyCGWindowsIfAvailable(
+    options: [.optionOnScreenOnly, .excludeDesktopElements]
+  ) else { return nil }
+  let onscreenIDs = Set(records.lazy.map(\.id))
+  if cgInventoryNeedsFullCopy(
+    trackedFullscreenWindowIDs: trackedFullscreenWindowIDs, onscreenWindowIDs: records.map(\.id)
+  ) {
+    return copyCGWindowsIfAvailable()
+  }
+  guard !knownWindowIDs.isEmpty else { return records }
+  let missingIDs = knownWindowIDs.compactMap { id -> CGWindowID? in
+    guard let cgID = CGWindowID(exactly: id.rawValue), !onscreenIDs.contains(cgID) else {
+      return nil
+    }
+    return cgID
+  }
+  guard !missingIDs.isEmpty else { return records }
+  // A description read costs with the number of IDs; one full copy stays cheaper than many.
+  guard missingIDs.count <= 64 else { return copyCGWindowsIfAvailable() }
+  if let extra = copyCGWindowsByID(missingIDs) {
+    records.append(contentsOf: extra)
+  }
+  return records
+}
+
+/// A fullscreen window on another Space keeps its own surface off screen while a
+/// companion surface covers the display; only the full copy carries that companion.
+func cgInventoryNeedsFullCopy(
+  trackedFullscreenWindowIDs: Set<WindowID>, onscreenWindowIDs: [CGWindowID]
+) -> Bool {
+  guard !trackedFullscreenWindowIDs.isEmpty else { return false }
+  let onscreen = Set(onscreenWindowIDs)
+  return trackedFullscreenWindowIDs.contains { id in
+    CGWindowID(exactly: id.rawValue).map { !onscreen.contains($0) } ?? false
+  }
+}
+
 func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {
   guard let layer = item[kCGWindowLayer as String] as? NSNumber,
       let number = item[kCGWindowNumber as String] as? NSNumber,
@@ -467,14 +527,14 @@ func frameWindowsRequiringCoverage(
   return required
 }
 
-func windowStackEntries(_ info: [[CFString: Any]]) -> [WindowStackEntry] {
+func windowStackEntries(_ info: [NSDictionary]) -> [WindowStackEntry] {
   info.compactMap { item -> WindowStackEntry? in
     guard
-      let layer = item[kCGWindowLayer] as? NSNumber,
-      let processID = item[kCGWindowOwnerPID] as? NSNumber,
-      let number = item[kCGWindowNumber] as? NSNumber,
-      let bounds = item[kCGWindowBounds] as? [String: Any],
-      let cgRect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+      let layer = item[kCGWindowLayer as String] as? NSNumber,
+      let processID = item[kCGWindowOwnerPID as String] as? NSNumber,
+      let number = item[kCGWindowNumber as String] as? NSNumber,
+      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+      let cgRect = CGRect(dictionaryRepresentation: bounds)
     else {
       return nil
     }
@@ -489,7 +549,7 @@ func windowStackEntries(_ info: [[CFString: Any]]) -> [WindowStackEntry] {
 
 func copyOnScreenWindowStackEntries() -> [WindowStackEntry] {
   let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-  return windowStackEntries(info as? [[CFString: Any]] ?? [])
+  return windowStackEntries(info as? [NSDictionary] ?? [])
 }
 
 func copyWindowBorderStacking(
@@ -515,7 +575,7 @@ func copyWindowBorderStacking(
       canQueryAboveTarget
         ? CGWindowID(targetWindowID!.rawValue)
         : kCGNullWindowID
-    ) as? [[CFString: Any]]
+    ) as? [NSDictionary]
   else {
     return .inactive(for: targetWindowID)
   }

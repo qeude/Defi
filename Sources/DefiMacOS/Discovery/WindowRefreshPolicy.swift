@@ -95,10 +95,42 @@ func snapshotWaitsForOverlayMotion(
 func cgWindowInventoryCanBeReused(
   snapshotUsesCachedWindows: Bool,
   snapshotRefreshesOnlyKnownFrames: Bool,
+  continuingChunkedFullWithCurrentInventory: Bool = false,
   cachedInventoryAvailable: Bool
 ) -> Bool {
   cachedInventoryAvailable
-    && (snapshotUsesCachedWindows || snapshotRefreshesOnlyKnownFrames)
+    && (snapshotUsesCachedWindows
+      || snapshotRefreshesOnlyKnownFrames
+      || continuingChunkedFullWithCurrentInventory)
+}
+
+/// Window IDs an incremental read must describe besides the onscreen ones: managed,
+/// native-fullscreen and ordered-out native-tab members still exist off screen.
+func incrementalCGWindowKnownIDs(
+  managedWindowIDs: Set<WindowID>, fullscreenWindowIDs: Set<WindowID>,
+  hiddenNativeTabMemberIDs: Set<WindowID>
+) -> Set<WindowID> {
+  managedWindowIDs.union(fullscreenWindowIDs).union(hiddenNativeTabMemberIDs)
+}
+
+func incrementalCGWindowInventoryUsesOnScreenOnly(
+  hasCompletedSnapshot: Bool,
+  chunkedFullRefreshActive: Bool = false,
+  forceFullWindowRefresh: Bool,
+  forceWindowListRefresh: Bool,
+  forceApplicationInventoryRefresh: Bool,
+  eventRequiresFullSnapshot: Bool,
+  hasCreatedElements: Bool,
+  hasFallbackOrRetryProcesses: Bool
+) -> Bool {
+  hasCompletedSnapshot
+    && !chunkedFullRefreshActive
+    && !forceFullWindowRefresh
+    && !forceWindowListRefresh
+    && !forceApplicationInventoryRefresh
+    && !eventRequiresFullSnapshot
+    && !hasCreatedElements
+    && !hasFallbackOrRetryProcesses
 }
 
 func applicationWindowsAfterPreparingTopologyObservation(

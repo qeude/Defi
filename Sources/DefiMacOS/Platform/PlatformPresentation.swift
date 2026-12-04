@@ -110,6 +110,7 @@ extension MacOSPlatform {
       let generation = platform.refusalRingGeneration
       platform.refusalRingWindowID = windowID
       platform.presentRefreshWindowBorders()
+      platform.presentScheduleWindowBorderStackingRefresh(reusingSnapshot: true)
       platform.borderManager.pulseActiveRing(for: windowID)
       platform.presentRevealWindowBordersIfReady()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -155,9 +156,10 @@ extension MacOSPlatform {
       failureCodes: failureCodes,
       coverage: eventMonitor?.observationCoverage ?? (0, 0, 0, 0, 0, 0),
       frontmostProcessID:
-        positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        userInputTracker.activeProcessID
+        ?? positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         ?? snapshotEngine.lastResolvedFrontmostProcessID,
-      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      reduceMotion: cachedReduceMotion,
       borders: borderManager.performance
     )
     NavigationActor.enqueue { [self] in presentationStatus = status }

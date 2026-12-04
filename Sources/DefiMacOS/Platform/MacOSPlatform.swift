@@ -45,6 +45,11 @@ public final class MacOSPlatform {
   public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
   /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
   public var snapshotsInterruptMotion = false
+  public func setFrameWriteSettledHandler(
+    _ handler: @escaping @NavigationActor @Sendable () -> Void
+  ) {
+    frameCoordinator.writeSettledHandler = { NavigationActor.enqueue(handler) }
+  }
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {
@@ -622,10 +627,12 @@ public final class MacOSPlatform {
     set { snapshotEngine.lastHiddenWindowIDs = newValue }
   }
   @MainActor var presentationStatusPending = false
+  @MainActor var cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   @MainActor var accessibilityDisplayObserver: NSObjectProtocol?
   @MainActor lazy var delayedObservationCampaigns = DelayedObservationCampaigns()
   @MainActor var observationMeasurementAccess: ObservationMeasurementAccess?
   @MainActor var eventMonitor: PlatformEventMonitor?
+  @MainActor var runningApplications: [pid_t: NSRunningApplication] = [:]
   nonisolated var mouseResizeGesturePending: Bool {
     get { snapshotEngine.mouseResizeGesturePending }
     set { snapshotEngine.mouseResizeGesturePending = newValue }

@@ -399,4 +399,29 @@ struct BorderGeometryReadTests {
     #expect(platform.borderTrustTimer == nil)
     #expect(timer?.isValid == false)
   }
+
+  @Test @MainActor func borderStackingIsReadOnlyWhileARingOrDimDraws() {
+    let platform = NavigationActor.shared.queue.sync {
+      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: AXFrameCoordinator()) }
+    }
+    let style = { (enabled: Bool, dim: Float) in
+      WindowBorderStyle(enabled: enabled, width: 4, activeColor: 0,
+        inactiveEnabled: false, inactiveColor: 0, inactiveDim: dim, captureEnabled: false)
+    }
+    platform.borderManager.prepareForSelection(id, displayedFrame: nil)
+    defer { platform.borderStackingRefreshTask?.cancel(); platform.borderManager.hide() }
+    let schedules = { (borderStyle: WindowBorderStyle) -> Bool in
+      platform.borderStackingRefreshTask = nil
+      platform.borderStyle = borderStyle
+      platform.presentScheduleWindowBorderStackingRefresh(reusingSnapshot: true)
+      return platform.borderStackingRefreshTask != nil
+    }
+    #expect(!schedules(style(false, 0)))
+    #expect(schedules(style(true, 0)))
+    #expect(schedules(style(false, 0.4)))
+    // A refused resize rings the focused window without a configured ring.
+    platform.borderSelectedWindowID = id
+    platform.refusalRingWindowID = id
+    #expect(schedules(style(false, 0)))
+  }
 }
