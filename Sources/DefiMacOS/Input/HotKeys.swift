@@ -387,6 +387,9 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewSwipe: OverviewSwipe?
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
+  /// Main-thread state for filtering single- and two-finger touches before waking this thread.
+  private var multiFingerGestureActive = false
+  private var cachedTrackpadAspect = 1.0
   /// Modifiers the latest key or flags event announced. A Hyper key remapped in software
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
@@ -540,11 +543,20 @@ final class InputMonitor: @unchecked Sendable {
     let swipeBits = scrollGestureFingers >= 3 ? scrollGestureModifierBits : nil
     if type.rawValue == gestureEventType, swipeBits != nil || overviewSwipe != nil {
       let announced = lock.withLock { announcedModifierBits }
+      let minFingers = min(
+        swipeBits != nil ? scrollGestureFingers : Int.max,
+        overviewSwipe?.fingers ?? Int.max
+      )
       // Touches are read on the main thread, the only one AppKit gives them on; the swipe stays on this one.
       if let event = event.copy() {
         let runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
         CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-          guard let (touches, aspect) = trackpadTouches(event) else { return }
+          guard let (touches, aspect) = trackpadTouches(
+            event,
+            minFingers: minFingers,
+            active: &self.multiFingerGestureActive,
+            cachedAspect: &self.cachedTrackpadAspect
+          ) else { return }
           CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
             if let swipeBits {
               self.swipe(event, touches: touches, aspect: aspect, modifierBits: swipeBits,
