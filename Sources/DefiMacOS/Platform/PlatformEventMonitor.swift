@@ -685,7 +685,9 @@ final class PlatformEventMonitor {
             : nil
           switch notification as String {
           case kAXFocusedWindowChangedNotification:
-            monitor.handler(.focus, normalizedProcessID)
+            monitor.windowEventHandler(.focus, normalizedProcessID, element)
+          case kAXMainWindowChangedNotification:
+            monitor.windowEventHandler(.mainWindow, normalizedProcessID, element)
           case kAXMovedNotification, kAXResizedNotification:
             guard monitor.frameNotificationsEnabled else {
               monitor.recordSuppressedFrameNotification(

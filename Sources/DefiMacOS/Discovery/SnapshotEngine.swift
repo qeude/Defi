@@ -163,7 +163,11 @@ final class SnapshotEngine: @unchecked Sendable {
         frameCoordinator.forgetBorderGeometry(for: invalidated)
       }
       storage.windowSnapshotObservationGeneration &+= 1
-      switch windowSnapshotInvalidation(for: kind, processID: processID) {
+      let invalidation = focusEventEchoesInternalFocus(
+        kind, windowID: windowID, suppressions: storage.internalFocusSuppressions,
+        hiddenWindowIDs: storage.lastHiddenWindowIDs, now: ProcessInfo.processInfo.systemUptime
+      ) ? .none : windowSnapshotInvalidation(for: kind, processID: processID)
+      switch invalidation {
       case .full: storage.preparedWindowReadRevisions.invalidate(processID: nil)
       case .process(let processID): storage.preparedWindowReadRevisions.invalidate(processID: processID)
       case .none:
@@ -174,13 +178,13 @@ final class SnapshotEngine: @unchecked Sendable {
       if kind == .windowCreated, let processID, let createdElement {
         storage.pendingObservations.createdElements[processID, default: []].append(createdElement)
       }
-      switch windowSnapshotInvalidation(for: kind, processID: processID) {
+      switch invalidation {
       case .process(let processID):
         storage.pendingObservations.topologyPending = true
         storage.pendingObservations.topologyProcessIDs.insert(processID)
       case .full:
         storage.pendingObservations.topologyRequiresFullSnapshot = true
-        if kind == .windowCreated || kind == .windows || kind == .application
+        if kind == .windowCreated || kind == .windows || kind == .mainWindow || kind == .application
           || kind == .applicationVisibility || kind == .applicationTerminated
         {
           storage.pendingObservations.topologyPending = true
