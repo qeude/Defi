@@ -611,6 +611,7 @@ extension AXFrameCoordinator {
         }
         lock.unlock()
         frame.cursorWarpAfterWindowCommit?(item.key, frame.generation)
+        writeSettledHandler?()
       }
       if writeElapsedMS > slowFrameDurationMS {
         lock.lock()

@@ -40,6 +40,9 @@ final class AXFrameCoordinator: @unchecked Sendable {
     self.messagingTimeoutAccess = messagingTimeoutAccess
   }
 
+  /// Wakes the daemon when a write lands, so focus waiting on it need not poll.
+  var writeSettledHandler: (@Sendable () -> Void)?
+
   /// Reports completed geometry so borders cannot outrun window writes.
   var borderLiveGeometryHandler: (@Sendable ([WindowID: Rect]) -> Void)?
 

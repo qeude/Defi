@@ -45,6 +45,11 @@ public final class MacOSPlatform {
   public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
   /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
   public var snapshotsInterruptMotion = false
+  public func setFrameWriteSettledHandler(
+    _ handler: @escaping @NavigationActor @Sendable () -> Void
+  ) {
+    frameCoordinator.writeSettledHandler = { NavigationActor.enqueue(handler) }
+  }
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {

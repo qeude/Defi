@@ -335,6 +335,7 @@ extension Daemon {
       )
       processedHotKeyCount += 1
     }
+    if !pendingHotKeyCommands.isEmpty { scheduleTick() }
   }
 
   @discardableResult
