@@ -94,6 +94,13 @@ extension Daemon {
       let display = latestMonitors.first(where: { $0.id == monitorID })?.physicalFrame,
       let viewport = viewportsByMonitor[monitorID]
     else { return }
+    // A display showing a native fullscreen Space owns its swipes: the strip is not there,
+    // and drawing it on the overlay would briefly reveal the workspace.
+    let fullscreenMonitorIDs = Set(
+      platform.activeNativeFullscreenWindowIDs
+        .subtracting(platform.returnedNativeFullscreenWindowIDs)
+        .compactMap(state.monitorID(containing:)))
+    guard !fullscreenMonitorIDs.contains(monitorID) else { return }
     // The gesture overrides any motion or focus still on its way.
     commandGeneration &+= 1
     focus.queueCommand(nil)
