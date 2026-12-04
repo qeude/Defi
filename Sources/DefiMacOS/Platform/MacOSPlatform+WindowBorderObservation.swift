@@ -655,7 +655,7 @@ extension MacOSPlatform {
       return
     }
     let hiddenProcessIDs = Set(Set(borderFrames.compactMap { processIDs[$0.windowID] }).filter {
-      NSRunningApplication(processIdentifier: $0)?.isHidden == true
+      applicationIsHidden($0)
     })
     let plan = planWindowBorders(
       frames: hiddenProcessIDs.isEmpty
@@ -973,4 +973,15 @@ private func isStandardWindow(_ element: AXUIElement) -> Bool {
   var subrole: CFTypeRef?
   return AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success
     && subrole as? String == kAXStandardWindowSubrole
+}
+
+extension MacOSPlatform {
+  /// A kept instance follows its app; a new one asks LaunchServices on every read.
+  @MainActor func applicationIsHidden(_ processID: pid_t) -> Bool {
+    if let application = runningApplications[processID], !application.isTerminated {
+      return application.isHidden
+    }
+    runningApplications[processID] = NSRunningApplication(processIdentifier: processID)
+    return runningApplications[processID]?.isHidden == true
+  }
 }

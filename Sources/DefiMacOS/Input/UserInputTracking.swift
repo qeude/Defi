@@ -52,8 +52,19 @@ public final class UserInputTracker: @unchecked Sendable {
   private var observedFocusIntentTimestamp: TimeInterval = 0
   private var observedFocusTargets: [ObservedFocusTarget] = []
   private var applicationActivation: ApplicationActivation?
+  private var activeApplicationProcessID: pid_t?
 
   public init() {}
+
+  /// The app the last activation named, kept so reads skip LaunchServices and the main thread.
+  public var activeProcessID: pid_t? {
+    get { lock.withLock { activeApplicationProcessID } }
+    set { lock.withLock { activeApplicationProcessID = newValue } }
+  }
+
+  public func forgetActiveProcess(_ processID: pid_t?) {
+    lock.withLock { if activeApplicationProcessID == processID { activeApplicationProcessID = nil } }
+  }
 
   public func record(
     timestamp: TimeInterval,

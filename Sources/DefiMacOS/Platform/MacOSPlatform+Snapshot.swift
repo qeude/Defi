@@ -832,10 +832,11 @@ extension SnapshotEngine {
         "frame commit observed settled=\(settledCommitLatenciesMS.count) deferred=\(deferredMismatchCount) max_latency_ms=\(maximumSettledLatencyMS, format: .fixed(precision: 2))"
       )
     }
-    let frontmostApplication = onMain { _ in
-      let application = NSWorkspace.shared.frontmostApplication
-      return (application?.processIdentifier, application?.bundleIdentifier)
-    }
+    let frontmostApplication: (pid_t?, String?) = userInputTracker.activeProcessID.map { ($0, nil) }
+      ?? onMain { _ in
+        let application = NSWorkspace.shared.frontmostApplication
+        return (application?.processIdentifier, application?.bundleIdentifier)
+      }
     let frontmostProcessID = currentFrontmostProcessID(
       appKitProcessID: frontmostApplication.0,
       appKitBundleID: frontmostApplication.1,

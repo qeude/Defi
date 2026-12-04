@@ -155,7 +155,8 @@ extension MacOSPlatform {
       failureCodes: failureCodes,
       coverage: eventMonitor?.observationCoverage ?? (0, 0, 0, 0, 0, 0),
       frontmostProcessID:
-        positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        userInputTracker.activeProcessID
+        ?? positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         ?? snapshotEngine.lastResolvedFrontmostProcessID,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       borders: borderManager.performance

@@ -626,6 +626,7 @@ public final class MacOSPlatform {
   @MainActor lazy var delayedObservationCampaigns = DelayedObservationCampaigns()
   @MainActor var observationMeasurementAccess: ObservationMeasurementAccess?
   @MainActor var eventMonitor: PlatformEventMonitor?
+  @MainActor var runningApplications: [pid_t: NSRunningApplication] = [:]
   nonisolated var mouseResizeGesturePending: Bool {
     get { snapshotEngine.mouseResizeGesturePending }
     set { snapshotEngine.mouseResizeGesturePending = newValue }
