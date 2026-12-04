@@ -997,6 +997,12 @@ struct WindowSnapshotStabilityTests {
       trackedFullscreenWindowIDs: [WindowID(rawValue: 1), WindowID(rawValue: 9)],
       onscreenWindowIDs: [1, 2]),
       "A fullscreen window on another Space reads the full list")
+    #expect(incrementalCGWindowKnownIDs(
+      managedWindowIDs: [WindowID(rawValue: 1)],
+      fullscreenWindowIDs: [WindowID(rawValue: 2)],
+      hiddenNativeTabMemberIDs: [WindowID(rawValue: 3), WindowID(rawValue: 1)]
+    ) == [WindowID(rawValue: 1), WindowID(rawValue: 2), WindowID(rawValue: 3)],
+      "An ordered-out native-tab member keeps its surface describing off screen")
   }
 
   @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {

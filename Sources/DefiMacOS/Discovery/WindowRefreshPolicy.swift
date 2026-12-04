@@ -104,6 +104,15 @@ func cgWindowInventoryCanBeReused(
       || continuingChunkedFullWithCurrentInventory)
 }
 
+/// Window IDs an incremental read must describe besides the onscreen ones: managed,
+/// native-fullscreen and ordered-out native-tab members still exist off screen.
+func incrementalCGWindowKnownIDs(
+  managedWindowIDs: Set<WindowID>, fullscreenWindowIDs: Set<WindowID>,
+  hiddenNativeTabMemberIDs: Set<WindowID>
+) -> Set<WindowID> {
+  managedWindowIDs.union(fullscreenWindowIDs).union(hiddenNativeTabMemberIDs)
+}
+
 func incrementalCGWindowInventoryUsesOnScreenOnly(
   hasCompletedSnapshot: Bool,
   chunkedFullRefreshActive: Bool = false,

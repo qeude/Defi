@@ -287,7 +287,11 @@ extension SnapshotEngine {
         copied = mock()
       } else if usesOnScreenOnlyCGWindows {
         copied = copyOnScreenAndKnownCGWindows(
-          knownWindowIDs: Set(elements.keys).union(nativeFullscreenProcessIDsByWindowID.keys),
+          knownWindowIDs: incrementalCGWindowKnownIDs(
+            managedWindowIDs: Set(elements.keys),
+            fullscreenWindowIDs: Set(nativeFullscreenProcessIDsByWindowID.keys),
+            hiddenNativeTabMemberIDs: Set(nativeTabHiddenMembersByWindowID.values.joined())
+          ),
           trackedFullscreenWindowIDs: Set(nativeFullscreenProcessIDsByWindowID.keys)
         )
       } else {
