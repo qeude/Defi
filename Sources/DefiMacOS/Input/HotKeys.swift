@@ -222,9 +222,8 @@ public final class HotKeyManager {
       // Off the navigation queue, so Overview keys never wait for AX work and keep their order.
       overviewHandler(action)
     } deliverPointerMotion: { invocation in
-      NavigationActor.enqueue {
-        pointerMotionHandler?(invocation)
-      }
+      // Flushed on the navigation queue already.
+      NavigationActor.assumeIsolated { pointerMotionHandler?(invocation) }
     } tapReenabled: { timestamp in
       NavigationActor.enqueue {
         tapReenabledHandler(timestamp)
