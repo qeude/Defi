@@ -119,20 +119,18 @@ func incrementalCGWindowInventoryUsesOnScreenOnly(
   forceFullWindowRefresh: Bool,
   forceWindowListRefresh: Bool,
   forceApplicationInventoryRefresh: Bool,
-  capturedTopologyRequiresFullSnapshot: Bool,
+  eventRequiresFullSnapshot: Bool,
   hasCreatedElements: Bool,
-  hasFallbackOrRetryProcesses: Bool,
-  cgRetryRequired: Bool
+  hasFallbackOrRetryProcesses: Bool
 ) -> Bool {
   hasCompletedSnapshot
     && !chunkedFullRefreshActive
     && !forceFullWindowRefresh
     && !forceWindowListRefresh
     && !forceApplicationInventoryRefresh
-    && !capturedTopologyRequiresFullSnapshot
+    && !eventRequiresFullSnapshot
     && !hasCreatedElements
     && !hasFallbackOrRetryProcesses
-    && !cgRetryRequired
 }
 
 func applicationWindowsAfterPreparingTopologyObservation(

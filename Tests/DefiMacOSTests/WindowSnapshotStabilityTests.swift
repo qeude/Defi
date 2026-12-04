@@ -970,24 +970,29 @@ struct WindowSnapshotStabilityTests {
       == [true, true, true, false, false])
     #expect(incrementalCGWindowInventoryUsesOnScreenOnly(
       hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-      hasCreatedElements: false, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
     ))
     #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
       hasCompletedSnapshot: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-      hasCreatedElements: false, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
     ))
     #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
       hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-      hasCreatedElements: true, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
+      hasCreatedElements: true, hasFallbackOrRetryProcesses: false
     ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: true,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
+    ), "An unscoped mouse or frame event reads the full list")
     #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
       hasCompletedSnapshot: true, chunkedFullRefreshActive: true, forceFullWindowRefresh: false,
       forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, hasCreatedElements: false,
-      hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+      eventRequiresFullSnapshot: false, hasCreatedElements: false,
+      hasFallbackOrRetryProcesses: false
     ), "A chunk of a full refresh that cannot reuse its inventory reads the full list")
     #expect(!cgInventoryNeedsFullCopy(trackedFullscreenWindowIDs: [], onscreenWindowIDs: [1, 2]))
     #expect(!cgInventoryNeedsFullCopy(

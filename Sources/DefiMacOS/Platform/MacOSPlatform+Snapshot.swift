@@ -249,11 +249,10 @@ extension SnapshotEngine {
       forceFullWindowRefresh: forceFullWindowRefresh,
       forceWindowListRefresh: forceWindowListRefresh,
       forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
-      capturedTopologyRequiresFullSnapshot: capturedTopologyRequiresFullSnapshot,
+      eventRequiresFullSnapshot: eventRequiresFullSnapshot,
       hasCreatedElements: !observations.createdElements.isEmpty,
       hasFallbackOrRetryProcesses:
-        !fallbackFreshReadProcessIDs.isEmpty || !dueWindowRetryProcessIDs.isEmpty,
-      cgRetryRequired: cgRetryRequired
+        !fallbackFreshReadProcessIDs.isEmpty || !dueWindowRetryProcessIDs.isEmpty
     )
     func publicCGWindows() -> [CGWindowRecord]? {
       if hasResolvedCGWindows { return cachedCGWindows }
