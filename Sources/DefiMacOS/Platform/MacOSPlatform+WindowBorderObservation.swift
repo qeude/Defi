@@ -55,6 +55,7 @@ extension MacOSPlatform {
       object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated {
+        self?.cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // Increase Contrast restyles borders and dims without waiting for a layout.
         if let self, let config = self.borderConfig {
           self.presentUpdateWindowBorders(frames: self.borderFrames,

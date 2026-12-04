@@ -960,13 +960,29 @@ struct WindowSnapshotStabilityTests {
     #expect(!cgWindowInventoryRetryIsRequired(attempts: nil, forceWindowListRefresh: true))
     #expect(!cgWindowInventoryRetryIsRequired(attempts: 3, forceWindowListRefresh: true))
     #expect(!cgWindowInventoryRetryIsRequired(attempts: 0, forceWindowListRefresh: false))
-    func reused(cached: Bool, knownFrames: Bool, available: Bool = true) -> Bool {
+    func reused(cached: Bool, knownFrames: Bool, chunked: Bool = false, available: Bool = true) -> Bool {
       cgWindowInventoryCanBeReused(snapshotUsesCachedWindows: cached, snapshotRefreshesOnlyKnownFrames: knownFrames,
-        cachedInventoryAvailable: available)
+        continuingChunkedFullWithCurrentInventory: chunked, cachedInventoryAvailable: available)
     }
     #expect([reused(cached: true, knownFrames: false), reused(cached: false, knownFrames: true),
+      reused(cached: false, knownFrames: false, chunked: true),
       reused(cached: false, knownFrames: false), reused(cached: true, knownFrames: true, available: false)]
-      == [true, true, false, false])
+      == [true, true, true, false, false])
+    #expect(incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+    ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
+      hasCreatedElements: false, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+    ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
+      hasCreatedElements: true, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+    ))
   }
 
   @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {

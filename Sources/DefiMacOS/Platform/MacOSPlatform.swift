@@ -627,6 +627,7 @@ public final class MacOSPlatform {
     set { snapshotEngine.lastHiddenWindowIDs = newValue }
   }
   @MainActor var presentationStatusPending = false
+  @MainActor var cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   @MainActor var accessibilityDisplayObserver: NSObjectProtocol?
   @MainActor lazy var delayedObservationCampaigns = DelayedObservationCampaigns()
   @MainActor var observationMeasurementAccess: ObservationMeasurementAccess?

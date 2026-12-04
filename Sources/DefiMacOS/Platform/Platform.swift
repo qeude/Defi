@@ -75,6 +75,42 @@ func copyCGWindowsIfAvailable(
   return info.compactMap(cgWindowRecord)
 }
 
+func copyCGWindowsByID(_ windowIDs: [CGWindowID]) -> [CGWindowRecord]? {
+  guard !windowIDs.isEmpty else { return [] }
+  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+  let raw: CFArray? = pointers.withUnsafeBufferPointer { buffer in
+    guard let baseAddress = buffer.baseAddress,
+      let array = CFArrayCreate(
+        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
+      )
+    else { return nil }
+    return CGWindowListCreateDescriptionFromArray(array)
+  }
+  guard let info = raw as? [NSDictionary] else { return nil }
+  return info.compactMap(cgWindowRecord)
+}
+
+/// Fetches onscreen windows (fast) plus any known offscreen/fullscreen windows by ID,
+/// avoiding WindowServer's full-system `.optionAll` dump on incremental snapshots.
+func copyOnScreenAndKnownCGWindows(knownWindowIDs: Set<WindowID>) -> [CGWindowRecord]? {
+  guard var records = copyCGWindowsIfAvailable(
+    options: [.optionOnScreenOnly, .excludeDesktopElements]
+  ) else { return nil }
+  guard !knownWindowIDs.isEmpty else { return records }
+  let onscreenIDs = Set(records.lazy.map(\.id))
+  let missingIDs = knownWindowIDs.compactMap { id -> CGWindowID? in
+    guard let cgID = CGWindowID(exactly: id.rawValue), !onscreenIDs.contains(cgID) else {
+      return nil
+    }
+    return cgID
+  }
+  guard !missingIDs.isEmpty else { return records }
+  if let extra = copyCGWindowsByID(missingIDs) {
+    records.append(contentsOf: extra)
+  }
+  return records
+}
+
 func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {
   guard let layer = item[kCGWindowLayer as String] as? NSNumber,
       let number = item[kCGWindowNumber as String] as? NSNumber,

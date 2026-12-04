@@ -159,7 +159,7 @@ extension MacOSPlatform {
         userInputTracker.activeProcessID
         ?? positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         ?? snapshotEngine.lastResolvedFrontmostProcessID,
-      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      reduceMotion: cachedReduceMotion,
       borders: borderManager.performance
     )
     NavigationActor.enqueue { [self] in presentationStatus = status }

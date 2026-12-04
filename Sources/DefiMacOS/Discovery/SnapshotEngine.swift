@@ -831,6 +831,10 @@ final class SnapshotEngine: @unchecked Sendable {
     withLockedStorage { $0.lastCGWindowInventory?.records }
   }
 
+  var lastCGWindowInventorySnapshot: CGWindowInventory? {
+    withLockedStorage { $0.lastCGWindowInventory }
+  }
+
   func publishCGWindowInventory(_ inventory: CGWindowInventory?) {
     withLockedStorage { $0.lastCGWindowInventory = inventory }
   }

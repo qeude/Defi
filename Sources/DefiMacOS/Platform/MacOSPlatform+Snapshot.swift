@@ -239,21 +239,58 @@ extension SnapshotEngine {
       && !hadDeferredFreshReads
       && retainedProcessIDs.isEmpty
       && dueWindowRetryProcessIDs.isEmpty
+    let cgRetryRequired = cgWindowInventoryRetryIsRequired(
+      attempts: cgWindowInventoryRetryAttempts,
+      forceWindowListRefresh: forceWindowListRefresh
+    )
+    let usesOnScreenOnlyCGWindows = incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: hasCompletedWindowSnapshot,
+      forceFullWindowRefresh: forceFullWindowRefresh,
+      forceWindowListRefresh: forceWindowListRefresh,
+      forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
+      capturedTopologyRequiresFullSnapshot: capturedTopologyRequiresFullSnapshot,
+      hasCreatedElements: !observations.createdElements.isEmpty,
+      hasFallbackOrRetryProcesses:
+        !fallbackFreshReadProcessIDs.isEmpty || !dueWindowRetryProcessIDs.isEmpty,
+      cgRetryRequired: cgRetryRequired
+    )
     func publicCGWindows() -> [CGWindowRecord]? {
       if hasResolvedCGWindows { return cachedCGWindows }
-      let reusableCGWindows = lastCGWindowInventory
+      let copyStartedAt = ProcessInfo.processInfo.systemUptime
+      let inventoryGeneration = windowSnapshotObservationGeneration
+      let reusableInventory = lastCGWindowInventorySnapshot
+      let continuingChunkedFull =
+        chunkedFullActive
+        && !forceFullWindowRefresh
+        && !forceWindowListRefresh
+        && !forceApplicationInventoryRefresh
+        && !tracesWindowTopology
+        && !eventRequiresFullSnapshot
+        && (reusableInventory.map {
+          $0.generation == inventoryGeneration
+            && copyStartedAt >= $0.capturedAt
+            && copyStartedAt - $0.capturedAt <= 1.0
+        } == true)
       if cgWindowInventoryCanBeReused(
         snapshotUsesCachedWindows: effectiveIncrementalProcessIDs?.isEmpty == true,
         snapshotRefreshesOnlyKnownFrames: refreshesOnlyKnownFrames,
-        cachedInventoryAvailable: reusableCGWindows != nil
+        continuingChunkedFullWithCurrentInventory: continuingChunkedFull,
+        cachedInventoryAvailable: reusableInventory != nil
       ) {
         hasResolvedCGWindows = true
-        cachedCGWindows = reusableCGWindows
+        cachedCGWindows = reusableInventory?.records
         return cachedCGWindows
       }
-      let copyStartedAt = ProcessInfo.processInfo.systemUptime
-      let inventoryGeneration = windowSnapshotObservationGeneration
-      let copied = discoveryMeasurementAccess?.snapshotCGWindows.map { $0() } ?? copyCGWindowsIfAvailable()
+      let copied: [CGWindowRecord]?
+      if let mock = discoveryMeasurementAccess?.snapshotCGWindows {
+        copied = mock()
+      } else if usesOnScreenOnlyCGWindows {
+        copied = copyOnScreenAndKnownCGWindows(
+          knownWindowIDs: Set(elements.keys).union(nativeFullscreenProcessIDsByWindowID.keys)
+        )
+      } else {
+        copied = copyCGWindowsIfAvailable()
+      }
       let copyDurationMS =
         (ProcessInfo.processInfo.systemUptime - copyStartedAt) * 1_000
       snapshotCGWindowCopyCount += 1
@@ -274,10 +311,7 @@ extension SnapshotEngine {
         )
       return copied
     }
-    if cgWindowInventoryRetryIsRequired(
-      attempts: cgWindowInventoryRetryAttempts,
-      forceWindowListRefresh: forceWindowListRefresh
-    ) {
+    if cgRetryRequired {
       _ = publicCGWindows()
     }
     // Recheck at each process boundary: motion can start after partitioning.

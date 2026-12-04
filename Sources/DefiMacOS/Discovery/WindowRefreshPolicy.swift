@@ -95,10 +95,33 @@ func snapshotWaitsForOverlayMotion(
 func cgWindowInventoryCanBeReused(
   snapshotUsesCachedWindows: Bool,
   snapshotRefreshesOnlyKnownFrames: Bool,
+  continuingChunkedFullWithCurrentInventory: Bool = false,
   cachedInventoryAvailable: Bool
 ) -> Bool {
   cachedInventoryAvailable
-    && (snapshotUsesCachedWindows || snapshotRefreshesOnlyKnownFrames)
+    && (snapshotUsesCachedWindows
+      || snapshotRefreshesOnlyKnownFrames
+      || continuingChunkedFullWithCurrentInventory)
+}
+
+func incrementalCGWindowInventoryUsesOnScreenOnly(
+  hasCompletedSnapshot: Bool,
+  forceFullWindowRefresh: Bool,
+  forceWindowListRefresh: Bool,
+  forceApplicationInventoryRefresh: Bool,
+  capturedTopologyRequiresFullSnapshot: Bool,
+  hasCreatedElements: Bool,
+  hasFallbackOrRetryProcesses: Bool,
+  cgRetryRequired: Bool
+) -> Bool {
+  hasCompletedSnapshot
+    && !forceFullWindowRefresh
+    && !forceWindowListRefresh
+    && !forceApplicationInventoryRefresh
+    && !capturedTopologyRequiresFullSnapshot
+    && !hasCreatedElements
+    && !hasFallbackOrRetryProcesses
+    && !cgRetryRequired
 }
 
 func applicationWindowsAfterPreparingTopologyObservation(
