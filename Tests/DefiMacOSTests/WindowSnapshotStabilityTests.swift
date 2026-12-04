@@ -983,6 +983,20 @@ struct WindowSnapshotStabilityTests {
       forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
       hasCreatedElements: true, hasFallbackOrRetryProcesses: false, cgRetryRequired: false
     ))
+    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
+      hasCompletedSnapshot: true, chunkedFullRefreshActive: true, forceFullWindowRefresh: false,
+      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
+      capturedTopologyRequiresFullSnapshot: false, hasCreatedElements: false,
+      hasFallbackOrRetryProcesses: false, cgRetryRequired: false
+    ), "A chunk of a full refresh that cannot reuse its inventory reads the full list")
+    #expect(!cgInventoryNeedsFullCopy(trackedFullscreenWindowIDs: [], onscreenWindowIDs: [1, 2]))
+    #expect(!cgInventoryNeedsFullCopy(
+      trackedFullscreenWindowIDs: [WindowID(rawValue: 1)], onscreenWindowIDs: [1, 2]),
+      "A fullscreen window on this Space needs no companion surface")
+    #expect(cgInventoryNeedsFullCopy(
+      trackedFullscreenWindowIDs: [WindowID(rawValue: 1), WindowID(rawValue: 9)],
+      onscreenWindowIDs: [1, 2]),
+      "A fullscreen window on another Space reads the full list")
   }
 
   @Test func onlyAnUnforcedSnapshotWaitsForTheOverlayMotionAndNeverPastOneSecond() {

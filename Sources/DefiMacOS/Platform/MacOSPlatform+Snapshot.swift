@@ -245,6 +245,7 @@ extension SnapshotEngine {
     )
     let usesOnScreenOnlyCGWindows = incrementalCGWindowInventoryUsesOnScreenOnly(
       hasCompletedSnapshot: hasCompletedWindowSnapshot,
+      chunkedFullRefreshActive: chunkedFullActive,
       forceFullWindowRefresh: forceFullWindowRefresh,
       forceWindowListRefresh: forceWindowListRefresh,
       forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
@@ -286,7 +287,8 @@ extension SnapshotEngine {
         copied = mock()
       } else if usesOnScreenOnlyCGWindows {
         copied = copyOnScreenAndKnownCGWindows(
-          knownWindowIDs: Set(elements.keys).union(nativeFullscreenProcessIDsByWindowID.keys)
+          knownWindowIDs: Set(elements.keys).union(nativeFullscreenProcessIDsByWindowID.keys),
+          trackedFullscreenWindowIDs: Set(nativeFullscreenProcessIDsByWindowID.keys)
         )
       } else {
         copied = copyCGWindowsIfAvailable()

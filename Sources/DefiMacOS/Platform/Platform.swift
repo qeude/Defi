@@ -92,12 +92,22 @@ func copyCGWindowsByID(_ windowIDs: [CGWindowID]) -> [CGWindowRecord]? {
 
 /// Fetches onscreen windows (fast) plus any known offscreen/fullscreen windows by ID,
 /// avoiding WindowServer's full-system `.optionAll` dump on incremental snapshots.
-func copyOnScreenAndKnownCGWindows(knownWindowIDs: Set<WindowID>) -> [CGWindowRecord]? {
+/// A tracked fullscreen window on another Space needs the full copy: its companion
+/// surface is not in the known set, and fullscreen detection reads the whole display.
+func copyOnScreenAndKnownCGWindows(
+  knownWindowIDs: Set<WindowID>,
+  trackedFullscreenWindowIDs: Set<WindowID> = []
+) -> [CGWindowRecord]? {
   guard var records = copyCGWindowsIfAvailable(
     options: [.optionOnScreenOnly, .excludeDesktopElements]
   ) else { return nil }
-  guard !knownWindowIDs.isEmpty else { return records }
   let onscreenIDs = Set(records.lazy.map(\.id))
+  if cgInventoryNeedsFullCopy(
+    trackedFullscreenWindowIDs: trackedFullscreenWindowIDs, onscreenWindowIDs: records.map(\.id)
+  ) {
+    return copyCGWindowsIfAvailable()
+  }
+  guard !knownWindowIDs.isEmpty else { return records }
   let missingIDs = knownWindowIDs.compactMap { id -> CGWindowID? in
     guard let cgID = CGWindowID(exactly: id.rawValue), !onscreenIDs.contains(cgID) else {
       return nil
@@ -111,6 +121,18 @@ func copyOnScreenAndKnownCGWindows(knownWindowIDs: Set<WindowID>) -> [CGWindowRe
     records.append(contentsOf: extra)
   }
   return records
+}
+
+/// A fullscreen window on another Space keeps its own surface off screen while a
+/// companion surface covers the display; only the full copy carries that companion.
+func cgInventoryNeedsFullCopy(
+  trackedFullscreenWindowIDs: Set<WindowID>, onscreenWindowIDs: [CGWindowID]
+) -> Bool {
+  guard !trackedFullscreenWindowIDs.isEmpty else { return false }
+  let onscreen = Set(onscreenWindowIDs)
+  return trackedFullscreenWindowIDs.contains { id in
+    CGWindowID(exactly: id.rawValue).map { !onscreen.contains($0) } ?? false
+  }
 }
 
 func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {

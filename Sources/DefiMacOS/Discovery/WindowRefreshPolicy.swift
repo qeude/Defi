@@ -106,6 +106,7 @@ func cgWindowInventoryCanBeReused(
 
 func incrementalCGWindowInventoryUsesOnScreenOnly(
   hasCompletedSnapshot: Bool,
+  chunkedFullRefreshActive: Bool = false,
   forceFullWindowRefresh: Bool,
   forceWindowListRefresh: Bool,
   forceApplicationInventoryRefresh: Bool,
@@ -115,6 +116,7 @@ func incrementalCGWindowInventoryUsesOnScreenOnly(
   cgRetryRequired: Bool
 ) -> Bool {
   hasCompletedSnapshot
+    && !chunkedFullRefreshActive
     && !forceFullWindowRefresh
     && !forceWindowListRefresh
     && !forceApplicationInventoryRefresh
