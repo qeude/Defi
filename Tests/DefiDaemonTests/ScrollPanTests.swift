@@ -37,7 +37,8 @@ struct ScrollPanTests {
   }
 
   /// A swipe reaches the native fullscreen placeholder at the strip's end, as key presses do,
-  /// and only selects it: the fullscreen Space stays where it is.
+  /// and only selects it: the fullscreen Space stays where it is. A display showing that
+  /// Space owns its swipes, so the strip never draws over it.
   @Test @NavigationActor
   func `A swipe selects the fullscreen placeholder without focusing its window`() async throws {
     let directory = URL(filePath: "/tmp/defi-swipe-\(UUID().uuidString)")
@@ -84,6 +85,12 @@ struct ScrollPanTests {
     #expect(daemon.state.monitors[0].workspaces[0].targetScrollOffset == 1)
     #expect(daemon.focus.pendingAnimatedFocus == nil)
     #expect(daemon.focus.submittedCommandFocus == nil)
+
+    // The window's fullscreen Space now shows on the display: a swipe there starts no pan.
+    daemon.platform.updateNativeFullscreenWindowIDs(
+      [WindowID(rawValue: 4)], activeWindowIDs: [WindowID(rawValue: 4)])
+    daemon.handleScrollGesture(.panBegan(id: 2, vertical: false, location: CGPoint(x: 500, y: 350), timestamp: 1))
+    #expect(daemon.scrollPan == nil)
   }
 }
 
