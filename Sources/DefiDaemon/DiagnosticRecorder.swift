@@ -68,6 +68,9 @@ final class DiagnosticRecorder: @unchecked Sendable {
   // Configured once; all encoding stays on the serial diagnostics queue.
   private let encoder: JSONEncoder
   private var commands: [UInt64: CommandDiagnosticMetadata] = [:]
+  // Open on the diagnostics queue; a stat and an open per record cost more than the record.
+  private var handle: FileHandle?
+  private var handleSize = 0
   private let autoMarkLimiter = OSAllocatedUnfairLock(initialState: AutoMarkLimiter())
 
   init(
@@ -207,32 +210,41 @@ final class DiagnosticRecorder: @unchecked Sendable {
         diagnosticLogger.error("Diagnostic record exceeds the file size limit")
         return
       }
-      try FileManager.default.createDirectory(
-        at: directoryURL,
-        withIntermediateDirectories: true
-      )
-      if currentFileSize + data.count > maximumFileSize {
+      var handle = try openHandle()
+      if handleSize + data.count > maximumFileSize {
+        closeHandle()
         try rotate()
+        handle = try openHandle()
       }
-      let url = currentFileURL
-      if FileManager.default.fileExists(atPath: url.path) {
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.seekToEnd()
-        try handle.write(contentsOf: data)
-        try handle.close()
-      } else {
-        try data.write(to: url, options: .atomic)
-      }
+      try handle.write(contentsOf: data)
+      handleSize += data.count
     } catch {
+      closeHandle()
       diagnosticLogger.error("Unable to write diagnostics: \(error.localizedDescription)")
     }
   }
 
-  private var currentFileSize: Int {
-    let attributes = try? FileManager.default.attributesOfItem(
-      atPath: currentFileURL.path
-    )
-    return (attributes?[.size] as? NSNumber)?.intValue ?? 0
+  private func openHandle() throws -> FileHandle {
+    if let handle {
+      var status = stat()
+      // Someone removed the logs: start a new file instead of writing to the unlinked one.
+      if fstat(handle.fileDescriptor, &status) == 0, status.st_nlink > 0 { return handle }
+      closeHandle()
+    }
+    try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+    let url = currentFileURL
+    if !FileManager.default.fileExists(atPath: url.path) {
+      try Data().write(to: url)
+    }
+    let handle = try FileHandle(forWritingTo: url)
+    handleSize = Int(try handle.seekToEnd())
+    self.handle = handle
+    return handle
+  }
+
+  private func closeHandle() {
+    try? handle?.close()
+    handle = nil
   }
 
   private func rotate() throws {

@@ -112,7 +112,7 @@ final class HotKeyRegistration: @unchecked Sendable {
     // Text editing in Defi must retain native shortcuts. The recorder's active
     // interceptor remains independent of these reservations.
     let shouldSuspend = ShortcutCapture.capturesKeyboard
-      || (NSApplication.shared.isActive && settingsTextInputFocused.withLock { $0 })
+      || (settingsTextInputFocused.withLock { $0 } && NSApplication.shared.isActive)
     guard suspended != shouldSuspend else { return }
     suspended = shouldSuspend
     unregister()

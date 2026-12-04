@@ -1712,8 +1712,8 @@ func ribbonProxyDesktopImage(_ area: CGRect,
   let ids = infos.compactMap { info -> CGWindowID? in
     guard let id = info[kCGWindowNumber as String] as? NSNumber,
       let layer = info[kCGWindowLayer as String] as? NSNumber, layer.intValue < 0,
-      let bounds = info[kCGWindowBounds as String] as? [String: Any],
-      let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), area.contains(rect)
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: bounds), area.contains(rect)
     else { return nil }
     return id.uint32Value
   }
@@ -1759,8 +1759,8 @@ func ribbonProxyNativeFrames(_ ids: Set<WindowID>) -> [WindowID: Rect] {
   var result: [WindowID: Rect] = [:]
   for info in infos {
     guard let number = info[kCGWindowNumber as String] as? NSNumber,
-      let bounds = info[kCGWindowBounds as String] as? [String: Any],
-      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds) else { continue }
     result[WindowID(rawValue: number.uint64Value)] = Rect(x: frame.minX, y: frame.minY,
       width: frame.width, height: frame.height)
   }
@@ -1777,8 +1777,8 @@ func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
     guard let id = info[kCGWindowNumber as String] as? NSNumber,
       let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
       let layer = info[kCGWindowLayer as String] as? NSNumber,
-      let bounds = info[kCGWindowBounds as String] as? [String: Any],
-      let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: bounds),
       rect.width > 1, rect.height > 1
     else { return nil }
     return (WindowID(rawValue: id.uint64Value), owner.int32Value, layer.intValue,

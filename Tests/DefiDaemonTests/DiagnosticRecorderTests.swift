@@ -108,6 +108,22 @@ struct DiagnosticRecorderTests {
     }
   }
 
+  @Test
+  func startsANewFileAfterTheLogsAreRemoved() throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let recorder = DiagnosticRecorder(directoryURL: directory, build: "test")
+    recorder.recordAnomaly(uptime: 1, event: "first")
+    recorder.flush()
+    try FileManager.default.removeItem(at: directory)
+    recorder.recordAnomaly(uptime: 2, event: "second")
+    recorder.flush()
+
+    let contents = try String(contentsOf: recorder.currentFileURL, encoding: .utf8)
+    #expect(contents.contains("second"))
+    #expect(contents.contains("first") == false)
+  }
+
   private func temporaryDirectory() -> URL {
     FileManager.default.temporaryDirectory
       .appending(path: "defi-diagnostics-\(UUID().uuidString)", directoryHint: .isDirectory)

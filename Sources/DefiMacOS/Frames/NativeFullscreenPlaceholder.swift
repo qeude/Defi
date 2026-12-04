@@ -295,8 +295,8 @@ func monitorsShowingFullscreenSpace(_ windows: [WindowID: pid_t], matchingProces
   let processIDs = matchingProcess ? Set(windows.values) : []
   return Set(infos.compactMap { info -> MonitorID? in
     guard let number = info[kCGWindowNumber as String] as? CGWindowID,
-      let bounds = info[kCGWindowBounds as String] as? [String: Any],
-      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
     var display: CGDirectDisplayID = 0, count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,
       count == 1 else { return nil }

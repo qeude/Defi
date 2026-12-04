@@ -467,14 +467,14 @@ func frameWindowsRequiringCoverage(
   return required
 }
 
-func windowStackEntries(_ info: [[CFString: Any]]) -> [WindowStackEntry] {
+func windowStackEntries(_ info: [NSDictionary]) -> [WindowStackEntry] {
   info.compactMap { item -> WindowStackEntry? in
     guard
-      let layer = item[kCGWindowLayer] as? NSNumber,
-      let processID = item[kCGWindowOwnerPID] as? NSNumber,
-      let number = item[kCGWindowNumber] as? NSNumber,
-      let bounds = item[kCGWindowBounds] as? [String: Any],
-      let cgRect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+      let layer = item[kCGWindowLayer as String] as? NSNumber,
+      let processID = item[kCGWindowOwnerPID as String] as? NSNumber,
+      let number = item[kCGWindowNumber as String] as? NSNumber,
+      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+      let cgRect = CGRect(dictionaryRepresentation: bounds)
     else {
       return nil
     }
@@ -489,7 +489,7 @@ func windowStackEntries(_ info: [[CFString: Any]]) -> [WindowStackEntry] {
 
 func copyOnScreenWindowStackEntries() -> [WindowStackEntry] {
   let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-  return windowStackEntries(info as? [[CFString: Any]] ?? [])
+  return windowStackEntries(info as? [NSDictionary] ?? [])
 }
 
 func copyWindowBorderStacking(
@@ -515,7 +515,7 @@ func copyWindowBorderStacking(
       canQueryAboveTarget
         ? CGWindowID(targetWindowID!.rawValue)
         : kCGNullWindowID
-    ) as? [[CFString: Any]]
+    ) as? [NSDictionary]
   else {
     return .inactive(for: targetWindowID)
   }
