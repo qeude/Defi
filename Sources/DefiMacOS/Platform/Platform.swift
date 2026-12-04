@@ -105,6 +105,8 @@ func copyOnScreenAndKnownCGWindows(knownWindowIDs: Set<WindowID>) -> [CGWindowRe
     return cgID
   }
   guard !missingIDs.isEmpty else { return records }
+  // A description read costs with the number of IDs; one full copy stays cheaper than many.
+  guard missingIDs.count <= 64 else { return copyCGWindowsIfAvailable() }
   if let extra = copyCGWindowsByID(missingIDs) {
     records.append(contentsOf: extra)
   }
