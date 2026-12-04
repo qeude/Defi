@@ -97,8 +97,12 @@ final class RibbonProxyRenderer {
     root.isHidden = true
     CATransaction.commit()
     if !panel.isVisible { panel.orderFrontRegardless() }
-    return RibbonProxyLayers(root: root, backdrop: backdrop, area: area)
+    return RibbonProxyLayers(root: root, backdrop: backdrop, area: area,
+      windowID: CGWindowID(max(panel.windowNumber, 0)))
   }
+
+  /// Orders a display's overlay back when the navigation thread could not.
+  func orderFront(_ display: CGDirectDisplayID) { panels[display]?.orderFrontRegardless() }
 
   /// The overlay panel for a display. Building it orders nothing, so tests assert its
   /// configuration without putting a panel on screen.
@@ -168,6 +172,8 @@ final class RibbonProxyPresenter {
     }
   }
 
+  /// Set when ordering the overlay back failed: from then on it stays ordered.
+  static var surfaceOrderFailed = false
   static var enabled = false {
     didSet {
       guard oldValue != enabled else { return }
@@ -267,6 +273,9 @@ final class RibbonProxyPresenter {
   private var holdRelease: Task<Void, Never>?
   private var bordersHidden = false
   private var borderRestore: Task<Void, Never>?
+  /// The overlay window ordered out at rest; rapid navigation keeps it ordered.
+  private var orderedOutSurface: CGWindowID?
+  private var surfaceRest: Task<Void, Never>?
   private var expectedTargets: [WindowID: Rect] = [:]
   /// What Defi asked each window for; expected targets add the app's placement.
   private var requestedTargets: [WindowID: Rect] = [:]
@@ -307,6 +316,18 @@ final class RibbonProxyPresenter {
     guard let layers, layers.area == area else {
       prepareSurface(area)
       return fallback("surface")
+    }
+    surfaceRest?.cancel(); surfaceRest = nil
+    if orderedOutSurface == layers.windowID {
+      // Ordered back before the first frame commits, from this thread.
+      orderedOutSurface = nil
+      guard RibbonProxySurfaceOrder.order(layers.windowID, in: true) else {
+        // AppKit orders it back, and it then stays ordered as without the symbols.
+        Self.surfaceOrderFailed = true
+        let display = display
+        DispatchQueue.main.async { RibbonProxyRenderer.shared.orderFront(display) }
+        return fallback("surface-order")
+      }
     }
     guard let background = pictures.background(screen.displayID),
       background.width == Int(screen.frame.width * screen.scale)
@@ -1085,6 +1106,7 @@ final class RibbonProxyPresenter {
     for layer in windowLayers.values { layer.removeFromSuperlayer() }
     windowLayers = [:]
     ribbonProxyCommit(#line)
+    restSurface()
     // Rapid navigation keeps borders hidden instead of toggling them per step.
     // A click ended the motion: its window's ring shows at once.
     let restoreDelay = reason == "click" ? 0 : 250
@@ -1092,6 +1114,19 @@ final class RibbonProxyPresenter {
       do { try await Task.sleep(for: .milliseconds(restoreDelay)) } catch { return }
       guard let self, !presenting, bordersHidden else { return }
       bordersHidden = false; setBordersHidden(false); borderRestore = nil
+    }
+  }
+
+  /// A second after the last motion the overlay leaves the screen.
+  private func restSurface() {
+    surfaceRest?.cancel()
+    guard !Self.surfaceOrderFailed, let windowID = layers?.windowID, windowID != 0 else { return }
+    surfaceRest = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(1)) } catch { return }
+      guard let self, !presenting, layers?.windowID == windowID, orderedOutSurface != windowID else { return }
+      // Recorded even if the call fails, so the next motion orders it back regardless.
+      orderedOutSurface = windowID
+      _ = RibbonProxySurfaceOrder.order(windowID, in: false)
     }
   }
 
@@ -1451,6 +1486,7 @@ final class RibbonProxyPresenter {
   func adopt(_ prepared: RibbonProxyLayers) {
     guard Self.enabled, !presenting, layers?.area != prepared.area || layers?.root !== prepared.root else { return }
     layers = prepared
+    restSurface()
     windowLayers.values.forEach { $0.removeFromSuperlayer() }
     windowLayers = [:]
   }

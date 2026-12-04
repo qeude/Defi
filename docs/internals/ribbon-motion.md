@@ -11,6 +11,17 @@ below as occluded: an opaque overlay made Chromium, Safari, and Electron windows
 pause and resume drawing at every step. An empty `SLSSetWindowOpaqueShape` on the
 overlay did not help; the windows below still flipped to occluded at every step.
 
+## Ordered only around motion
+
+A second after the last motion, the overlay leaves the screen through
+`SLSOrderWindow`, and the navigation thread orders it back before a motion's
+first commit. Ordered at rest, the full-screen panel made WindowServer route
+every pointer move to Defi, even with `ignoresMouseEvents`: moving the pointer
+cost 5.7% of a core in the VM, and 0.5% with the overlay out. Alpha 0 or
+resetting `ignoresMouseEvents` kept most of that cost. AppKit ordering needs the
+main thread, which a motion must not wait for, so the call is private; without
+the symbol, or after a failed order, the overlay stays ordered as before.
+
 ## Measured limit
 
 Zero hitches is not reached on any overlay motion, and no public API or tested
