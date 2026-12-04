@@ -394,7 +394,8 @@ extension MacOSPlatform {
       for: borderManager.activeWindowID
     )
     borderStackingRefreshTask?.cancel()
-    guard let request else { return }
+    // Only rings and dims use the stacking: without them, skip the window-list copy.
+    guard let request, drawnBorderStyle.drawsAnything else { return }
     borderStackingRefreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       // The window-list read below waits on a WindowServer transaction; during an overlay

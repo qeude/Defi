@@ -110,6 +110,7 @@ extension MacOSPlatform {
       let generation = platform.refusalRingGeneration
       platform.refusalRingWindowID = windowID
       platform.presentRefreshWindowBorders()
+      platform.presentScheduleWindowBorderStackingRefresh(reusingSnapshot: true)
       platform.borderManager.pulseActiveRing(for: windowID)
       platform.presentRevealWindowBordersIfReady()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
