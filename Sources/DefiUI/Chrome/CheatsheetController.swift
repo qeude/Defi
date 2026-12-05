@@ -55,7 +55,12 @@ public final class CheatsheetController {
       closingPanel = nil
       closingEnd?.cancel()
       panel = closing
-      if animates { Self.fade(content, to: 1, duration: 0.15, timing: .easeOut) } else { content.layer?.opacity = 1 }
+      if animates {
+        Self.fade(content, to: 1, duration: 0.15, timing: .easeOut)
+      } else {
+        content.layer?.opacity = 1
+        content.layer?.transform = CATransform3DIdentity
+      }
       return
     }
     finishClosing()
@@ -65,7 +70,12 @@ public final class CheatsheetController {
       idle = nil
       idleRelease?.cancel()
       panel = reused.panel
-      if animates { Self.fade(content, from: 0, to: 1, duration: 0.15, timing: .easeOut) } else { content.layer?.opacity = 1 }
+      if animates {
+        Self.fade(content, from: 0, to: 1, duration: 0.15, timing: .easeOut)
+      } else {
+        content.layer?.opacity = 1
+        content.layer?.transform = CATransform3DIdentity
+      }
       reused.panel.orderFrontRegardless()
       return
     }
@@ -106,19 +116,40 @@ public final class CheatsheetController {
   private static func fade(_ view: NSView, from start: Float? = nil, to opacity: Float,
     duration: TimeInterval, timing: CAMediaTimingFunctionName, lead: CFTimeInterval = 0) {
     guard let layer = view.layer else { return }
+    let current = layer.presentation() ?? layer
     let fade = CABasicAnimation(keyPath: "opacity")
-    fade.fromValue = start ?? (layer.presentation() ?? layer).opacity
+    fade.fromValue = start ?? current.opacity
     fade.toValue = opacity
-    fade.duration = duration
-    fade.timingFunction = CAMediaTimingFunction(name: timing)
-    fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    let target = opacity > 0.5
+      ? CATransform3DIdentity
+      : centeredScale(0.98, in: layer.bounds)
+    let transform = CABasicAnimation(keyPath: "transform")
+    transform.fromValue = NSValue(caTransform3D: start != nil
+      ? centeredScale(0.97, in: layer.bounds)
+      : current.transform)
+    transform.toValue = NSValue(caTransform3D: target)
+    let group = CAAnimationGroup()
+    group.animations = [fade, transform]
+    group.duration = duration
+    group.timingFunction = CAMediaTimingFunction(name: timing)
+    group.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
     if lead > 0 {
-      fade.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
-      fade.fillMode = .backwards
+      group.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
+      group.fillMode = .backwards
     }
     layer.opacity = opacity
-    layer.add(fade, forKey: "fade")
+    layer.transform = target
+    layer.add(group, forKey: "fade")
     MotionSignpost.span("cheatsheet", duration, after: lead)
+  }
+
+  /// Scaling about the layer's center without moving its anchor point, so AppKit frame
+  /// layout stays untouched.
+  private static func centeredScale(_ scale: CGFloat, in bounds: CGRect) -> CATransform3D {
+    let cx = bounds.midX
+    let cy = bounds.midY
+    let moved = CATransform3DTranslate(CATransform3DIdentity, cx, cy, 0)
+    return CATransform3DTranslate(CATransform3DScale(moved, scale, scale, 1), -cx, -cy, 0)
   }
 
   public func close() {

@@ -65,6 +65,11 @@ trials and costs 16.7 ms before every motion. `NSScreen.minimumRefreshInterval`
 equals `maximumRefreshInterval` on a fixed-rate display, should a per-display
 lead be tried again.
 
+A shorter lead, one frame on the adaptive display only, did not ship either.
+With every animation asking for 120 Hz as its minimum, column moves stayed on
+time as often (87-93 % against 90-95 % over three trials each, inside the
+spread), but Instruments counted more hitches per move than with two frames.
+
 The cheatsheet's closing fade also leads by two frames. Its opening fade has no
 lead: two frames made it worse on the adaptive display, and 60 ms on the fixed
 one only moved its late frames (12-15 per eight openings against 9-13).

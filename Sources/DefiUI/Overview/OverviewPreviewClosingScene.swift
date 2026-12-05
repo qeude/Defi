@@ -138,7 +138,7 @@ final class OverviewPreviewClosingScene {
       let animation = CAAnimationGroup()
       animation.animations = [position, transform, radius]
       animation.duration = duration
-      animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      animation.timingFunction = overviewEaseOut
       animation.preferredFrameRateRange = overviewAnimationFrameRate
       add(animation, to: item)
     }
@@ -147,7 +147,7 @@ final class OverviewPreviewClosingScene {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 1
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.timingFunction = overviewEaseOut
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       add(fade, to: dim)
     }
@@ -156,7 +156,7 @@ final class OverviewPreviewClosingScene {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 0
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.timingFunction = overviewEaseOut
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       add(fade, to: shade)
     }

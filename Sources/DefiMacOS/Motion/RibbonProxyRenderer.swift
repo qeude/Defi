@@ -907,7 +907,11 @@ final class RibbonProxyPresenter {
       let nativeBordersShown = Self.nativeBordersShown, easing = veiled.isEmpty ? CAMediaTimingFunctionName.easeOut : .easeInEaseOut
       let dimmed = (borderStyle?.inactiveDim ?? 0) > 0
         ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }) : []
+      let windows = landedRefresh, stills = stills
       Task {
+        // After the end fade, whose frames a capture would cost; a motion starting first defers
+        // the captures past its own landing.
+        defer { Self.noteLanded(windows, stills) }
         if ringID != nil || !dimmed.isEmpty, let nativeBordersShown {
           // shortcut: a slow app's focus beyond 300 ms still leaves a short gap.
           let held = CACurrentMediaTime(), deadline = held + 0.3
@@ -944,7 +948,7 @@ final class RibbonProxyPresenter {
         fade.fromValue = 1; fade.toValue = 0; fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: easing)
         layers.root.opacity = 0
-        fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        fade.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
         fade.beginTime = layers.root.convertTime(CACurrentMediaTime(), from: nil)
         layers.root.add(fade, forKey: "fade")
         ribbonProxyCommit(#line)
@@ -954,9 +958,13 @@ final class RibbonProxyPresenter {
         cancel("landed")
       }
     } else {
+      let windows = landedRefresh, stills = stills
       cancel()
+      Self.noteLanded(windows, stills)
     }
-    let windows = landedRefresh, stills = stills
+  }
+
+  private static func noteLanded(_ windows: [RibbonProxyRefresh], _ stills: [RibbonProxyRefresh]) {
     DispatchQueue.main.async {
       WindowCaptureCache.shared.noteWindows(windows, afterLanding: true)
       WindowCaptureCache.shared.noteStills(stills)
@@ -1072,7 +1080,7 @@ final class RibbonProxyPresenter {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (layers.root.presentation() ?? layers.root).opacity
     fade.duration = ribbonProxyClickFadeDuration
-    fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    fade.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
     layers.root.opacity = 0
     // Under begin()'s key: a motion starting during this fade removes it.
     layers.root.add(fade, forKey: "fade")
@@ -1877,8 +1885,8 @@ private func ribbonProxySpring(_ layer: CALayer, _ key: String, _ from: Any, _ t
 /// first frame, making windows jump back mid-motion.
 func ribbonProxyStartNow(_ animation: CAAnimation, on layer: CALayer, key: String? = nil,
   at start: CFTimeInterval? = nil) {
-  // ProMotion: without a preference the compositor may settle for 60 Hz.
-  animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+  // ProMotion: without a 120 Hz minimum the compositor may settle for 80 Hz or 60 Hz.
+  animation.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
   animation.beginTime = layer.convertTime(start ?? CACurrentMediaTime(), from: nil)
   animation.fillMode = .backwards
   layer.add(animation, forKey: key ?? (animation as? CAPropertyAnimation)?.keyPath)

@@ -188,19 +188,19 @@ final class OverviewSurfaceScene {
       group.fillMode = .backwards
       item.add(group, forKey: "overview-surface")
     }
-    fadeDims(toward: 1 - progress, duration: glide, timing: .easeOut)
+    fadeDims(toward: 1 - progress, duration: glide, timing: CAMediaTimingFunction(name: .easeOut))
     CATransaction.commit()
   }
 
   /// Sets each card's dim to `share` of the desktop's: 1 at the desktop pose, 0 in the Overview.
-  private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunctionName,
+  private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunction,
     lead: CFTimeInterval = 0) {
     for (windowID, shade) in dims {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = (shade.presentation() ?? shade).opacity
       shade.opacity = windowID == focusedWindowID ? 0 : dim * Float(min(max(share, 0), 1))
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: timing)
+      fade.timingFunction = timing
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       fade.beginTime = shade.convertTime(CACurrentMediaTime() + lead, from: nil)
       fade.fillMode = .backwards
@@ -249,14 +249,14 @@ final class OverviewSurfaceScene {
       let group = CAAnimationGroup()
       group.animations = [position, transform, radius, crop]
       group.duration = duration
-      group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      group.timingFunction = overviewEaseOut
       group.preferredFrameRateRange = overviewAnimationFrameRate
       // A frame composited before the commit lands draws the start, not the end.
       group.beginTime = item.convertTime(CACurrentMediaTime() + lead, from: nil)
       group.fillMode = .backwards
       item.add(group, forKey: "overview-surface")
     }
-    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: .easeInEaseOut, lead: lead)
+    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: overviewEaseOut, lead: lead)
     CATransaction.commit()
   }
 

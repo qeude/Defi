@@ -176,14 +176,18 @@ extension Daemon {
       // Recompute the idle deadline without recursively requesting another snapshot.
       if timerFrequencyHz == 0 { scheduleIdleTick() }
       if let pending = supersededDesktopSnapshotRequest {
-        supersededDesktopSnapshotRequest = nil
-        synchronizeDesktop(
-          forceFullWindowRefresh: pending.forceFullWindowRefresh,
-          forceWindowListRefresh: pending.forceWindowListRefresh,
-          forceApplicationInventoryRefresh: pending.forceApplicationInventoryRefresh,
-          targetedWindowRetryRefresh: pending.targetedWindowRetryRefresh,
-          consumePeriodicWindowRefresh: pending.consumePeriodicWindowRefresh
-        )
+        if platform.windowProxiesMoving && !platform.snapshotsInterruptMotion {
+          needsDesktopSync = true
+        } else {
+          supersededDesktopSnapshotRequest = nil
+          synchronizeDesktop(
+            forceFullWindowRefresh: pending.forceFullWindowRefresh,
+            forceWindowListRefresh: pending.forceWindowListRefresh,
+            forceApplicationInventoryRefresh: pending.forceApplicationInventoryRefresh,
+            targetedWindowRetryRefresh: pending.targetedWindowRetryRefresh,
+            consumePeriodicWindowRefresh: pending.consumePeriodicWindowRefresh
+          )
+        }
       } else if platform.hasDeferredFreshWindowReads
         || platform.hasChunkedFullRefreshPending
       {

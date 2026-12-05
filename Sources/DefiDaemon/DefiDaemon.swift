@@ -498,7 +498,8 @@ final class Daemon {
       needsDesktopSync
       && (liveBorderGesture || activelyResizedWindowID != nil)
     let nativeFocusSyncPending = platform.hasPendingNativeFocusEvent
-    let pendingCommandFocusInputTimestamp = [
+    let liveInput = platform.userInputTracker.snapshot
+    let pendingCommandFocusTimestamp = [
       pendingAnimatedFocus?.focusInputTimestamp,
       submittedCommandFocus?.focusInputTimestamp,
       pendingWorkspaceFocus?.focusInputTimestamp,
@@ -506,15 +507,17 @@ final class Daemon {
       submittedWorkspaceFocusRequestTimestamp,
     ].compactMap { $0 }.max()
     let latestFocusIntentTimestamp = max(
-      platform.userInputTracker.snapshot.latestFocusIntent?.timestamp ?? 0,
+      liveInput.latestFocusIntent?.timestamp ?? 0,
       platform.userInputTracker.pendingApplicationActivation(
         frontmostProcessID: platform.frontmostProcessID
       )?.timestamp ?? 0
     )
-    let nativeFocusHasNewerHumanIntent =
-      pendingCommandFocusInputTimestamp.map {
-        latestFocusIntentTimestamp > $0
-      } ?? true
+    let nativeFocusHasNewerHumanIntent = nativeFocusInterruptsMotion(
+      pendingCommandFocusTimestamp: pendingCommandFocusTimestamp,
+      latestCommandInputTimestamp: latestCommandInputTimestamp,
+      latestCapturedCommandTimestamp: liveInput.latestCapturedCommandTimestamp,
+      latestFocusIntentTimestamp: latestFocusIntentTimestamp
+    )
     if liveBorderGesture {
       setTimerFrequency(min(activeDisplayRefreshRate, 120))
       advanceDragEdgeScroll()
@@ -637,4 +640,21 @@ final class Daemon {
       platform.enqueuePresentation { $0.presentRefreshWindowBorders() }
     }
   }
+}
+
+/// A native focus notification interrupts a running ribbon motion only when human focus
+/// intent (a click, Command-Tab, the Dock) is newer than the latest Defi command, so the
+/// echo of Defi's own focus write waits for the motion to land.
+func nativeFocusInterruptsMotion(
+  pendingCommandFocusTimestamp: TimeInterval?,
+  latestCommandInputTimestamp: TimeInterval,
+  latestCapturedCommandTimestamp: TimeInterval,
+  latestFocusIntentTimestamp: TimeInterval
+) -> Bool {
+  let commandTimestamp = [
+    pendingCommandFocusTimestamp,
+    latestCommandInputTimestamp > 0 ? latestCommandInputTimestamp : nil,
+    latestCapturedCommandTimestamp > 0 ? latestCapturedCommandTimestamp : nil,
+  ].compactMap { $0 }.max()
+  return commandTimestamp.map { latestFocusIntentTimestamp > $0 } ?? true
 }

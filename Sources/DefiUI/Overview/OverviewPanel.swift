@@ -20,8 +20,8 @@ protocol OverviewViewDelegate: AnyObject {
   func overviewView(_ view: OverviewView, pageWorkspace: WorkspaceID, direction: Int)
 }
 
-/// ProMotion: without a preference the compositor may settle for 60 Hz.
-let overviewAnimationFrameRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+/// ProMotion: without a 120 Hz minimum the compositor may settle for 80 Hz or 60 Hz.
+let overviewAnimationFrameRate = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
 
 @MainActor
 final class OverviewPanel {
@@ -247,7 +247,7 @@ final class OverviewPanel {
     // About two trackpad samples: smooth at 120 Hz without trailing the fingers.
     let glide = 0.05
     scene.setProgress(progress, glide: glide)
-    fadeGlass(to: progress, duration: glide)
+    fadeGlass(to: progress, duration: glide, timing: CAMediaTimingFunction(name: .easeOut))
     coverChrome(progress, duration: glide)
   }
 
@@ -401,11 +401,13 @@ final class OverviewPanel {
 
   /// Compositor-driven with a 120 Hz preference: an AppKit animator stays on the main
   /// thread's clock and never asks ProMotion for more than 60 Hz.
-  private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0) {
+  private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0,
+    timing: CAMediaTimingFunction = overviewEaseOut) {
     guard let layer = glassView.layer else { glassView.alphaValue = alpha; return }
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (layer.presentation() ?? layer).opacity
     fade.duration = duration
+    fade.timingFunction = timing
     fade.preferredFrameRateRange = overviewAnimationFrameRate
     if lead > 0 {
       fade.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)

@@ -12,6 +12,33 @@ import Testing
 @testable import DefiUI
 
 struct DaemonDesktopSynchronizationTests {
+  @Test func nativeFocusEchoAfterCommandDoesNotInterruptMotion() {
+    #expect(!nativeFocusInterruptsMotion(
+      pendingCommandFocusTimestamp: nil,
+      latestCommandInputTimestamp: 10,
+      latestCapturedCommandTimestamp: 0,
+      latestFocusIntentTimestamp: 5
+    ))
+    #expect(!nativeFocusInterruptsMotion(
+      pendingCommandFocusTimestamp: nil,
+      latestCommandInputTimestamp: 0,
+      latestCapturedCommandTimestamp: 10,
+      latestFocusIntentTimestamp: 10
+    ))
+    #expect(nativeFocusInterruptsMotion(
+      pendingCommandFocusTimestamp: nil,
+      latestCommandInputTimestamp: 10,
+      latestCapturedCommandTimestamp: 10,
+      latestFocusIntentTimestamp: 11
+    ))
+    #expect(nativeFocusInterruptsMotion(
+      pendingCommandFocusTimestamp: nil,
+      latestCommandInputTimestamp: 0,
+      latestCapturedCommandTimestamp: 0,
+      latestFocusIntentTimestamp: 0
+    ))
+  }
+
   @Test(arguments: [
     (CenterFocusedColumn.always, UInt64(2), 0.25),
     (CenterFocusedColumn.always, UInt64(3), 0.75),

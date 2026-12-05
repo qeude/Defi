@@ -283,7 +283,7 @@ final class RibbonProxyPointerTicker: NSObject {
     }) ?? NSScreen.screens.first else { return }
     let link = screen.displayLink(target: self, selector: #selector(tick))
     let rate = Float(max(screen.maximumFramesPerSecond, 60))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     link.add(to: .main, forMode: .common)
     self.link = link
   }
