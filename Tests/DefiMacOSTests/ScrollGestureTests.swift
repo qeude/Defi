@@ -271,17 +271,7 @@ struct ScrollGestureTests {
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
     monitor.setOverviewModeEnabled(true)
     let type = try #require(CGEventType(rawValue: gestureEventType))
-    nonisolated(unsafe) let events = trackpad.swipe(vertical: vertical)
-    let done = Mutex(false)
-    let tap = Thread {
-      for event in events { _ = monitor.handle(type: type, event: event) }
-      let deadline = Date().addingTimeInterval(1)
-      RunLoop.current.add(Timer(timeInterval: 1, repeats: false) { _ in }, forMode: .common)
-      while Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
-      done.withLock { $0 = true }
-    }
-    tap.start()
-    while !done.withLock({ $0 }) { RunLoop.main.run(until: Date() + 0.01) }
+    handOnTapThread(trackpad.swipe(vertical: vertical), to: monitor, type: type)
     #expect(pans.withLock { $0 }.isEmpty)
     let travel = scrolls.withLock { $0 }.compactMap { event -> (Double, Double)? in
       guard case .scrolled(let dx, let dy) = event else { return nil }
@@ -322,15 +312,7 @@ struct ScrollGestureTests {
         tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
         deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
         deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
-      // No pan is also an outcome, so both run loops wait out the touches' round trip through the main thread.
-      let deadline = Date() + 0.5
-      let tap = Thread {
-        for event in events { _ = monitor.handle(type: type, event: event) }
-        RunLoop.current.add(Timer(timeInterval: 1, repeats: false) { _ in }, forMode: .common)
-        while Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
-      }
-      tap.start()
-      while Date() < deadline { RunLoop.main.run(until: Date() + 0.01) }
+      handOnTapThread(events, to: monitor, type: type)
       return actions.withLock { $0 }
     }
     let slipped = pans([3, 3, 3, 3, 2, 2, 3, 3, 3, 3, 3, 3])
@@ -539,6 +521,28 @@ struct ScrollGestureTests {
       ScrollGestureInput(lineY: 1, modifierHeld: true, shiftHeld: true, timestamp: 0), enabled: true)
       == (true, [.focusWorkspace(.up, timestamp: 0)]))
   }
+}
+
+/// Hands `events` to the monitor on a tap thread, as the event tap does, and returns once every
+/// touch has made its round trip through the main thread: no pan is also an outcome.
+@MainActor
+private func handOnTapThread(_ events: [CGEvent], to monitor: InputMonitor, type: CGEventType) {
+  nonisolated(unsafe) let events = events
+  let done = Mutex(false)
+  let tap = Thread {
+    for event in events { _ = monitor.handle(type: type, event: event) }
+    // Each run loop performs its blocks in order, so this marker returns after every touch's reply.
+    let runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
+    CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+      CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { done.withLock { $0 = true } }
+      CFRunLoopWakeUp(runLoop)
+    }
+    CFRunLoopWakeUp(main)
+    RunLoop.current.add(Timer(timeInterval: 60, repeats: false) { _ in }, forMode: .common)
+    while !done.withLock({ $0 }) { RunLoop.current.run(until: Date() + 0.01) }
+  }
+  tap.start()
+  while !done.withLock({ $0 }) { RunLoop.main.run(until: Date() + 0.01) }
 }
 
 struct ScrollPanDetentTests {

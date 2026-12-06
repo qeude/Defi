@@ -258,14 +258,11 @@ struct OverviewPreviewTests {
       RibbonProxyRefresh(id: id, appID: "app", processID: 42, frame: Rect(x: 0, y: 0, width: 1_024, height: 1_024),
         distance: 0)
     }
-    store.markShown([old])
+    store.markShown([old], at: 1)
     store.setPicture(full, for: refresh(old))
-    try await Task.sleep(for: .milliseconds(5))
-    store.markShown([recent])
+    store.markShown([recent], at: 2)
     store.setPicture(try picture(), for: refresh(recent))
-    // Reduction runs on a utility queue, which parallel tests can starve for seconds.
-    let deadline = Date().addingTimeInterval(30)
-    while store.reducedCount == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    store.waitForPixelWork()
     #expect(store.picture(old)?.isReduced == true)
     #expect(store.picture(recent)?.isReduced == false)
     #expect(store.byteCount < full.byteCost + full.byteCost / 2)
@@ -295,7 +292,7 @@ struct OverviewPreviewTests {
 
   @Test
   func `Reduced picture restores its full pixels, size and colours`() throws {
-    var full = try windowServerPicture(width: 2_600, height: 1_400)
+    var full = try windowServerPicture(width: 1_300, height: 700)
     full.appID = "app"; full.processID = 42
     let reduced = try #require(full.reduced())
     #expect(reduced.isReduced && reduced.full != nil)
@@ -328,72 +325,65 @@ struct OverviewPreviewTests {
 
   @Test
   func `Cap holds three screens of the largest display`() async throws {
-    let picture = try windowServerPicture(width: 2_600, height: 1_400)
-    let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 1_300, height: 700),
-      visibleFrame: Rect(x: 0, y: 0, width: 1_300, height: 700), scale: 2)
+    let picture = try windowServerPicture(width: 1_300, height: 700)
+    let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 650, height: 350),
+      visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
     let store = WindowCaptureStore(byteLimit: picture.byteCost)
     store.fit([screen])
     for id in 1...3 {
       store.setPicture(picture, for: RibbonProxyRefresh(id: WindowID(rawValue: UInt64(id)), appID: "app",
-        processID: 42, frame: Rect(x: 0, y: 0, width: 1_300, height: 700), distance: 0))
+        processID: 42, frame: Rect(x: 0, y: 0, width: 650, height: 350), distance: 0))
     }
     // Fitted to the screen, the cap keeps all three sharp.
-    try await Task.sleep(for: .milliseconds(300))
+    store.waitForPixelWork()
     #expect(store.reducedCount == 0)
     store.fit([])
-    // Reduction runs on a utility queue, which parallel tests can starve for seconds.
-    let deadline = Date().addingTimeInterval(30)
-    while store.reducedCount < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    store.waitForPixelWork()
     #expect(store.reducedCount == 2)
   }
 
   @Test
   func `Memory pressure keeps two screens' worth of pictures full`() async throws {
-    let picture = try windowServerPicture(width: 2_600, height: 1_400)
+    let picture = try windowServerPicture(width: 1_300, height: 700)
     let window = RibbonProxyRefresh(id: WindowID(rawValue: 1), appID: "app", processID: 42,
-      frame: Rect(x: 0, y: 0, width: 1_300, height: 700), distance: 0)
-    let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 1_300, height: 700),
-      visibleFrame: Rect(x: 0, y: 0, width: 1_300, height: 700), scale: 2)
+      frame: Rect(x: 0, y: 0, width: 650, height: 350), distance: 0)
+    let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 650, height: 350),
+      visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
     let kept = WindowCaptureStore(byteLimit: picture.byteCost * 2)
     kept.setPicture(picture, for: window)
     kept.applyMemoryPressure(.warning, screens: [screen])
     let quartered = WindowCaptureStore(byteLimit: picture.byteCost * 2)
     quartered.setPicture(picture, for: window)
     quartered.applyMemoryPressure(.warning, screens: [])
-    // Reduction runs on a utility queue, which parallel tests can starve for seconds.
-    let deadline = Date().addingTimeInterval(30)
-    while quartered.reducedCount == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    quartered.waitForPixelWork()
+    kept.waitForPixelWork()
     #expect(quartered.reducedCount == 1)
     #expect(kept.reducedCount == 0)
   }
 
   @Test
   func `Store restores only the reduced pictures the cap keeps full`() async throws {
-    let picture = try windowServerPicture(width: 2_600, height: 1_400)
+    let picture = try windowServerPicture(width: 1_300, height: 700)
     let store = WindowCaptureStore(byteLimit: picture.byteCost + picture.byteCost / 2)
     let first = WindowID(rawValue: 1), second = WindowID(rawValue: 2)
     func refresh(_ id: WindowID) -> RibbonProxyRefresh {
-      RibbonProxyRefresh(id: id, appID: "app", processID: 42, frame: Rect(x: 0, y: 0, width: 1_300, height: 700),
+      RibbonProxyRefresh(id: id, appID: "app", processID: 42, frame: Rect(x: 0, y: 0, width: 650, height: 350),
         distance: 0)
     }
     store.markShown([first], at: 1)
     store.setPicture(picture, for: refresh(first))
     store.markShown([second], at: 2)
-    store.setPicture(try windowServerPicture(width: 2_600, height: 1_400), for: refresh(second))
-    func settle(_ done: () -> Bool) async throws {
-      let deadline = Date().addingTimeInterval(30)
-      while !done(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-    }
-    try await settle { store.picture(first)?.isReduced == true && store.picture(first)?.full != nil }
+    store.setPicture(try windowServerPicture(width: 1_300, height: 700), for: refresh(second))
+    store.waitForPixelWork()
     #expect(store.picture(first)?.isReduced == true)
     // Not the most recent: restoring it would not fit, so it stays reduced.
     #expect(store.restore([first]).isEmpty)
-    try await Task.sleep(for: .milliseconds(200))
+    store.waitForPixelWork()
     #expect(store.picture(first)?.isReduced == true)
     // Shown again: it is restored, and the other one gives up its full resolution.
     store.markShown([first], at: 3)
     #expect(store.restore([first]) == [first])
-    try await settle { store.picture(first)?.isReduced == false && store.picture(second)?.isReduced == true }
+    store.waitForPixelWork()
     #expect(store.picture(first)?.isReduced == false && store.picture(first)?.capturedAt == 3)
     #expect(store.picture(second)?.isReduced == true)
   }

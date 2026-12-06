@@ -120,7 +120,8 @@ extension DiscoveryRetryPerformanceTests {
     }
     var rolledBack = 0
     var consumedEarly = 0
-    for index in 1...500 {
+    // A query that mutates retry state would show in almost every round, so a few dozen suffice.
+    for index in 1...50 {
       let now = Double(index)
       queryNow.withLock { $0 = now }
       engine.windowListReadRetryAttemptsByProcess = [41: 0]
@@ -139,8 +140,8 @@ extension DiscoveryRetryPerformanceTests {
     #expect(rolledBack == 0)
     #expect(consumedEarly == 0)
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 1)
-    #expect(engine.processWindowRetryDeadlines[41] == 500.1)
-    #expect(fixture.state.withLock { $0.listCalls[41] } == 1001)
+    #expect(engine.processWindowRetryDeadlines[41] == 50.1)
+    #expect(fixture.state.withLock { $0.listCalls[41] } == 101)
   }
   @MainActor @Test
   func unpublishedProcessDeadlineSurvivesQueriesAndApplicationPublication() {
