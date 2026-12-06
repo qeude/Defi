@@ -63,9 +63,15 @@ jobs:
             exit 1
           }
 
-      - name: Deterministic tests
-        # DesktopE2ETests require a real interactive session and Accessibility permission.
-        run: swift test --skip DesktopE2ETests
+      - name: Fast tests under their ceiling
+        # DesktopE2ETests require a real interactive session and Accessibility permission. A hosted
+        # runner is about half as fast as a developer Mac, so its ceiling is twice the local one.
+        env:
+          DEFI_VERIFY_FAST_CEILING: 60
+        run: script/verify_fast.sh
+
+      - name: Slow lane
+        run: DEFI_E2E=0 swift test --skip-build --filter 'HumanDragSimulationTests|SettingsSearchViewTests'
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:

@@ -267,6 +267,9 @@ Choose verification by the changed behavior:
 
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
+- While iterating, `script/dev.sh verify-fast` runs the unit tests in under 30
+  seconds and fails past that ceiling; a test that pushes it over gets faster,
+  not a higher ceiling.
 - Code, tests, or build configuration: run `script/dev.sh verify`.
   This runs `swift build`, non-desktop Swift tests, and workflow tests.
 - Platform integration, daemon startup, packaging, or desktop-visible behavior:
