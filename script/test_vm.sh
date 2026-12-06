@@ -42,7 +42,7 @@ P="$X/Platforms/MacOSX.platform/Developer"
 cd ~/defi-e2e
 exec /usr/bin/env DEVELOPER_DIR="$X" DEFI_E2E=1 DEFI_DESKTOP_FIXTURE_BINARY="$HOME/defi-e2e/fixture" \
   DEFI_E2E_DAEMON_BINARY="$HOME/defi-e2e/defi-daemon" DEFI_E2E_CLAMP_FIXTURE_BINARY="$HOME/defi-e2e/ClampFixture" \
-  DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 \
+  DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 DEFI_E2E_NOTIFICATIONS=1 \
   DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" \
   DYLD_LIBRARY_PATH="$P/usr/lib:$X/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx" \
   "$X/usr/bin/xctest" -XCTest "DefiMacOSTests.$1" "$HOME/defi-e2e/DefiMacOSTests.xctest"
