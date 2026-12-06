@@ -57,7 +57,3 @@ functional public fallback.
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this
 page records why.
-
-- `SLSOrderWindow` orders Defi's own motion overlay in and out from the
-  navigation thread, so pointer moves at rest stop reaching Defi
-  ([ribbon motion](./ribbon-motion.md#ordered-only-around-motion)).
