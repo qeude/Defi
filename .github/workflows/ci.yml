@@ -50,7 +50,7 @@ jobs:
         run: swift package resolve
 
       - name: Build
-        run: swift build
+        run: swift build --build-tests
 
       - name: Linked SDK
         # macOS picks window chrome from LC_BUILD_VERSION; the daemon must record the SDK it linked.
@@ -63,15 +63,12 @@ jobs:
             exit 1
           }
 
-      - name: Fast tests under their ceiling
+      - name: Tests under their ceiling
         # DesktopE2ETests require a real interactive session and Accessibility permission. A hosted
         # runner is about half as fast as a developer Mac, so its ceiling is twice the local one.
         env:
-          DEFI_VERIFY_FAST_CEILING: 60
-        run: script/verify_fast.sh
-
-      - name: Slow lane
-        run: DEFI_E2E=0 swift test --skip-build --filter 'HumanDragSimulationTests|SettingsSearchViewTests'
+          DEFI_TEST_CEILING: 60
+        run: script/unit_tests.sh
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -83,7 +80,6 @@ jobs:
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
           bash Tests/Release/test_homebrew_release.sh
           bash Tests/Release/test_install_script.sh
-          bash Tests/Verification/test_verification.sh
           bash Tests/Verification/test_perf_report.sh
           bash Tests/Verification/test_fluidity_probe.sh
           # AGENTS.md: developer tools are bash or Swift, never Python.
