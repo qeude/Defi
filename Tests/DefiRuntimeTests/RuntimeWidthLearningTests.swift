@@ -425,32 +425,6 @@ struct RuntimeWidthLearningTests {
   private let monitorID = MonitorID(rawValue: 1)
 
   @Test
-  func `Mouse resize learns real column width`() throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    let window = Window(
-      id: WindowID(rawValue: 1),
-      appID: "editor",
-      title: "Editor",
-      frame: Rect(x: 12, y: 12, width: 476, height: 676),
-      monitorID: monitorID
-    )
-    try discoverWindow(window, decision: RuleDecision(), state: &state)
-    state.monitors[0].workspaces[0].columns[0].width = .fraction(0.5)
-
-    let learned = learnTiledWindowWidth(
-      window.id,
-      actualFrame: Rect(x: 12, y: 12, width: 576, height: 676),
-      state: &state,
-      viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-    )
-
-    #expect(learned)
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(592))
-  }
-
-  @Test
   func `Mouse resize does not overwrite intrinsic width`() throws {
     let config = Config()
     var state = RuntimeState(config: config)

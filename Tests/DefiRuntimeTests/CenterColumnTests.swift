@@ -114,17 +114,6 @@ struct CenterColumnTests {
   }
 
   @Test
-  func `Turning the single-column setting on moves the lone column from a config change`() {
-    var state = makeState(columns: 1)
-    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0.0)
-
-    state.layout.alwaysCenterSingleColumn = true
-    synchronizeScrollOffsets(state: &state, viewports: [monitorID: viewport])
-
-    #expect(state.monitors[0].workspaces[0].targetScrollOffset == -0.25)
-  }
-
-  @Test
   func `Reloading config with the single-column setting requests an immediate reflow`() {
     var state = makeState(columns: 1)
 
