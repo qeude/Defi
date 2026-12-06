@@ -117,15 +117,16 @@ test_desktop_rechecks_after_wait_before_installing() {
     fake "$dir/script" build_and_run.sh 'exit 1'
     git -C "$dir" add . && git -C "$dir" -c user.name=T -c user.email=t@t commit -qm fakes
     prepared_run "$dir"
-    "$dir/script/desktop_lock.sh" sleep 2 &
+    "$dir/script/desktop_lock.sh" sh -c "touch '$dir/held.out'; until [ -e '$dir/release.out' ]; do sleep 0.05; done" &
     holder=$!
-    sleep 0.3
+    until [[ -e "$dir/held.out" ]]; do sleep 0.05; done
     (cd "$dir" && PATH="$dir/bin:$PATH" script/verify.sh desktop prepared --wait > "$dir/run.out" 2>&1) &
-    sleep 1
+    until jq -e '.phase == "waiting-desktop"' "$dir"/dist/verification/*/result.json >/dev/null 2>&1; do sleep 0.05; done
     case "$mutation" in
       source) echo changed >> "$dir/input.txt" ;;
       bundle) echo changed > "$dir/prepared/staged/Defi.app/binary" ;;
     esac
+    touch "$dir/release.out"
     wait "$holder"
     wait $!
     report="$(ls -d "$dir"/dist/verification/*/result.json)"
@@ -250,7 +251,7 @@ in_session() { # in_session DIR COMMAND...: run with the fake daemon under a res
   local dir=$1
   shift
   DEFI_DESKTOP_LOCK_PATH="$dir/desktop.lock" PATH="$dir/bin:$PATH" DEFI_CLI="$dir/bin/defi" \
-    DEFI_STATE_DIR="$dir/state" DEFI_SESSION_POLL=0 "$ROOT/script/desktop_lock.sh" "$@"
+    DEFI_STATE_DIR="$dir/state" DEFI_SESSION_POLL=0 DEFI_SESSION_ATTEMPTS=20 "$ROOT/script/desktop_lock.sh" "$@"
 }
 
 test_session_restore_reinstates_store_and_checks_monitors() {
