@@ -727,7 +727,8 @@ public func mouseDropTarget(
   viewports: [MonitorID: Rect],
   monitorFrames: [MonitorID: Rect] = [:]
 ) -> MouseDropTarget? {
-  let target = rawMouseDropTarget(windowID, pointer: pointer, allowsStacking: allowsStacking,
+  guard let layout = mouseDropLayout(windowID, state: state, viewports: viewports) else { return nil }
+  let target = rawMouseDropTarget(windowID, pointer: pointer, layout: layout, allowsStacking: allowsStacking,
     state: state, viewports: viewports, monitorFrames: monitorFrames)
   // No target (off every display) leaves the drop to the native path.
   guard let previous, let target, target != previous else { return target }
@@ -735,7 +736,7 @@ public func mouseDropTarget(
   let offsets = [(-mouseDropHysteresis, 0.0), (mouseDropHysteresis, 0),
     (0, -mouseDropHysteresis), (0, mouseDropHysteresis)]
   let held = offsets.contains { dx, dy in
-    rawMouseDropTarget(windowID, pointer: (pointer.x + dx, pointer.y + dy), allowsStacking: allowsStacking,
+    rawMouseDropTarget(windowID, pointer: (pointer.x + dx, pointer.y + dy), layout: layout, allowsStacking: allowsStacking,
       state: state, viewports: viewports, monitorFrames: monitorFrames) == previous
   }
   return held ? previous : target
@@ -767,12 +768,12 @@ public func mouseDropSlotMoved(
 private func rawMouseDropTarget(
   _ windowID: WindowID,
   pointer: (x: Double, y: Double),
+  layout: MouseDropLayout,
   allowsStacking: Bool,
   state: RuntimeState,
   viewports: [MonitorID: Rect],
   monitorFrames: [MonitorID: Rect]
 ) -> MouseDropTarget? {
-  guard let layout = mouseDropLayout(windowID, state: state, viewports: viewports) else { return nil }
   let viewport = layout.viewport
   // Under the menu bar or beside the Dock the pointer is still on this display's strip: a
   // title bar dragged across drifts up there, and a hand pushes up there to mean above.
