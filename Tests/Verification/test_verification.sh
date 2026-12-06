@@ -385,11 +385,19 @@ test_product_does_not_depend_on_disabled_sip() {
     '$ROOT/Sources' '$ROOT/Support' '$ROOT/script/install.sh' '$ROOT/script/package_release.sh'"
 }
 
-for test in $(declare -F | awk '{print $3}' | grep '^test_'); do
-  "$test"
+# Each case owns its directory, lock and state, so they run side by side; output keeps their order.
+tests=($(declare -F | awk '{print $3}' | grep '^test_'))
+pids=()
+for test in "${tests[@]}"; do
+  ( "$test"; exit "$FAILURES" ) > "$SCRATCH/$test.out" 2>&1 &
+  pids+=($!)
+done
+for index in "${!tests[@]}"; do
+  wait "${pids[$index]}" || FAILURES=$((FAILURES + 1))
+  cat "$SCRATCH/${tests[$index]}.out"
 done
 if [[ "$FAILURES" -gt 0 ]]; then
-  echo "$FAILURES verification workflow check(s) failed" >&2
+  echo "$FAILURES verification workflow case(s) failed" >&2
   exit 1
 fi
 echo "All verification workflow checks passed"
