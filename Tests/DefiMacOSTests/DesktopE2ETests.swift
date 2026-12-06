@@ -280,15 +280,27 @@ final class DesktopE2ETests: XCTestCase {
     }, timeout: 1), "Pointer motion must resolve the fixture under the pointer: \(received.value), "
       + "windows there: \(windowsDescription(at: center))")
     let transitions = onNavigation { manager.pointerTransitionCount }
+    let warpedAt = ProcessInfo.processInfo.systemUptime
     onNavigation { platform.warpCursor(to: floating, unlessUserInputAfter: .greatestFiniteMagnitude) }
     XCTAssertTrue(pumpRunLoop(until: { onNavigation { platform.cursorWarpPerformance }.applied == 1 }, timeout: 1))
     // A warp posts no motion event; leave time for a feedback loop to appear.
     pumpRunLoop(for: 0.2)
-    XCTAssertEqual(onNavigation { manager.pointerTransitionCount }, transitions,
-      "A programmatic cursor warp must not emit pointer transitions")
+    // The desktop is shared: a hand on the mouse emits real transitions, and says nothing of the warp.
+    let handMoved = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
+      < ProcessInfo.processInfo.systemUptime - warpedAt
+    if handMoved {
+      print("DEFI_E2E note test=\(name) the mouse moved during the warp check, which was not judged")
+    } else {
+      XCTAssertEqual(onNavigation { manager.pointerTransitionCount }, transitions,
+        "A programmatic cursor warp must not emit pointer transitions")
+    }
   }
 
   func testPointerResolvesThroughNotificationBannerOverlay() throws {
+    // The unit layer pins the hit test (CursorTests); a banner rarely shows on a busy desktop.
+    guard ProcessInfo.processInfo.environment["DEFI_E2E_NOTIFICATIONS"] == "1" else {
+      try notRun(lane: "notification-banner", reason: "set DEFI_E2E_NOTIFICATIONS=1 to post a real banner")
+    }
     let platform = try preflight()
     let fixtures = try openFixtures(platform)
     defer { closeFixtures(fixtures) }

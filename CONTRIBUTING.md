@@ -114,9 +114,10 @@ serial runner, because SwiftPM's parallel XML writer can hide skipped cases.
 Zero executed tests or any skipped test make the result incomplete, never a full
 pass.
 
-Three lanes may skip by name, and are listed under `desktop.not_run` with their
+Four lanes may skip by name, and are listed under `desktop.not_run` with their
 reason: `testTwoDisplay*` needs two displays,
-`testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`, and
+`testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`,
+`notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`, which the VM sets, and
 `vm-daemon` (window drags and stack constraints) runs only in the VM. They never
 count as passed. The report also records the session `restoration` and
 the `daemons` count before and after, which must both be exactly one. Visual
