@@ -54,4 +54,9 @@ vm '[ ! -x ~/Applications/Defi.app/Contents/MacOS/defi ] || ~/Applications/Defi.
 vm 'sudo -n launchctl asuser 501 sudo -n -u admin sh -c "sleep 3 | ~/defi-e2e/fixture warmup >/dev/null 2>&1"' || true
 echo "VM lane: $(vm csrutil status) A pass here does not certify SIP-enabled behavior; use verify.sh desktop for that."
 # launchctl asuser places the tests in the guest's GUI session; the image already grants its SSH path TCC access.
-vm "sudo -n launchctl asuser 501 sudo -n -u admin ~/defi-e2e/run.sh '$FILTER'"
+output="$(mktemp)"
+vm "sudo -n launchctl asuser 501 sudo -n -u admin ~/defi-e2e/run.sh '$FILTER'" | tee "$output"
+# xctest passes a filter that matches nothing.
+summary="$(grep -a "Executed" "$output" | tail -1)"
+rm -f "$output"
+[[ "$summary" != *"Executed 0 tests"* ]] || { echo "No test matched $FILTER" >&2; exit 1; }
