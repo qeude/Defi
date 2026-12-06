@@ -251,5 +251,4 @@ struct RibbonProxyLayers: @unchecked Sendable {
   let root: CALayer
   let backdrop: CALayer
   let area: Rect
-  let windowID: CGWindowID
 }
