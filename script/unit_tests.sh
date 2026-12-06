@@ -2,11 +2,15 @@
 # Runs the Swift tests without the desktop next to the workflow tests, from a finished
 # `swift build --build-tests`, and fails when they outlast their ceiling: a test that pushes the run
 # over gets faster, not a higher ceiling.
+# A test bundle whose binary and inputs match its last passing run, or workflow tests whose scripts
+# do, pass again without running; delete dist/verification/passed to run everything.
 #   unit_tests.sh   ceiling: DEFI_TEST_CEILING seconds, default 30
 set -uo pipefail
+shopt -s nullglob
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CEILING="${DEFI_TEST_CEILING:-30}"
+PASSED="$ROOT/dist/verification/passed"
 
 kill_tree() { # kill_tree PID: stop a process and every descendant
   local child
@@ -14,20 +18,48 @@ kill_tree() { # kill_tree PID: stop a process and every descendant
   kill -TERM "$1" 2>/dev/null
 }
 
+digest() { shasum -a 256 | cut -c1-64; }
+files_digest() { find "$@" -type f -print0 | sort -z | xargs -0 shasum -a 256 | digest; }
+
+# stale NAME KEY: whether NAME last passed with another KEY; stages KEY for record_passed.
+stale() {
+  echo "$2" > "$PASSED/$1.next"
+  [[ "$(cat "$PASSED/$1" 2>/dev/null)" != "$2" ]]
+}
+record_passed() { local name; for name in "$@"; do mv "$PASSED/$name.next" "$PASSED/$name"; done; }
+
 cd "$ROOT"
+mkdir -p "$PASSED"
+# Beyond their binary, tests read fixtures and the example config from the tree, and the system.
+inputs="$( { sw_vers -buildVersion; find Tests config.example.toml -type f ! -name '*.swift' \
+  ! -path 'Tests/Verification/*' -print0 2>/dev/null | sort -z | xargs -0 shasum -a 256; } | digest)"
+bundles=()
+for bundle in .build/debug/*Tests.xctest; do
+  name="$(basename "$bundle" .xctest)"
+  stale "$name" "$( { echo "$inputs"; digest < "$bundle/Contents/MacOS/$name"; } | digest)" && bundles+=("$name")
+done
+workflow=()
+stale workflow "$(files_digest script Tests/Verification)" && workflow=(workflow)
+
 workflow_log="$(mktemp)"
 trap 'rm -f "$workflow_log"' EXIT
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-DEFI_E2E=0 swift test --skip-build --skip DesktopE2ETests &
-swift=$!
-bash Tests/Verification/test_verification.sh > "$workflow_log" 2>&1 &
-workflow=$!
-( sleep "$CEILING"; kill_tree "$swift"; kill_tree "$workflow" ) &
+swift=""
+if [[ ${#bundles[@]} -gt 0 ]]; then
+  DEFI_E2E=0 swift test --skip-build --skip DesktopE2ETests \
+    --filter "^($(IFS='|'; echo "${bundles[*]}"))\." &
+  swift=$!
+fi
+workflow_pid=""
+if [[ ${#workflow[@]} -gt 0 ]]; then
+  bash Tests/Verification/test_verification.sh > "$workflow_log" 2>&1 &
+  workflow_pid=$!
+fi
+( sleep "$CEILING"; for pid in $swift $workflow_pid; do kill_tree "$pid"; done ) &
 watchdog=$!
-wait "$swift"
-swift_code=$?
-wait "$workflow"
-workflow_code=$?
+swift_code=0 workflow_code=0
+[[ -z "$swift" ]] || { wait "$swift"; swift_code=$?; }
+[[ -z "$workflow_pid" ]] || { wait "$workflow_pid"; workflow_code=$?; }
 { kill_tree "$watchdog"; wait "$watchdog"; } 2>/dev/null
 cat "$workflow_log"
 elapsed=$(perl -MTime::HiRes=time -e "printf '%.1f', time - $start")
@@ -35,6 +67,8 @@ if perl -e "exit !($elapsed >= $CEILING)"; then
   echo "tests stopped at the ${CEILING}s ceiling; find the slow one with swift test --no-parallel" >&2
   exit 1
 fi
+[[ "$swift_code" -ne 0 || ${#bundles[@]} -eq 0 ]] || record_passed "${bundles[@]}"
+[[ "$workflow_code" -ne 0 || ${#workflow[@]} -eq 0 ]] || record_passed workflow
 [[ "$swift_code" -eq 0 && "$workflow_code" -eq 0 ]] \
   || { echo "tests failed after ${elapsed}s (swift $swift_code, workflow $workflow_code)" >&2; exit 1; }
-echo "tests passed in ${elapsed}s (ceiling ${CEILING}s)"
+echo "tests passed in ${elapsed}s (ceiling ${CEILING}s); ran: ${bundles[*]:-} ${workflow[*]:-}"

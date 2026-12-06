@@ -270,7 +270,8 @@ Choose verification by the changed behavior:
 - Code, tests, or build configuration: run `script/dev.sh verify`, also while
   iterating. It builds, then runs the non-desktop Swift tests and the workflow
   tests side by side, and fails when they take longer than 30 seconds; a test
-  that pushes it over gets faster, not a higher ceiling.
+  that pushes it over gets faster, not a higher ceiling. A test bundle whose
+  binary and test inputs match its last pass is not run again; CI runs all.
 - Platform integration, daemon startup, packaging, or desktop-visible behavior:
   `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` prepares a signed
   bundle, waits for the desktop, then installs it and runs native tests. By
