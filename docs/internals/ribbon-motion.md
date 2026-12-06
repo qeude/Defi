@@ -65,6 +65,11 @@ trials and costs 16.7 ms before every motion. `NSScreen.minimumRefreshInterval`
 equals `maximumRefreshInterval` on a fixed-rate display, should a per-display
 lead be tried again.
 
+A shorter lead, one frame on the adaptive display only, did not ship either.
+With every animation asking for 120 Hz as its minimum, column moves stayed on
+time as often (87-93 % against 90-95 % over three trials each, inside the
+spread), but Instruments counted more hitches per move than with two frames.
+
 The cheatsheet's closing fade also leads by two frames. Its opening fade has no
 lead: two frames made it worse on the adaptive display, and 60 ms on the fixed
 one only moved its late frames (12-15 per eight openings against 9-13).
@@ -124,3 +129,9 @@ nothing and the probe counts those 30-60 ms as late frames nobody sees.
 - capturing a new window's mid-motion picture at nominal resolution: it removes
   the late frames around 180 ms of an opening, but the opening's cadence stays
   within noise
+- once window snapshots got cheaper, together: a 120 Hz minimum on every
+  animation (not only a preferred rate), deferring superseded snapshots,
+  landing captures and hidden border frames past the motion, and letting the
+  focus echo of Defi's own write wait for the landing. Border reorders stopped
+  delaying frames, but late frames overall rose (66 to 83, 93 to 125 over two
+  four-trial runs), with the 80 Hz minimum as with 120
