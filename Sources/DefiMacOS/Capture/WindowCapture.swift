@@ -366,6 +366,11 @@ final package class WindowCaptureStore: @unchecked Sendable {
   package var backgroundByteCount: Int { locked { backgrounds.values.reduce(0) { $0 + $1.bytesPerRow * $1.height } } }
   package var count: Int { locked { pictures.count } }
 
+  /// Returns once queued reductions and restorations have run, with any they queue in turn.
+  package func waitForPixelWork() {
+    repeat { pixelQueue.sync {} } while !locked({ reducing.isEmpty && restoring.isEmpty })
+  }
+
   package func setPicture(_ picture: WindowPicture, for window: RibbonProxyRefresh) {
     var picture = picture
     picture.appID = window.appID; picture.processID = window.processID
