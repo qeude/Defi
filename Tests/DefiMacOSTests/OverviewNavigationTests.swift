@@ -217,7 +217,7 @@ struct OverviewNavigationTests {
   }
 
   @Test(arguments: [OverviewKeyAction.left, .right, .up, .down])
-  func delayedActivationAfterRepeatedArrowsKeepsOverviewOpen(action: OverviewKeyAction) async throws {
+  func delayedActivationAfterRepeatedArrowsKeepsOverviewOpen(action: OverviewKeyAction) {
     // A nonexistent display exercises the controller without creating desktop panels.
     let monitorID = MonitorID(rawValue: .max)
     let workspaceID = WorkspaceID(rawValue: "test")
@@ -242,12 +242,14 @@ struct OverviewNavigationTests {
         columns: windows.map { Column(window: $0.id, width: .fraction(0.5)) },
         focusedColumn: startsAtEnd ? 2 : 0
       )]
+    var delayed: [@MainActor () -> Void] = []
     var focused: [WindowID] = []
     let controller = OverviewController(
       focusWindow: { id, _, _, _ in focused.append(id) },
       focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in },
       activateMonitor: { _ in }, openStateChanged: { _ in },
       waitsForNativeSelectionCommit: true,
+      scheduleAfter: { _, work in delayed.append(work) },
       notificationCenter: NotificationCenter(),
       commitScrollOffsets: { _ in }
     )
@@ -278,7 +280,7 @@ struct OverviewNavigationTests {
     #expect(focused.isEmpty)
     controller.handleKey(.select)
     #expect(focused == [lastWindowID])
-    try await Task.sleep(for: .milliseconds(250))
+    for work in delayed { work() }
     #expect(controller.isOpen, "The overview must cover pending native layout writes")
     controller.selectionCommitCompleted(sessionGeneration: controller.sessionGeneration &+ 1)
     #expect(controller.isOpen, "A different session cannot release the closing handoff")

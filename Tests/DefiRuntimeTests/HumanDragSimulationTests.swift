@@ -3,6 +3,7 @@ import DefiCore
 import DefiModel
 import DefiRuntime
 import Foundation
+import Synchronization
 import Testing
 
 /// Drags shaped like a hand's: a minimum-jerk reach with a curved path, tremor, a slow
@@ -49,9 +50,7 @@ struct HumanDragSimulationTests {
     let column = { (index: Int) in heldFrames[closed[index].windows[0]]! }
     let visible = closed.indices.filter { column($0).x + column($0).width <= viewport.x + viewport.width }
     try #require(!visible.isEmpty)
-    var outcomes: [String: Outcome] = [:]
-
-    for trial in 0..<600 {
+    let drags = (0..<600).map { trial in
       let start = (x: source.x + source.width * rng.uniform(0.3, 0.7), y: source.y + rng.uniform(8, 22))
       let intent: Intent
       let aim: (x: Double, y: Double)
@@ -84,32 +83,28 @@ struct HumanDragSimulationTests {
       case .beside(let gap): "column\(gap)"
       case .stack(let column, let row): "stack\(column).\(row)"
       }
-      let kind = "\(intent)".components(separatedBy: " ")[0]
-      // The overlay's own pipeline: hysteresis around the shown target.
-      var shown: MouseDropTarget?
-      var changes: [Int] = []
-      var falseStack = false
-      for (index, point) in path.points.enumerated() {
-        let raw = mouseDropTarget(held, pointer: point, previous: shown, state: state,
-          viewports: [monitorID: viewport], monitorFrames: [monitorID: screen])
-        let next = raw
-        if index > 0, next != shown {
-          changes.append(index)
-          if case .beside = intent, case .stack = next { falseStack = true }
-        }
-        shown = next
-      }
+      return (kind: "\(intent)".components(separatedBy: " ")[0], expected: expected, intent: intent, points: path.points)
+    }
+    // Drags replay independently, so they run side by side; the seeded paths above stay in order.
+    let replays = Mutex([Replay?](repeating: nil, count: drags.count))
+    DispatchQueue.concurrentPerform(iterations: drags.count) { trial in
+      let replay = replayDrag(held, points: drags[trial].points, intent: drags[trial].intent, state: state)
+      replays.withLock { $0[trial] = replay }
+    }
+    var outcomes: [String: Outcome] = [:]
+    for (drag, result) in zip(drags, replays.withLock { $0.map { $0! } }) {
+      let (kind, expected, changes) = (drag.kind, drag.expected, result.changes)
       var outcome = outcomes[kind, default: Outcome()]
       outcome.trials += 1
-      if shown.map(Self.label) == expected { outcome.hits += 1 } else {
-        outcome.misses[shown.map(Self.label) ?? "none", default: 0] += 1
+      if result.shown == expected { outcome.hits += 1 } else {
+        outcome.misses[result.shown ?? "none", default: 0] += 1
       }
       outcome.changes += changes.count
       outcome.flickers += zip(changes, changes.dropFirst()).filter { Double($1 - $0) / rate < 0.15 }.count
       // A stack shows after its longer settle, often once the hand rests: what matters is a
       // target that has stopped changing well before release.
-      outcome.lateChanges += changes.filter { $0 >= path.points.count - Int(0.15 * rate) }.count
-      if falseStack { outcome.falseStacks += 1 }
+      outcome.lateChanges += changes.filter { $0 >= drag.points.count - Int(0.15 * rate) }.count
+      if result.falseStack { outcome.falseStacks += 1 }
       outcomes[kind] = outcome
     }
     for (name, outcome) in outcomes.sorted(by: { $0.key < $1.key }) {
@@ -124,6 +119,29 @@ struct HumanDragSimulationTests {
       #expect(Double(outcome.hits) / trials >= 0.95, "\(name)")
       #expect(Double(outcome.lateChanges) / trials <= 0.05, "\(name)")
     }
+  }
+
+  struct Replay {
+    var shown: String?
+    var changes: [Int]
+    var falseStack: Bool
+  }
+
+  /// Runs the overlay's own pipeline along a path: hysteresis around the shown target.
+  private func replayDrag(_ held: WindowID, points: [(x: Double, y: Double)], intent: Intent, state: RuntimeState) -> Replay {
+    var shown: MouseDropTarget?
+    var changes: [Int] = []
+    var falseStack = false
+    for (index, point) in points.enumerated() {
+      let next = mouseDropTarget(held, pointer: point, previous: shown, state: state,
+        viewports: [monitorID: viewport], monitorFrames: [monitorID: screen])
+      if index > 0, next != shown {
+        changes.append(index)
+        if case .beside = intent, case .stack = next { falseStack = true }
+      }
+      shown = next
+    }
+    return Replay(shown: shown.map(Self.label), changes: changes, falseStack: falseStack)
   }
 
   private static func label(_ target: MouseDropTarget) -> String {
