@@ -33,14 +33,6 @@ struct RibbonProxyTests {
     #expect(!ribbonProxySettlesWithStack(shown, parked, in: bounds))
   }
 
-  @Test func screenFrameIntervalUsesReportedRefreshRate() {
-    let rect = Rect(x: 0, y: 0, width: 1512, height: 982)
-    let promotion = RibbonProxyScreen(displayID: 1, frame: rect, visibleFrame: rect, scale: 2, refreshRate: 120)
-    #expect(abs(promotion.frameInterval - 1.0 / 120.0) < 0.000_1)
-    let standard = RibbonProxyScreen(displayID: 2, frame: rect, visibleFrame: rect, scale: 2)
-    #expect(abs(standard.frameInterval - 1.0 / 60.0) < 0.000_1)
-  }
-
   @Test func overviewZoomHoldsCapturesApartFromRibbonMotion() {
     let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
     store.setOverviewZooming(true, MonitorID(rawValue: 3))

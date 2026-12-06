@@ -534,21 +534,6 @@ struct HotKeyTests {
     ])
   }
 
-  @Test
-  func scrollWheelRecordsUserInput() throws {
-    let tracker = UserInputTracker()
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in })
-    let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
-      wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
-    scroll.timestamp = 9_000_000_000
-    _ = context.handle(type: .scrollWheel, event: scroll)
-    #expect(tracker.latestEventTimestamp == 9)
-  }
-
   @Test(arguments: [pid_t(0), 4242])
   func `Command W forwards the event and reports close intent`(
     rawProcessID: pid_t

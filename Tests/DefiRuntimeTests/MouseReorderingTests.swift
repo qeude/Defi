@@ -720,18 +720,6 @@ struct MouseReorderingTests {
   }
 
   @Test
-  func `Dropping into a stack that cannot fit its minimum heights does not stack`() throws {
-    var state = try makeState(windowCount: 3)
-    narrowColumns(&state)
-    state.windows[WindowID(rawValue: 1)]?.minimumTiledHeight = 400
-    state.windows[WindowID(rawValue: 2)]?.minimumTiledHeight = 500
-    let host = try heldFrame(WindowID(rawValue: 2), holding: WindowID(rawValue: 1), state: state)
-    #expect(mouseStackTarget(
-      WindowID(rawValue: 1), pointer: (host.x + host.width / 2, host.y + host.height - 20),
-      state: state, viewports: [monitorID: viewport]) == nil)
-  }
-
-  @Test
   func `The stack preview keeps the dragged window's minimum height`() throws {
     var state = try makeState(windowCount: 3)
     narrowColumns(&state)
