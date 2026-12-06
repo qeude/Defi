@@ -8,6 +8,7 @@ CLI="${DEFI_CLI:-$HOME/Applications/Defi.app/Contents/MacOS/defi}"
 STATE="${DEFI_STATE_DIR:-$HOME/Library/Application Support/Defi}"
 STORE=workspace-topology.json
 POLL="${DEFI_SESSION_POLL:-0.1}"
+ATTEMPTS="${DEFI_SESSION_ATTEMPTS:-100}"
 
 fail() { echo "$*" >&2; exit 1; }
 
@@ -37,7 +38,8 @@ daemons() {
 
 stop() {
   cli service stop >/dev/null || return 1
-  for _ in {1..100}; do
+  local try
+  for ((try = 0; try < ATTEMPTS; try++)); do
     [[ "$(daemons)" -eq 0 ]] && return 0
     sleep "$POLL"
   done
@@ -47,7 +49,7 @@ stop() {
 
 start() {
   local attempt status
-  for attempt in {0..99}; do
+  for ((attempt = 0; attempt < ATTEMPTS; attempt++)); do
     # LaunchServices can refuse a launch (-600) just after the previous instance exits.
     if (( attempt % 10 == 0 )) && [[ "$(daemons)" -eq 0 ]]; then
       cli service start >/dev/null 2>&1
@@ -129,7 +131,8 @@ restore() {
   initial="$(grep -oE '(^|[[:space:]])focused=[^[:space:]]+' "$dir/status.txt" | head -1 | sed 's/.*focused=//')"
   # Validates persisted logical state and managed-frame convergence;
   # native focus and visual quality still require the Computer Use reservation.
-  for _ in {1..100}; do
+  local try
+  for ((try = 0; try < ATTEMPTS; try++)); do
     sleep "$POLL"
     status="$(cli status)" || exit 1
     echo "$status" > "$dir/restored-status.txt"
