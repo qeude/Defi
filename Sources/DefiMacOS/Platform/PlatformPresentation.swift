@@ -176,10 +176,10 @@ extension MacOSPlatform {
     enqueuePresentation { $0.presentInvalidateInputAfterEventTapReenabled(at: timestamp) }
   }
 
-  public func stageWindowBorderSelection(_ windowID: WindowID?) {
+  public func stageWindowBorderSelection(_ windowID: WindowID?, enqueuePresentation shouldEnqueue: Bool = true) {
     desiredSelectedWindowID = windowID
     frameCoordinator.updateLiveBorderWindowID(windowID)
-    enqueuePresentation { $0.presentStageWindowBorderSelection(windowID) }
+    if shouldEnqueue { enqueuePresentation { $0.presentStageWindowBorderSelection(windowID) } }
   }
 
   public func commitWindowBorderSelection(_ windowID: WindowID?) {

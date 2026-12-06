@@ -423,6 +423,7 @@ private final class BorderSegment {
   func spaceDidSettle() {
     if !orderingSuspended { panel.collectionBehavior = Self.behavior }
   }
+  private var pendingPanelFrame: CGRect?
   private var reorderPending = false
   private var lastOrderedAt = -TimeInterval.infinity
   private(set) var orderingCount = 0
@@ -483,11 +484,18 @@ private final class BorderSegment {
   }
 
   func setPresentationHidden(_ hidden: Bool) {
+    if !hidden, let pending = pendingPanelFrame {
+      pendingPanelFrame = nil
+      if !appKitFramesMatch(panel.frame, pending) {
+        MotionSignpost.cause("border-frame") { panel.setFrame(pending, display: false) }
+      }
+    }
     // Both: AppKit rewrites a layer-backed view's layer visibility on its next update,
     // which brought the ring back mid-drag, while the view alone reached the screen
     // frames late, after the overlay that stood in for it had faded.
     rootView.isHidden = hidden
     rootView.layer?.isHidden = hidden
+    if !hidden, orderedIn, reorderPending { orderForCurrentStacking() }
   }
 
   func retarget(to targetWindowNumber: Int) {
@@ -516,7 +524,13 @@ private final class BorderSegment {
       height: geometry.frame.height
     )
     if previousFrame != geometry.frame || scaleChanged {
-      MotionSignpost.cause("border-frame") { panel.setFrame(appKitRect(for: geometry.frame), display: false) }
+      let targetFrame = appKitRect(for: geometry.frame)
+      if rootView.isHidden {
+        pendingPanelFrame = targetFrame
+      } else {
+        pendingPanelFrame = nil
+        MotionSignpost.cause("border-frame") { panel.setFrame(targetFrame, display: false) }
+      }
     }
 
     if drawingChanged || previousFrame == nil || sizeChanged || scaleChanged {
@@ -666,7 +680,10 @@ private final class BorderSegment {
     guard let frame else { return }
     // Repair only external drift.
     let expectedFrame = appKitRect(for: frame)
-    if !appKitFramesMatch(panel.frame, expectedFrame) {
+    if rootView.isHidden {
+      pendingPanelFrame = expectedFrame
+    } else if !appKitFramesMatch(panel.frame, expectedFrame) {
+      pendingPanelFrame = nil
       MotionSignpost.cause("border-frame") { panel.setFrame(expectedFrame, display: false) }
     }
     let wasOrderedIn = orderedIn
@@ -711,7 +728,12 @@ private final class BorderSegment {
     fillLayer?.frame = compactBounds
     shapeLayer.path = nil
     CATransaction.commit()
-    MotionSignpost.cause("border-frame") { panel.setFrame(compactBounds, display: false) }
+    if rootView.isHidden {
+      pendingPanelFrame = compactBounds
+    } else {
+      pendingPanelFrame = nil
+      MotionSignpost.cause("border-frame") { panel.setFrame(compactBounds, display: false) }
+    }
     frame = nil
     backingScale = 1
     // Still on screen, but ordered again against its next window once reused.
@@ -719,7 +741,7 @@ private final class BorderSegment {
   }
 
   private func orderForCurrentStacking() {
-    guard !orderingSuspended else {
+    guard !orderingSuspended, !rootView.isHidden else {
       reorderPending = true
       return
     }

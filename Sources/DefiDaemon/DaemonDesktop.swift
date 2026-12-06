@@ -218,7 +218,7 @@ extension Daemon {
     platform.recordPerformanceTrace(
       "frame-submit source=\(source) cg=\(commandPerformance?.generation.description ?? "none") layoutMs=\(String(format: "%.2f", layoutMS))"
     )
-    platform.stageWindowBorderSelection(selectedWindowID)
+    platform.stageWindowBorderSelection(selectedWindowID, enqueuePresentation: false)
     // Without animations (or with Reduce Motion), the overlay and its pictures are not needed.
     platform.windowProxiesEnabled = animationsEnabled
     platform.windowProxySpring = config.animation
@@ -300,6 +300,7 @@ extension Daemon {
     platform.enqueuePresentation {
       // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
+      $0.presentStageWindowBorderSelection(selectedWindowID)
       $0.presentUpdateWindowBorders(
         frames: borderAssignments,
         selectedWindowID: selectedWindowID,
