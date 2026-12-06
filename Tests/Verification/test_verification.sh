@@ -29,7 +29,7 @@ not() { ! "$@"; }
 fixture_root() {
   local root=$1
   mkdir -p "$root/script" "$root/Tests/Verification" "$root/bin"
-  cp "$ROOT/script/verify.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
+  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
   echo "echo fixture workflow check" > "$root/Tests/Verification/test_verification.sh"
   printf 'dist/\nbin/\nprepared/\n*.out\nsession\nlive.json\n' > "$root/.gitignore"
   echo original > "$root/input.txt"
@@ -157,7 +157,7 @@ test_full_prepares_then_enters_desktop_and_publishes_progress() {
   check "full fails when the checkpoint fails" equal "$?" 1
   report="$(ls "$dir"/dist/verification/*/result.json)"
   check "phases run in order" equal "$(jq -c '[.steps[].name]' "$report")" \
-    '["build","tests","workflow-tests","stage","prepare-tests","checkpoint"]'
+    '["build","tests","stage","prepare-tests","checkpoint"]'
   check "progress is live under the reservation" equal \
     "$(jq -c '[.status, .preparation, (.desktop_wait_seconds != null)]' "$dir/live.json")" '["running","passed",true]'
   unset DEFI_DESKTOP_LOCK_PATH

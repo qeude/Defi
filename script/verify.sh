@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and test without the desktop, then verify a prepared bundle with the desktop reserved.
-#   verify.sh local [--stage]                     build, Swift tests without the desktop, workflow tests
+#   verify.sh local [--stage]                     build, then Swift and workflow tests under a ceiling
 #   verify.sh desktop RUN [--filter F] [--wait]   install RUN's staged bundle and run the desktop tests
 #   verify.sh full [--filter F]                   local --stage, then desktop, waiting for the reservation
 #   verify.sh status [RUN]                        live reports and the desktop owner
@@ -275,9 +275,8 @@ report '.source = $source | .swift = $swift' --argjson source "$(source_identity
 
 if [[ "$MODE" == local || "$MODE" == full ]]; then
   export DEFI_E2E=0
-  step build swift build
-  step tests swift test --skip DesktopE2ETests
-  step workflow-tests bash "$ROOT/Tests/Verification/test_verification.sh"
+  step build swift build --build-tests
+  step tests "$SCRIPT/unit_tests.sh"
   report '.desktop = "not-run"'
   if [[ "$STAGE" -eq 1 ]]; then
     DEFI_STAGING_ROOT="$RUN/staged" step stage "$SCRIPT/build_and_run.sh" --stage
