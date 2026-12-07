@@ -38,7 +38,7 @@ BENCH_ARGS=("$@")
 
 CACHE_LABEL="" CACHE_DIR=""
 if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
-  [[ "$DEFI_GLITCH_CACHE" == ?*:?* ]] || { echo "DEFI_GLITCH_CACHE must be LABEL:COMMIT" >&2; exit 2; }
+  [[ "$DEFI_GLITCH_CACHE" =~ ^[A-Za-z0-9_-]+:[0-9a-f]{7,40}$ ]] || { echo "DEFI_GLITCH_CACHE must be LABEL:SHA" >&2; exit 2; }
   CACHE_LABEL="${DEFI_GLITCH_CACHE%%:*}"
   settings="$(printf '%s|' "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_VM_SECOND_DISPLAY:-0}" \
     "${DEFI_GLITCH_NO_CAPTURE:-0}" "${DEFI_VM:-defi-e2e}" "${BENCH_ARGS[*]:-}" \
