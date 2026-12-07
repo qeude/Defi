@@ -2,6 +2,8 @@
 # Runs DesktopE2ETests in a windowless Tart VM, leaving the user's desktop untouched.
 # Usage: script/test_vm.sh [DesktopE2ETests[/testName]]
 # DEFI_VM_SECOND_DISPLAY=1 adds a virtual display to the guest. The VM always stops afterwards to free its memory.
+# DEFI_VM_PRODUCTS=DIR runs prebuilt products instead of building (script/prove.sh lays them out);
+# DEFI_VM_RUNNING=1 reuses a guest booted under a lock this shell's parent already holds.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,9 +12,13 @@ cd "$ROOT_DIR"
 source "$ROOT_DIR/script/vm.sh"
 FILTER="${1:-DesktopE2ETests}"
 [[ "$FILTER" == DesktopE2ETests* ]] || { echo "Filter must start with DesktopE2ETests" >&2; exit 2; }
+DEBUG="${DEFI_VM_PRODUCTS:-.build/debug}"
+FIXTURES="${DEFI_VM_PRODUCTS:-.build/desktop-fixtures}"
 
 # Build before queueing. Concurrent runs would share one guest desktop, and one could stop the VM under another.
-if [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
+if [[ -z "${DEFI_VM_LOCKED:-}" && -n "${DEFI_VM_PRODUCTS:-}" ]]; then
+  vm_lock "$ROOT_DIR/script/test_vm.sh" "$@"
+elif [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
   ./script/test_desktop.sh --build-tests
   swiftc -swift-version 6 -parse-as-library Tests/Fixtures/ClampFixture.swift -o .build/desktop-fixtures/ClampFixture
   if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
@@ -22,17 +28,17 @@ if [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
   vm_lock "$ROOT_DIR/script/test_vm.sh" "$@"
 fi
 
-vm_start
+[[ "${DEFI_VM_RUNNING:-0}" == 1 ]] || vm_start
 
-vm 'mkdir -p ~/defi-e2e'
-COPYFILE_DISABLE=1 tar -C .build/debug -cf - DefiMacOSTests.xctest $(cd .build/debug && ls -d ./*.bundle 2>/dev/null) | vm 'tar -C ~/defi-e2e -xf -'
-vm 'cat > ~/defi-e2e/fixture && chmod +x ~/defi-e2e/fixture' < .build/desktop-fixtures/DefiDesktopFocusFixture
+vm 'rm -rf ~/defi-e2e; mkdir -p ~/defi-e2e'
+COPYFILE_DISABLE=1 tar -C "$DEBUG" -cf - DefiMacOSTests.xctest $(cd "$DEBUG" && ls -d ./*.bundle 2>/dev/null) | vm 'tar -C ~/defi-e2e -xf -'
+vm 'cat > ~/defi-e2e/fixture && chmod +x ~/defi-e2e/fixture' < "$FIXTURES/DefiDesktopFocusFixture"
 # The daemon lane runs the real daemon beside its resource bundles; a rewritten inode keeps a stale signature.
-for tool in .build/debug/defi-daemon .build/desktop-fixtures/ClampFixture; do
+for tool in "$DEBUG/defi-daemon" "$FIXTURES/ClampFixture"; do
   vm "rm -f ~/defi-e2e/${tool##*/} && cat > ~/defi-e2e/${tool##*/} && chmod +x ~/defi-e2e/${tool##*/}" < "$tool"
 done
-if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
-  vm 'cat > ~/defi-e2e/DefiVirtualDisplay && chmod +x ~/defi-e2e/DefiVirtualDisplay' < .build/desktop-fixtures/DefiVirtualDisplay
+if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]] && ! vm 'pgrep -f defi-e2e/DefiVirtualDisplay >/dev/null'; then
+  vm 'cat > ~/defi-e2e/DefiVirtualDisplay && chmod +x ~/defi-e2e/DefiVirtualDisplay' < "$FIXTURES/DefiVirtualDisplay"
   vm 'sudo -n launchctl asuser 501 sudo -n -u admin nohup ~/defi-e2e/DefiVirtualDisplay >/dev/null 2>&1 & sleep 4'
 fi
 vm 'cat > ~/defi-e2e/run.sh && chmod +x ~/defi-e2e/run.sh' <<'GUEST'
@@ -45,7 +51,7 @@ exec /usr/bin/env DEVELOPER_DIR="$X" DEFI_E2E=1 DEFI_DESKTOP_FIXTURE_BINARY="$HO
   DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 DEFI_E2E_NOTIFICATIONS=1 \
   DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" \
   DYLD_LIBRARY_PATH="$P/usr/lib:$X/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx" \
-  "$X/usr/bin/xctest" -XCTest "DefiMacOSTests.$1" "$HOME/defi-e2e/DefiMacOSTests.xctest"
+  "$X/usr/bin/xctest" -XCTest "DefiMacOSTests.${1//,/,DefiMacOSTests.}" "$HOME/defi-e2e/DefiMacOSTests.xctest"
 GUEST
 
 # A daemon installed for manual checks would fight the tests' frame writes.

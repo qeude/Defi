@@ -45,6 +45,7 @@ for bundle in ${all[@]+"${all[@]}"}; do
   name="$(basename "$bundle" .xctest)"
   stale "$name" "$( { echo "$inputs"; digest < "$bundle/Contents/MacOS/$name"; } | digest)" && bundles+=("$name")
 done
+"$ROOT/script/check_test_waits.sh" || exit 1
 workflow=()
 stale workflow "$(files_digest script Tests/Verification Sources Support)" && workflow=(workflow)
 

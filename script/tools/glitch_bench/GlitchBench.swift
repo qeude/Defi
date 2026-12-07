@@ -142,6 +142,7 @@ func runBench(_ options: Options) throws {
     }
     bench.scenario = "setup"
     try setup(bench)
+    bench.lastCounters = counters(try bench.status())
     for name in options.scenarios.split(separator: ",", omittingEmptySubsequences: false).map(String.init) {
       bench.scenario = name
       print("scenario", name)

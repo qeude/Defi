@@ -242,10 +242,12 @@ struct ScrollGestureTests {
       let deadline = Date().addingTimeInterval(2)
       // A timer keeps the run loop alive for the touches handed back from the main thread.
       RunLoop.current.add(Timer(timeInterval: 2, repeats: false) { _ in }, forMode: .common)
+      // real-time: trackpad touches are handed back through a live run loop
       while actions.withLock({ $0.count }) < 2, Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
     }
     tap.start()
     let deadline = Date().addingTimeInterval(2)
+    // real-time: trackpad touches are handed back through a live run loop
     while actions.withLock({ $0.count }) < 2, Date() < deadline { RunLoop.main.run(until: Date() + 0.01) }
     let seen = actions.withLock { $0 }
     guard seen.count == 2, case .panBegan(_, vertical, _, _) = seen[0], case .panEnded(_, let travel, _, _) = seen[1]
@@ -372,10 +374,12 @@ struct ScrollGestureTests {
       for event in events { _ = monitor.handle(type: type, event: event) }
       let deadline = Date().addingTimeInterval(2)
       RunLoop.current.add(Timer(timeInterval: 2, repeats: false) { _ in }, forMode: .common)
+      // real-time: trackpad touches are handed back through a live run loop
       while !done(), Date() < deadline { RunLoop.current.run(until: Date() + 0.01) }
     }
     tap.start()
     let deadline = Date().addingTimeInterval(2)
+    // real-time: trackpad touches are handed back through a live run loop
     while !done(), Date() < deadline { RunLoop.main.run(until: Date() + 0.01) }
     let names = seen.withLock { $0 }
     #expect(names.first == "began(true)")
@@ -539,9 +543,11 @@ private func handOnTapThread(_ events: [CGEvent], to monitor: InputMonitor, type
     }
     CFRunLoopWakeUp(main)
     RunLoop.current.add(Timer(timeInterval: 60, repeats: false) { _ in }, forMode: .common)
+    // real-time: trackpad touches are handed back through a live run loop
     while !done.withLock({ $0 }) { RunLoop.current.run(until: Date() + 0.01) }
   }
   tap.start()
+  // real-time: trackpad touches are handed back through a live run loop
   while !done.withLock({ $0 }) { RunLoop.main.run(until: Date() + 0.01) }
 }
 

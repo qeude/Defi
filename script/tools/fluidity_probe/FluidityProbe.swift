@@ -20,6 +20,7 @@
 // render before NATIVE_QUIET_S without one; `defi_motions` counts Defi motions that started meanwhile.
 // Usage (under the desktop lock): script/dev.sh fluidity-probe OUT --bundle LABEL=path [...] [--trials N]
 // or script/dev.sh fluidity-probe OUT --native [--trials N]. Restores the original bundle and session.
+// Each run's results.json is also copied to ~/Library/Caches/defi-dev/bench/, the pool fluidity-report shares across worktrees.
 // Offline, for tests: --analyze DIR [--native] reanalyzes a trial's kept exports and marks.json;
 // --attribute and --motion-windows read their inputs as JSON on stdin; --profile-summary PATH.
 import Darwin
@@ -534,6 +535,12 @@ func probe(_ arguments: [String]) throws {
   }
   try session("restore", checkpoint)
   print("daemons", try daemonCount())
+  if !results.isEmpty {  // fluidity-report pools every worktree's runs from here
+    let name = URL(fileURLWithPath: out).lastPathComponent + "-\(Int(Date().timeIntervalSince1970))"
+    let shared = home + "/Library/Caches/defi-dev/bench/" + name
+    try? FileManager.default.createDirectory(atPath: shared, withIntermediateDirectories: true)
+    try? FileManager.default.copyItem(atPath: out + "/results.json", toPath: shared + "/results.json")
+  }
   fflush(stdout)
   if let failure { throw failure }
 }

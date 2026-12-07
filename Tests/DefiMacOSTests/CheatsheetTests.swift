@@ -119,7 +119,7 @@ struct CheatsheetHotKeyTests {
   }
 }
 
-/// The panel fades on the main run loop, which the Swift Testing runner never turns.
+// real-time: the panel fades on the main run loop, which the Swift Testing runner never turns.
 @MainActor
 private func turnMainRunLoop() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 
@@ -151,6 +151,7 @@ struct CheatsheetPanelTests {
     // The fit can follow an opaque panel (no fade under Reduce Motion), and on a small
     // screen it keeps the largest frame: wait for the frame to hold still instead.
     var settled = current.frame, stableSince = ContinuousClock.now
+    // real-time: waits for a real AppKit panel to settle
     while (first !== current && first.isVisible) || current.alphaValue < 0.99
       || ContinuousClock.now - stableSince < .milliseconds(150), ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(10))
@@ -166,11 +167,13 @@ struct CheatsheetPanelTests {
     #expect(abs(current.frame.midX - screen.visibleFrame.midX) <= 1)
     #expect(abs(current.frame.midY - screen.visibleFrame.midY) <= 1)
     let fitted = current.frame
+    // real-time: proves a real panel stays still after showing
     try await Task.sleep(for: .milliseconds(200))
     #expect(current.frame == fitted, "The fitted panel must not resize after showing")
     controller.close()
     // Its own deadline: under load the one above has passed before the closing fade starts.
     let closed = ContinuousClock.now + .seconds(3)
+    // real-time: waits for a real AppKit panel fade
     while current.isVisible, ContinuousClock.now < closed {
       try await Task.sleep(for: .milliseconds(10))
     }
@@ -189,6 +192,7 @@ struct CheatsheetPanelTests {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint64Value)
       // The previous panel fades out before the next one is checked.
       let deadline = ContinuousClock.now + .seconds(2)
+      // real-time: waits for a real AppKit panel fade
       while !visiblePanels().isEmpty, ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
       }

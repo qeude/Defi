@@ -307,6 +307,7 @@ struct HotKeyTests {
     #expect(event.location == CGPoint(x: 1_002, y: -350))
     if type == .mouseMoved {
       let deadline = ContinuousClock.now + .seconds(2)
+      // real-time: the motion report arrives from a real event-tap queue
       while motions.withLock({ $0.isEmpty }), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
       }
@@ -584,7 +585,7 @@ struct HotKeyRegistrationStatusTests {
       registration.stop()
     }
     registration.start()
-    // start() hops through the main queue, which only drains when this actor yields.
+    // real-time: start() hops through the main queue, which drains only when this actor yields
     try await Task.sleep(for: .milliseconds(100))
     #expect(reports.withLock { $0 } == 1)
     ShortcutCapture.captureHandler.withLock { $0 = { _, _, _ in } }

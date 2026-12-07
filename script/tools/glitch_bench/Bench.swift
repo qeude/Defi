@@ -227,6 +227,16 @@ func digits(_ value: String?) -> Int? {
   return Int(value)
 }
 
+/// Daemon counters of motion cost, from `defi status`; a restarted daemon starts them again at 0. Left out: cached and
+/// incremental snapshots, stale positions, focus retries and dropped frames, which vary across A/A runs as much as defects.
+let counterNames = ["posWrites", "sizeWrites", "snapshotsFull", "appInventories", "parkingChecks", "parkingRepairs", "borderGeometry"]
+
+func counters(_ status: [String: String]) -> [String: Int] {
+  var fields = status
+  fields["snapshotsFull"] = (status["snapshots"] ?? "").split(separator: "/").first.map(String.init)  // full/incremental/cached
+  return Dictionary(uniqueKeysWithValues: counterNames.compactMap { name in digits(fields[name]).map { (name, $0) } })
+}
+
 final class Bench {
   let cli: String
   let out: URL
@@ -242,6 +252,8 @@ final class Bench {
   var otherWorkspace = ""
   var main: [Int] = []
   var other: [Int] = []
+  /// Counter totals at the last settled action: each settled event logs what changed since.
+  var lastCounters: [String: Int] = [:]
 
   init(app: String, out: URL, tools: URL) throws {
     cli = URL(fileURLWithPath: app).appendingPathComponent("Contents/MacOS/defi").path
@@ -479,9 +491,18 @@ final class Bench {
     if let beforePIDs, action != "restart" {
       check("crash", pids == beforePIDs, ["action": JSON(action), "before": JSON(beforePIDs), "after": JSON(pids)])
     }
+    let totals = counters(status)
+    let delta = JSONObject.from(counterNames.compactMap { name in
+      totals[name].map { total in
+        let last = lastCounters[name] ?? 0
+        return (name, JSON(action != "restart" && total >= last ? total - last : total))  // a new daemon counts from 0
+      }
+    })
+    lastCounters = totals
     let layout = try layout()
     logEvent("settled", ["of": JSON(action), "settled": JSON(ok), "focused": JSON(focused),
-                         "visible": expectedHidden(layout), "fullscreen": JSON(fullscreenWindows(layout))])
+                         "visible": expectedHidden(layout), "fullscreen": JSON(fullscreenWindows(layout)),
+                         "counters": .object(delta)])
     return layout
   }
 

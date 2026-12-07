@@ -28,6 +28,7 @@ struct MenuBarTests {
     workspaces.performActionForItem(at: try #require(workspaces.items.firstIndex { $0.title == "Web" }))
     menu.performActionForItem(at: try #require(menu.items.firstIndex { $0.title == "Quit Defi" }))
     let deadline = Date().addingTimeInterval(1)
+    // real-time: NSMenu actions dispatch on the main run loop
     while commands.count < 2, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(commands == ["workspace web", "quit"])
   }

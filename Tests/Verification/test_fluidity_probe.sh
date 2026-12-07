@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks for script/tools/fluidity_probe: motion windows, and render gaps, hitches and first
-# renders attributed to actions.
+# renders attributed to actions. Also fluidity_report's pooled verdicts.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -50,6 +50,26 @@ CURRENT=first-render-comes-from-the-merged-series-the-cadence-uses
 # The render 0.5 ms after the start merges into the one before it: the first is at +16 ms.
 attribute '{"marks": [[9.99, "open"]], "windows": [[10, 10.05]], "renders": [9.9995, 10.0005, 10.016], "hitches": []}'
 check "first render" equal "$(field '.open.first_ms == [26]')" true
+
+CURRENT=a-run-without-its-base-is-judged-against-the-pool-alone
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+trial() { printf '{"build": "%s", "actions": {"open": {"gaps": 10, "smooth": %s, "worst_ms": 20, "spikes": 0}}}' "$1" "$2"; }
+mkdir -p "$SCRATCH/pool/a" "$SCRATCH/pool/b" "$SCRATCH/pool/own" "$SCRATCH/run"
+echo "[$(trial base 9), $(trial other 1)]" > "$SCRATCH/pool/a/results.json"
+echo "[$(trial base 8)]" > "$SCRATCH/pool/b/results.json"
+echo "[$(trial cand 5), $(trial cand 6)]" > "$SCRATCH/run/results.json"
+report="$("$DEV" fluidity-report "$SCRATCH/run" --pool "$SCRATCH/pool/*/results.json")"
+check "pooled base only" equal "$(grep "| open | smooth_pct" <<<"$report")" \
+  "| open | smooth_pct | 85.00 [80.00–90.00], 2 | — | 55.00 [50.00–60.00] | LOSS |"
+check "note" equal "$(head -1 <<<"$report")" "No base build in this run: verdicts rest on the pooled base trials alone."
+
+CURRENT=the-run-s-own-copy-in-the-pool-is-skipped
+echo "[$(trial base 7), $(trial cand 5)]" > "$SCRATCH/run/results.json"
+cp "$SCRATCH/run/results.json" "$SCRATCH/pool/own/results.json"
+report="$("$DEV" fluidity-report "$SCRATCH/run" --pool "$SCRATCH/pool/*/results.json")"
+check "pooled twice" equal "$(grep "| open | smooth_pct" <<<"$report")" \
+  "| open | smooth_pct | 85.00 [80.00–90.00], 2 | 70.00 [70.00–70.00] | 50.00 [50.00–50.00] | LOSS |"
 
 if [[ $FAILURES -gt 0 ]]; then
   echo "$FAILURES fluidity probe check(s) failed" >&2
