@@ -26,7 +26,7 @@ Rhythm and type:
   passing under them never reads through.
 
 1. Navigation: wordmark, a centered pill of section links, GitHub and Install.
-2. Hero: an alpha badge, the title “Your desktop, without the edges.”, whose
+2. Hero: a beta badge, the title “Your desktop, without the edges.”, whose
    last word comes apart: its letters blur towards the end and shed a little dust, and
    the pointer brings them back into focus and pushes the dust aside. Then the Homebrew command as a white copy pill whose chevron opens the other
    install methods (curl, DMG), GitHub, then the interactive desk: a dark-mode Mac with Defi running (see

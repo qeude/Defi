@@ -30,12 +30,12 @@ const keypad = [
 const faq = [
   ['Is Defi free?', 'Yes. Defi is free and open source under the MIT license. There is no account and nothing to buy.'],
   ['How do I start?', `Run <code>${command}</code>, then open Defi from Applications. Allow Accessibility when macOS asks, then Screen Recording for window pictures and animations. Defi works with built-in defaults.`],
-  ['Which Macs does Defi support?', 'Apple Silicon Macs running macOS 15.4 or newer. This alpha does not support Intel Macs.'],
+  ['Which Macs does Defi support?', 'Apple Silicon Macs running macOS 15.4 or newer. Defi does not support Intel Macs.'],
   ['Does it control macOS Spaces?', 'No. Defi manages its own virtual workspaces and leaves native Spaces alone. Clicks, the Dock and Command-Tab still work.'],
   ['Which permissions does it need, and why?', `<span class="perm"><b>Accessibility</b> (required). It is the public macOS interface for reading, moving, resizing and focusing other apps' windows. Defi uses it to place every window in its column, focus the one you choose and park other workspaces off screen. Defi asks on first launch and starts as soon as you allow it in System Settings › Privacy & Security.</span><span class="perm"><b>Screen Recording</b> (optional). Many apps apply a move late, so moving real windows frame by frame stutters. Defi animates pictures of your windows instead and moves each real window once underneath; Overview shows the same pictures. Without it, windows move at once and Overview shows cards without pictures.</span><span class="perm"><b>Your data.</b> The pictures stay in memory on your Mac, never on disk. Defi has no network code, no analytics and no account. <code>defi uninstall --purge</code> removes the app, its data and its permissions.</span>`],
   ['Does it support several monitors?', 'Yes. Each monitor keeps its own workspaces, active workspace and layout. Switching on one leaves the others as they are.'],
   ['Can I change the shortcuts?', `Yes. Defi's Settings window changes shortcuts, gaps, column widths and app rules. The same options live in a TOML file; see the <a href="${repo}/blob/main/CONFIGURATION.md">configuration reference</a>. The <code>defi</code> command runs the same actions from scripts, the <a href="https://www.raycast.com/qeude/defi">Raycast extension</a> searches windows, workspaces and commands, and SketchyBar can show your workspaces.`],
-  ['Is it ready for everyday use?', `Defi is an experimental alpha, self-signed and not notarized. Behavior and configuration may change before the first stable release. Read the <a href="${repo}#alpha-limitations">alpha limitations</a>.`],
+  ['Is it ready for everyday use?', `Defi is in beta, self-signed and not notarized. Behavior and configuration may change before 1.0, and the release notes list every configuration change. Read <a href="${repo}#get-started">Get started</a> before installing.`],
 ];
 
 
@@ -286,7 +286,7 @@ for (const section of [
     <div class="sheet-shot" aria-hidden="true"></div>
   </section>`,
   `<section class="faq" id="faq" aria-labelledby="faq-title">
-    <div><h2 id="faq-title">Questions</h2><p class="section-lede left">Short answers about compatibility, permissions and the alpha.</p><a class="text-link" href="${repo}#troubleshooting">Troubleshooting notes ${arrow}</a></div>
+    <div><h2 id="faq-title">Questions</h2><p class="section-lede left">Short answers about compatibility, permissions and the beta.</p><a class="text-link" href="${repo}#troubleshooting">Troubleshooting notes ${arrow}</a></div>
     <div class="faq-list">${faq.map(([q, a]) => `<details><summary>${q}<i aria-hidden="true"></i></summary><p>${a}</p></details>`).join('')}</div>
   </section>`,
   `<section class="cta" id="install" aria-labelledby="cta-title">
@@ -302,7 +302,7 @@ for (const section of [
 await nextFrame();
 app.insertAdjacentHTML('beforeend', `<div class="closing">
 <div class="foot-art" aria-hidden="true"><div class="fl-track">${lightColumns}${lightColumns}</div></div>
-<footer class="footer"><a class="wordmark" href="#top">${icon(22)}<span>Defi</span></a><p>Experimental alpha · <a href="${repo}/blob/main/LICENSE">MIT</a> · Inspired by <a href="https://github.com/YaLTeR/niri">Niri</a></p><a href="${repo}">GitHub</a></footer>
+<footer class="footer"><a class="wordmark" href="#top">${icon(22)}<span>Defi</span></a><p>Beta · <a href="${repo}/blob/main/LICENSE">MIT</a> · Inspired by <a href="https://github.com/YaLTeR/niri">Niri</a></p><a href="${repo}">GitHub</a></footer>
 </div>`);
 closing = app.querySelector('.closing');
 footArt = closing.querySelector('.foot-art');

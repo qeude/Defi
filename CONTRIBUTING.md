@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and focused pull requests are welcome. Defi is in alpha: APIs,
+Bug reports and focused pull requests are welcome. Defi is in beta: APIs,
 behavior, and configuration may change before the first stable release.
 
 ```sh
@@ -243,7 +243,7 @@ run if none appears.
 
 Use a focused branch with a conventional prefix such as `feat/`, `fix/`,
 `docs/`, or `refactor/`. Describe the user-visible change, the tests you ran,
-and known limitations. Keep alpha-scope changes small and reversible.
+and known limitations. Keep changes small and reversible.
 
 ## Removed configuration keys
 
