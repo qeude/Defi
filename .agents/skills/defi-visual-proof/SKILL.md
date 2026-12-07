@@ -38,8 +38,8 @@ when base fails and head passes; it writes `dist/prove/<run>/summary.md`:
 - a state the desktop tests reach: `prove --test DesktopE2ETests/testName`;
   head's `Tests/` run against base's sources, so the new test runs on both.
 - a bench kind (flash, jump, two-step, parking leak, bare desk): `prove
-  --scenario NAME --kind KIND`. Exit 1 with no motion measured on either side
-  (`start fraction n=0` in the log) means a blind camera, not a clean build.
+  --scenario NAME --kind KIND`. Exit 1 with `blind actions` above 0 in
+  `bench.log` means the camera missed motions, not a clean build.
 
 Otherwise film the same sequence on both builds.
 

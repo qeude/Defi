@@ -110,11 +110,13 @@ report() { # report: prove.json and summary.md from OUT; returns the exit code
   base="$(side_status base)"
   head="$(side_status head)"
   jq -n --argjson meta "$(cat "$OUT/meta.json")" --argjson base "$base" --argjson head "$head" \
+    --argjson vm_failed "$([[ -e "$OUT/vm.failed" ]] && echo true || echo false)" \
     --argjson timing "$(jq -R -s 'split("\n") | map(select(length > 0) | split(" ") | {(.[0]): (.[1] | fromjson)}) | add // {}' "$OUT/times" 2>/dev/null || echo {})" '
     def broken: . == "build-failed" or . == "app-failed";
     $meta + {base: ($meta.base + $base), head: ($meta.head + $head), timing: $timing,
       failsOnBase: ($base.status == "failed"), passesOnHead: ($head.status == "passed")}
-    | .exit = (if (.base.status | broken) or (.head.status | broken) then 2
+    | .exit = (if $vm_failed then 3
+               elif (.base.status | broken) or (.head.status | broken) then 2
                elif .base.status == "error" or .head.status == "error" then 3
                elif .failsOnBase and .passesOnHead then 0 else 1 end)
     | .verdict = ["proven", "not proven", "build or app failed", "stopped before its verdict"][.exit]' \
@@ -229,21 +231,24 @@ for side in base head; do
       build "$ROOT" "$product" > "$OUT/$side/build.log" 2>&1
     fi || touch "$OUT/$side/build.failed"
   fi
-  touch "$(dirname "$product")"
+  [[ ! -e "$product" ]] || touch "$product" "$(dirname "$product")"
   echo "build_$side $(since "$start")" >> "$OUT/times"
   jq --arg side "$side" --argjson s "$(since "$start")" --argjson cached "$([[ -e "$OUT/$side/build.log" ]] && echo false || echo true)" \
     '.[$side] += {build_seconds: $s, cached: $cached}' "$OUT/meta.json" > "$OUT/meta.tmp" &&
     mv "$OUT/meta.tmp" "$OUT/meta.json"
 done
-# Keep the newest cached commits; one product per kind and commit is enough.
-(cd "$CACHE/bundles" && ls -t | tail -n "+$((KEEP + 1))" | xargs rm -rf)
-[[ "$MODE" != test ]] || find "$CACHE/bundles" -mindepth 2 -maxdepth 2 -name 'tests-*' ! -name "$PRODUCT" -exec rm -rf {} +
+# Keep the newest cached commits, but never a product used in the last two hours: other runs wait on the VM lock.
+(cd "$CACHE/bundles" && ls -t | tail -n "+$((KEEP + 1))" | while read -r old; do
+  find "$old" -maxdepth 0 -mmin +120 -exec rm -rf {} +
+done)
+find "$CACHE/bundles" -mindepth 2 -maxdepth 2 -name 'tests-*' ! -name "$PRODUCT" -mmin +120 -exec rm -rf {} +
 
 if [[ ! -e "$OUT/base/build.failed" && ! -e "$OUT/head/build.failed" ]]; then
-  [[ "$MODE" == test ]] || "$ROOT/script/glitch_vm.sh" --build
-  echo "Waiting for the VM lock…"
-  LOCK_START="$(now)" DEFI_VM_LOCKED=1 lockf -k "$HOME/.tart/${DEFI_VM:-defi-e2e}.lock" \
-    "$0" __vm "$OUT" "$MODE" "$FILTER" "$SCENARIO" "$BASE_PRODUCT" "$HEAD_PRODUCT"
+  { [[ "$MODE" == test ]] || "$ROOT/script/glitch_vm.sh" --build; } &&
+    echo "Waiting for the VM lock…" &&
+    LOCK_START="$(now)" DEFI_VM_LOCKED=1 lockf -k "$HOME/.tart/${DEFI_VM:-defi-e2e}.lock" \
+      "$0" __vm "$OUT" "$MODE" "$FILTER" "$SCENARIO" "$BASE_PRODUCT" "$HEAD_PRODUCT" ||
+    touch "$OUT/vm.failed"
 fi
 echo "total $(since "$START")" >> "$OUT/times"
 report

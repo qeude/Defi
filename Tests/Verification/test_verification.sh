@@ -467,6 +467,8 @@ test_prove_verdicts_and_exit_codes() {
   verdict scenario-app 2
   prove_run scenario-error scenario ""; bench base 2; echo "== head" >> "$out/bench.log"; echo running >> "$out/bench.log"
   verdict scenario-error 3
+  prove_run vm-failed scenario ""; touch "$out/vm.failed"
+  verdict vm-failed 3
 }
 
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.

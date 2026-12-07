@@ -38,9 +38,11 @@ BENCH_ARGS=("$@")
 
 CACHE_LABEL="" CACHE_DIR=""
 if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
+  [[ "$DEFI_GLITCH_CACHE" == ?*:?* ]] || { echo "DEFI_GLITCH_CACHE must be LABEL:COMMIT" >&2; exit 2; }
   CACHE_LABEL="${DEFI_GLITCH_CACHE%%:*}"
   settings="$(printf '%s|' "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_VM_SECOND_DISPLAY:-0}" \
-    "${DEFI_GLITCH_NO_CAPTURE:-0}" "${BENCH_ARGS[*]:-}" | shasum | cut -c1-8)"
+    "${DEFI_GLITCH_NO_CAPTURE:-0}" "${BENCH_ARGS[*]:-}" \
+    "$(cat script/tools/glitch_bench/*.swift Tests/Fixtures/PerformanceFixture.swift Tests/Fixtures/GlitchCamera.swift | shasum)" | shasum | cut -c1-8)"
   CACHE_DIR="$HOME/Library/Caches/defi-dev/glitch/${DEFI_GLITCH_CACHE#*:}-$settings"
   if [[ -f "$CACHE_DIR/summary.json" ]]; then
     echo "== $CACHE_LABEL: cached $CACHE_DIR"
