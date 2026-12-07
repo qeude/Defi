@@ -11,7 +11,7 @@
 <p align="center">A scrolling window manager for macOS.</p>
 
 <p align="center">
-  <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/qeude/Defi?include_prereleases&style=flat-square"></a>
+  <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/badge/download-latest%20release-ea7233?style=flat-square"></a>
   <img alt="macOS 15.4+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15.4%2B%20·%20Apple%20Silicon-blue?style=flat-square">
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-green?style=flat-square"></a>
