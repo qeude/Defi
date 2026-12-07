@@ -31,7 +31,7 @@ await_file() { for _ in {1..600}; do [[ -e "$1" ]] && return; sleep 0.05; done; 
 fixture_root() {
   local root=$1
   mkdir -p "$root/script" "$root/Tests/Verification" "$root/bin"
-  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
+  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/check_test_waits.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
   echo "echo fixture workflow check" > "$root/Tests/Verification/test_verification.sh"
   printf 'dist/\nbin/\nprepared/\n*.out\nsession\nlive.json\n' > "$root/.gitignore"
   echo original > "$root/input.txt"
@@ -386,6 +386,14 @@ test_product_does_not_depend_on_disabled_sip() {
   # The test VM runs with SIP off; shipped code must never need that.
   check "no SIP-disabled dependency" bash -c "! grep -rliE 'csrutil|csr_check|csr_get|TCC\\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\\.apple\\.private\\.|com\\.apple\\.security\\.(cs\\.disable|get-task-allow)' \
     '$ROOT/Sources' '$ROOT/Support' '$ROOT/script/install.sh' '$ROOT/script/package_release.sh'"
+}
+
+test_test_waits_need_a_reason() {
+  case_dir test-waits
+  printf "func a() async throws {\n  try await Task.sleep(for: .seconds(1))\n}\n" > "$dir/A.swift"
+  check "an unexplained sleep fails" bash -c "! '$ROOT/script/check_test_waits.sh' '$dir' > /dev/null"
+  printf "func a() async throws {\n  // real-time: a real callback\n  try await Task.sleep(for: .seconds(1))\n}\n" > "$dir/A.swift"
+  check "an explained sleep passes" "$ROOT/script/check_test_waits.sh" "$dir"
 }
 
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.

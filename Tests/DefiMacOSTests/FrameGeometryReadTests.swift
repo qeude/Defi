@@ -113,6 +113,7 @@ struct FrameGeometryReadTests {
     let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
       frameReader: { _ in
         reads.withLock { $0 += 1 }
+        // real-time: simulates a slow Accessibility read
         Thread.sleep(forTimeInterval: delay / 1000)
         return value
       }

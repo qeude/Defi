@@ -27,6 +27,7 @@ final class SettingsSearchViewTests: XCTestCase {
 
   private func converge(_ condition: () -> Bool, timeout: TimeInterval = 2) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
+    // real-time: SwiftUI updates the hosted view on the main run loop
     while !condition(), Date() < deadline {
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }

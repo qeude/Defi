@@ -38,6 +38,7 @@ struct WindowCaptureStallTests {
     for _ in 0..<started { release.signal() }
     var resumed: [CGImage]?
     for _ in 0..<100 where resumed == nil {
+      // real-time: real capture workers resume on their own queues
       try? await Task.sleep(for: .milliseconds(20))
       resumed = capture([100])
     }

@@ -62,6 +62,7 @@ final class DiscoveryReadFixture: Sendable {
         $0.maximumActive = max($0.maximumActive, $0.active)
         return $0.delay
       }
+      // real-time: simulates a slow Accessibility read
       if delay > 0 { Thread.sleep(forTimeInterval: delay) }
       self.state.withLock { $0.active -= 1 }
       let window = self.windowsByHash[CFHash(element)]

@@ -105,6 +105,7 @@ struct OverviewPreviewTests {
   func hungNativeCaptureFailsAtDeadlineInsteadOfHoldingTheSlot() async throws {
     await #expect(throws: OverviewCaptureTimeoutError.self) {
       try await withOverviewCaptureTimeout(seconds: 0.05) {
+        // real-time: a capture that never answers, cut by the timeout under test
         try await Task.sleep(for: .seconds(60))
         return 1
       }
@@ -124,6 +125,7 @@ struct OverviewPreviewTests {
     }
     do {
       _ = try await withOverviewCaptureTimeout(seconds: 0.05) {
+        // real-time: a capture that never answers, cut by the timeout under test
         try await Task.sleep(for: .seconds(60))
         return 1
       }

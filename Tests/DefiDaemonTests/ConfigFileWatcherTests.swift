@@ -18,6 +18,7 @@ private final class ReloadCounter {
   func waitForReload(_ count: Int, timeout: Duration = .seconds(5)) async -> Bool {
     guard value < count else { return true }
     let deadline = Task { @MainActor in
+      // real-time: times out a real file-system event
       try? await Task.sleep(for: timeout)
       guard !Task.isCancelled, let waiter = self.waiter else { return }
       self.waiter = nil
