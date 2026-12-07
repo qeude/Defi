@@ -402,6 +402,73 @@ test_agent_context_budget_is_current() {
   check "budget matches script/agent_context.sh" equal "$("$ROOT/script/agent_context.sh")" "$(cat "$ROOT/.agents/context-budget.txt")"
 }
 
+test_prove_verdicts_and_exit_codes() {
+  local name base head expected out code
+  case_dir prove
+  # A canned run: meta.json, then each side as its VM run leaves it.
+  prove_run() { # prove_run NAME MODE KIND
+    out="$dir/$1"
+    mkdir -p "$out/base" "$out/head" "$out/bench/base" "$out/bench/head"
+    jq -n --arg mode "$2" --arg kind "$3" '{mode: $mode, target: "T", kind: (if $kind == "" then null else $kind end),
+      base: {rev: "main", sha: "b", label: "b", build_seconds: 1, cached: true}, head: {sha: "h", label: "h-dirty"}}' > "$out/meta.json"
+    printf 'build_base 1.5\nvm_boot 60\nrun 30\ntotal 95\n' > "$out/times"
+  }
+  xctest() { # xctest STATE...: an xctest log with one case per state; "crash" starts one that never ends
+    local state i=0
+    for state in "$@"; do
+      i=$((i + 1))
+      echo "Test Case '-[DefiMacOSTests.DesktopE2ETests test$i]' started."
+      [[ "$state" == crash ]] || echo "Test Case '-[DefiMacOSTests.DesktopE2ETests test$i]' $state (1.0 seconds)."
+    done
+    echo "Executed $# tests"
+  }
+  bench() { # bench SIDE LEAKS [running]: a bench log section and summary for scenario T
+    echo "== $1" >> "$out/bench.log"
+    [[ "${3:-running}" != running ]] || echo running >> "$out/bench.log"
+    jq -n --argjson n "$2" '{scenarios: {T: {checks: 4, parking_leak: $n, defects: $n}, other: {defects: 9}},
+      examples: {parking_leak: [range($n) | {scenario: "T", action: "switch", t: (10 + .)}],
+                 jump: [{scenario: "other", t: 1}]}}' > "$out/bench/$1/summary.json"
+    touch "$out/bench/$1/switch-9.5-trace.txt" "$out/bench/$1/switch-12.0-trace.txt"
+  }
+  verdict() { # verdict NAME EXPECTED_EXIT
+    "$ROOT/script/prove.sh" __report "$dir/$1" > "$dir/$1.out" 2>&1
+    code=$?
+    check "$1 exits $2" equal "$code" "$2"
+    check "$1 records its exit" equal "$(jq .exit "$dir/$1/prove.json" 2>/dev/null)" "$2"
+  }
+
+  prove_run test-proven test ""; xctest failed > "$out/base/test.log"; xctest passed > "$out/head/test.log"
+  verdict test-proven 0
+  check "proven fails on base" equal "$(jq -c '[.failsOnBase, .passesOnHead, .head.label]' "$out/prove.json")" '[true,true,"h-dirty"]'
+  check "timings recorded" equal "$(jq -c '[.timing.vm_boot, .base.cached]' "$out/prove.json")" '[60,true]'
+  check "summary names the verdict" contains "$(cat "$out/summary.md")" "test T: proven"
+  check "prints the summary path" contains "$(cat "$dir/test-proven.out")" "$out/summary.md"
+  prove_run test-same test ""; xctest passed > "$out/base/test.log"; xctest passed > "$out/head/test.log"
+  verdict test-same 1
+  prove_run test-head-fails test ""; xctest failed > "$out/base/test.log"; xctest passed failed > "$out/head/test.log"
+  verdict test-head-fails 1
+  prove_run test-build test ""; touch "$out/head/build.failed"; xctest failed > "$out/base/test.log"
+  verdict test-build 2
+  prove_run test-no-match test ""; xctest > "$out/base/test.log"; xctest passed > "$out/head/test.log"
+  verdict test-no-match 3
+  prove_run test-crash test ""; xctest crash > "$out/base/test.log"; xctest passed > "$out/head/test.log"
+  verdict test-crash 3
+  prove_run test-skip test ""; xctest skipped > "$out/base/test.log"; xctest passed > "$out/head/test.log"
+  verdict test-skip 3
+
+  prove_run scenario-proven scenario parking_leak; bench base 2; bench head 0
+  verdict scenario-proven 0
+  check "examples keep the scenario's kind" equal "$(jq -c '[.base.defects, (.base.examples | length), .head.defects]' "$out/prove.json")" '[2,2,0]'
+  check "an example names the trace after it" equal "$(jq -r '.base.examples[0].trace' "$out/prove.json")" "$out/bench/base/switch-12.0-trace.txt"
+  check "the camera is an artifact" equal "$(jq -r '.base.artifacts.camera' "$out/prove.json")" "$out/bench/base/camera.jsonl"
+  prove_run scenario-clean scenario ""; bench base 0; bench head 0
+  verdict scenario-clean 1
+  prove_run scenario-app scenario ""; bench base 2; bench head 0 stopped
+  verdict scenario-app 2
+  prove_run scenario-error scenario ""; bench base 2; echo "== head" >> "$out/bench.log"; echo running >> "$out/bench.log"
+  verdict scenario-error 3
+}
+
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.
 tests=($(declare -F | awk '{print $3}' | grep '^test_'))
 pids=()
