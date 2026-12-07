@@ -21,6 +21,8 @@ Pick the entry point:
 
 - desktop tests: `script/test_vm.sh [DesktopE2ETests[/testName]]`; the
   certifying lane remains `verify.sh desktop`
+- fails on base, passes on head: `script/dev.sh prove --test|--scenario`,
+  see the `defi-visual-proof` skill
 - glitch bench: `script/glitch_vm.sh`, see the `defi-visual-proof` skill
 - one command or a shell: `script/vm.sh shell ['CMD']`
 - a longer repro: your own script run as `lockf -k ~/.tart/defi-e2e.lock
