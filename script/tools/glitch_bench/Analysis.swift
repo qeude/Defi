@@ -185,12 +185,21 @@ func analyze(_ out: URL) throws -> JSON {
     object["defects"] = JSON(kinds.filter { !["checks", "seam", "defects"].contains($0.0) }.map(\.1).reduce(0, +))
     scenarios[scenario] = .object(object)
   }
+  // Counter deltas summed per scenario: near-deterministic, so one trial per build judges them.
+  var counters = JSONObject()
+  for event in settledEvents where event["scenario"].string != "setup" {
+    guard let delta = event["counters"].object, let scenario = event["scenario"].string else { continue }
+    var totals = counters[scenario]?.object ?? JSONObject()
+    for (name, value) in delta.pairs { totals[name] = JSON((totals[name]?.int ?? 0) + (value.int ?? 0)) }
+    counters[scenario] = .object(totals)
+  }
   let ordered = a.firstSteps.sorted()
   let stalls = a.stalls.sorted()
   let upper = Array(stalls[(stalls.count / 2)...])
   let stride = max(1, stalls.count / 10)
   let summary = JSON([
     "scenarios": .object(scenarios),
+    "counters": .object(counters),
     "examples": .object(a.examples),
     "blind_actions": JSON(blind),
     "stall_ms": JSON(Swift.stride(from: 0, to: upper.count, by: stride).map { upper[$0] }),
