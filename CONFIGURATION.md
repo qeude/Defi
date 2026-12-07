@@ -860,9 +860,10 @@ With `scroll_gestures`, a swipe with `scroll_gesture_fingers` fingers that
 starts with the modifier held works on the display under the pointer:
 
 - **Sideways**, the strip follows your fingers, with a rubber band past the first
-  or last column. On release, the nearest column takes focus and is placed as
-  `center_focused_column` would place it. A flick reaches the next column at
-  most.
+  or last column. On release, the strip settles on the nearest column, placed as
+  `center_focused_column` would place it. When several columns are fully in view
+  there, the one furthest in the swipe's direction takes focus, even if the strip
+  springs back. A flick reaches the next column at most.
 - **Vertically**, the workspaces follow your fingers, one above or below at most.
   On release, the switch completes or springs back, depending on where the flick
   would stop.
