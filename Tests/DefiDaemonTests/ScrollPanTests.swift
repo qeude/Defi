@@ -98,14 +98,15 @@ struct ScrollPanLandingTests {
       workspaceID: workspace.id, viewport: viewport, start: 0, scale: viewport.width / scrollPanWidthTravel,
       bounds: -1_000...0, dimension: viewport.width, stiffness: 0.55, rest: 0, stripWidth: 1_000,
       workspaceHeight: 700, steps: 0...0)
-    // Half-width columns rest at 0 (the first two), 0.5 and 1: the second is in view from the start.
+    // Half-width columns rest at 0 (the first two), 0.5 and 1: the second, in view from the
+    // start, takes focus as soon as the strip moves towards it.
     var landings: [Int] = []
     for travel in stride(from: 0.0, through: -2_000, by: -25) {
       guard let column = pan.landing(travel: travel, workspace: workspace, windows: [], settings: settings,
         snaps: true)?.column else { continue }
       if landings.last != column { landings.append(column) }
     }
-    #expect(landings == [0, 2, 3])
+    #expect(landings == [0, 1, 2, 3])
   }
 
   @Test

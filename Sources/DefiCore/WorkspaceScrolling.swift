@@ -294,12 +294,19 @@ public func scrollGestureSnap(
   let projected = limit.map { forward ? min(projected, $0) : max(projected, $0) } ?? projected
   guard let nearest = rests.min(by: { abs($0.offset - projected) < abs($1.offset - projected) - 1e-9 })
   else { return nil }
-  // Columns resting at the same place are all in view there. Springing back keeps the
-  // selection; otherwise the furthest in the gesture's direction takes focus, as in Niri.
+  // Columns resting at the same place are all in view there: as in Niri, the furthest in the
+  // gesture's direction takes focus, even when the strip springs back. A gesture that has not
+  // moved keeps the selection.
   let tied = rests.filter { abs($0.offset - nearest.offset) < 1e-6 }
-  let towards = abs(projected - current) > 1e-6 ? forward : current >= rest
-  guard let chosen = tied.first(where: { $0.column == workspace.focusedColumn })
-    ?? (towards ? tied.last : tied.first) else { return nil }
+  let chosen: (column: Int, offset: Double, focus: ScrollFocus?)?
+  if abs(projected - current) > 1e-6 {
+    chosen = forward ? tied.last : tied.first
+  } else if abs(current - rest) > 1e-6 {
+    chosen = current > rest ? tied.last : tied.first
+  } else {
+    chosen = tied.first { $0.column == workspace.focusedColumn } ?? tied.first
+  }
+  guard let chosen else { return nil }
   return (chosen.column, chosen.offset, chosen.focus)
 }
 
