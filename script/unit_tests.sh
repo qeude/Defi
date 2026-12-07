@@ -42,7 +42,7 @@ for bundle in .build/debug/*Tests.xctest; do
   stale "$name" "$( { echo "$inputs"; digest < "$bundle/Contents/MacOS/$name"; } | digest)" && bundles+=("$name")
 done
 workflow=()
-stale workflow "$(files_digest script Tests/Verification)" && workflow=(workflow)
+stale workflow "$(files_digest script Tests/Verification Sources Support)" && workflow=(workflow)
 
 workflow_log="$(mktemp)"
 trap 'rm -f "$workflow_log"' EXIT
