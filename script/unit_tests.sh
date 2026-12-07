@@ -4,7 +4,7 @@
 # over gets faster, not a higher ceiling.
 # A test bundle whose binary and inputs match its last passing run, or workflow tests whose scripts
 # do, pass again without running; delete dist/verification/passed to run everything.
-#   unit_tests.sh   ceiling: DEFI_TEST_CEILING seconds, default 30, times the load per CPU above 1
+#   unit_tests.sh   ceiling: DEFI_TEST_CEILING seconds, else 30 times the load per CPU above 1
 set -uo pipefail
 shopt -s nullglob
 
@@ -30,9 +30,12 @@ record_passed() { local name; for name in "$@"; do mv "$PASSED/$name.next" "$PAS
 
 cd "$ROOT"
 mkdir -p "$PASSED"
-# Other agents' builds and tests share this Mac: the ceiling stretches with the load they add.
-load_factor="$(sysctl -n vm.loadavg | awk -v cpus="$(sysctl -n hw.ncpu)" '{ f = $2 / cpus; printf "%.2f", (f > 1 ? f : 1) }')"
-CEILING="$(perl -e "printf '%.0f', $CEILING * $load_factor")"
+# Other agents' builds and tests share this Mac: the default ceiling stretches with the load they add.
+# A ceiling set on purpose, as CI does, stays fixed.
+if [[ -z "${DEFI_TEST_CEILING:-}" ]]; then
+  load_factor="$(sysctl -n vm.loadavg | awk -v cpus="$(sysctl -n hw.ncpu)" '{ f = $2 / cpus; printf "%.2f", (f > 1 ? f : 1) }')"
+  CEILING="$(perl -e "printf '%.0f', $CEILING * $load_factor")"
+fi
 # Beyond their binary, tests read fixtures and the example config from the tree, and the system.
 inputs="$( { sw_vers -buildVersion; find Tests config.example.toml -type f ! -name '*.swift' \
   ! -path 'Tests/Verification/*' -print0 2>/dev/null | sort -z | xargs -0 shasum -a 256; } | digest)"
