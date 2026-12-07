@@ -310,17 +310,8 @@ Complete the applicable checks and fix failures caused by the requested change
 before handoff. Report any check that could not run and why.
 
 When `tart list` shows a local `defi-e2e` VM, prefer `script/test_vm.sh` for
-iterating on desktop tests, so the user keeps their desktop. It queues on its own VM lock rather than the
-desktop reservation. It complements `verify.sh desktop`, which remains the certifying lane. See
-`CONTRIBUTING.md` for its limits.
-
-Each VM session boots a throwaway clone, `defi-e2e-session`, and deletes it on exit, so nothing a
-session writes in the guest survives it. Do manual guest work in `script/vm.sh shell [CMD]`: never
-`tart run defi-e2e` itself, which writes to the image every session clones. Only
-`script/vm.sh prepare` changes the image; it keeps it at its bare minimum, points the guest's developer
-tools at the host's Xcode in the shared folder, and keeps macOS from
-staging updates. Never install tools in the image (Homebrew packages, Command Line Tools, browsers), and
-never remove `/opt/homebrew/bin/tart-guest-agent`, which `tart exec` needs.
+iterating on desktop tests, so the user keeps their desktop; `verify.sh
+desktop` remains the certifying lane.
 
 Use a separate worktree per concurrent code writer. Prepared bundles and results
 live under the ignored `dist/verification/`; source drift invalidates a run.
@@ -377,8 +368,12 @@ rejects any `.py` file.
 
 ### Visual proof
 
-Before calling an animation, overlay, gesture or glitch fix smooth, or showing
-a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
+Before calling an animation, overlay, parking, gesture or glitch fix smooth,
+or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
+
+### VM
+
+Before any work in the `defi-e2e` VM, follow `.agents/skills/defi-vm/SKILL.md`.
 
 ### Issue tracker
 

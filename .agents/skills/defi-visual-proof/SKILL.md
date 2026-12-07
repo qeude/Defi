@@ -1,82 +1,98 @@
 ---
 name: defi-visual-proof
-description: Prove a visible Defi change is smooth before claiming it: animation, overlay, gesture, flicker, jump, rollback or focus glitch. Use before saying such a change works, and before showing the maintainer a before/after video.
+description: Prove a visible Defi change is smooth and glitch-free before claiming it: animation, overlay, parking, gesture, flicker, jump, rollback, focus glitch, frame rate. Use before saying such a change works, before showing a before/after video, and to A/B a performance change.
 ---
 
 # Defi visual proof
 
-The maintainer judges motion by eye, and an agent that calls a change smooth
-without measuring it gets "toujours pas fluide" back. Measure first, film
-second, watch your own film frame by frame third, and only then show it.
+Tests prove where windows land and in what state; this skill proves how they
+get there, on screen. Spend proof in proportion to risk: every visible change
+gets one real pass, a bug fix proves it fails on `main`, and only a change to
+the motion pipeline pays for statistics. CI and `verify-desktop` certify the
+rest.
 
-## 1. Pick the lane
+## 1. Every visible change: one real pass
 
-- **VM (default)**: the `defi-e2e` guest draws the overlay once Defi holds
-  Screen Recording. It runs the glitch bench and films without touching the
-  maintainer's desktop.
-- **Maintainer's Mac, under `script/desktop_lock.sh`**: only for what the VM
-  cannot show: real 120 Hz cadence, three- and four-finger trackpad gestures,
-  real third-party apps. Use a staged bundle and a scratch `--config`.
+1. A wrong state (focus, workspace, parking target, pinned column, restart) is
+   a test at the lowest layer that fails, run with `script/dev.sh verify`:
+   `RibbonProxyTests` covers the motion plan, `ParkingTests` the parking
+   spots, the desktop tests real windows.
+2. Stage the candidate (`DEFI_STAGING_ROOT=DIR script/build_and_run.sh
+   --stage`, with the installed app's signing identity), run it in the VM
+   (load the `defi-vm` skill), and confirm the overlay draws: the
+   `ribbon-proxy` log says `present`, not `fallback`.
+3. Film the touched interaction once, at human pace, as a user would use it.
+4. Extract the frames around each motion and look at every one: a window in
+   two places, a blank or flashing frame, a jump instead of a slide, motion
+   that reverses, a snap at landing, the overlay missing.
 
-Say which lane each claim comes from. A VM recording proves nothing about
-120 Hz, and the VM has no multitouch device.
+Done when you can name each motion's frame range and say what it shows. Fix
+anything rough and repeat. This takes minutes; most changes stop here.
 
-## 2. Measure base and candidate
+## 2. A visual bug fix: prove it on `main`
 
-Interleave both builds and run several trials: one run cannot judge a change,
-because controls vary by more than most effects.
+Film the same sequence on `main` and the candidate: the defect must show on
+`main` and not on the candidate. When the defect is a bench kind (flash, jump,
+two-step, parking leak, bare desk), one bench run of each on its scenario is
+the proof: `script/glitch_vm.sh OUT main=MAIN cand=CAND -- --scenarios NAME`,
+then `script/dev.sh glitch-table main=OUT/main cand=OUT/cand`.
 
-- **Glitches** (flicker, jumps, focus errors, incoherent states), in the VM:
-  `script/glitch_vm.sh OUT base=BUNDLE cand=BUNDLE -- --scenarios LIST`, then
-  `script/dev.sh glitch-table base=OUT/base cand=OUT/cand`. Scenarios:
+## 3. Motion pipeline or timing: measure
+
+Only for a change to the ribbon, the overlay, parking, AX write timing, or
+frame pacing. Run both lanes at once; they take different locks.
+
+- **Glitches, VM**: the step 2 command on the scenarios the change reaches:
   columns, workspaces, windows, activation, overview, fullscreen, restart,
-  slow, displays, settings, hidden-close, pinned, app-switch, requested.
-- **Cadence** (render gaps inside motion, hitches, start lateness, CPU), on a
-  real display: `script/dev.sh fluidity-probe OUT --bundle base=… --bundle cand=…`,
-  with `DEFI_PROBE_REST=4` to match daily use, then `fluidity-report` against
-  pooled base trials.
+  slow, displays (with `DEFI_VM_SECOND_DISPLAY=1`), settings, hidden-close,
+  pinned, app-switch, requested. A scenario takes about 30 seconds per build.
+  Counts that match need nothing more; where they differ, run two more trials
+  of each build on that scenario. On `main`, `columns` and `slow` vary by 5 to
+  10 defects between trials, while `restart`, `workspaces`, `pinned`,
+  `app-switch` and `hidden-close` repeat the same count.
+- **Cadence, maintainer's Mac**, under `script/desktop_lock.sh`, with a
+  scratch `--config`; the maintainer lends it for sessions under 15 minutes.
+  `DEFI_PROBE_REST=4 script/dev.sh fluidity-probe OUT --bundle base=…
+  --bundle cand=… --trials 3 --only ACTION`, then `script/dev.sh
+  fluidity-report OUT --base base`. One action takes about a minute per
+  trial. The probe waits for 10 idle seconds before it starts and restores
+  the session afterwards.
 
-Done when no defect count rose and no cadence metric got worse beyond the
-pooled base range. Report the numbers and the trial count.
+A regression is a scenario or metric whose candidate trials all sit beyond
+every base trial, or a scenario steady at 0 on `main` that is not on the
+candidate. Steady non-zero counts on `main` are known defects.
 
-## 3. Film
+To diagnose a defect, read `OUT/LABEL/summary.json` under `examples`: each
+names its action, window label and time `t`; the `*-trace.txt` named after
+the nearest action holds Defi's trace, and `camera.jsonl` what the screen
+showed. When the cause is a state, write the test first.
 
-- Grant Screen Recording the way a user has it, then confirm the overlay draws:
-  the `ribbon-proxy` log category says `present`, not `fallback`.
-- Record the same short human-paced sequence on base and candidate.
-- For a trackpad change, show the gesture beside the screen.
+## 4. Show
 
-## 4. Watch it yourself
-
-Extract frames around every motion and look at each one. Look for: a window
-in two places, a blank or flashing frame, a jump instead of a slide, motion
-that reverses, a snap at landing, the overlay missing. A per-frame difference
-spike points at a flash; the GlitchCamera's `camera.jsonl` does the same
-in the bench.
-
-Done when you can name the frame range of each motion in both videos and say
-what each shows. Anything you saw, report; never show a video you did not watch.
-
-## 5. Show
-
-A side-by-side before/after, embedded with an absolute path, plus one or two
-lines on what it shows and the numbers from step 2. Name what you could not
-measure instead of calling it smooth.
+A before/after embedded by absolute path, one or two lines on what it shows,
+any numbers from step 3, and the lane behind each claim: the VM runs at 60 Hz
+and has no multitouch, so 120 Hz cadence and three- or four-finger gestures
+need the maintainer's Mac. Name what you could not measure. Show only a video
+you watched.
 
 ## Traps
 
-- Screen capture cannot judge 120 Hz: `screencapture` writes variable-rate
-  frames (read times with `ffprobe`), ScreenCaptureKit delivers about 60 fps.
-  Cadence comes from Instruments renders, which `fluidity-probe` reads.
+- Screen captures run at about 60 fps and cannot judge 120 Hz; cadence comes
+  from Instruments renders, which `fluidity-probe` reads. `screencapture`
+  writes variable-rate frames: read their times with `ffprobe`.
 - A ribbon motion leads by two frames: a ~25 ms gap after the commit is the
   lead, not a hole.
-- Stop `xctrace` with `-INT`, never `-KILL`; delete each `.trace` and
-  `$TMPDIR/instruments*.ktrace` once exported (AGENTS.md, disk).
-- Border panels never appear in captures: set
-  `[decorations.borders] capture_enabled = true` in a scratch config to film them.
-- In the guest, Defi's Screen Recording grant is the `com.qeude.defi` row of
-  the system TCC.db plus the daemon path row; touch only Defi's rows, and
-  restore them afterwards.
+- Border panels never appear in captures: set `[decorations.borders]
+  capture_enabled = true` in the scratch config to film them, or read their
+  frames instead.
+- The bench's camera reads fixture colours: any setting that changes them,
+  such as `inactive_dim`, fakes disappearing windows. Run it with the VM's
+  scratch config, never the maintainer's.
+- A `start_jump` on a window entering from the screen edge often measures its
+  first visible pixel, not its start: check the trace before counting it.
+- Stop `xctrace` with `-INT`, never `-KILL`; export the numbers, then delete
+  the `.trace` and `$TMPDIR/instruments*.ktrace`.
 - Read "Tried without a gain beyond noise" in `docs/internals/ribbon-motion.md`
   before measuring an idea.
-- Screenshot a UI variant before trusting its timing: an empty panel wins any A/B.
+- Screenshot a UI variant before trusting its timing: an empty panel wins any
+  A/B. Likewise prove a scripted click landed before timing what it opens.
