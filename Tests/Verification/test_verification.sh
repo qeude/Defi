@@ -466,6 +466,9 @@ test_prove_verdicts_and_exit_codes() {
   prove_run scenario-blind scenario ""; bench base 2; bench head 0
   jq '.blind_actions = 3' "$out/bench/head/summary.json" > "$out/s" && mv "$out/s" "$out/bench/head/summary.json"
   verdict scenario-blind 3
+  prove_run scenario-broken scenario ""; bench base 2; bench head 0
+  jq '.scenarios.T.scenario_error = 1' "$out/bench/head/summary.json" > "$out/s" && mv "$out/s" "$out/bench/head/summary.json"
+  verdict scenario-broken 3
   prove_run scenario-app scenario ""; bench base 2; bench head 0 stopped
   verdict scenario-app 2
   prove_run scenario-error scenario ""; bench base 2; echo "== head" >> "$out/bench.log"; echo running >> "$out/bench.log"

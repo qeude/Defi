@@ -91,7 +91,7 @@ side_status() { # side_status SIDE: the side's outcome as JSON
         def at: (capture("-(?<t>[0-9]+\\.[0-9]+)-trace\\.txt$").t | tonumber)? // null;
         ($traces | map({f: ., t: at}) | map(select(.t != null)) | sort_by(.t)) as $timed
         | .scenarios[$s] as $c
-        | if $c == null or (.blind_actions // 0) > 0 or (.camera_errors // [] | length) > 0
+        | if $c == null or ($c.scenario_error // 0) > 0 or (.blind_actions // 0) > 0 or (.camera_errors // [] | length) > 0
           then {status: "error", artifacts: {log: $log}} else
           ($c[if $k == "" then "defects" else $k end] // 0) as $n
           | {status: (if $n > 0 then "failed" else "passed" end), defects: $n, counts: $c,

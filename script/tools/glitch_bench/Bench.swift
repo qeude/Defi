@@ -495,7 +495,7 @@ final class Bench {
     let delta = JSONObject.from(counterNames.compactMap { name in
       totals[name].map { total in
         let last = lastCounters[name] ?? 0
-        return (name, JSON(total >= last ? total - last : total))  // below: the daemon restarted
+        return (name, JSON(action != "restart" && total >= last ? total - last : total))  // a new daemon counts from 0
       }
     })
     lastCounters = totals
