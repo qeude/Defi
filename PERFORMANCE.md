@@ -157,11 +157,15 @@ Each round installs one build, starts its daemon with a fixed config, opens six
 fixture windows, sends 120 `focus-column` commands at a 250 ms pace sweeping
 across the strip, and records `defi status` and idle CPU over 10 s. Five rounds
 per build alternate which build goes first. Input time is IPC receipt, not a
-hardware event; that is a consistent offset for both builds. A fresh frame
-observation needs a later Accessibility snapshot, and most commands are
-superseded before one arrives, so observed and converged metrics have only
-about 10 to 15 samples per round; their P95 is close to the round's worst
-sample.
+hardware event; that is a consistent offset for both builds. Window motion is
+timed by the fixture: each window logs its own `windowDidMove`, and the report
+pairs those times with each command's input time from the daemon's diagnostics
+log, both on the guest's uptime clock. The first and last move before the next
+command give input to first and last window move; a command that moves no
+window gives no sample. The daemon's own observed and converged metrics are
+not used here: they wait for a later Accessibility read, so they follow the
+read cadence rather than the motion. A round in which the daemon planned no
+command measured nothing; the report leaves it out and names it.
 
 The report also counts the Accessibility work of each round: successful
 position and size writes, and attribute reads. The same scenario asks for the

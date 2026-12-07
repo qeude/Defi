@@ -8,6 +8,7 @@ DIR=~/defi-perf
 APP=~/Applications/Defi.app
 CLI=$APP/Contents/MacOS/defi
 CONFIG=~/.config/defi/config.toml
+DIAGNOSTICS=~/Library/Logs/Defi/Diagnostics # holds each command's input time
 mkdir -p "$DIR/out" ~/.config/defi
 
 stop_daemon() {
@@ -56,7 +57,7 @@ for round in $(seq 1 "$ROUNDS"); do
   for label in "${order[@]}"; do
     echo "round $round/$ROUNDS: $label"
     stop_daemon
-    rm -rf "$APP"
+    rm -rf "$APP" "$DIAGNOSTICS"
     cp -R "$DIR/$label/Defi.app" "$APP"
     # LaunchServices can refuse an open (-600) just after the previous daemon quits.
     started=0
@@ -90,7 +91,11 @@ for round in $(seq 1 "$ROUNDS"); do
     printf '%s %s %s\n' "$before" "$(cpu_seconds "$daemon")" "$(ps -o rss= -p "$daemon" | tr -d ' ')" \
       > "$DIR/out/$label-$round.idle"
 
+    # The fixture's last report carries its windowDidMove times; perf-report pairs them with command input times.
+    printf '{"seq":%d,"command":"report"}\n' $((WINDOWS + 1)) >&3
     exec 3>&-
     wait "$fixture" 2>/dev/null || true
+    tail -1 "$DIR/out/fixture.log" > "$DIR/out/$label-$round.fixture"
+    cat "$DIAGNOSTICS"/diagnostics*.jsonl > "$DIR/out/$label-$round.commands"
   done
 done
