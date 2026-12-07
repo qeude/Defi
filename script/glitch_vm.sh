@@ -5,6 +5,10 @@
 # config and grants are restored afterwards. DEFI_VM_SECOND_DISPLAY=1 adds a virtual display.
 # DEFI_GLITCH_NO_CAPTURE=1 denies the daemons Screen Recording (pass --instant to the bench).
 # DEFI_GLITCH_WIDTH sets default_column_width (0.6); DEFI_GLITCH_CONFIG appends TOML, e.g. "[animation]\nenabled = false\n".
+# DEFI_GLITCH_CACHE=LABEL:COMMIT keeps LABEL's results in ~/Library/Caches/defi-dev/glitch/COMMIT-SETTINGS, shared by
+# every worktree, and reuses them instead of running LABEL again with the same commit, settings and bench arguments:
+#   DEFI_GLITCH_CACHE=main:$(git rev-parse main) script/glitch_vm.sh OUT main=MAIN cand=CAND -- --scenarios columns
+# MAIN need not exist once cached. Each label's OUT/LABEL/hostload.txt samples the host's 1-minute load every 5 s.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -18,6 +22,22 @@ while [[ $# -gt 0 && "$1" != -- ]]; do BUNDLES+=("$1"); shift; done
 [[ "${1:-}" != -- ]] || shift
 BENCH_ARGS=("$@")
 [[ ${#BUNDLES[@]} -gt 0 ]] || { echo "usage: $0 OUT LABEL=BUNDLE... [-- BENCH ARGS]" >&2; exit 2; }
+
+CACHE_LABEL="" CACHE_DIR=""
+if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
+  CACHE_LABEL="${DEFI_GLITCH_CACHE%%:*}"
+  settings="$(printf '%s|' "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_VM_SECOND_DISPLAY:-0}" \
+    "${DEFI_GLITCH_NO_CAPTURE:-0}" "${BENCH_ARGS[*]:-}" | shasum | cut -c1-8)"
+  CACHE_DIR="$HOME/Library/Caches/defi-dev/glitch/${DEFI_GLITCH_CACHE#*:}-$settings"
+  if [[ -f "$CACHE_DIR/summary.json" ]]; then
+    echo "== $CACHE_LABEL: cached $CACHE_DIR"
+    mkdir -p "$OUT" && rm -rf "${OUT:?}/$CACHE_LABEL" && cp -R "$CACHE_DIR" "$OUT/$CACHE_LABEL"
+    KEPT=()
+    for entry in "${BUNDLES[@]}"; do [[ "${entry%%=*}" == "$CACHE_LABEL" ]] || KEPT+=("$entry"); done
+    [[ ${#KEPT[@]} -gt 0 ]] || exit 0
+    BUNDLES=("${KEPT[@]}")
+  fi
+fi
 
 if [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
   mkdir -p .build/glitch
@@ -38,6 +58,7 @@ TCC='/Library/Application Support/com.apple.TCC/TCC.db'
 INSTALLED=/Users/admin/Applications/Defi.app/Contents/MacOS/defi-daemon
 
 cleanup() {
+  [[ -z "${sampler:-}" ]] || kill "$sampler" 2>/dev/null || true
   vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c 'for b in $G/*/Defi.app; do \"\$b/Contents/MacOS/defi\" service stop >/dev/null 2>&1; done'; pkill -x defi-daemon; pkill -f $G/tools; pkill -f PerformanceFixture; pkill -f DefiVirtualDisplay; true" || true
   vm "sudo -n sqlite3 '$TCC' \"delete from access where client like '$G/%';\"; sudo -n pkill tccd; true" || true
   # Put the installed app's Screen Recording row back as it was before the run.
@@ -96,10 +117,20 @@ for entry in "${BUNDLES[@]}"; do
   label="${entry%%=*}"
   app="$G/$label/Defi.app"
   echo "== $label"
+  mkdir -p "$OUT/$label"
+  ( while :; do sysctl -n vm.loadavg | awk '{print $2}'; sleep 5; done ) > "$OUT/$label/hostload.txt" &
+  sampler=$!
+  label_failed=0
   vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c '\"$app/Contents/MacOS/defi\" service start >/dev/null; for i in \$(seq 60); do \"$app/Contents/MacOS/defi\" status 2>/dev/null | grep -q ^running && break; sleep 0.5; done; \"$app/Contents/MacOS/defi\" status | tr \" \" \"\\n\" | grep -E \"^(running|windows|overviewPermission|displayHz)\"'"
   vm "killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
-  vm "sudo -n launchctl asuser 501 sudo -n -u admin $G/tools/defi-dev glitch-bench $app $G/out-$label ${BENCH_ARGS[*]:-}" 2>&1 | tee "$OUT/$label.log" || failed=1
+  vm "sudo -n launchctl asuser 501 sudo -n -u admin $G/tools/defi-dev glitch-bench $app $G/out-$label ${BENCH_ARGS[*]:-}" 2>&1 | tee "$OUT/$label.log" || label_failed=1
+  kill "$sampler" 2>/dev/null || true
   vm "sudo -n launchctl asuser 501 sudo -n -u admin \"$app/Contents/MacOS/defi\" service stop >/dev/null 2>&1; pkill -x defi-daemon; log show --last 30m --style compact --predicate 'process == \"defi-daemon\" and messageType == fault' 2>/dev/null | tail -20 > $G/out-$label/faults.txt; ls ~/Library/Logs/DiagnosticReports | grep -i defi > $G/out-$label/crashes.txt; true"
-  vm "cd $G/out-$label && tar -cf - --exclude fixtures ." | (mkdir -p "$OUT/$label" && tar -C "$OUT/$label" -xf -)
+  vm "cd $G/out-$label && tar -cf - --exclude fixtures ." | tar -C "$OUT/$label" -xf -
+  if [[ $label_failed == 1 ]]; then failed=1
+  elif [[ "$label" == "$CACHE_LABEL" ]]; then
+    rm -rf "$CACHE_DIR" && mkdir -p "$(dirname "$CACHE_DIR")" && cp -R "$OUT/$label" "$CACHE_DIR"
+    echo "== $label: cached $CACHE_DIR"
+  fi
 done
 exit "$failed"
