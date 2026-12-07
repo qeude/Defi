@@ -85,10 +85,12 @@ struct HumanDragSimulationTests {
       }
       return (kind: "\(intent)".components(separatedBy: " ")[0], expected: expected, intent: intent, points: path.points)
     }
+    let target = try #require(mouseDropTargets(held, state: state,
+      viewports: [monitorID: viewport], monitorFrames: [monitorID: screen]))
     // Drags replay independently, so they run side by side; the seeded paths above stay in order.
     let replays = Mutex([Replay?](repeating: nil, count: drags.count))
     DispatchQueue.concurrentPerform(iterations: drags.count) { trial in
-      let replay = replayDrag(held, points: drags[trial].points, intent: drags[trial].intent, state: state)
+      let replay = replayDrag(drags[trial].points, intent: drags[trial].intent, target: target)
       replays.withLock { $0[trial] = replay }
     }
     var outcomes: [String: Outcome] = [:]
@@ -128,13 +130,15 @@ struct HumanDragSimulationTests {
   }
 
   /// Runs the overlay's own pipeline along a path: hysteresis around the shown target.
-  private func replayDrag(_ held: WindowID, points: [(x: Double, y: Double)], intent: Intent, state: RuntimeState) -> Replay {
+  private func replayDrag(
+    _ points: [(x: Double, y: Double)], intent: Intent,
+    target: ((x: Double, y: Double), MouseDropTarget?) -> MouseDropTarget?
+  ) -> Replay {
     var shown: MouseDropTarget?
     var changes: [Int] = []
     var falseStack = false
     for (index, point) in points.enumerated() {
-      let next = mouseDropTarget(held, pointer: point, previous: shown, state: state,
-        viewports: [monitorID: viewport], monitorFrames: [monitorID: screen])
+      let next = target(point, shown)
       if index > 0, next != shown {
         changes.append(index)
         if case .beside = intent, case .stack = next { falseStack = true }

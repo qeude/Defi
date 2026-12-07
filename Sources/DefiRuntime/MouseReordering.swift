@@ -727,19 +727,34 @@ public func mouseDropTarget(
   viewports: [MonitorID: Rect],
   monitorFrames: [MonitorID: Rect] = [:]
 ) -> MouseDropTarget? {
+  mouseDropTargets(windowID, allowsStacking: allowsStacking, state: state, viewports: viewports,
+    monitorFrames: monitorFrames)?(pointer, previous) ?? nil
+}
+
+/// `mouseDropTarget` for any pointer and previous target over an unchanged `state`, with the
+/// held layout computed once.
+public func mouseDropTargets(
+  _ windowID: WindowID,
+  allowsStacking: Bool = true,
+  state: RuntimeState,
+  viewports: [MonitorID: Rect],
+  monitorFrames: [MonitorID: Rect] = [:]
+) -> ((_ pointer: (x: Double, y: Double), _ previous: MouseDropTarget?) -> MouseDropTarget?)? {
   guard let layout = mouseDropLayout(windowID, state: state, viewports: viewports) else { return nil }
-  let target = rawMouseDropTarget(windowID, pointer: pointer, layout: layout, allowsStacking: allowsStacking,
-    state: state, viewports: viewports, monitorFrames: monitorFrames)
-  // No target (off every display) leaves the drop to the native path.
-  guard let previous, let target, target != previous else { return target }
-  // Both axes: displays can sit side by side or stacked.
-  let offsets = [(-mouseDropHysteresis, 0.0), (mouseDropHysteresis, 0),
-    (0, -mouseDropHysteresis), (0, mouseDropHysteresis)]
-  let held = offsets.contains { dx, dy in
-    rawMouseDropTarget(windowID, pointer: (pointer.x + dx, pointer.y + dy), layout: layout, allowsStacking: allowsStacking,
-      state: state, viewports: viewports, monitorFrames: monitorFrames) == previous
+  return { pointer, previous in
+    let target = rawMouseDropTarget(windowID, pointer: pointer, layout: layout, allowsStacking: allowsStacking,
+      state: state, viewports: viewports, monitorFrames: monitorFrames)
+    // No target (off every display) leaves the drop to the native path.
+    guard let previous, let target, target != previous else { return target }
+    // Both axes: displays can sit side by side or stacked.
+    let offsets = [(-mouseDropHysteresis, 0.0), (mouseDropHysteresis, 0),
+      (0, -mouseDropHysteresis), (0, mouseDropHysteresis)]
+    let held = offsets.contains { dx, dy in
+      rawMouseDropTarget(windowID, pointer: (pointer.x + dx, pointer.y + dy), layout: layout,
+        allowsStacking: allowsStacking, state: state, viewports: viewports, monitorFrames: monitorFrames) == previous
+    }
+    return held ? previous : target
   }
-  return held ? previous : target
 }
 
 /// Whether a target change moves the drop slot shown during a drag: either target, old or
