@@ -9,7 +9,7 @@
 # only, with --kind, such as parking_leak, two_step or bare_desk) and passes when head shows none.
 # Products are cached per commit in ~/Library/Caches/defi-dev/bundles/SHA (the newest DEFI_PROVE_KEEP, 4 by
 # default); a commit not cached builds in a temporary worktree that reuses one build directory.
-# Writes dist/prove/<timestamp>/prove.json and summary.md. Exit 0 proven, 1 not proven, 2 a build or the app
+# Writes dist/prove/<run>/prove.json and summary.md. Exit 0 proven, 1 not proven, 2 a build or the app
 # failed, 3 the test or scenario stopped before its verdict (no match, skipped, crashed, bench error).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
