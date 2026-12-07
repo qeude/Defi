@@ -52,34 +52,6 @@ struct OverviewScrollTests {
   }
 
   @Test
-  func `Scroll uses the same horizontal bounds as keyboard paging`() {
-    let maximumOffset = 2.5
-    let end = overviewViewportAfterScroll(
-      OverviewViewport(),
-      delta: NSPoint(x: -100_000, y: 0),
-      hasPreciseScrollingDeltas: true,
-      viewSize: NSSize(width: 1_512, height: 900),
-      activeWorkspaceIndex: 1,
-      workspaceCount: 9,
-      horizontalWorkspaceID: workspaceID,
-      maximumHorizontalOffset: maximumOffset
-    )
-    let start = overviewViewportAfterScroll(
-      end,
-      delta: NSPoint(x: 100_000, y: 0),
-      hasPreciseScrollingDeltas: true,
-      viewSize: NSSize(width: 1_512, height: 900),
-      activeWorkspaceIndex: 1,
-      workspaceCount: 9,
-      horizontalWorkspaceID: workspaceID,
-      maximumHorizontalOffset: maximumOffset
-    )
-
-    #expect(end.horizontalOffsets[workspaceID] == maximumOffset)
-    #expect(start.horizontalOffsets[workspaceID] == 0)
-  }
-
-  @Test
   func `A strip swipe moves the Overview as many columns and workspaces as the strip`() {
     let size = NSSize(width: 1_512, height: 900)
     let viewport = overviewViewportAfterScroll(

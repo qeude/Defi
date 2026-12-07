@@ -42,7 +42,7 @@ P="$X/Platforms/MacOSX.platform/Developer"
 cd ~/defi-e2e
 exec /usr/bin/env DEVELOPER_DIR="$X" DEFI_E2E=1 DEFI_DESKTOP_FIXTURE_BINARY="$HOME/defi-e2e/fixture" \
   DEFI_E2E_DAEMON_BINARY="$HOME/defi-e2e/defi-daemon" DEFI_E2E_CLAMP_FIXTURE_BINARY="$HOME/defi-e2e/ClampFixture" \
-  DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 \
+  DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 DEFI_E2E_NOTIFICATIONS=1 \
   DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" \
   DYLD_LIBRARY_PATH="$P/usr/lib:$X/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx" \
   "$X/usr/bin/xctest" -XCTest "DefiMacOSTests.$1" "$HOME/defi-e2e/DefiMacOSTests.xctest"
@@ -54,4 +54,9 @@ vm '[ ! -x ~/Applications/Defi.app/Contents/MacOS/defi ] || ~/Applications/Defi.
 vm 'sudo -n launchctl asuser 501 sudo -n -u admin sh -c "sleep 3 | ~/defi-e2e/fixture warmup >/dev/null 2>&1"' || true
 echo "VM lane: $(vm csrutil status) A pass here does not certify SIP-enabled behavior; use verify.sh desktop for that."
 # launchctl asuser places the tests in the guest's GUI session; the image already grants its SSH path TCC access.
-vm "sudo -n launchctl asuser 501 sudo -n -u admin ~/defi-e2e/run.sh '$FILTER'"
+output="$(mktemp)"
+vm "sudo -n launchctl asuser 501 sudo -n -u admin ~/defi-e2e/run.sh '$FILTER'" 2>&1 | tee "$output"
+# xctest passes a filter that matches nothing.
+summary="$(grep -a "Executed" "$output" | tail -1 || true)"
+rm -f "$output"
+[[ "$summary" != *"Executed 0 tests"* ]] || { echo "No test matched $FILTER" >&2; exit 1; }

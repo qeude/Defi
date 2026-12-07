@@ -54,6 +54,7 @@ public final class OverviewController: NSObject {
   private var selectionNativeReady = false
   private let notificationCenter: NotificationCenter
   private let waitsForNativeSelectionCommit: Bool
+  private let scheduleAfter: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void
   private var drag: OverviewDrag?
   private var edgeScroll: (monitorID: MonitorID, direction: Double, lastTime: CFTimeInterval)?
   public private(set) var sessionGeneration: UInt64 = 0
@@ -156,6 +157,9 @@ public final class OverviewController: NSObject {
     presentationChanged: @escaping @MainActor @Sendable () -> Void = {},
     idlePreparationRequested: @escaping @MainActor @Sendable () -> Void = {},
     waitsForNativeSelectionCommit: Bool = false,
+    scheduleAfter: @escaping @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    },
     notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
     layoutCommand: @escaping @MainActor @Sendable (Command, WindowID, String, MonitorID, WorkspaceID, UInt64) -> Void = { _, _, _, _, _, _ in },
     commitScrollOffsets: @escaping ScrollCommitHandler
@@ -169,6 +173,7 @@ public final class OverviewController: NSObject {
     self.presentationChanged = presentationChanged
     self.idlePreparationRequested = idlePreparationRequested
     self.waitsForNativeSelectionCommit = waitsForNativeSelectionCommit
+    self.scheduleAfter = scheduleAfter
     self.notificationCenter = notificationCenter
     scrollCommitHandler = commitScrollOffsets
     super.init()
@@ -963,8 +968,7 @@ public final class OverviewController: NSObject {
       return
     }
     let generation = sessionGeneration
-    DispatchQueue.main.asyncAfter(deadline: .now() + overviewTransitionDuration) {
-      [weak self] in
+    scheduleAfter(overviewTransitionDuration) { [weak self] in
       guard let self, isOpen, sessionGeneration == generation else { return }
       selectionAlignmentFinished = true
       finishSelectionCloseIfReady()

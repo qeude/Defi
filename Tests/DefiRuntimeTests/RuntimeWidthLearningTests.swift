@@ -425,32 +425,6 @@ struct RuntimeWidthLearningTests {
   private let monitorID = MonitorID(rawValue: 1)
 
   @Test
-  func `Mouse resize learns real column width`() throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    let window = Window(
-      id: WindowID(rawValue: 1),
-      appID: "editor",
-      title: "Editor",
-      frame: Rect(x: 12, y: 12, width: 476, height: 676),
-      monitorID: monitorID
-    )
-    try discoverWindow(window, decision: RuleDecision(), state: &state)
-    state.monitors[0].workspaces[0].columns[0].width = .fraction(0.5)
-
-    let learned = learnTiledWindowWidth(
-      window.id,
-      actualFrame: Rect(x: 12, y: 12, width: 576, height: 676),
-      state: &state,
-      viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-    )
-
-    #expect(learned)
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(592))
-  }
-
-  @Test
   func `Mouse resize does not overwrite intrinsic width`() throws {
     let config = Config()
     var state = RuntimeState(config: config)
@@ -535,86 +509,35 @@ struct RuntimeWidthLearningTests {
     ).map { ($0.windowID, $0.frame) })
   }
 
-  @Test
-  func `Mouse resize keeps bounds the observed frame does not contradict`() throws {
-    var (state, id) = try singleWindowState(minimum: 300, maximum: 900)
+  @Test(arguments: [
+    // Within both bounds: both kept.
+    (300.0, 900.0, ColumnWidth.fraction(0.5), 576.0, ColumnWidth.pixels(592), 300.0, 900.0),
+    // Below a minimum: only the minimum goes.
+    (550, 900, .fraction(0.5), 476, .pixels(492), nil, 900),
+    // Above a maximum: only the maximum goes.
+    (300, 550, .fraction(0.8), 676, .pixels(692), 300, nil),
+    // Clamped by the app minimum: that minimum is learned and kept.
+    (376, nil, .fraction(0.5), 376, .pixels(392), 376, nil),
+    // Already at its bounded target: not a user width.
+    (576, nil, .fraction(0.5), 576, .fraction(0.5), 576, nil),
+  ] as [(Double?, Double?, ColumnWidth, Double, ColumnWidth, Double?, Double?)])
+  func `Mouse resize keeps only the bounds the observed frame does not contradict`(
+    minimum: Double?, maximum: Double?, width: ColumnWidth, released: Double,
+    learned: ColumnWidth, learnedMinimum: Double?, learnedMaximum: Double?
+  ) throws {
+    var (state, id) = try singleWindowState(minimum: minimum, maximum: maximum, width: width)
 
     #expect(learnTiledWindowWidth(
       id,
-      actualFrame: Rect(x: 12, y: 12, width: 576, height: 676),
+      actualFrame: Rect(x: 12, y: 12, width: released, height: 676),
       state: &state,
       viewports: [monitorID: viewport]
-    ))
+    ) == (learned != width))
 
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(592))
-    #expect(state.windows[id]?.minimumTiledWidth == 300)
-    #expect(state.windows[id]?.maximumTiledWidth == 900)
-    #expect(targets(state)[id]?.width == 576)
-  }
-
-  @Test
-  func `Mouse resize below a minimum drops only the minimum`() throws {
-    var (state, id) = try singleWindowState(minimum: 550, maximum: 900)
-
-    #expect(learnTiledWindowWidth(
-      id,
-      actualFrame: Rect(x: 12, y: 12, width: 476, height: 676),
-      state: &state,
-      viewports: [monitorID: viewport]
-    ))
-
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(492))
-    #expect(state.windows[id]?.minimumTiledWidth == nil)
-    #expect(state.windows[id]?.maximumTiledWidth == 900)
-    #expect(targets(state)[id]?.width == 476)
-  }
-
-  @Test
-  func `Mouse resize above a maximum drops only the maximum`() throws {
-    var (state, id) = try singleWindowState(minimum: 300, maximum: 550, width: .fraction(0.8))
-
-    #expect(learnTiledWindowWidth(
-      id,
-      actualFrame: Rect(x: 12, y: 12, width: 676, height: 676),
-      state: &state,
-      viewports: [monitorID: viewport]
-    ))
-
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(692))
-    #expect(state.windows[id]?.minimumTiledWidth == 300)
-    #expect(state.windows[id]?.maximumTiledWidth == nil)
-    #expect(targets(state)[id]?.width == 676)
-  }
-
-  @Test
-  func `Mouse resize clamped by the app minimum learns that minimum and keeps it`() throws {
-    var (state, id) = try singleWindowState(minimum: 376)
-
-    #expect(learnTiledWindowWidth(
-      id,
-      actualFrame: Rect(x: 12, y: 12, width: 376, height: 676),
-      state: &state,
-      viewports: [monitorID: viewport]
-    ))
-
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(392))
-    #expect(state.windows[id]?.minimumTiledWidth == 376)
-    #expect(targets(state)[id]?.width == 376)
-  }
-
-  @Test
-  func `Frame already at its bounded target is not learned as a user width`() throws {
-    var (state, id) = try singleWindowState(minimum: 576)
-
-    #expect(!learnTiledWindowWidth(
-      id,
-      actualFrame: Rect(x: 12, y: 12, width: 576, height: 676),
-      state: &state,
-      viewports: [monitorID: viewport]
-    ))
-
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .fraction(0.5))
-    #expect(state.windows[id]?.minimumTiledWidth == 576)
+    #expect(state.monitors[0].workspaces[0].columns[0].width == learned)
+    #expect(state.windows[id]?.minimumTiledWidth == learnedMinimum)
+    #expect(state.windows[id]?.maximumTiledWidth == learnedMaximum)
+    #expect(targets(state)[id]?.width == released)
   }
 
   @Test

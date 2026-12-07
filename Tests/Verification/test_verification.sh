@@ -24,12 +24,14 @@ fake() { # fake DIR NAME BODY: an executable shell fake
 }
 case_dir() { CURRENT=$1; dir="$SCRATCH/$1"; mkdir -p "$dir"; }
 not() { ! "$@"; }
+# Waits up to 30 s for a file a background step writes; the checks that follow report a miss.
+await_file() { for _ in {1..600}; do [[ -e "$1" ]] && return; sleep 0.05; done; }
 
 # A worktree copy holding the real verification scripts and fakes for everything they drive.
 fixture_root() {
   local root=$1
   mkdir -p "$root/script" "$root/Tests/Verification" "$root/bin"
-  cp "$ROOT/script/verify.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
+  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
   echo "echo fixture workflow check" > "$root/Tests/Verification/test_verification.sh"
   printf 'dist/\nbin/\nprepared/\n*.out\nsession\nlive.json\n' > "$root/.gitignore"
   echo original > "$root/input.txt"
@@ -43,9 +45,9 @@ test_lock_excludes_waits_and_nests() {
   case_dir lock
   export DEFI_DESKTOP_LOCK_PATH="$SCRATCH/$CURRENT.lock"
   local lock="$ROOT/script/desktop_lock.sh"
-  "$lock" sh -c "\"$lock\" --check && echo held > \"$dir/nested\"; \"$lock\" echo inner > \"$dir/inner\"; sleep 1" &
+  "$lock" sh -c "\"$lock\" --check && echo held > \"$dir/nested\"; \"$lock\" echo inner > \"$dir/inner\"; touch \"$dir/nested-done\"; until [ -e \"$dir/release\" ]; do sleep 0.05; done" &
   holder=$!
-  sleep 0.4
+  await_file "$dir/nested-done"
   check "the holder's child sees the reservation" equal "$(cat "$dir/nested" 2>/dev/null)" held
   check "a nested reservation runs at once" equal "$(cat "$dir/inner" 2>/dev/null)" inner
   check "owner names the holder" equal "$("$lock" --owner | jq -r .cwd)" "$PWD"
@@ -57,6 +59,7 @@ test_lock_excludes_waits_and_nests() {
   waiter=$!
   sleep 0.2
   check "a waiter blocks while held" test ! -e "$dir/waited"
+  touch "$dir/release"
   wait "$holder"
   wait "$waiter"
   check "a waiter runs after release" equal "$(cat "$dir/waited" 2>/dev/null)" acquired
@@ -117,15 +120,16 @@ test_desktop_rechecks_after_wait_before_installing() {
     fake "$dir/script" build_and_run.sh 'exit 1'
     git -C "$dir" add . && git -C "$dir" -c user.name=T -c user.email=t@t commit -qm fakes
     prepared_run "$dir"
-    "$dir/script/desktop_lock.sh" sleep 2 &
+    "$dir/script/desktop_lock.sh" sh -c "touch '$dir/held.out'; until [ -e '$dir/release.out' ]; do sleep 0.05; done" &
     holder=$!
-    sleep 0.3
+    until [[ -e "$dir/held.out" ]]; do sleep 0.05; done
     (cd "$dir" && PATH="$dir/bin:$PATH" script/verify.sh desktop prepared --wait > "$dir/run.out" 2>&1) &
-    sleep 1
+    until jq -e '.phase == "waiting-desktop"' "$dir"/dist/verification/*/result.json >/dev/null 2>&1; do sleep 0.05; done
     case "$mutation" in
       source) echo changed >> "$dir/input.txt" ;;
       bundle) echo changed > "$dir/prepared/staged/Defi.app/binary" ;;
     esac
+    touch "$dir/release.out"
     wait "$holder"
     wait $!
     report="$(ls -d "$dir"/dist/verification/*/result.json)"
@@ -156,7 +160,7 @@ test_full_prepares_then_enters_desktop_and_publishes_progress() {
   check "full fails when the checkpoint fails" equal "$?" 1
   report="$(ls "$dir"/dist/verification/*/result.json)"
   check "phases run in order" equal "$(jq -c '[.steps[].name]' "$report")" \
-    '["build","tests","workflow-tests","stage","prepare-tests","checkpoint"]'
+    '["build","tests","stage","prepare-tests","checkpoint"]'
   check "progress is live under the reservation" equal \
     "$(jq -c '[.status, .preparation, (.desktop_wait_seconds != null)]' "$dir/live.json")" '["running","passed",true]'
   unset DEFI_DESKTOP_LOCK_PATH
@@ -186,7 +190,7 @@ esac"
   (cd "$dir" && HOME="$dir" PATH="$dir/bin:$PATH" exec script/verify.sh full > "$dir/run.out" 2>&1) &
   run=$!
   set +m
-  for _ in {1..100}; do [[ -e "$dir/tests-started" ]] && break; sleep 0.1; done
+  await_file "$dir/tests-started"
   kill -TERM -- "-$run"
   wait "$run"
   check "an interrupted run exits 130" equal "$?" 130
@@ -250,7 +254,7 @@ in_session() { # in_session DIR COMMAND...: run with the fake daemon under a res
   local dir=$1
   shift
   DEFI_DESKTOP_LOCK_PATH="$dir/desktop.lock" PATH="$dir/bin:$PATH" DEFI_CLI="$dir/bin/defi" \
-    DEFI_STATE_DIR="$dir/state" DEFI_SESSION_POLL=0 "$ROOT/script/desktop_lock.sh" "$@"
+    DEFI_STATE_DIR="$dir/state" DEFI_SESSION_POLL=0 DEFI_SESSION_ATTEMPTS=20 "$ROOT/script/desktop_lock.sh" "$@"
 }
 
 test_session_restore_reinstates_store_and_checks_monitors() {
@@ -384,11 +388,19 @@ test_product_does_not_depend_on_disabled_sip() {
     '$ROOT/Sources' '$ROOT/Support' '$ROOT/script/install.sh' '$ROOT/script/package_release.sh'"
 }
 
-for test in $(declare -F | awk '{print $3}' | grep '^test_'); do
-  "$test"
+# Each case owns its directory, lock and state, so they run side by side; output keeps their order.
+tests=($(declare -F | awk '{print $3}' | grep '^test_'))
+pids=()
+for test in "${tests[@]}"; do
+  ( "$test"; exit "$FAILURES" ) > "$SCRATCH/$test.out" 2>&1 &
+  pids+=($!)
+done
+for index in "${!tests[@]}"; do
+  wait "${pids[$index]}" || FAILURES=$((FAILURES + 1))
+  cat "$SCRATCH/${tests[$index]}.out"
 done
 if [[ "$FAILURES" -gt 0 ]]; then
-  echo "$FAILURES verification workflow check(s) failed" >&2
+  echo "$FAILURES verification workflow case(s) failed" >&2
   exit 1
 fi
 echo "All verification workflow checks passed"

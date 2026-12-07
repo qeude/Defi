@@ -38,15 +38,18 @@ struct FocusWindowOrWorkspaceTests {
     resolvedCommand(.focusWindowOrWorkspace(direction), on: monitorID, state: state)
   }
 
-  @Test
-  func `Down inside a stack moves the focus within it`() throws {
+  @Test(arguments: [(Direction.down, 0, 1), (.up, 1, 0)])
+  func `Inside a stack the focus moves within it`(
+    direction: Direction, from start: Int, to expected: Int
+  ) throws {
     var state = makeState()
-    #expect(resolved(.down, state) == .focusWindow(.down))
+    state.monitors[0].workspaces[1].columns[0].focusedWindow = start
+    #expect(resolved(direction, state) == .focusWindow(direction))
 
-    try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &state)
+    try reduce(.focusWindowOrWorkspace(direction), on: monitorID, state: &state)
 
     #expect(active(state) == second)
-    #expect(focusedWindow(state, in: second) == 1)
+    #expect(focusedWindow(state, in: second) == expected)
   }
 
   @Test
@@ -74,17 +77,6 @@ struct FocusWindowOrWorkspaceTests {
     #expect(focusedWindow(state, in: first) == 0)
   }
 
-  @Test
-  func `Up inside a stack moves the focus within it`() throws {
-    var state = makeState()
-    state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
-
-    try reduce(.focusWindowOrWorkspace(.up), on: monitorID, state: &state)
-
-    #expect(active(state) == second)
-    #expect(focusedWindow(state, in: second) == 0)
-  }
-
   @Test(arguments: [Direction.up, .down])
   func `A single-window column crosses to the adjacent workspace`(direction: Direction) {
     var state = makeState()
@@ -93,10 +85,16 @@ struct FocusWindowOrWorkspaceTests {
     #expect(resolved(direction, state) == .focusWorkspace(.relative(direction)))
   }
 
-  @Test(arguments: [Direction.up, .down])
-  func `An empty workspace crosses to the adjacent workspace`(direction: Direction) {
+  @Test(arguments: [Direction.up, .down], [false, true])
+  func `An empty or floating-only workspace crosses to the adjacent workspace`(
+    direction: Direction, floating: Bool
+  ) {
     var state = makeState()
     state.monitors[0].workspaces[1].columns = []
+    if floating {
+      state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
+      state.monitors[0].workspaces[1].focusedLayer = .floating
+    }
 
     #expect(resolved(direction, state) == .focusWorkspace(.relative(direction)))
   }
@@ -113,16 +111,6 @@ struct FocusWindowOrWorkspaceTests {
 
     #expect(active(state) == second)
     #expect(state.monitors[0].workspaces[1].focusedLayer == .tiled)
-  }
-
-  @Test
-  func `A floating-only workspace crosses to the adjacent workspace`() {
-    var state = makeState()
-    state.monitors[0].workspaces[1].columns = []
-    state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
-    state.monitors[0].workspaces[1].focusedLayer = .floating
-
-    #expect(resolved(.down, state) == .focusWorkspace(.relative(.down)))
   }
 
   @Test

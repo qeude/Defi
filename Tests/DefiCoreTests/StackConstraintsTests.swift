@@ -141,16 +141,19 @@ struct StackConstraintsTests {
       == "stack needs 1100pt but only 1000pt is available")
   }
 
-  @Test
-  func `Stack fit includes the gaps the stack position implies`() {
-    let windows = Dictionary(uniqueKeysWithValues: [
-      window(1, minimumHeight: 450), window(2, minimumHeight: 450),
-    ].map { ($0.id, $0) })
+  @Test(arguments: [
+    // The gaps the stack position implies count.
+    ([450, 450], 924),
+    // An unconstrained window reserves the managed minimum height.
+    ([880, nil], 964),
+  ] as [([Double?], Double)])
+  func `Stack fit reserves gaps and the managed minimum height`(minimums: [Double?], required: Double) {
+    let windows = [id(1): window(1, minimumHeight: minimums[0]), id(2): window(2, minimumHeight: minimums[1])]
     let fit = stackFit(
       [id(1), id(2)], windowsByID: windows,
       viewport: Rect(x: 0, y: 0, width: 1_000, height: 900), settings: LayoutSettings())
 
-    #expect(fit == .rejected(StackRejection(requiredHeight: 924, availableHeight: 900)))
+    #expect(fit == .rejected(StackRejection(requiredHeight: required, availableHeight: 900)))
   }
 
   @Test
@@ -274,16 +277,6 @@ struct StackConstraintsTests {
     ).map(\.frame)
     #expect(frames.map(\.y) == [8])
     #expect(frames.map(\.height) == [1_200])
-  }
-
-  @Test
-  func `Stack fit reserves gaps and the managed minimum height for unconstrained windows`() {
-    let windows = [id(1): window(1, minimumHeight: 880), id(2): window(2)]
-    let fit = stackFit(
-      [id(1), id(2)], windowsByID: windows,
-      viewport: Rect(x: 0, y: 0, width: 1_000, height: 900), settings: LayoutSettings())
-
-    #expect(fit == .rejected(StackRejection(requiredHeight: 964, availableHeight: 900)))
   }
 
   @Test

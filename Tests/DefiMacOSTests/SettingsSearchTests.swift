@@ -18,18 +18,12 @@ struct SettingsSearchTests {
     ("screen margins", .option(.screenMargins)), ("enable animations", .option(.animations)),
     ("preset_window_heights", .option(.heightPresets)), ("height presets", .option(.heightPresets)),
     ("animation.stiffness", .option(.animationStiffness)), ("overshoot", .option(.animationDamping)),
+    ("center lone column", .option(.centerLoneColumn)),
+    ("layout.always_center_single_column", .option(.centerLoneColumn)), ("single column", .option(.centerLoneColumn)),
   ] as [(String, SettingsDestination)])
   func queryFindsDestinationFirst(query: String, destination: SettingsDestination) {
     let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
     #expect(results.first?.destination == destination)
-  }
-
-  @Test(arguments: [
-    "center lone column", "layout.always_center_single_column", "single column",
-  ])
-  func findsTheLoneColumnToggle(query: String) throws {
-    let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
-    #expect(results.first?.destination == .option(.centerLoneColumn))
   }
 
   @Test(arguments: ["  RESERVED_TOP \n", "Layout.reserved_top", "reserved top area"])
@@ -103,6 +97,23 @@ struct SettingsSearchTests {
     #expect(exact.text == "focus-column left")
     let query = SettingsShortcutFilter.query("  FOCUS-COLUMN  ")
     #expect(commands.filter(query.includes) == commands)
+  }
+
+  // A page switch keeps a typed shortcut search; an option on the Keyboard page needs the full list.
+  @Test(arguments: [
+    (.page(.keyboard), .query("cen"), nil),
+    (.page(.general), .query("cen"), nil),
+    (.option(.cheatsheet), .query("cen"), .query("")),
+    (.option(.cheatsheet), .query(" "), nil),
+    (.page(.keyboard), .command("center-column"), .query("")),
+    (.shortcut("center-column"), .query("cen"), .command("center-column")),
+    (.shortcut("gone"), .command("center-column"), .query("")),
+    (.shortcut("gone"), .query("cen"), nil),
+  ] as [(SettingsDestination, SettingsShortcutFilter, SettingsShortcutFilter?)])
+  func revealSetsTheShortcutSearch(
+    destination: SettingsDestination, current: SettingsShortcutFilter, expected: SettingsShortcutFilter?
+  ) {
+    #expect(shortcutFilter(revealing: destination, from: current, commands: ["center-column"]) == expected)
   }
 
   @Test

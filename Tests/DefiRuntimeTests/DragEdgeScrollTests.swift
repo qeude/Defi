@@ -42,11 +42,14 @@ struct DragEdgeScrollTests {
     let state = try makeState()
     var edge = try #require(session(state))
     var now = 0.0
+    // Scrolls until the strip stops moving, past the dwell before the first step.
+    var end = edge.offset
     for _ in 0..<2_000 {
       edge.advance(pointer: right, now: now, refreshRate: rate, state: state)
       now += 1 / rate
+      if edge.offset == end, end != 0 { break }
+      end = edge.offset
     }
-    let end = edge.offset
     edge.advance(pointer: right, now: now, refreshRate: rate, state: state)
     #expect(edge.offset == end)
     let viewed = edge.applied(to: state)

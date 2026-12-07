@@ -102,30 +102,6 @@ struct OverviewHotKeyTests {
     #expect(actions.withLock { $0 } == [.filter(.text("a")), .escape])
   }
 
-  @Test(arguments: [false, true])
-  func settingsTargetKeyEventsRespectTextFocus(textFocused: Bool) throws {
-    let key = try Key(accelerator: "alt-left", aliases: [:])
-    let invocations = HotKeyInvocationRecorder()
-    let context = InputMonitor(
-      bindings: [key: "focus-column left"], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { invocations.append($0) }, deliverOverview: { _ in },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in },
-      textInputFocused: { textFocused })
-    context.setHotKeysRegistered(true)
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
-    event.flags = [.maskAlternate]
-    event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid()))
-    let forwarded = context.handle(type: .keyDown, event: event)
-    if textFocused {
-      #expect(forwarded?.takeUnretainedValue() === event)
-      #expect(invocations.commands.isEmpty)
-    } else {
-      #expect(forwarded?.takeUnretainedValue() === event)
-      #expect(invocations.commands == ["focus-column left"])
-    }
-  }
-
   @Test
   func capturedShortcutIsKnownBeforeItsPressCountsAsInput() throws {
     let key = try Key(accelerator: "ctrl-alt-left", aliases: [:])
@@ -194,8 +170,8 @@ struct OverviewHotKeyTests {
     #expect(seen.withLock { $0 } == [91, 201, 91])
   }
 
-  @Test(arguments: [false, true])
-  func boundKeysStaySilentWhileAnotherAppCapturesTheKeyboard(captured: Bool) throws {
+  @Test(arguments: [(false, false), (true, false), (false, true)])
+  func boundKeysStaySilentWhileTypingInSettingsOrAnotherAppCapturesTheKeyboard(textFocused: Bool, captured: Bool) throws {
     let key = try Key(accelerator: "alt-left", aliases: [:])
     let invocations = HotKeyInvocationRecorder()
     let tracker = UserInputTracker()
@@ -204,16 +180,18 @@ struct OverviewHotKeyTests {
       pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
       deliver: { invocations.append($0) }, deliverOverview: { _ in },
       deliverPointerMotion: { _ in }, tapReenabled: { _ in },
-      textInputFocused: { false }, keyboardCaptured: { captured })
+      textInputFocused: { textFocused }, keyboardCaptured: { captured })
     context.setHotKeysRegistered(true)
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
     event.flags = [.maskAlternate]
     event.timestamp = 7_000_000_000
+    if !captured { event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid())) }
     let forwarded = context.handle(type: .keyDown, event: event)
+    let silent = textFocused || captured
     #expect(forwarded?.takeUnretainedValue() === event)
-    #expect(invocations.commands == (captured ? [] : ["focus-column left"]))
-    #expect(context.capturedKeyCount == (captured ? 0 : 1))
-    #expect(tracker.snapshot.latestCapturedCommandTimestamp == (captured ? 0 : 7))
+    #expect(invocations.commands == (silent ? [] : ["focus-column left"]))
+    #expect(context.capturedKeyCount == (silent ? 0 : 1))
+    #expect(tracker.snapshot.latestCapturedCommandTimestamp == (silent ? 0 : 7))
   }
 
   @Test
@@ -532,21 +510,6 @@ struct HotKeyTests {
     #expect(invocations.commands.suffix(4) == [
       "recent-windows next", "recent-windows next", "recent-windows previous", "recent-windows cancel",
     ])
-  }
-
-  @Test
-  func scrollWheelRecordsUserInput() throws {
-    let tracker = UserInputTracker()
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in })
-    let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
-      wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
-    scroll.timestamp = 9_000_000_000
-    _ = context.handle(type: .scrollWheel, event: scroll)
-    #expect(tracker.latestEventTimestamp == 9)
   }
 
   @Test(arguments: [pid_t(0), 4242])

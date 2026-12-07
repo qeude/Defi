@@ -56,7 +56,7 @@ struct NativeFocusTests {
       latestCommandInputTimestamp: newerCommand ? 11 : 9
     )
     #expect(accepted == !newerCommand)
-    if accepted { _ = focusWindow(fixture.external.id, state: &fixture.state) }
+    if accepted { #expect(focusWindow(fixture.external.id, state: &fixture.state)) }
     #expect(fixture.state.selectedWindowID(on: monitorID)
       == (newerCommand ? fixture.selected.id : fixture.external.id))
     #expect(fixture.state.monitors[0].activeWorkspace
@@ -577,41 +577,29 @@ struct NativeFocusTests {
   }
 
   @Test
-  func selectedRemovalPreservesWorkspaceAgainstAutomaticExternalFocus() throws {
+  func selectedRemovalKeepsFocusLocalUntilNewerInput() throws {
     var fixture = try makeRemovalFixture()
     let guardToken = try removeSelectedWindow(
       keeping: [fixture.localFallback, fixture.external],
       from: &fixture
     )
-
-    #expect(
+    func decision(nativeFocus: Window?, latestUserInputTimestamp: Double) -> WindowRemovalFocusDecision {
       windowRemovalFocusDecision(
         guard: guardToken,
-        nativeFocusedWindowID: fixture.external.id,
-        nativeFocusChanged: true,
-        latestUserInputTimestamp: 10,
+        nativeFocusedWindowID: nativeFocus?.id,
+        nativeFocusChanged: nativeFocus != nil,
+        latestUserInputTimestamp: latestUserInputTimestamp,
         state: fixture.state
-      ) == .preserve(localFallback: fixture.localFallback.id)
-    )
-  }
-
-  @Test
-  func inputAfterRemovalAcceptsImmediateExternalFocus() throws {
-    var fixture = try makeRemovalFixture()
-    let guardToken = try removeSelectedWindow(
-      keeping: [fixture.localFallback, fixture.external],
-      from: &fixture
-    )
+      )
+    }
 
     #expect(
-      windowRemovalFocusDecision(
-        guard: guardToken,
-        nativeFocusedWindowID: fixture.external.id,
-        nativeFocusChanged: true,
-        latestUserInputTimestamp: 11,
-        state: fixture.state
-      ) == .accept
-    )
+      decision(nativeFocus: fixture.external, latestUserInputTimestamp: 10)
+        == .preserve(localFallback: fixture.localFallback.id),
+      "automatic external focus cannot take the workspace")
+    #expect(
+      decision(nativeFocus: fixture.external, latestUserInputTimestamp: 11) == .accept,
+      "input after the removal accepts external focus")
     #expect(
       windowRemovalFocusGuard(
         previousMonitorID: monitorID,
@@ -622,45 +610,12 @@ struct NativeFocusTests {
         latestUserInputTimestamp: 11
       ) == nil
     )
-  }
+    #expect(decision(nativeFocus: fixture.localFallback, latestUserInputTimestamp: 10) == .accept)
 
-  @Test
-  func localNativeFallbackIsAccepted() throws {
-    var fixture = try makeRemovalFixture()
-    let guardToken = try removeSelectedWindow(
-      keeping: [fixture.localFallback, fixture.external],
-      from: &fixture
-    )
-
-    #expect(
-      windowRemovalFocusDecision(
-        guard: guardToken,
-        nativeFocusedWindowID: fixture.localFallback.id,
-        nativeFocusChanged: true,
-        latestUserInputTimestamp: 10,
-        state: fixture.state
-      ) == .accept
-    )
-  }
-
-  @Test
-  func delayedRemovalFallbackCarriesMonitorForViewportAlignment() throws {
-    var fixture = try makeRemovalFixture()
-    let guardToken = try removeSelectedWindow(
-      keeping: [fixture.localFallback, fixture.external],
-      from: &fixture
-    )
-    let decision = windowRemovalFocusDecision(
-      guard: guardToken,
-      nativeFocusedWindowID: nil,
-      nativeFocusChanged: false,
-      latestUserInputTimestamp: 10,
-      state: fixture.state
-    )
-
+    let delayed = decision(nativeFocus: nil, latestUserInputTimestamp: 10)
     #expect(
       guardedWindowRemovalFocusAction(
-        decision: decision,
+        decision: delayed,
         focusGuard: guardToken,
         newlyCreated: true
       )
@@ -668,11 +623,12 @@ struct NativeFocusTests {
           windowID: fixture.localFallback.id,
           monitorID: monitorID,
           inputTimestamp: 10
-        )
+        ),
+      "the delayed fallback carries its monitor for viewport alignment"
     )
     #expect(
       guardedWindowRemovalFocusAction(
-        decision: decision,
+        decision: delayed,
         focusGuard: guardToken,
         newlyCreated: false
       ) == nil

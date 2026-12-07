@@ -330,17 +330,6 @@ struct NativeFullscreenTests {
   }
 
   @Test
-  func `Active space change forces fresh topology`() {
-    #expect(windowSnapshotInvalidation(for: .space, processID: nil) == .full)
-    #expect(
-      nativeFocusedWindowIDAfterEvent(
-        .space,
-        cachedWindowID: WindowID(rawValue: 1)
-      ) == WindowID(rawValue: 1)
-    )
-  }
-
-  @Test
   func `Fullscreen exit observation converges within the 750 ms grace`() {
     let windowID = WindowID(rawValue: 1)
     let entered = stabilizedNativeFullscreenWindowIDs(

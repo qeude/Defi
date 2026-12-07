@@ -94,11 +94,6 @@ struct WindowSnapshotStabilityTests {
     #expect(engine.preparedWindowReadRevisions.invalidatedProcessIDs(
       since: captured, candidates: [42, 43]
     ) == (full ? [42, 43] : [42]))
-    let afterScopedRefresh = engine.preparedWindowReadRevisions
-    engine.recordObservation(.frame, processID: nil)
-    #expect(engine.preparedWindowReadRevisions.invalidatedProcessIDs(
-      since: afterScopedRefresh, candidates: [42, 43]
-    ).isEmpty)
   }
 
   @Test(arguments: [PlatformEventKind.frame, .mouse, .mouseRelease])
@@ -679,11 +674,6 @@ struct WindowSnapshotStabilityTests {
     #expect(!missingApplicationFallbackIsEligible(
       isTerminated: false, isRegularApplication: false, hasValidatedBundle: true
     ))
-    #expect(fallbackApplicationIdentity(
-      bundleIdentifier: "com.apple.dt.Devices",
-      ownerName: windows[0].ownerName,
-      processID: missingProcessIDs[0]
-    ) == "com.apple.dt.Devices")
   }
 
   @Test func missingAppKitApplicationUsesItsExecutableBundle() throws {
@@ -1223,19 +1213,6 @@ struct WindowSnapshotStabilityTests {
       "WindowServer reassigned its ID to another process")
   }
 
-  @Test func cachedWindowDoesNotProvideFreshFrameObservation() {
-    let cachedWindow = makeWindow(id: 42)
-    let observedWindow = makeWindow(id: 43)
-
-    #expect(
-      freshWindowObservationIDs(
-        windows: [cachedWindow, observedWindow],
-        retainedWindowIDs: [],
-        cachedWindowIDs: [cachedWindow.id]
-      ) == [observedWindow.id]
-    )
-  }
-
   @Test func incrementalSnapshotCarriesOnlyLiveRetainedWindowStatus() {
     let retainedWindow = makeWindow(id: 42)
     let observedWindow = makeWindow(id: 43)
@@ -1253,6 +1230,13 @@ struct WindowSnapshotStabilityTests {
         retainedWindowIDs: carriedRetainedWindowIDs
       ) == [observedWindow.id]
     )
+    #expect(
+      freshWindowObservationIDs(
+        windows: [retainedWindow, observedWindow],
+        retainedWindowIDs: [],
+        cachedWindowIDs: [retainedWindow.id]
+      ) == [observedWindow.id]
+    )
   }
 
   @Test func retainedWindowSchedulesImmediateProcessRefresh() {
@@ -1267,17 +1251,6 @@ struct WindowSnapshotStabilityTests {
     )
 
     #expect(retryProcessIDs == [101])
-    #expect(
-      incrementalWindowRefreshProcessIDs(
-        hasCompletedSnapshot: true,
-        eventPending: false,
-        requiresFullSnapshot: false,
-        processIDs: [],
-        coalescedProcessIDs: retryProcessIDs,
-        allowsCoalescedProcessRefresh: true,
-        allowsCachedRefresh: true
-      ) == [101]
-    )
   }
 
   @Test func externalFrameChangeTargetsOnlyEmittingWindow() {

@@ -69,10 +69,16 @@ struct AppUpdaterTests {
   func swapWaitsForTheDaemonThenReplacesTheApp() throws {
     let (root, installed, staged, staging) = try swapFixture()
     defer { try? FileManager.default.removeItem(at: root) }
-    let daemon = try run("/bin/sleep", ["1"], wait: false)
+    // The stand-in daemon lives until its input closes.
+    let daemon = Process(), input = Pipe()
+    daemon.executableURL = URL(filePath: "/bin/cat")
+    daemon.standardInput = input
+    daemon.standardOutput = FileHandle.nullDevice
+    try daemon.run()
 
     let swap = try runSwap(pid: daemon.processIdentifier, installed, staged, staging)
     #expect(try marker(in: installed) == "old")
+    try input.fileHandleForWriting.close()
     swap.waitUntilExit()
 
     #expect(!daemon.isRunning)

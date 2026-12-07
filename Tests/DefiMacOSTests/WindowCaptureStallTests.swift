@@ -20,10 +20,10 @@ struct WindowCaptureStallTests {
       return []
     }
     // As many at once as a landing, a window opening and the desktop refresh can start.
-    for id in 0..<stalls {
-      Task.detached(priority: .userInitiated) { #expect(capture([CGWindowID(id)]) == nil) }
+    let callers = (0..<stalls).map { id in
+      Task.detached(priority: .userInitiated) { capture([CGWindowID(id)]) }
     }
-    try? await Task.sleep(for: .milliseconds(300))
+    for caller in callers { #expect(await caller.value == nil) }
     #expect(capture([99]) == nil)
     let started = calls.withLock { $0 }
     #expect(started < stalls, "No capture starts while one is stalled")

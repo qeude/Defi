@@ -21,6 +21,22 @@ struct LosslessTOMLDocumentTests {
     #expect(result.hasSuffix("[input]\nfocus_follows_mouse = true\n"))
   }
 
+  @Test(arguments: ["layout.monitors.LG", "layout.monitors.\"LG\"", " layout . monitors . 'LG' "])
+  func dottedTableEditsTheHeaderHoweverTheFileSpellsIt(header: String) throws {
+    var document = LosslessTOMLDocument(
+      "[layout]\ndefault_column_width = 0.7\n\n[\(header)]\ndefault_column_width = 0.6\n")
+    document.set(table: "layout.monitors.LG", key: "preset_column_widths", value: "[0.3, 0.6]")
+    #expect(try Config.decode(Data(document.render().utf8)).layout.monitors == [
+      "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6, presetColumnWidths: [0.3, 0.6]),
+    ])
+    document.set(table: "layout.monitors.LG", key: "default_column_width", value: nil)
+    #expect(try Config.decode(Data(document.render().utf8)).layout.monitors == [
+      "LG": MonitorLayoutConfig(presetColumnWidths: [0.3, 0.6]),
+    ])
+    document.removeTable("layout.monitors.LG")
+    #expect(document.render() == "[layout]\ndefault_column_width = 0.7\n\n")
+  }
+
   @Test
   func removingAnOverrideKeepsItsInlineComment() {
     var document = LosslessTOMLDocument(

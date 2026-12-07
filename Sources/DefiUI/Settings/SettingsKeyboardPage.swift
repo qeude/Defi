@@ -59,17 +59,26 @@ struct KeyboardSettingsView: View {
   }
 
   private func prepareReveal() {
-    if case .shortcut(let command) = request.destination,
-      SettingsShortcutActions.commands(workspaces: model.config.workspaces.names, rows: model.shortcutRows).contains(command)
-    {
-      search.set(.command(command))
-    } else if case .command = search.filter {
-      search.set(.query(""))
-    } else if case .option = request.destination, search.filter.isActive {
-      // A typed shortcut search hides the full list that holds the option; a plain page switch keeps it.
-      search.set(.query(""))
+    let commands = SettingsShortcutActions.commands(workspaces: model.config.workspaces.names, rows: model.shortcutRows)
+    if let filter = shortcutFilter(revealing: request.destination, from: search.filter, commands: commands) {
+      search.set(filter)
     }
   }
+}
+
+/// The shortcut search a reveal leaves the Keyboard page on; nil keeps the current one.
+func shortcutFilter(
+  revealing destination: SettingsDestination, from current: SettingsShortcutFilter, commands: [String]
+) -> SettingsShortcutFilter? {
+  if case .shortcut(let command) = destination, commands.contains(command) {
+    return .command(command)
+  } else if case .command = current {
+    return .query("")
+  } else if case .option = destination, current.isActive {
+    // A typed shortcut search hides the full list that holds the option; a plain page switch keeps it.
+    return .query("")
+  }
+  return nil
 }
 
 /// The shortcut search, apart from the page: the field writes the text, the results read the filter,

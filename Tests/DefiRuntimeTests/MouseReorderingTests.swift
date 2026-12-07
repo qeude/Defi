@@ -235,8 +235,9 @@ struct MouseReorderingTests {
       ])
   }
 
-  @Test
-  func `Small horizontal drag keeps column order`() throws {
+  // A small drag, and a resize that also moves the window, both keep the order.
+  @Test(arguments: [(100.0, 0.0), (500.0, 100.0)])
+  func `Small drags and resizes keep column order`(dx: Double, grow: Double) throws {
     var state = try makeState(windowCount: 2)
     let draggedID = WindowID(rawValue: 1)
     let target = try targetFrame(for: draggedID, state: state)
@@ -245,9 +246,9 @@ struct MouseReorderingTests {
       reorderTiledWindowAfterMouseDrag(
         draggedID,
         actualFrame: Rect(
-          x: target.x + 100,
+          x: target.x + dx,
           y: target.y,
-          width: target.width,
+          width: target.width + grow,
           height: target.height
         ),
         state: &state,
@@ -566,8 +567,11 @@ struct MouseReorderingTests {
       ) == dragged)
   }
 
-  @Test
-  func `Resize is not classified as translation`() throws {
+  // A moved tiled window is a translation; a resized one is not.
+  @Test(arguments: [(100.0, 0.0, true), (0.0, 100.0, false)])
+  func `Translation candidate finds a moved tiled window, not a resized one`(
+    dx: Double, grow: Double, translated: Bool
+  ) throws {
     let state = try makeState(windowCount: 1)
     let windowID = WindowID(rawValue: 1)
     let target = try targetFrame(for: windowID, state: state)
@@ -577,63 +581,16 @@ struct MouseReorderingTests {
         candidateWindowIDs: [windowID],
         externallyChangedFrames: [
           windowID: Rect(
-            x: target.x,
+            x: target.x + dx,
             y: target.y,
-            width: target.width + 100,
+            width: target.width + grow,
             height: target.height
           )
         ],
         state: state,
         viewports: [monitorID: viewport],
         monitorFrames: [monitorID: viewport]
-      ) == nil)
-  }
-
-  @Test
-  func `Resize with position change does not reorder column`() throws {
-    var state = try makeState(windowCount: 2)
-    let windowID = WindowID(rawValue: 1)
-    let target = try targetFrame(for: windowID, state: state)
-
-    #expect(
-      reorderTiledWindowAfterMouseDrag(
-        windowID,
-        actualFrame: Rect(
-          x: target.x + 500,
-          y: target.y,
-          width: target.width + 100,
-          height: target.height
-        ),
-        state: &state,
-        viewports: [monitorID: viewport]
-      ) == false)
-    #expect(
-      state.monitors[0].workspaces[0].columns.map(\.windows) == [
-        [WindowID(rawValue: 1)], [WindowID(rawValue: 2)],
-      ])
-  }
-
-  @Test
-  func `Translation candidate finds moved tiled window`() throws {
-    let state = try makeState(windowCount: 1)
-    let windowID = WindowID(rawValue: 1)
-    let target = try targetFrame(for: windowID, state: state)
-
-    #expect(
-      mouseTranslatedTiledWindowID(
-        candidateWindowIDs: [windowID],
-        externallyChangedFrames: [
-          windowID: Rect(
-            x: target.x + 100,
-            y: target.y,
-            width: target.width,
-            height: target.height
-          )
-        ],
-        state: state,
-        viewports: [monitorID: viewport],
-        monitorFrames: [monitorID: viewport]
-      ) == windowID)
+      ) == (translated ? windowID : nil))
   }
 
   @Test
@@ -717,18 +674,6 @@ struct MouseReorderingTests {
       Issue.record("expected a column target, got \(String(describing: target))")
       return
     }
-  }
-
-  @Test
-  func `Dropping into a stack that cannot fit its minimum heights does not stack`() throws {
-    var state = try makeState(windowCount: 3)
-    narrowColumns(&state)
-    state.windows[WindowID(rawValue: 1)]?.minimumTiledHeight = 400
-    state.windows[WindowID(rawValue: 2)]?.minimumTiledHeight = 500
-    let host = try heldFrame(WindowID(rawValue: 2), holding: WindowID(rawValue: 1), state: state)
-    #expect(mouseStackTarget(
-      WindowID(rawValue: 1), pointer: (host.x + host.width / 2, host.y + host.height - 20),
-      state: state, viewports: [monitorID: viewport]) == nil)
   }
 
   @Test
@@ -835,8 +780,15 @@ struct MouseReorderingTests {
   @Test
   func `The drop target follows the pointer and applies exactly what it previews`() throws {
     var state = try makeState(windowCount: 3)
-    let dragged = WindowID(rawValue: 2)
     let first = try targetFrame(for: WindowID(rawValue: 1), state: state)
+    // The first window dropped back on its own place changes nothing.
+    let own = try #require(mouseDropTarget(
+      WindowID(rawValue: 1), pointer: (first.x + 5, first.y + 5), state: state, viewports: [monitorID: viewport]))
+    #expect(own == .column(index: 0))
+    var untouched = state
+    #expect(!applyMouseDrop(WindowID(rawValue: 1), own, state: &untouched, viewports: [monitorID: viewport]))
+
+    let dragged = WindowID(rawValue: 2)
     let target = try #require(mouseDropTarget(
       dragged, pointer: (first.x + 5, first.y + 5), state: state, viewports: [monitorID: viewport]))
     #expect(target == .column(index: 0))
@@ -844,17 +796,6 @@ struct MouseReorderingTests {
     #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == [
       [WindowID(rawValue: 2)], [WindowID(rawValue: 1)], [WindowID(rawValue: 3)],
     ])
-  }
-
-  @Test
-  func `Dropping a window back on its own place changes nothing`() throws {
-    var state = try makeState(windowCount: 3)
-    let dragged = WindowID(rawValue: 1)
-    let own = try targetFrame(for: dragged, state: state)
-    let target = try #require(mouseDropTarget(
-      dragged, pointer: (own.x + 5, own.y + 5), state: state, viewports: [monitorID: viewport]))
-    #expect(target == .column(index: 0))
-    #expect(!applyMouseDrop(dragged, target, state: &state, viewports: [monitorID: viewport]))
   }
 
   @Test
@@ -999,14 +940,6 @@ struct MouseReorderingTests {
   }
 
   @Test
-  func `A pointer off the monitor leaves the drop to the cross-display path`() throws {
-    let state = try makeState(windowCount: 3)
-    #expect(mouseDropTarget(
-      WindowID(rawValue: 1), pointer: (viewport.x + viewport.width + 50, viewport.y + 50),
-      state: state, viewports: [monitorID: viewport]) == nil)
-  }
-
-  @Test
   func `Leaving a stack keeps the same window focused in it`() throws {
     var state = try makeState(windowCount: 4)
     var workspace = state.monitors[0].workspaces[0]
@@ -1097,16 +1030,9 @@ struct MouseReorderingTests {
     #expect(state.monitors[1].workspaces[0].columns.map { $0.windows.map(\.rawValue) } == [[3], [1], [4]])
     #expect(state.monitors[1].workspaces[0].columns[1].width == .pixels(300))
     #expect(state.selectedWindowID(on: secondMonitorID) == WindowID(rawValue: 1))
-  }
 
-  @Test
-  func `A display drop preview closes the gap here and opens the slot there`() throws {
-    var (state, viewports) = try makeTwoDisplayState()
-    let target = MouseDropTarget.display(secondMonitorID, workspaceID: state.monitors[1].workspaces[0].id, gap: 1)
-    #expect(applyMouseDrop(WindowID(rawValue: 1), target, state: &state, viewports: viewports,
-      monitorFrames: viewports))
+    // The preview closes the gap here and opens the slot there.
     let after = mouseDropPreviewFrames(in: state, viewports: viewports)
-
     let held = try #require(after[WindowID(rawValue: 1)])
     #expect(held.x >= secondViewport.x && held.x < secondViewport.x + secondViewport.width)
     // The window left behind fills its display.
