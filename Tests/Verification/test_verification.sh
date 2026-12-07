@@ -463,6 +463,9 @@ test_prove_verdicts_and_exit_codes() {
   check "the camera is an artifact" equal "$(jq -r '.base.artifacts.camera' "$out/prove.json")" "$out/bench/base/camera.jsonl"
   prove_run scenario-clean scenario ""; bench base 0; bench head 0
   verdict scenario-clean 1
+  prove_run scenario-blind scenario ""; bench base 2; bench head 0
+  jq '.blind_actions = 3' "$out/bench/head/summary.json" > "$out/s" && mv "$out/s" "$out/bench/head/summary.json"
+  verdict scenario-blind 3
   prove_run scenario-app scenario ""; bench base 2; bench head 0 stopped
   verdict scenario-app 2
   prove_run scenario-error scenario ""; bench base 2; echo "== head" >> "$out/bench.log"; echo running >> "$out/bench.log"

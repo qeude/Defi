@@ -91,7 +91,8 @@ side_status() { # side_status SIDE: the side's outcome as JSON
         def at: (capture("-(?<t>[0-9]+\\.[0-9]+)-trace\\.txt$").t | tonumber)? // null;
         ($traces | map({f: ., t: at}) | map(select(.t != null)) | sort_by(.t)) as $timed
         | .scenarios[$s] as $c
-        | if $c == null then {status: "error", artifacts: {log: $log}} else
+        | if $c == null or (.blind_actions // 0) > 0 or (.camera_errors // [] | length) > 0
+          then {status: "error", artifacts: {log: $log}} else
           ($c[if $k == "" then "defects" else $k end] // 0) as $n
           | {status: (if $n > 0 then "failed" else "passed" end), defects: $n, counts: $c,
              examples: [.examples | to_entries[] | select($k == "" or .key == $k) | .key as $kind | .value[]
@@ -198,7 +199,7 @@ BASE_SHA="$(git rev-parse --verify "$BASE^{commit}")" || exit 2
 HEAD_SHA="$(git rev-parse HEAD)"
 HEAD_LABEL="$HEAD_SHA"
 [[ -z "$(git status --porcelain)" ]] || HEAD_LABEL="$HEAD_SHA-dirty"
-OUT="$ROOT/dist/prove/$(date +%Y%m%d-%H%M%S)"
+OUT="$ROOT/dist/prove/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$OUT/base" "$OUT/head" "$CACHE/bundles"
 TARGET="$FILTER"; [[ "$MODE" == test ]] || TARGET="$SCENARIO"
 jq -n --arg mode "$MODE" --arg target "$TARGET" --arg kind "$KIND" --arg base "$BASE" --arg base_sha "$BASE_SHA" \
