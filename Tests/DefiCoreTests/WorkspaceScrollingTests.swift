@@ -301,10 +301,10 @@ struct ScrollGestureSnapTests {
 
   @Test(arguments: [
     // From the view at 0, half-width columns rest as a key press places them: 0, 0, 0.5, 1.
-    // Springing back keeps the selection; otherwise focus goes to the furthest column
-    // resting there in the gesture's direction, and a flick reaches the next resting place
-    // at most.
-    (0.0, 0.1, 0, 0.0),
+    // As in Niri, focus goes to the furthest column resting there in the gesture's direction,
+    // even when the strip springs back; a flick reaches the next resting place at most.
+    (0.0, 0.1, 1, 0.0),
+    (0.1, 0.05, 0, 0.0),
     (0.2, 0.3, 2, 0.5),
     (0.4, 0.3, 2, 0.5),
     (0.0, 9.0, 2, 0.5),
@@ -319,6 +319,34 @@ struct ScrollGestureSnapTests {
       rest: 0, current: current, projected: projected))
     #expect(snap.column == column)
     #expect(abs(snap.offset - offset) < 1e-9)
+  }
+
+  @Test(arguments: [
+    // Two half-width columns both rest at 0 unless centred (-0.25 and 0.25): as in Niri, the
+    // strip springs back and the column in the direction the fingers were moving takes focus.
+    // Centred, each column rests apart and a nudge springs back to the selected one.
+    (CenterFocusedColumn.never, 0, 0.3, 0.645, 1),
+    (.never, 0, 0.05, 0.1, 1),
+    (.never, 0, 0.3, 0.2, 0),
+    (.never, 1, -0.3, -0.645, 0),
+    (.never, 1, 0.3, 0.645, 1),
+    (.onOverflow, 0, 0.3, 0.645, 1),
+    (.onOverflow, 1, -0.05, -0.1, 0),
+    (.always, 0, 0.395, 0.5, 1),
+    (.always, 0, -0.2, -0.15, 0),
+  ])
+  func `A swipe moves focus between two columns that fit together`(
+    centering: CenterFocusedColumn, focused: Int, released: Double, projected: Double, column: Int
+  ) throws {
+    let settings = LayoutSettings(centerFocusedColumn: centering)
+    let two = Workspace(
+      id: WorkspaceID(rawValue: "1"),
+      columns: (1...2).map { Column(window: WindowID(rawValue: UInt64($0)), width: .fraction(0.5)) },
+      focusedColumn: focused)
+    let rest = focusedColumnScrollTarget(workspace: two, viewport: viewport, settings: settings).offset
+    let snap = try #require(scrollGestureSnap(workspace: two, viewport: viewport, settings: settings,
+      rest: rest, current: rest + released, projected: rest + projected))
+    #expect(snap.column == column)
   }
 
   @Test
