@@ -396,6 +396,12 @@ test_test_waits_need_a_reason() {
   check "an explained sleep passes" "$ROOT/script/check_test_waits.sh" "$dir"
 }
 
+test_agent_context_budget_is_current() {
+  CURRENT=agent-context
+  # A change to AGENTS.md or a skill updates the budget in the same commit, so review sees the cost.
+  check "budget matches script/agent_context.sh" equal "$("$ROOT/script/agent_context.sh")" "$(cat "$ROOT/.agents/context-budget.txt")"
+}
+
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.
 tests=($(declare -F | awk '{print $3}' | grep '^test_'))
 pids=()
