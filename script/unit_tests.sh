@@ -23,10 +23,10 @@ files_digest() { find "$@" -type f -print0 | sort -z | xargs -0 shasum -a 256 | 
 
 # stale NAME KEY: whether NAME last passed with another KEY; stages KEY for record_passed.
 stale() {
-  echo "$2" > "$PASSED/$1.next"
+  echo "$2" > "$PASSED/$1.next.$$"
   [[ "$(cat "$PASSED/$1" 2>/dev/null)" != "$2" ]]
 }
-record_passed() { local name; for name in "$@"; do mv "$PASSED/$name.next" "$PASSED/$name"; done; }
+record_passed() { local name; for name in "$@"; do mv "$PASSED/$name.next.$$" "$PASSED/$name"; done; }
 
 cd "$ROOT"
 mkdir -p "$PASSED"
@@ -49,7 +49,7 @@ workflow=()
 stale workflow "$(files_digest script Tests/Verification Sources Support)" && workflow=(workflow)
 
 workflow_log="$(mktemp)"
-trap 'rm -f "$workflow_log"' EXIT
+trap 'rm -f "$workflow_log" "$PASSED"/*.next.$$' EXIT
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 swift=""
 if [[ ${#bundles[@]} -gt 0 ]]; then
