@@ -82,5 +82,6 @@ jobs:
           bash Tests/Release/test_install_script.sh
           bash Tests/Verification/test_perf_report.sh
           bash Tests/Verification/test_fluidity_probe.sh
+          bash Tests/Verification/test_glitch_table.sh
           # AGENTS.md: developer tools are bash or Swift, never Python.
           [[ -z "$(git ls-files '*.py')" ]] || { echo "::error::Python files are not allowed"; git ls-files '*.py'; exit 1; }
