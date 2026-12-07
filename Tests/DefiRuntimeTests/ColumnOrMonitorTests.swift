@@ -94,6 +94,8 @@ struct ColumnOrMonitorTests {
       monitorFrames: frames, viewports: frames)
 
     #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == [[id(1)], [id(2)]])
+    #expect(state.monitors[0].workspaces[0].focusedColumn == 1)
+    #expect(state.selectedWindowID(on: left) == id(2))
     #expect(state.monitors[1].workspaces[0].columns.map(\.windows) == [[id(10)], [id(11)], [id(3)]])
     #expect(state.selectedWindowID(on: right) == id(3))
   }

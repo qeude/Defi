@@ -120,25 +120,17 @@ struct PinColumnRuntimeTests {
     #expect(state.monitors[0].workspaces[0].columns == before)
   }
 
-  @Test
-  func `Dropping a pinned column at its own place unpins it`() throws {
-    var state = try makeState(windowCount: 3)
-    try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: viewports)
-    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
-    #expect(applyMouseDrop(WindowID(rawValue: 1), .column(index: 0), state: &state, viewports: viewports))
-    #expect(state.monitors[0].workspaces[0].columns.allSatisfy { $0.pin == nil })
-  }
-
-  @Test
-  func `Dropping a pinned column into the strip unpins it`() throws {
+  // At its own place or further into the strip.
+  @Test(arguments: [0, 2])
+  func `Dropping a pinned column into the strip unpins it`(index: Int) throws {
     var state = try makeState(windowCount: 3)
     try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: viewports)
     try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
     let dragged = WindowID(rawValue: 1)
-    #expect(applyMouseDrop(dragged, .column(index: 2), state: &state, viewports: viewports))
+    #expect(applyMouseDrop(dragged, .column(index: index), state: &state, viewports: viewports))
     let workspace = state.monitors[0].workspaces[0]
     #expect(workspace.columns.allSatisfy { $0.pin == nil })
-    #expect(workspace.columns[2].windows == [dragged])
+    #expect(workspace.columns[index].windows == [dragged])
   }
 
   @Test

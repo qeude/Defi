@@ -748,6 +748,7 @@ struct PlatformEventTests {
     #expect(nativeFocusRecoveryFallbackTarget(kept, latestEventTimestamp: 10) == nil)
     #expect(nativeFocusRecoveryFallbackTarget(request, latestEventTimestamp: 10)?.windowID
       == WindowID(rawValue: 1))
+    #expect(nativeFocusRecoveryFallbackTarget(request, latestEventTimestamp: 11) == nil)
   }
 
   @Test
@@ -1212,33 +1213,6 @@ struct PlatformEventTests {
   }
 
   @Test
-  func explicitCancellationFallbackRequiresNoNewerInput() {
-    let request = NativeFocusRecoveryRequest(
-      timestamp: 10,
-      excludingWindowID: WindowID(rawValue: 2),
-      excludingProcessID: 20,
-      fallback: NativeFocusRecoveryFallback(
-        windowID: WindowID(rawValue: 1),
-        processID: 10
-      ),
-      fallbackOnlyIfNoNewerInput: true
-    )
-
-    #expect(
-      nativeFocusRecoveryFallbackTarget(
-        request,
-        latestEventTimestamp: 10
-      )?.windowID == WindowID(rawValue: 1)
-    )
-    #expect(
-      nativeFocusRecoveryFallbackTarget(
-        request,
-        latestEventTimestamp: 11
-      ) == nil
-    )
-  }
-
-  @Test
   func eventTapReenableInvalidatesGuardedInput() {
     let tracker = UserInputTracker()
     tracker.record(timestamp: 10, focusIntent: .keyboard)
@@ -1353,6 +1327,7 @@ struct PlatformEventTests {
         cachedWindowID: windowID
       ) == windowID
     )
+    #expect(nativeFocusedWindowIDAfterEvent(.space, cachedWindowID: windowID) == windowID)
   }
 
   @Test
@@ -1842,6 +1817,7 @@ struct PlatformEventTests {
       (.applicationVisibility, nil, .full),
       (.focus, 7, .process(7)),
       (.focus, nil, .full),
+      (.space, nil, .full),
     ] as [(PlatformEventKind, pid_t?, WindowSnapshotInvalidation)]
   )
   func windowTopologyUsesPIDButGeneralApplicationEventsStayGlobal(

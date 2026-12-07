@@ -18,18 +18,12 @@ struct SettingsSearchTests {
     ("screen margins", .option(.screenMargins)), ("enable animations", .option(.animations)),
     ("preset_window_heights", .option(.heightPresets)), ("height presets", .option(.heightPresets)),
     ("animation.stiffness", .option(.animationStiffness)), ("overshoot", .option(.animationDamping)),
+    ("center lone column", .option(.centerLoneColumn)),
+    ("layout.always_center_single_column", .option(.centerLoneColumn)), ("single column", .option(.centerLoneColumn)),
   ] as [(String, SettingsDestination)])
   func queryFindsDestinationFirst(query: String, destination: SettingsDestination) {
     let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
     #expect(results.first?.destination == destination)
-  }
-
-  @Test(arguments: [
-    "center lone column", "layout.always_center_single_column", "single column",
-  ])
-  func findsTheLoneColumnToggle(query: String) throws {
-    let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
-    #expect(results.first?.destination == .option(.centerLoneColumn))
   }
 
   @Test(arguments: ["  RESERVED_TOP \n", "Layout.reserved_top", "reserved top area"])

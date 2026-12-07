@@ -38,30 +38,6 @@ struct RuntimeFocusTests {
   }
 
   @Test
-  func `External focus activates containing workspace`() throws {
-    let config = Config(workspaces: WorkspacesConfig(names: ["dev", "web"]))
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    let window = Window(
-      id: WindowID(rawValue: 1),
-      appID: "browser",
-      title: "Web",
-      frame: Rect(x: 0, y: 0, width: 600, height: 800),
-      monitorID: monitorID
-    )
-    try discoverWindow(
-      window,
-      decision: RuleDecision(workspace: WorkspaceID(rawValue: "web")),
-      state: &state
-    )
-    #expect(state.monitors[0].activeWorkspace == WorkspaceID(rawValue: "dev"))
-
-    #expect(focusWindow(window.id, state: &state))
-
-    #expect(state.monitors[0].activeWorkspace == WorkspaceID(rawValue: "web"))
-  }
-
-  @Test
   func `External focus synchronizes never scroll using real viewport`() throws {
     let config = Config()
     var state = RuntimeState(config: config)

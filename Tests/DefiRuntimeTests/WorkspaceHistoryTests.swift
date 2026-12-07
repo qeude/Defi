@@ -44,6 +44,9 @@ struct WorkspaceHistoryTests {
     var state = makeState()
     try run(.focusWorkspace(.named("two")), &state)
     #expect(state.monitors[0].previousWorkspace == one)
+    state.monitors[0].activeWorkspace = two
+    #expect(state.monitors[0].previousWorkspace == one,
+      "writing the active workspace again leaves the history alone")
 
     try run(.focusWorkspace(.lastActive), &state)
     #expect(active(state) == one)
@@ -81,16 +84,6 @@ struct WorkspaceHistoryTests {
     try run(.focusWorkspace(.lastActive), &state)
 
     #expect(active(state) == one)
-  }
-
-  @Test
-  func `Writing the active workspace again leaves the history alone`() throws {
-    var state = makeState()
-    try run(.focusWorkspace(.named("two")), &state)
-
-    state.monitors[0].activeWorkspace = two
-
-    #expect(state.monitors[0].previousWorkspace == one)
   }
 
   @Test

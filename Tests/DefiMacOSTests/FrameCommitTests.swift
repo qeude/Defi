@@ -582,7 +582,7 @@ struct FrameCommitTests {
     #expect(!frameWriteIntent(reference: native, target: target,
       positionsOnly: true, horizontalOnly: true).position)
     #expect(frameWriteIntent(reference: native, target: target,
-      positionsOnly: true).position)
+      positionsOnly: true) == FrameWriteIntent(position: true, size: false))
     let start = CGPoint(x: -231, y: native.y)
     let destination = CGPoint(x: target.x, y: target.y)
     #expect(frameWritePosition(target: destination, from: start, horizontalOnly: true)
@@ -1205,7 +1205,7 @@ struct FrameCommitTests {
   }
 
   @Test
-  func `Skipped window keeps previous target until settlement`() {
+  func `Skipped window keeps previous target and parking state until settlement`() {
     let skipped = WindowID(rawValue: 1)
     let fast = WindowID(rawValue: 2)
     let previous: [WindowID: Rect] = [
@@ -1229,29 +1229,12 @@ struct FrameCommitTests {
 
     #expect(next[skipped] == previous[skipped])
     #expect(next[fast] == Rect(x: 20, y: 0, width: 400, height: 700))
-  }
-
-  @Test
-  func `Skipped window keeps previous parking state until settlement`() {
-    let skipped = WindowID(rawValue: 1)
-    let fast = WindowID(rawValue: 2)
-
     #expect(
       hiddenWindowsPreservingSkippedWindows(
         previous: [skipped],
         desired: [fast],
         skippedWindowIDs: [skipped]
       ) == [skipped, fast])
-  }
-
-  @Test
-  func `Ribbon navigation never plans size writes`() {
-    #expect(
-      frameWriteIntent(
-        reference: Rect(x: 800, y: 0, width: 600, height: 700),
-        target: Rect(x: 100, y: 0, width: 1_000, height: 900),
-        positionsOnly: true
-      ) == FrameWriteIntent(position: true, size: false))
   }
 
   @Test

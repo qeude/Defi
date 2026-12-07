@@ -13,12 +13,12 @@ struct TriageTests {
     #expect(options.command.isEmpty)
   }
 
-  @Test
-  func parsesTriageWithAnAgentAndSocket() throws {
-    let options = try Options(arguments: ["--socket", "/tmp/x.sock", "triage", "--agent", "codex"])
+  @Test(arguments: ["codex", "gemini", "/opt/bin/agent"])
+  func parsesTriageWithAnyAgentAndSocket(agent: String) throws {
+    let options = try Options(arguments: ["--socket", "/tmp/x.sock", "triage", "--agent", agent])
 
     #expect(options.triage)
-    #expect(options.triageAgent == "codex")
+    #expect(options.triageAgent == agent)
     #expect(options.socketURL.path == "/tmp/x.sock")
   }
 
@@ -35,53 +35,25 @@ struct TriageTests {
     }
   }
 
-  @Test
-  func requestedAgentIsUsedOnlyWhenInstalled() {
-    #expect(
-      selectTriageAgent(requested: "codex", installed: ["claude", "codex"], isInteractive: false)
-        == .use("codex"))
-    #expect(
-      selectTriageAgent(requested: "codex", installed: ["claude"], isInteractive: true)
-        == .requestedMissing("codex"))
-    #expect(
-      selectTriageAgent(requested: "claude", installed: [], isInteractive: true)
-        == .requestedMissing("claude"))
-  }
-
-  @Test
-  func parsesAnyAgentCommand() throws {
-    #expect(try Options(arguments: ["triage", "--agent", "gemini"]).triageAgent == "gemini")
-    #expect(
-      try Options(arguments: ["triage", "--agent", "/opt/bin/agent"]).triageAgent == "/opt/bin/agent")
-  }
-
-  @Test
-  func singleInstalledAgentIsUsedWithoutAsking() {
-    #expect(
-      selectTriageAgent(requested: nil, installed: ["codex"], isInteractive: false) == .use("codex"))
-  }
-
-  @Test
-  func noInstalledAgentFallsBackToPasting() {
-    #expect(
-      selectTriageAgent(requested: nil, installed: [], isInteractive: false) == .noneInstalled)
-  }
-
-  @Test
-  func terminalAlwaysAsksSoAnotherAgentCanBeNamed() {
-    #expect(selectTriageAgent(requested: nil, installed: [], isInteractive: true) == .ask([]))
-    #expect(
-      selectTriageAgent(requested: nil, installed: ["codex"], isInteractive: true) == .ask(["codex"]))
-  }
-
-  @Test
-  func bothInstalledAsksOnATerminalAndFailsWithoutOne() {
-    #expect(
-      selectTriageAgent(requested: nil, installed: ["claude", "codex"], isInteractive: true)
-        == .ask(["claude", "codex"]))
-    #expect(
-      selectTriageAgent(requested: nil, installed: ["claude", "codex"], isInteractive: false)
-        == .needsTerminal)
+  @Test(arguments: [
+    // A requested agent is used only when installed.
+    ("codex", ["claude", "codex"], false, TriageAgentChoice.use("codex")),
+    ("codex", ["claude"], true, .requestedMissing("codex")),
+    ("claude", [], true, .requestedMissing("claude")),
+    // A single installed agent is used without asking; none falls back to pasting.
+    (nil, ["codex"], false, .use("codex")),
+    (nil, [], false, .noneInstalled),
+    // A terminal always asks, so another agent can be named.
+    (nil, [], true, .ask([])),
+    (nil, ["codex"], true, .ask(["codex"])),
+    (nil, ["claude", "codex"], true, .ask(["claude", "codex"])),
+    // Without a terminal, two installed agents fail.
+    (nil, ["claude", "codex"], false, .needsTerminal),
+  ] as [(String?, [String], Bool, TriageAgentChoice)])
+  func selectsTheTriageAgent(
+    requested: String?, installed: [String], isInteractive: Bool, expected: TriageAgentChoice
+  ) {
+    #expect(selectTriageAgent(requested: requested, installed: installed, isInteractive: isInteractive) == expected)
   }
 
   @Test

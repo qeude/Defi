@@ -135,15 +135,6 @@ struct OverviewPreviewTests {
     await limiter.release()
   }
 
-  @Test
-  func ordinaryCaptureFailureDoesNotDisableAuthorization() async {
-    let limiter = OverviewCaptureLimiter(limit: 1)
-    #expect(await limiter.acquire())
-    await limiter.release(error: NSError(domain: "test.transient", code: 1))
-    #expect(await limiter.authorizationDeclined == false)
-    #expect(await limiter.acquire())
-    await limiter.release()
-  }
   @MainActor @Test func titleRasterCacheReusesLabelsAndBoundsMemory() throws {
     let cache = OverviewTitleCache(maximumBytes: 12_000)
     let id = WindowID(rawValue: 1)

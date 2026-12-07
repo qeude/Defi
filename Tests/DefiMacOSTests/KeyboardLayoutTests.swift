@@ -98,20 +98,19 @@ struct KeyboardLayoutResolverTests {
     }
   }
 
-  @Test(arguments: ["US", "French", "Dvorak"])
+  // "ABC" is read on a Japanese (JIS) keyboard.
+  @Test(arguments: ["US", "French", "Dvorak", "ABC"])
   func defaultsLandOnTheKeysTheLayoutPrints(name: String) throws {
-    let result = try chords(Config(), installed(name))
+    let result = try chords(Config(), installed(name, type: name == "ABC" ? jis : ansi))
     for row in defaultRows {
-      let expected = name == "US" ? row.us : name == "French" ? row.french : row.dvorak
+      let expected = switch name {
+      case "US": row.us
+      case "French": row.french
+      case "Dvorak": row.dvorak
+      default: row.jis
+      }
       #expect(result[row.accelerator] == expected, "\(name) \(row.accelerator)")
     }
-  }
-
-  @Test
-  func japaneseKeyboardUsesTheKeysItPrints() throws {
-    #expect(KBGetLayoutType(Int16(jis)) == OSType(kKeyboardJIS))
-    let result = try chords(Config(), installed("ABC", type: jis))
-    for row in defaultRows { #expect(result[row.accelerator] == row.jis, "JIS \(row.accelerator)") }
   }
 
   @Test
@@ -150,6 +149,7 @@ struct KeyboardLayoutResolverTests {
   @Test
   func keysTheHardwareLacksPrintNothing() throws {
     let iso: UInt32 = 92
+    #expect(KBGetLayoutType(Int16(jis)) == OSType(kKeyboardJIS))
     #expect(try installed("ABC", type: ansi).characters[[]]?[10] == nil)
     #expect(try installed("ABC", type: jis).characters[[]]?[10] == nil)
     #expect(try installed("ABC", type: iso).characters[[]]?[10] == "§")
@@ -268,6 +268,7 @@ struct KeyboardLayoutResolverTests {
     let result = try resolution(config, installed("US"))
     #expect(result.keys.contains { $0.value.accelerator == "ctrl-alt-_" && chord($0.key) == "ctrl-alt-shift-27" })
     #expect(result.inactive == ["ctrl-alt-é": .absentFromLayout])
+    #expect(result.keys.count == config.keys.count - 1, "Only the missing literal is inactive")
   }
 
   @Test
@@ -318,14 +319,6 @@ struct KeyboardLayoutResolverTests {
     let result = try resolveHotKeys(bound, aliases: [:], layout: layout)
     #expect(result.keys.map { "\(chord($0.key)) \($0.value.accelerator)" }.sorted()
       == ["ctrl-alt-0 ctrl-alt-minus", "ctrl-alt-27 ctrl-alt-x", "ctrl-alt-shift-0 ctrl-alt-shift-minus"])
-  }
-
-  @Test
-  func unknownLiteralsAreInactiveOnlyForThatBinding() throws {
-    let config = Config(keys: ["ctrl-alt-ж": "maximize-column"])
-    let result = try resolution(config, installed("US"))
-    #expect(result.inactive == ["ctrl-alt-ж": .absentFromLayout])
-    #expect(result.keys.count == Config().keys.count)
   }
 
   @Test

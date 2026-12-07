@@ -112,28 +112,21 @@ struct WindowLayoutTests {
     ).map(\.frame)
   }
 
-  @Test
-  func `A column that snaps narrower keeps its gaps and the next column absorbs it`() {
-    #expect(halfColumns(settled: [1: 1266]) == [
-      Rect(x: 8, y: 8, width: 1266, height: 1384),
-      Rect(x: 1282, y: 8, width: 1270, height: 1384),
-    ])
-  }
-
-  @Test
-  func `A last column that snaps is absorbed by the previous column`() {
-    #expect(halfColumns(settled: [2: 1266]) == [
-      Rect(x: 8, y: 8, width: 1270, height: 1384),
-      Rect(x: 1286, y: 8, width: 1266, height: 1384),
-    ])
-  }
-
-  @Test
-  func `A column that snaps wider shrinks the next column by as much`() {
-    #expect(halfColumns(settled: [1: 1271]) == [
-      Rect(x: 8, y: 8, width: 1271, height: 1384),
-      Rect(x: 1287, y: 8, width: 1265, height: 1384),
-    ])
+  @Test(arguments: [
+    // A column that snaps narrower keeps its gaps and the next column absorbs it.
+    ([1: 1266], [Rect(x: 8, y: 8, width: 1266, height: 1384), Rect(x: 1282, y: 8, width: 1270, height: 1384)]),
+    // A last column that snaps is absorbed by the previous column.
+    ([2: 1266], [Rect(x: 8, y: 8, width: 1270, height: 1384), Rect(x: 1286, y: 8, width: 1266, height: 1384)]),
+    // A column that snaps wider shrinks the next column by as much.
+    ([1: 1271], [Rect(x: 8, y: 8, width: 1271, height: 1384), Rect(x: 1287, y: 8, width: 1265, height: 1384)]),
+    // Columns that all snap keep their gaps and leave the difference at the outer edge.
+    ([1: 1266, 2: 1266],
+      [Rect(x: 8, y: 8, width: 1266, height: 1384), Rect(x: 1282, y: 8, width: 1266, height: 1384)]),
+  ] as [([Int: Double], [Rect])])
+  func `A column that snaps keeps its gaps and its neighbour absorbs the difference`(
+    settled: [Int: Double], frames: [Rect]
+  ) {
+    #expect(halfColumns(settled: settled) == frames)
   }
 
   @Test
@@ -159,14 +152,6 @@ struct WindowLayoutTests {
     #expect(frames == [
       Rect(x: 8, y: 8, width: 1266, height: 1384),
       Rect(x: 1282, y: 10, width: 1268, height: 1380),
-    ])
-  }
-
-  @Test
-  func `Columns that all snap keep their gaps and leave the difference at the outer edge`() {
-    #expect(halfColumns(settled: [1: 1266, 2: 1266]) == [
-      Rect(x: 8, y: 8, width: 1266, height: 1384),
-      Rect(x: 1282, y: 8, width: 1266, height: 1384),
     ])
   }
 

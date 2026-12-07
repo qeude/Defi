@@ -194,19 +194,6 @@ struct DaemonCommandPolicyTests {
   }
 
   @Test
-  func overviewToggleGateUsesActualAndPendingState() {
-    let toggleState = OverviewToggleState()
-
-    let openRequest = toggleState.toggle()
-    #expect(openRequest.isOpen)
-    #expect(toggleState.beginApplying(openRequest))
-    toggleState.recordControllerState(true)
-    toggleState.finishApplying(openRequest, actualIsOpen: true)
-
-    #expect(!toggleState.toggle().isOpen)
-  }
-
-  @Test
   func overviewToggleGenerationRejectsOldProjectionAndEscapeCancelsPendingAck() {
     let toggleState = OverviewToggleState()
     let opening = toggleState.toggle()

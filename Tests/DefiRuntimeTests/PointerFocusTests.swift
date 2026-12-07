@@ -73,6 +73,12 @@ struct PointerFocusTests {
       }
     }
     let originalOffset = state.monitors[0].workspaces[0].targetScrollOffset
+    let original = state
+    #expect(pointerFocusMonitor(
+      WindowID(rawValue: 2), activeMonitorID: monitorID,
+      state: state, viewports: [monitorID: viewport], maximumScrollAmount: 0
+    ) == monitorID)
+    #expect(state == original, "the preview does not mutate the selection")
 
     let focusedMonitor = focusWindowFromPointer(
       WindowID(rawValue: 2),
@@ -140,23 +146,6 @@ struct PointerFocusTests {
   }
 
   @Test
-  func pointerFocusPreviewDoesNotMutateSelection() throws {
-    let state = try makeState(columnWidths: [0.4, 0.4])
-    let original = state
-
-    let focusedMonitor = pointerFocusMonitor(
-      WindowID(rawValue: 2),
-      activeMonitorID: monitorID,
-      state: state,
-      viewports: [monitorID: viewport],
-      maximumScrollAmount: 0
-    )
-
-    #expect(focusedMonitor == monitorID)
-    #expect(state == original)
-  }
-
-  @Test
   func pointerFocusRejectsCenteringThatWouldMoveVisibleStrip() throws {
     var state = try makeState(
       columnWidths: [0.4, 0.4, 0.4],
@@ -198,20 +187,6 @@ struct PointerFocusTests {
         viewports: [monitorID: viewport], maximumScrollAmount: 0.4
       ) == monitorID
     )
-  }
-
-  @Test
-  func repeatedPointerFocusDoesNothing() throws {
-    var state = try makeState(columnWidths: [0.4, 0.4])
-
-    let focusedMonitor = focusWindowFromPointer(
-      WindowID(rawValue: 1),
-      activeMonitorID: monitorID,
-      state: &state,
-      viewports: [monitorID: viewport]
-    )
-
-    #expect(focusedMonitor == nil)
   }
 
   @Test
@@ -416,6 +391,12 @@ struct PointerFocusTests {
   func alreadySelectedPointerTargetCanRestoreNativeFocus() throws {
     var state = try makeState(columnWidths: [0.4, 0.4])
     let original = state
+    #expect(
+      focusWindowFromPointer(
+        WindowID(rawValue: 1), activeMonitorID: monitorID, state: &state,
+        viewports: [monitorID: viewport]
+      ) == nil,
+      "repeated pointer focus does nothing")
 
     let focusedMonitor = focusWindowFromPointer(
       WindowID(rawValue: 1),

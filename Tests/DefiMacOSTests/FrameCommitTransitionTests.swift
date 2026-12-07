@@ -26,6 +26,7 @@ struct FrameCommitTransitionTests {
     var latency = CommandLatencyAccumulator()
 
     latency.begin(context)
+    latency.recordFocusExpectation(context, expectsFocus: true)
     let plan = latency.recordPlan(
       context,
       expectedWindowIDs: [first, second],
@@ -55,8 +56,16 @@ struct FrameCommitTransitionTests {
     )
     #expect(convergence.firstObservationMS == nil)
     #expect(abs((convergence.convergenceMS ?? 0) - 20) < 0.001)
+    #expect(latency.takeDiagnosticSamples().isEmpty)
     let focus = latency.recordFocus(context, at: 10.025)
     #expect(abs((focus ?? 0) - 25) < 0.001)
+    let sample = latency.takeDiagnosticSamples().first
+    #expect(sample?.generation == 1)
+    #expect(sample?.outcome == .completed)
+    #expect(sample?.expectedWindowCount == 2)
+    #expect(abs((sample?.planMS ?? 0) - 2) < 0.001)
+    #expect(abs((sample?.convergenceMS ?? 0) - 20) < 0.001)
+    #expect(abs((sample?.focusMS ?? 0) - 25) < 0.001)
 
     let performance = latency.performance
     #expect(performance.started == 1)
@@ -82,6 +91,11 @@ struct FrameCommitTransitionTests {
     )
     #expect(latency.recordFirstWrite(superseded, at: 21.001) == nil)
     #expect(latency.performance.superseded == 1)
+    let samples = latency.takeDiagnosticSamples()
+    #expect(samples.count == 1)
+    #expect(samples.first?.generation == 2)
+    #expect(samples.first?.outcome == .superseded)
+    #expect(latency.takeDiagnosticSamples().isEmpty)
   }
 
   @Test
@@ -104,64 +118,6 @@ struct FrameCommitTransitionTests {
 
     #expect(latency.performance.plan.count == 120)
     #expect(abs(latency.performance.plan.p50MS - 62) < 0.001)
-  }
-
-  @Test
-  func commandDiagnosticWaitsForConvergenceAndExpectedFocus() {
-    let windowID = WindowID(rawValue: 1)
-    let from = Rect(x: 0, y: 0, width: 100, height: 100)
-    let target = Rect(x: 100, y: 0, width: 100, height: 100)
-    let context = CommandPerformanceContext(generation: 1, inputTimestamp: 10)
-    var latency = CommandLatencyAccumulator()
-
-    latency.begin(context)
-    latency.recordFocusExpectation(context, expectsFocus: true)
-    _ = latency.recordPlan(
-      context,
-      expectedWindowIDs: [windowID],
-      at: 10.002
-    )
-    _ = latency.recordFirstWrite(context, at: 10.003)
-    _ = latency.recordObservation(
-      context,
-      windowID: windowID,
-      from: from,
-      actual: target,
-      target: target,
-      at: 10.010
-    )
-    #expect(latency.takeDiagnosticSamples().isEmpty)
-
-    _ = latency.recordFocus(context, at: 10.012)
-
-    let sample = latency.takeDiagnosticSamples().first
-    #expect(sample?.generation == 1)
-    #expect(sample?.outcome == .completed)
-    #expect(sample?.expectedWindowCount == 1)
-    #expect(abs((sample?.planMS ?? 0) - 2) < 0.001)
-    #expect(abs((sample?.convergenceMS ?? 0) - 10) < 0.001)
-    #expect(abs((sample?.focusMS ?? 0) - 12) < 0.001)
-  }
-
-  @Test
-  func supersededCommandProducesOneDiagnosticSample() {
-    let first = CommandPerformanceContext(generation: 1, inputTimestamp: 10)
-    var latency = CommandLatencyAccumulator()
-
-    latency.begin(first)
-    latency.recordFocusExpectation(first, expectsFocus: true)
-    _ = latency.recordPlan(
-      first,
-      expectedWindowIDs: [WindowID(rawValue: 1)],
-      at: 10.002
-    )
-    latency.begin(CommandPerformanceContext(generation: 2, inputTimestamp: 20))
-
-    let samples = latency.takeDiagnosticSamples()
-    #expect(samples.count == 1)
-    #expect(samples.first?.generation == 1)
-    #expect(samples.first?.outcome == .superseded)
-    #expect(latency.takeDiagnosticSamples().isEmpty)
   }
 
   @Test

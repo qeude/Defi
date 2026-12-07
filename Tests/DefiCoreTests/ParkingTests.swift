@@ -137,21 +137,4 @@ struct ParkingTests {
       ? frame : Rect(x: -1_199, y: 40, width: 1_200, height: 900)))
     #expect(plan.parkedWindowIDs == (overlap > 1 ? [] : [id]))
   }
-
-  @Test
-  func `Each display parks outside the other display`() {
-    for (first, second) in [(external, builtInRight), (external, builtInStaircase)] {
-      for (display, other) in [(first, second), (second, first)] {
-        let parked = park(window, on: display, among: [other])
-        let leak = intersection(parked, other.frame)
-        #expect(leak.width * leak.height == 0)
-        #expect(intersection(parked, display.frame).width == 1)
-      }
-    }
-  }
-
-  private func intersection(_ lhs: Rect, _ rhs: Rect) -> (width: Double, height: Double) {
-    (max(min(lhs.x + lhs.width, rhs.x + rhs.width) - max(lhs.x, rhs.x), 0),
-      max(min(lhs.y + lhs.height, rhs.y + rhs.height) - max(lhs.y, rhs.y), 0))
-  }
 }

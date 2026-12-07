@@ -30,11 +30,18 @@ struct WorkspaceScrollingTests {
     (CenterFocusedColumn.never, UInt64?.none, 2, 0.5),
     (.never, 1, 2, 0.5),
     (.always, 2, 2, 0.75),
+    // Always centers every column, including the first and last.
+    (.always, nil, 0, -0.25),
     (.always, nil, 1, 0.25),
+    (.always, nil, 2, 0.75),
+    (.always, nil, 3, 1.25),
     (.onOverflow, nil, 2, 0.5),
     (.onOverflow, 2, 2, 0.5),
     (.onOverflow, 1, 2, 0.75),
     (.onOverflow, 4, 1, 0.25),
+    // On-overflow keeps edge columns clamped.
+    (.onOverflow, 4, 0, 0.0),
+    (.onOverflow, 1, 3, 1.0),
   ])
   func `Centering follows the prior and new selected columns`(
     mode: CenterFocusedColumn, previousWindow: UInt64?, focusedColumn: Int, expected: Double
@@ -59,8 +66,13 @@ struct WorkspaceScrollingTests {
     )
   }
 
-  @Test
-  func `On-overflow left-aligns an oversized column`() {
+  @Test(arguments: [
+    (CenterFocusedColumn.onOverflow, ScrollFocus(windowID: WindowID(rawValue: 1), centered: false)),
+    (.never, ScrollFocus(windowID: WindowID(rawValue: 2), centered: false, pinned: true)),
+  ])
+  func `An oversized column stays left-aligned on overflow and when pinned`(
+    mode: CenterFocusedColumn, scrollFocus: ScrollFocus
+  ) {
     var workspace = Workspace(
       id: WorkspaceID(rawValue: "1"),
       columns: [
@@ -70,13 +82,13 @@ struct WorkspaceScrollingTests {
       ],
       focusedColumn: 1
     )
-    workspace.scrollFocus = ScrollFocus(windowID: WindowID(rawValue: 1), centered: false)
+    workspace.scrollFocus = scrollFocus
 
     #expect(
       focusedColumnTargetScrollOffset(
         workspace: workspace,
         viewport: Rect(x: 0, y: 0, width: 1_000, height: 700),
-        settings: LayoutSettings(centerFocusedColumn: .onOverflow)
+        settings: LayoutSettings(centerFocusedColumn: mode)
       ) == 0.5
     )
   }
@@ -110,49 +122,6 @@ struct WorkspaceScrollingTests {
 
   private static func fractions(_ width: Double, count: Int) -> [Column] {
     (1...count).map { Column(window: WindowID(rawValue: UInt64($0)), width: .fraction(width)) }
-  }
-
-  @Test(arguments: [
-    (CenterFocusedColumn.always, 0, -0.25),
-    (.always, 1, 0.25),
-    (.always, 2, 0.75),
-    (.always, 3, 1.25),
-  ])
-  func `Always centers every column, including the first and last`(
-    mode: CenterFocusedColumn, focusedColumn: Int, expected: Double
-  ) {
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"), columns: Self.fractions(0.5, count: 4),
-      focusedColumn: focusedColumn
-    )
-
-    #expect(
-      focusedColumnTargetScrollOffset(
-        workspace: workspace, viewport: Self.viewport,
-        settings: LayoutSettings(centerFocusedColumn: mode)
-      ) == expected
-    )
-  }
-
-  @Test(arguments: [
-    (0, UInt64(4), 0.0),
-    (3, UInt64(1), 1.0),
-  ])
-  func `On-overflow keeps edge columns clamped`(
-    focusedColumn: Int, previousWindow: UInt64, expected: Double
-  ) {
-    var workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"), columns: Self.fractions(0.5, count: 4),
-      focusedColumn: focusedColumn
-    )
-    workspace.scrollFocus = ScrollFocus(windowID: WindowID(rawValue: previousWindow), centered: false)
-
-    #expect(
-      focusedColumnTargetScrollOffset(
-        workspace: workspace, viewport: Self.viewport,
-        settings: LayoutSettings(centerFocusedColumn: .onOverflow)
-      ) == expected
-    )
   }
 
   @Test(arguments: [
@@ -247,27 +216,6 @@ struct WorkspaceScrollingTests {
         workspace: workspace, viewport: Self.viewport,
         settings: LayoutSettings(centerFocusedColumn: testCase.mode)
       ) == testCase.expected
-    )
-  }
-
-  @Test
-  func `A pinned oversized column stays left-aligned`() {
-    var workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"),
-      columns: [
-        Column(window: WindowID(rawValue: 1), width: .fraction(0.5)),
-        Column(window: WindowID(rawValue: 2), width: .pixels(1_500)),
-        Column(window: WindowID(rawValue: 3), width: .fraction(0.5)),
-      ],
-      focusedColumn: 1
-    )
-    workspace.scrollFocus = ScrollFocus(windowID: WindowID(rawValue: 2), centered: false, pinned: true)
-
-    #expect(
-      focusedColumnTargetScrollOffset(
-        workspace: workspace, viewport: Self.viewport,
-        settings: LayoutSettings(centerFocusedColumn: .never)
-      ) == 0.5
     )
   }
 
