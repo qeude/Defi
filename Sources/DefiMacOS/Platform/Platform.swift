@@ -381,8 +381,13 @@ func stabilizedNativeFullscreenWindowIDs(
     $0.value > now && !explicitlyRemovedWindowIDs.contains($0.key)
       && !restoredWindowIDs.contains($0.key)
   }
-  for windowID in detectedWindowIDs {
+  // The grace runs from the first snapshot that misses the window: an idle fullscreen
+  // Space takes no snapshots, and one taken mid Space switch must not end it at once.
+  for (windowID, deadline) in deadlines where deadline == .infinity && !detectedWindowIDs.contains(windowID) {
     deadlines[windowID] = now + exitGrace
+  }
+  for windowID in detectedWindowIDs {
+    deadlines[windowID] = .infinity
   }
   return (Set(deadlines.keys), deadlines)
 }

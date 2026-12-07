@@ -870,14 +870,19 @@ extension MacOSPlatform {
   /// its content as it was before full screen.
   func noteNativeFullscreenReturn() {
     guard !activeNativeFullscreenWindowIDs.isEmpty else { return }
-    guard !activeNativeFullscreenWindowIDs.contains(where: { id in
+    let fullscreen = activeNativeFullscreenWindowIDs.map { id -> Bool? in
       guard let element = elements[id] else { return false }
       var value: CFTypeRef?
       // A busy full-screen app must not hold command intake.
-      return AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
+      let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
         AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
-      } == .success && value as? Bool == true
-    }) else {
+      }
+      guard read == .success else { return nil }
+      return value as? Bool == true
+    }
+    // An unanswered read proves nothing: the snapshots report a return all the same.
+    guard !fullscreen.contains(nil) else { return }
+    guard !fullscreen.contains(true) else {
       // Back in full screen before a snapshot saw it leave: its display hides borders again.
       returnedNativeFullscreenWindowIDs = []
       return
