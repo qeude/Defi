@@ -37,7 +37,8 @@ CEILING="$(perl -e "printf '%.0f', $CEILING * $load_factor")"
 inputs="$( { sw_vers -buildVersion; find Tests config.example.toml -type f ! -name '*.swift' \
   ! -path 'Tests/Verification/*' -print0 2>/dev/null | sort -z | xargs -0 shasum -a 256; } | digest)"
 bundles=()
-for bundle in .build/debug/*Tests.xctest; do
+all=(.build/debug/*Tests.xctest)
+for bundle in ${all[@]+"${all[@]}"}; do
   name="$(basename "$bundle" .xctest)"
   stale "$name" "$( { echo "$inputs"; digest < "$bundle/Contents/MacOS/$name"; } | digest)" && bundles+=("$name")
 done
@@ -49,8 +50,9 @@ trap 'rm -f "$workflow_log"' EXIT
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 swift=""
 if [[ ${#bundles[@]} -gt 0 ]]; then
-  DEFI_E2E=0 swift test --skip-build --skip DesktopE2ETests \
-    --filter "^($(IFS='|'; echo "${bundles[*]}"))\." &
+  # Some toolchains build one package bundle, whose name matches no test: filter only to skip.
+  filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
+  DEFI_E2E=0 swift test --skip-build --skip DesktopE2ETests ${filter[@]+"${filter[@]}"} &
   swift=$!
 fi
 workflow_pid=""

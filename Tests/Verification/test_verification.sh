@@ -24,6 +24,8 @@ fake() { # fake DIR NAME BODY: an executable shell fake
 }
 case_dir() { CURRENT=$1; dir="$SCRATCH/$1"; mkdir -p "$dir"; }
 not() { ! "$@"; }
+# Waits up to 30 s for a file a background step writes; the checks that follow report a miss.
+await_file() { for _ in {1..600}; do [[ -e "$1" ]] && return; sleep 0.05; done; }
 
 # A worktree copy holding the real verification scripts and fakes for everything they drive.
 fixture_root() {
@@ -43,9 +45,9 @@ test_lock_excludes_waits_and_nests() {
   case_dir lock
   export DEFI_DESKTOP_LOCK_PATH="$SCRATCH/$CURRENT.lock"
   local lock="$ROOT/script/desktop_lock.sh"
-  "$lock" sh -c "\"$lock\" --check && echo held > \"$dir/nested\"; \"$lock\" echo inner > \"$dir/inner\"; sleep 1" &
+  "$lock" sh -c "\"$lock\" --check && echo held > \"$dir/nested\"; \"$lock\" echo inner > \"$dir/inner\"; touch \"$dir/nested-done\"; until [ -e \"$dir/release\" ]; do sleep 0.05; done" &
   holder=$!
-  sleep 0.4
+  await_file "$dir/nested-done"
   check "the holder's child sees the reservation" equal "$(cat "$dir/nested" 2>/dev/null)" held
   check "a nested reservation runs at once" equal "$(cat "$dir/inner" 2>/dev/null)" inner
   check "owner names the holder" equal "$("$lock" --owner | jq -r .cwd)" "$PWD"
@@ -57,6 +59,7 @@ test_lock_excludes_waits_and_nests() {
   waiter=$!
   sleep 0.2
   check "a waiter blocks while held" test ! -e "$dir/waited"
+  touch "$dir/release"
   wait "$holder"
   wait "$waiter"
   check "a waiter runs after release" equal "$(cat "$dir/waited" 2>/dev/null)" acquired
@@ -187,7 +190,7 @@ esac"
   (cd "$dir" && HOME="$dir" PATH="$dir/bin:$PATH" exec script/verify.sh full > "$dir/run.out" 2>&1) &
   run=$!
   set +m
-  for _ in {1..100}; do [[ -e "$dir/tests-started" ]] && break; sleep 0.1; done
+  await_file "$dir/tests-started"
   kill -TERM -- "-$run"
   wait "$run"
   check "an interrupted run exits 130" equal "$?" 130
