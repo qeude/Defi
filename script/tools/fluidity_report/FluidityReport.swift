@@ -3,7 +3,9 @@
 // difference counts only when every candidate trial lies beyond every base trial, pooled and in this run. Spikes over 30 ms are shown, never judged.
 // --native adds the trials of a `fluidity_probe --native` run as a column of macOS's own animations.
 // When the trials carry cause signposts, a second table counts late gaps per overlapping Defi work.
-// Usage: script/dev.sh fluidity-report RUN --base LABEL --pool 'dist/bench/*/results.json' [--native RUN]
+// Without the base build in RUN, the verdict rests on the pooled base trials alone. The default pool,
+// ~/Library/Caches/defi-dev/bench/*/results.json, holds every fluidity_probe run from any worktree; RUN's own copy is skipped.
+// Usage: script/dev.sh fluidity-report RUN --base LABEL [--pool 'dist/bench/*/results.json'] [--native RUN]
 import Darwin
 import Foundation
 
@@ -126,7 +128,8 @@ func load(_ path: String) -> [Object] {
 
 public enum FluidityReport {
   public static func main(_ arguments: [String]) {
-    var run: String?, base = "base", pool = "dist/bench/*/results.json", poolLabels: String?, native: String?
+    var run: String?, base = "base", poolLabels: String?, native: String?
+    var pool = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Caches/defi-dev/bench/*/results.json"
     var args = arguments
     let usage = "usage: fluidity_report [-h] [--base BASE] [--pool POOL] [--pool-labels POOL_LABELS] [--native NATIVE] run"
     while !args.isEmpty {
@@ -160,7 +163,8 @@ public enum FluidityReport {
     let table = values(results + nativeResults.map(asNative))
     let labels = Set((poolLabels ?? base).split(separator: ",", omittingEmptySubsequences: false).map(String.init))
     var pooled: [Key: [Double]] = [:]
-    for path in glob(pool) {
+    let own = try? Data(contentsOf: URL(fileURLWithPath: run + "/results.json"))
+    for path in glob(pool) where (try? Data(contentsOf: URL(fileURLWithPath: path))) != own {
       for result in load(path) where labels.contains(result["build"]!.string!) && result["profile"] == nil {
         var result = result
         result["build"] = "pool"
@@ -168,6 +172,10 @@ public enum FluidityReport {
       }
     }
     guard let candidate = table.keys.first(where: { $0 != base && $0 != "native" }) else { fail("no candidate build") }
+    if table[base] == nil {
+      guard !pooled.isEmpty else { fail("no \(base) build in \(run) and no pooled \(base) trials in \(pool)") }
+      print("No \(base) build in this run: verdicts rest on the pooled \(base) trials alone.\n")
+    }
     let better = Dictionary(uniqueKeysWithValues: metrics.map { ($0.0, $0.1) } + trialMetrics)
     let keys = Set(table.values.values.flatMap(\.keys)).sorted()
     let showNative = !nativeResults.isEmpty
@@ -177,9 +185,9 @@ public enum FluidityReport {
     for key in keys {
       let poolSeries = pooled[key] ?? []
       var verdict = ""
-      if key.metric != "spikes", let baseSeries = table[base]?[key], let trials = table[candidate]![key] {
+      let reference = poolSeries + (table[base]?[key] ?? [])
+      if key.metric != "spikes", !reference.isEmpty, let trials = table[candidate]![key] {
         // Every candidate trial beyond every base trial, pooled and in this run.
-        let reference = poolSeries + baseSeries
         let lower = trials.max()! < reference.min()!, higher = trials.min()! > reference.max()!
         if lower || higher { verdict = lower == (better[key.metric] == "lower") ? "GAIN" : "LOSS" }
       }
