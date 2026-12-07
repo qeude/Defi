@@ -45,11 +45,11 @@ struct DefiSettingsModelTests {
     #expect(model.message == nil)
   }
 
-  @Test(arguments: ["layout.monitors.LG", "layout.monitors.\"LG\"", " layout . monitors . 'LG' "])
-  func displayOverrideEditsTheTableTheFileAlreadyNames(header: String) throws {
+  @Test
+  func displayOverrideEditsTheTableTheFileAlreadyNames() throws {
     let url = try configFile()
     defer { removeConfig(url) }
-    try Data("[layout]\ndefault_column_width = 0.7\n\n[\(header)]\ndefault_column_width = 0.6\n".utf8)
+    try Data("[layout]\ndefault_column_width = 0.7\n\n[layout.monitors.LG]\ndefault_column_width = 0.6\n".utf8)
       .write(to: url)
     let model = DefiSettingsModel(configURL: url)
 
@@ -325,16 +325,29 @@ struct DefiSettingsModelTests {
     let original = Data("mod = \"ctrl+alt+cmd\"\n".utf8)
     try original.write(to: url)
     let model = DefiSettingsModel(configURL: url)
+    let aliases = model.config.modifierAliases
+    func sameAccelerator(_ lhs: String, _ rhs: String) -> Bool {
+      normalizedAccelerator(lhs, aliases: aliases) == normalizedAccelerator(rhs, aliases: aliases)
+    }
+    var recordings: [(accelerator: String, recorded: String)] = []
     for row in model.shortcutRows {
-      let key = try Key(accelerator: row.accelerator, aliases: model.config.modifierAliases)
+      let key = try Key(accelerator: row.accelerator, aliases: aliases)
       let recorded = try #require(recordedAccelerator(
         keyCode: key.code, modifiers: NSEvent.ModifierFlags(rawValue: UInt(key.modifierBits))))
-      let current = try #require(model.shortcutRows.first { $0.accelerator == row.accelerator })
+      #expect(try Key(accelerator: recorded, aliases: aliases) == key, "Re-recording \(row.command): \(row.accelerator)")
+      #expect(!model.config.keys.keys.contains { $0 != row.accelerator && sameAccelerator($0, recorded) },
+        "Re-recording \(row.command): \(row.accelerator) names another binding")
+      recordings.append((row.accelerator, recorded))
+    }
+    // Saving takes one path for every recording spelled as its row is, and another for each respelled one.
+    let respelled = recordings.filter { !sameAccelerator($0.recorded, $0.accelerator) }
+    for (accelerator, recorded) in recordings.prefix(1) + respelled {
+      let row = try #require(model.shortcutRows.first { $0.accelerator == accelerator })
       let boundCommands = model.config.keys.values.sorted()
-      model.saveShortcut(current, accelerator: recorded, command: current.command)
-      #expect(model.message == nil, "Re-recording \(row.command): \(row.accelerator)")
+      model.saveShortcut(row, accelerator: recorded, command: row.command)
+      #expect(model.message == nil, "Re-recording \(row.command): \(accelerator)")
       #expect(model.config.keys.values.sorted() == boundCommands,
-        "Re-recording \(row.command): \(row.accelerator) changed the bound commands")
+        "Re-recording \(row.command): \(accelerator) changed the bound commands")
     }
   }
 

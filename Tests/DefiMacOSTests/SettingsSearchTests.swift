@@ -99,6 +99,23 @@ struct SettingsSearchTests {
     #expect(commands.filter(query.includes) == commands)
   }
 
+  // A page switch keeps a typed shortcut search; an option on the Keyboard page needs the full list.
+  @Test(arguments: [
+    (.page(.keyboard), .query("cen"), nil),
+    (.page(.general), .query("cen"), nil),
+    (.option(.cheatsheet), .query("cen"), .query("")),
+    (.option(.cheatsheet), .query(" "), nil),
+    (.page(.keyboard), .command("center-column"), .query("")),
+    (.shortcut("center-column"), .query("cen"), .command("center-column")),
+    (.shortcut("gone"), .command("center-column"), .query("")),
+    (.shortcut("gone"), .query("cen"), nil),
+  ] as [(SettingsDestination, SettingsShortcutFilter, SettingsShortcutFilter?)])
+  func revealSetsTheShortcutSearch(
+    destination: SettingsDestination, current: SettingsShortcutFilter, expected: SettingsShortcutFilter?
+  ) {
+    #expect(shortcutFilter(revealing: destination, from: current, commands: ["center-column"]) == expected)
+  }
+
   @Test
   func workspaceFieldsAndActionsFollowCurrentConfiguration() {
     var config = Config()
