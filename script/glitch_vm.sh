@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the glitch bench (script/tools/glitch_bench) in the defi-e2e VM for one or more staged bundles, leaving the user's desktop alone.
 # Usage: script/glitch_vm.sh OUT LABEL=BUNDLE... [-- BENCH ARGS]
+#        script/glitch_vm.sh --build   builds the bench tools only, as a caller holding the VM lock needs
 # Each bundle runs from ~/defi-glitch/LABEL/Defi.app with its own TCC rows; the guest's installed app,
 # config and grants are restored afterwards. DEFI_VM_SECOND_DISPLAY=1 adds a virtual display.
 # DEFI_GLITCH_NO_CAPTURE=1 denies the daemons Screen Recording (pass --instant to the bench).
@@ -14,6 +15,18 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 # shellcheck source=script/vm.sh
 source "$ROOT_DIR/script/vm.sh"
+
+build_tools() {
+  mkdir -p .build/glitch
+  swiftc -O -parse-as-library Tests/Fixtures/PerformanceFixture.swift -o .build/glitch/PerformanceFixture
+  swiftc -O Tests/Fixtures/GlitchCamera.swift -o .build/glitch/GlitchCamera
+  script/dev.sh --build >/dev/null
+  if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
+    clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
+      Tests/Fixtures/VirtualDisplayFixture.m -o .build/glitch/DefiVirtualDisplay
+  fi
+}
+[[ "${1:-}" != --build ]] || { build_tools; exit 0; }
 
 OUT="$1"
 shift
@@ -40,14 +53,7 @@ if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
 fi
 
 if [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
-  mkdir -p .build/glitch
-  swiftc -O -parse-as-library Tests/Fixtures/PerformanceFixture.swift -o .build/glitch/PerformanceFixture
-  swiftc -O Tests/Fixtures/GlitchCamera.swift -o .build/glitch/GlitchCamera
-  script/dev.sh --build >/dev/null
-  if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
-    clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
-      Tests/Fixtures/VirtualDisplayFixture.m -o .build/glitch/DefiVirtualDisplay
-  fi
+  build_tools
   vm_lock "$ROOT_DIR/script/glitch_vm.sh" "$OUT" "${BUNDLES[@]}" -- ${BENCH_ARGS[@]+"${BENCH_ARGS[@]}"}
 fi
 
