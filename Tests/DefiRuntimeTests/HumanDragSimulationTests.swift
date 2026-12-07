@@ -132,7 +132,7 @@ struct HumanDragSimulationTests {
   /// Runs the overlay's own pipeline along a path: hysteresis around the shown target.
   private func replayDrag(
     _ points: [(x: Double, y: Double)], intent: Intent,
-    target: ((x: Double, y: Double), MouseDropTarget?) -> MouseDropTarget?
+    target: @Sendable ((x: Double, y: Double), MouseDropTarget?) -> MouseDropTarget?
   ) -> Replay {
     var shown: MouseDropTarget?
     var changes: [Int] = []

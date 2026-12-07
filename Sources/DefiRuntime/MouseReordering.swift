@@ -739,7 +739,7 @@ public func mouseDropTargets(
   state: RuntimeState,
   viewports: [MonitorID: Rect],
   monitorFrames: [MonitorID: Rect] = [:]
-) -> ((_ pointer: (x: Double, y: Double), _ previous: MouseDropTarget?) -> MouseDropTarget?)? {
+) -> (@Sendable (_ pointer: (x: Double, y: Double), _ previous: MouseDropTarget?) -> MouseDropTarget?)? {
   guard let layout = mouseDropLayout(windowID, state: state, viewports: viewports) else { return nil }
   return { pointer, previous in
     let target = rawMouseDropTarget(windowID, pointer: pointer, layout: layout, allowsStacking: allowsStacking,
