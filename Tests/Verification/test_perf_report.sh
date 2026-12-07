@@ -22,11 +22,11 @@ contains() { [[ "$1" == *"$2"* ]] || { echo "  missing '$2' in: $1" >&2; return 
 not() { ! "$@"; }
 
 status() { # status [KEY=P95...] [EXTRA...]: a daemon status line, P95 2.00 unless given
-  local plan=2 write=2 observed=2 converged=2 focus=2 extra="" line="running x=1" pair key
+  local plan=2 write=2 focus=2 extra="" line="running x=1" pair key arg
   for arg in "$@"; do
-    case $arg in plan=* | write=* | observed=* | converged=* | focus=*) local "$arg" ;; *) extra+=" $arg" ;; esac
+    case $arg in plan=* | write=* | focus=*) local "$arg" ;; first=* | last=*) ;; *) extra+=" $arg" ;; esac
   done
-  for pair in plan:inputPlan write:inputWrite observed:inputObserved converged:inputConverged focus:inputFocus; do
+  for pair in plan:inputPlan write:inputWrite focus:inputFocus; do
     key=${pair%%:*}
     line+=" ${pair#*:}N/P50/P95/P99=120/1.00/$(printf %.2f "${!key}")/9.00"
   done
@@ -39,76 +39,110 @@ run_dir() { # run_dir NAME: a fresh run with builds a and b
   printf '%s\n' '{"builds": {"a": {"ref": "x"}, "b": {"ref": "y"}}, "vm": "vm", "host": "h", "guest": "g",' \
     '"measured_at": "t", "rounds": 3, "navigations": 120, "windows": 6}' > "$dir/meta.json"
 }
-rounds() { # rounds LABEL ARG...: one round per ARG, each a status argument such as converged=20
+moves() { # moves STEM [first=MS] [last=MS] [EXTRA...]: one command whose windows move FIRST and LAST ms later, 2 unless given; last=- moves nothing
+  local stem=$1 first=2 last=2 arg
+  shift
+  for arg in "$@"; do case $arg in first=* | last=*) local "$arg" ;; esac; done
+  echo '{"kind":"command","command":"focus-column right","uptimeSeconds":7}' > "$dir/out/$stem.commands"
+  if [[ $last == - ]]; then echo '{"events":[]}'; else
+    awk -v f="$first" -v l="$last" 'BEGIN { printf "{\"events\":[{\"kind\":\"key\",\"at\":7.001},{\"kind\":\"move\",\"at\":%.6f},{\"kind\":\"move\",\"at\":%.6f}]}\n", 7 + f / 1000, 7 + l / 1000 }'
+  fi > "$dir/out/$stem.fixture"
+}
+rounds() { # rounds LABEL ARG...: one round per ARG, each status and moves arguments such as last=20
   local label=$1 i=0
   shift
-  for arg in "$@"; do i=$((i + 1)); status $arg > "$dir/out/$label-$i.status"; done
+  for arg in "$@"; do
+    i=$((i + 1))
+    status $arg > "$dir/out/$label-$i.status"
+    moves "$label-$i" $arg
+  done
 }
 report() { TOOL "$dir" "${1:-a}" "${2:-b}" > "$dir/stdout" 2> "$dir/stderr"; }
 json() { jq -c "$1" "$dir/results.json"; }
 
 run_dir parses-status
-rounds a plan=3.5 converged=20
-rounds b converged=20
+rounds a plan=3.5 last=20
+rounds b last=20
 report
 check "plan percentiles" equal "$(json '.builds.a.rounds[0].plan')" '{"n":120,"p50":1.0,"p95":3.5,"p99":9.0}'
 check "stdout is the report" equal "$(cat "$dir/stdout")" "$(cat "$dir/report.md")"
 
 run_dir flags-separated-shift
-rounds a converged=20 converged=21 converged=22
-rounds b converged=30 converged=31 converged=29
+rounds a last=20 last=21 last=22
+rounds b last=30 last=31 last=29
 report
 check "regression" equal "$(json '.regressions')" \
-  '[{"metric":"converged","percentile":"p95","base_ms":21.0,"candidate_ms":30.0}]'
-check "verdict" contains "$(cat "$dir/report.md")" $'**Regression beyond noise** (blocks promotion until explained):\n- input to converged frame P95: 21.00 → 30.00 ms'
+  '[{"metric":"last_move","percentile":"p50","base_ms":21.0,"candidate_ms":30.0},{"metric":"last_move","percentile":"p95","base_ms":21.0,"candidate_ms":30.0}]'
+check "verdict" contains "$(cat "$dir/report.md")" $'**Regression beyond noise** (blocks promotion until explained):\n- input to last window move P50: 21.00 → 30.00 ms\n- input to last window move P95: 21.00 → 30.00 ms'
 
 run_dir overlapping-rounds-are-noise
-rounds a converged=20 converged=21 converged=35
-rounds b converged=30 converged=31 converged=29
+rounds a last=20 last=21 last=35
+rounds b last=30 last=31 last=29
 report
 check "no regression" equal "$(json '.regressions')" '[]'
 check "verdict" contains "$(cat "$dir/report.md")" 'No regression beyond noise.'
 
 # 2.0 → 2.6 ms is 30 % but under the absolute floor; 20 → 24 ms is under the relative floor.
 run_dir small-absolute-shift
-rounds a converged=2.0 converged=2.0
-rounds b converged=2.6 converged=2.6
+rounds a last=2.0 last=2.0
+rounds b last=2.6 last=2.6
 report
 check "no regression" equal "$(json '.regressions')" '[]'
 run_dir small-relative-shift
-rounds a converged=20 converged=20
-rounds b converged=24 converged=24
+rounds a last=20 last=20
+rounds b last=24 last=24
 report
 check "no regression" equal "$(json '.regressions')" '[]'
 
 run_dir rounds-without-samples
-rounds a converged=20 converged=21
-status converged=0 | sed 's#inputConvergedN/P50/P95/P99=120#inputConvergedN/P50/P95/P99=0#' > "$dir/out/a-3.status"
-rounds b converged=20
+rounds a last=20 last=21 last=-
+rounds b last=20
 report
-check "median skips the empty round" contains "$(cat "$dir/report.md")" '| 1.00 / 20.50 / 9.00 | 1.00 / 20.00 / 9.00 | 20.00–21.00 → 20.00–20.00 |'
+check "median skips the empty round" contains "$(cat "$dir/report.md")" '| 20.50 / 20.50 / 20.50 | 20.00 / 20.00 / 20.00 | 20.00–21.00 → 20.00–20.00 |'
 rm "$dir"/out/a-[12].status
 check "no samples at all fails" not report
-check "names the metric" contains "$(cat "$dir/stderr")" 'no converged samples in any round'
+check "names the metric" contains "$(cat "$dir/stderr")" 'no first_move samples in any round'
 
 run_dir improvements-read-base-to-candidate
-rounds a converged=20 converged=21 converged=22
-rounds b converged=10 converged=11 converged=9
+rounds a last=20 last=21 last=22
+rounds b last=10 last=11 last=9
 report
 check "no regression" equal "$(json '.regressions')" '[]'
-check "improvement" contains "$(cat "$dir/report.md")" 'input to converged frame P95: 21.00 → 10.00 ms'
+check "improvement" contains "$(cat "$dir/report.md")" 'input to last window move P95: 21.00 → 10.00 ms'
 
 run_dir label-excludes-longer-label
 printf '%s\n' '{"builds": {"v0.8.0": {}, "v0.8.0-3-gabc": {}}, "vm": "", "host": "", "guest": "",' \
   '"measured_at": "", "rounds": "", "navigations": "", "windows": ""}' > "$dir/meta.json"
-for name in v0.8.0-1 v0.8.0-2 v0.8.0-3-gabc-1; do status > "$dir/out/$name.status"; done
+for name in v0.8.0-1 v0.8.0-2 v0.8.0-3-gabc-1; do status > "$dir/out/$name.status"; moves "$name"; done
 report v0.8.0 v0.8.0-3-gabc
 check "base rounds" equal "$(json '.builds["v0.8.0"].rounds | length')" 2
 check "candidate rounds" equal "$(json '.builds["v0.8.0-3-gabc"].rounds | length')" 1
 
+# A round whose daemon planned nothing measured nothing; it must not count as a fast round.
+run_dir leaves-out-rounds-without-commands
+rounds a last=20 last=21 'plan=0'
+sed -i '' 's#inputPlanN/P50/P95/P99=120#inputPlanN/P50/P95/P99=0#' "$dir/out/a-3.status"
+rounds b last=20
+report
+check "two base rounds" equal "$(json '.builds.a.rounds | length')" 2
+check "named" equal "$(json '.empty_rounds')" '["a-3"]'
+check "reported" contains "$(cat "$dir/report.md")" 'Left out, because the daemon planned no command in them: a-3.'
+
+# Moves before the next command belong to the earlier one; a command that moves nothing gives no sample.
+run_dir pairs-moves-with-commands
+rounds a last=20
+rounds b last=20
+printf '%s\n' '{"kind":"command","command":"focus-column right","uptimeSeconds":1}' '{"kind":"anomaly","uptimeSeconds":1.5}' \
+  '{"kind":"command","command":"focus-column left","uptimeSeconds":2}' '{"kind":"command","command":"focus-column left","uptimeSeconds":3}' \
+  > "$dir/out/a-1.commands"
+echo '{"events":[{"kind":"move","at":0.9},{"kind":"move","at":1.004},{"kind":"move","at":1.03},{"kind":"move","at":3.006}]}' > "$dir/out/a-1.fixture"
+report
+check "first moves" equal "$(json '.builds.a.rounds[0].first_move')" '{"n":2,"p50":6.0,"p95":6.0,"p99":6.0}'
+check "last moves" equal "$(json '.builds.a.rounds[0].last_move')" '{"n":2,"p50":30.0,"p95":30.0,"p99":30.0}'
+
 run_dir idle-cpu-is-a-percentage-of-ten-seconds
-rounds a converged=20
-rounds b converged=20
+rounds a last=20
+rounds b last=20
 echo '1.50 1.60 20480' > "$dir/out/a-1.idle"
 report
 check "idle" equal "$(json '.builds.a.rounds[0] | [.idle_cpu_percent, .rss_mib]')" '[1.0,20.0]'
@@ -116,7 +150,7 @@ check "idle row" contains "$(cat "$dir/report.md")" '| a | 1.00 | 20.0 |'
 
 run_dir parses-work-counts
 rounds a 'posWrites=343 stalePos=0 sizeWrites=8 axReads=1403/2 displayHz=120'
-rounds b converged=2
+rounds b last=2
 report
 check "counts" equal "$(json '.builds.a.rounds[0] | [.posWrites, .sizeWrites, .axReads, .display_hz]')" '[343,8,1405,"120"]'
 
@@ -140,11 +174,11 @@ report
 check "no work shift" equal "$(json '.work_shifts')" '[]'
 
 run_dir budgets
-rounds a converged=20
-rounds b 'converged=50.125 observed=16.7'
+rounds a last=20
+rounds b 'last=50.125 first=16.7'
 report
-check "over budget" contains "$(cat "$dir/report.md")" $'Over budget for the candidate:\n- input to converged frame P95 50.12 ms > 50 ms'
-check "at budget passes" not grep -q 'first observed movement P95 16.70 ms >' "$dir/report.md"
+check "over budget" contains "$(cat "$dir/report.md")" $'Over budget for the candidate:\n- input to last window move P95 50.12 ms > 50 ms'
+check "at budget passes" not grep -q 'first window move P95 16.70 ms >' "$dir/report.md"
 
 if [[ $FAILURES -gt 0 ]]; then
   echo "$FAILURES perf report check(s) failed" >&2

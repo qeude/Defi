@@ -62,6 +62,11 @@ private final class PerformanceFixtureDelegate: NSObject, NSApplicationDelegate,
     events.append(["kind": "occlusion", "id": id, "visible": window.occlusionState.contains(.visible),
                    "at": ProcessInfo.processInfo.systemUptime])
   }
+  // The release bench times real motion from these, not from the daemon's frame reads.
+  func windowDidMove(_ notification: Notification) {
+    let id = windows.first { $0.value === notification.object as? NSWindow }?.key ?? "closed"
+    events.append(["kind": "move", "id": id, "at": ProcessInfo.processInfo.systemUptime])
+  }
   func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
     (client as? InputView)?.editor
   }

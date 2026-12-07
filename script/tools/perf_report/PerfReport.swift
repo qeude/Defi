@@ -3,14 +3,14 @@
 // Usage: script/dev.sh perf-report RUN_DIR BASE_LABEL CANDIDATE_LABEL  (writes RUN_DIR/results.json and report.md)
 import Foundation
 
-// (key, status field, P95 budget in ms or nil), in PERFORMANCE.md order.
-let metrics: [(key: String, field: String, budget: Double?)] = [
-  ("plan", "inputPlan", 4.0), ("write", "inputWrite", nil), ("observed", "inputObserved", 16.7),
-  ("converged", "inputConverged", 50.0), ("focus", "inputFocus", nil),
+// (key, status field or nil when measured by the fixture, P95 budget in ms or nil), in PERFORMANCE.md order.
+let metrics: [(key: String, field: String?, budget: Double?)] = [
+  ("plan", "inputPlan", 4.0), ("write", "inputWrite", nil), ("first_move", nil, 16.7),
+  ("last_move", nil, 50.0), ("focus", "inputFocus", nil),
 ]
 let labels = [
   "plan": "input to planned update", "write": "input to first AX write",
-  "observed": "input to first observed movement", "converged": "input to converged frame",
+  "first_move": "input to first window move", "last_move": "input to last window move",
   "focus": "input to confirmed focus",
 ]
 // A shift is a regression only when all three hold; see PERFORMANCE.md "Release performance check".
@@ -66,7 +66,7 @@ func groups(_ pattern: String, in text: String) -> [String]? {
 
 func parseStatus(_ text: String) throws -> [String: Percentiles] {
   var values: [String: Percentiles] = [:]
-  for (key, field, _) in metrics {
+  for case let (key, field?, _) in metrics {
     guard let g = groups(#"\b"# + field + #"N/P50/P95/P99=(\d+)/([\d.]+)/([\d.]+)/([\d.]+)"#, in: text) else {
       throw ReportError(description: "status lacks \(field)")
     }
@@ -77,6 +77,41 @@ func parseStatus(_ text: String) throws -> [String: Percentiles] {
     values[key] = Percentiles(n: Int(g[0])!, p: Dictionary(uniqueKeysWithValues: zip(percentiles, p)))
   }
   return values
+}
+
+/// The daemon's percentile: the sample at rank ceil((n - 1) * p), 0 without samples.
+func latencyPercentiles(_ samples: [Double]) -> Percentiles {
+  let sorted = samples.sorted()
+  let ranks = ["p50": 0.50, "p95": 0.95, "p99": 0.99]
+  return Percentiles(n: sorted.count, p: ranks.mapValues { sorted.isEmpty ? 0 : sorted[Int((Double(sorted.count - 1) * $0).rounded(.up))] })
+}
+
+// Microsecond precision: uptimes are seconds, and the subtraction leaves binary noise in the last digits.
+func milliseconds(_ seconds: Double) -> Double { (seconds * 1_000_000).rounded() / 1000 }
+
+/// Times from each `focus-column` input, read from the daemon's diagnostics, to the first and last move the
+/// fixture saw before the next command. The daemon's own observed metrics wait for its next frame read.
+/// A command that moves no window gives no sample.
+func parseMoves(commands: String, fixture: String) throws -> [String: Percentiles] {
+  let inputs = commands.split(separator: "\n").compactMap { line -> Double? in
+    guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+      record["kind"] as? String == "command", (record["command"] as? String)?.hasPrefix("focus-column") == true
+    else { return nil }
+    return record["uptimeSeconds"] as? Double
+  }.sorted()
+  guard let report = try? JSONSerialization.jsonObject(with: Data(fixture.utf8)) as? [String: Any],
+    let events = report["events"] as? [[String: Any]]
+  else { throw ReportError(description: "malformed fixture report") }
+  let moves = events.compactMap { $0["kind"] as? String == "move" ? $0["at"] as? Double : nil }.sorted()
+  var first: [Double] = [], last: [Double] = []
+  for (index, input) in inputs.enumerated() {
+    let end = index + 1 < inputs.count ? inputs[index + 1] : .infinity
+    let inside = moves.filter { $0 >= input && $0 < end }
+    guard let a = inside.first, let b = inside.last else { continue }
+    first.append(milliseconds(a - input))
+    last.append(milliseconds(b - input))
+  }
+  return ["first_move": latencyPercentiles(first), "last_move": latencyPercentiles(last)]
 }
 
 // Python's round(x, digits): the decimal nearest to the exact binary value, read back as a double.
@@ -99,17 +134,26 @@ func parseWork(_ text: String) -> [String: Int] {
   return counts
 }
 
-func loadRounds(_ out: URL, _ label: String) throws -> [Round] {
+/// Rounds of a build, and the stems of rounds left out because the daemon planned no command in them.
+func loadRounds(_ out: URL, _ label: String) throws -> (rounds: [Round], empty: [String]) {
   // A plain glob would let label v0.8.0 also match v0.8.0-3-gabc-1.status.
   let stemPattern = try! NSRegularExpression(pattern: "^" + NSRegularExpression.escapedPattern(for: label) + #"-\d+$"#)
   let names = (try? FileManager.default.contentsOfDirectory(atPath: out.path)) ?? []
   let stems = names.filter { $0.hasSuffix(".status") }.map { String($0.dropLast(".status".count)) }
     .filter { stemPattern.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
     .sorted { Int($0.split(separator: "-").last!)! < Int($1.split(separator: "-").last!)! }
-  var rounds: [Round] = []
+  var rounds: [Round] = [], empty: [String] = []
   for stem in stems {
-    let text = try String(contentsOf: out.appendingPathComponent(stem + ".status"), encoding: .utf8)
+    func read(_ suffix: String) throws -> String {
+      try String(contentsOf: out.appendingPathComponent(stem + suffix), encoding: .utf8)
+    }
+    let text = try read(".status")
     var round = Round(metrics: try parseStatus(text), work: parseWork(text))
+    if round.metrics["plan"]!.n == 0 {
+      empty.append(stem)
+      continue
+    }
+    round.metrics.merge(try parseMoves(commands: read(".commands"), fixture: read(".fixture"))) { $1 }
     let idle = out.appendingPathComponent(stem + ".idle")
     if FileManager.default.fileExists(atPath: idle.path) {
       try parseIdle(try String(contentsOf: idle, encoding: .utf8), into: &round)
@@ -118,7 +162,7 @@ func loadRounds(_ out: URL, _ label: String) throws -> [Round] {
     rounds.append(round)
   }
   if rounds.isEmpty { throw ReportError(description: "no rounds for \(label)") }
-  return rounds
+  return (rounds, empty)
 }
 
 // statistics.median: the middle value, or the mean of the two middle values.
@@ -193,7 +237,9 @@ func workRows(_ builds: [String: [Round]], _ base: String, _ candidate: String) 
   return rows
 }
 
-func report(_ meta: [(String, JSON)], _ builds: [String: [Round]], _ base: String, _ candidate: String) throws -> (
+func report(
+  _ meta: [(String, JSON)], _ builds: [String: [Round]], _ base: String, _ candidate: String, empty: [String]
+) throws -> (
   String, [Shift], [WorkShift]
 ) {
   let metaText = Dictionary(meta.map { ($0.0, $0.1.text) }, uniquingKeysWith: { $1 })
@@ -210,7 +256,8 @@ func report(_ meta: [(String, JSON)], _ builds: [String: [Round]], _ base: Strin
     "Measured \(m("measured_at")) in the `\(m("vm"))` VM (\(m("guest")), host \(m("host"))), "
       + "\(m("rounds")) alternating rounds per build of \(m("navigations")) `focus-column` "
       + "navigations across \(m("windows")) fixture windows. Values are medians of per-round "
-      + "percentiles in ms, with the per-round range for P95. Input is IPC receipt, not a hardware event.", "",
+      + "percentiles in ms, with the per-round range for P95. Input is IPC receipt, not a hardware event. "
+      + "Window moves are the fixture's own `windowDidMove` times.", "",
     "| Metric | P95 budget | \(base) P50 / P95 / P99 | \(candidate) P50 / P95 / P99 | P95 range base → candidate | Samples per round |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
   ]
@@ -242,6 +289,9 @@ func report(_ meta: [(String, JSON)], _ builds: [String: [Round]], _ base: Strin
   if !rows.isEmpty {
     lines += ["", "| Accessibility work per round | \(base) | \(candidate) | Range base → candidate |",
               "| --- | ---: | ---: | --- |"] + rows
+  }
+  if !empty.isEmpty {
+    lines += ["", "Left out, because the daemon planned no command in them: \(empty.joined(separator: ", "))."]
   }
   lines += ["", "## Verdict", ""]
   func describe(_ items: [Shift]) -> [String] {
@@ -283,23 +333,25 @@ public enum PerfReport {
       let buildsIndex = meta.firstIndex(where: { $0.0 == "builds" }), case .object(var buildFields) = meta[buildsIndex].1
     else { throw ReportError(description: "meta.json lacks builds") }
     meta.remove(at: buildsIndex)
-    var builds: [String: [Round]] = [:]
+    var builds: [String: [Round]] = [:], empty: [String] = []
     for (index, (label, info)) in buildFields.enumerated() {
       guard case .object(let fields) = info else { throw ReportError(description: "build \(label) is not an object") }
-      let rounds = try loadRounds(run.appendingPathComponent("out"), label)
+      let (rounds, emptyRounds) = try loadRounds(run.appendingPathComponent("out"), label)
+      empty += emptyRounds
       builds[label] = rounds
       buildFields[index].1 = .object(fields.filter { $0.0 != "rounds" } + [("rounds", .array(rounds.map(\.json)))])
     }
     guard builds[base] != nil, builds[candidate] != nil else {
       throw ReportError(description: "meta.json has no build \(builds[base] == nil ? base : candidate)")
     }
-    let (text, regressions, workShift) = try report(meta, builds, base, candidate)
+    let (text, regressions, workShift) = try report(meta, builds, base, candidate, empty: empty)
     var results: [(String, JSON)] = [("schema", .int(1))]
     for (key, value) in meta + [("base", .string(base)), ("candidate", .string(candidate)), ("builds", .object(buildFields))] {
       // A dict merge keeps a repeated key at its first position.
       if let index = results.firstIndex(where: { $0.0 == key }) { results[index].1 = value } else { results.append((key, value)) }
     }
     results += [
+      ("empty_rounds", .array(empty.map(JSON.string))),
       ("noise", .object([("relative", .double(relative)), ("absolute_ms", .double(absoluteMs)),
                          ("gated", .array(gated.map(JSON.string))), ("work_relative", .double(workRelative))])),
       ("regressions", .array(regressions.map {
