@@ -182,6 +182,10 @@ public final class MacOSPlatform {
       let monitor = windowProxyMonitors.first(where: { $0.viewport == viewport }),
       let display = RibbonProxyStore.shared.screen(containing: viewport)?.displayID
     else { return nil }
+    // A fullscreen Space hides the strip: the swipe acts on release, as a key press, and
+    // macOS's own Space switch is its only motion.
+    guard vertical || monitor.windowIDs.isDisjoint(
+      with: activeNativeFullscreenWindowIDs.subtracting(returnedNativeFullscreenWindowIDs)) else { return nil }
     scrollPanDisplay = display
     let windows = windowProxyCarryWindows(monitor).filter { neighbors[$0.id] == nil }
       + lastSnapshotWindows.compactMap { window in

@@ -363,8 +363,26 @@ struct NativeFullscreenTests {
     )
 
     #expect(transitionGap.windowIDs == [windowID])
-    #expect(entered.exitDeadlines[windowID] == 10.75)
-    #expect(exited.windowIDs.isEmpty)
+    #expect(transitionGap.exitDeadlines[windowID] == 11.25)
+    #expect(exited.windowIDs == [windowID])
+    #expect(stabilizedNativeFullscreenWindowIDs(detectedWindowIDs: [],
+      previousExitDeadlines: exited.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 11.25).windowIDs.isEmpty)
+  }
+
+  @Test
+  func `A snapshot after a long idle fullscreen starts the exit grace instead of ending it`() {
+    let windowID = WindowID(rawValue: 1)
+    let entered = stabilizedNativeFullscreenWindowIDs(
+      detectedWindowIDs: [windowID], previousExitDeadlines: [:], explicitlyRemovedWindowIDs: [], now: 10)
+    // No snapshot for a minute, then one mid Space switch that misses the window.
+    let switching = stabilizedNativeFullscreenWindowIDs(
+      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 70)
+    let seenAgain = stabilizedNativeFullscreenWindowIDs(
+      detectedWindowIDs: [windowID], previousExitDeadlines: switching.exitDeadlines, explicitlyRemovedWindowIDs: [],
+      now: 70.1)
+
+    #expect(switching.windowIDs == [windowID])
+    #expect(seenAgain.windowIDs == [windowID])
   }
 
   @Test
