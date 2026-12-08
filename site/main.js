@@ -1,432 +1,384 @@
 import './style.css';
-import { mountHeroTitle } from './hero-title.js';
-import { mountDesk, windowMarkup, appIcon, cheatsheetMarkup, DEMO } from './desk.js';
+import { mountDesk, appIcon, cheatsheetMarkup, windowMarkup } from './desk.js';
 
-const app = document.querySelector('#app');
-const media = filename => `${import.meta.env.BASE_URL}media/${filename}`;
 const repo = 'https://github.com/qeude/Defi';
-const command = 'brew install --cask qeude/tap/defi';
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const icon = (size = 28) => `<img class="brand-icon" src="${media('defi-icon.png')}" alt="" width="${size}" height="${size}">`;
-const githubIcon = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>`;
-const copyIcon = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
-const arrow = '<span aria-hidden="true">→</span>';
-const kbd = keys => keys.map(key => `<kbd>${key}</kbd>`).join('');
+const release = `${repo}/releases/latest`;
+const brew = 'brew install --cask qeude/tap/defi';
+const anim = !navigator.webdriver && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const kbd = keys => keys.map(k => `<kbd>${k}</kbd>`).join('');
+const apple = '<svg aria-hidden="true" width="15" height="18" viewBox="0 0 814 1000" fill="currentColor"><path d="M788 341c-6 4-108 62-108 190 0 149 131 201 135 203-1 3-21 72-69 142-43 62-88 123-156 123s-85-39-163-39c-76 0-103 41-166 41s-106-57-156-127C47 790 0 663 0 541c0-194 126-297 250-297 66 0 121 43 162 43 40 0 102-46 177-46 29 0 131 3 199 100zM554 160c31-37 53-88 53-139 0-7-1-14-2-20-50 2-110 34-146 76-28 32-55 83-55 135 0 8 1 16 2 18 3 1 8 1 13 1 45 0 102-30 135-71z"/></svg>';
 
-const curlCommand = 'curl -fsSL https://raw.githubusercontent.com/qeude/Defi/main/script/install.sh | sh';
-const chevron = `<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>`;
-const installMenu = `<details class="install-more"><summary aria-label="Other ways to install" title="Other ways to install">${chevron}</summary><div class="install-menu"><p><b>With curl</b></p><button type="button" class="copy-line" data-copy="${curlCommand}" title="Copy the curl command"><code>${curlCommand}</code>${copyIcon}<span class="visually-hidden" role="status"></span></button><p><b>With the DMG.</b> Download it from the <a href="${repo}/releases/latest">latest release</a> and drag Defi to Applications. macOS blocks its first launch: open Defi, close the warning, click Open Anyway in System Settings › Privacy &amp; Security, and confirm.</p><p class="note">Defi is self-signed and not notarized, so only install it if you trust this source.</p></div></details>`;
-const installButton = () => `<div class="install"><button type="button" class="install-button" data-copy title="Copy the Homebrew command"><code>${command}</code>${copyIcon}<span class="visually-hidden" role="status"></span></button>${installMenu}</div>`;
-
-function recording(clip, poster, description) {
-  return `<video muted loop playsinline preload="none" data-autoplay poster="${media(poster)}" aria-label="${description}" width="1920" height="1080"><source src="${media(clip)}" type="video/mp4"></video>`;
-}
-
-const keypad = [
-  ['ArrowLeft', '←', 'Left'], ['ArrowRight', '→', 'Right'], ['KeyI', 'I', 'Workspace up'], ['KeyU', 'U', 'Workspace down'],
-  ['Minus', '−', 'Narrower'], ['Equal', '=', 'Wider'], ['KeyO', 'O', 'Overview'], ['KeyF', 'F', 'Maximize'],
-];
-
-const faq = [
-  ['Is Defi free?', 'Yes. Defi is free and open source under the MIT license. There is no account and nothing to buy.'],
-  ['How do I start?', `Run <code>${command}</code>, then open Defi from Applications. Allow Accessibility when macOS asks, then Screen Recording for window pictures and animations. Defi works with built-in defaults.`],
-  ['Which Macs does Defi support?', 'Apple Silicon Macs running macOS 15.4 or newer. Defi does not support Intel Macs.'],
-  ['Does it control macOS Spaces?', 'No. Defi manages its own virtual workspaces and leaves native Spaces alone. Clicks, the Dock and Command-Tab still work.'],
-  ['Which permissions does it need, and why?', `<span class="perm"><b>Accessibility</b> (required). It is the public macOS interface for reading, moving, resizing and focusing other apps' windows. Defi uses it to place every window in its column, focus the one you choose and park other workspaces off screen. Defi asks on first launch and starts as soon as you allow it in System Settings › Privacy & Security.</span><span class="perm"><b>Screen Recording</b> (optional). Many apps apply a move late, so moving real windows frame by frame stutters. Defi animates pictures of your windows instead and moves each real window once underneath; Overview shows the same pictures. Without it, windows move at once and Overview shows cards without pictures.</span><span class="perm"><b>Your data.</b> The pictures stay in memory on your Mac, never on disk. Defi has no network code, no analytics and no account. <code>defi uninstall --purge</code> removes the app, its data and its permissions.</span>`],
-  ['Does it support several monitors?', 'Yes. Each monitor keeps its own workspaces, active workspace and layout. Switching on one leaves the others as they are.'],
-  ['Can I change the shortcuts?', `Yes. Defi's Settings window changes shortcuts, gaps, column widths and app rules. The same options live in a TOML file; see the <a href="${repo}/blob/main/CONFIGURATION.md">configuration reference</a>. The <code>defi</code> command runs the same actions from scripts, the <a href="https://www.raycast.com/qeude/defi">Raycast extension</a> searches windows, workspaces and commands, and SketchyBar can show your workspaces.`],
-  ['Is it ready for everyday use?', `Defi is in beta, self-signed and not notarized. Behavior and configuration may change before 1.0, and the release notes list every configuration change. Read <a href="${repo}#get-started">Get started</a> before installing.`],
-];
-
-
-// The closing light: Defi's columns (equal heights, preset widths, 8 px gaps), one focused, scrolling past in a loop.
-const lightColumns = [0.5, 0.33, 0.8, 0.5, 0.66, 0.33, 0.66, 0.5, 0.33, 0.66, 0.5, 0.8].map((w, i) => `<i class="${i === 2 ? 'on' : ''}" style="width:${Math.round(w * 420)}px"></i>`).join('');
-
-// A window in the feature illustrations: title bar, app icon and, when focused, Defi's border.
-const miniWin = (app, cls = '') => `<span class="mw ${cls}">${appIcon(app)}</span>`;
-// The menu bar over its screen: workspace dots and the columns map (MenuBarColumns.swift), the strip below scrolling with its frame.
-// Column widths in screens; the item maps one screen to 18 points. style.css keys its frames to these.
-const stripColumns = [0.5, 0.33, 0.8, 0.5, 0.66, 0.33];
-const menuBarBars = stripColumns.map((w, i) => `<i class="${i === 1 ? 'stack' : ''}" style="width:calc(${w * 18} * var(--u))"></i>`).join('');
-const menuBarStrip = [['notes'], ['ghostty', 'safari'], ['xcode'], ['safari'], ['music'], ['mail']].map((apps, i) => `<span style="width:calc(${stripColumns[i] * 100}cqi - 8px)">${apps.map(app => miniWin(app)).join('')}</span>`).join('');
-const menuBarArt = `<div class="ill-bar" aria-hidden="true"><div class="bar-strip"><span class="bar-ws"><b>dev</b><i></i><i></i><i class="empty"></i></span><span class="bar-cols"><span class="bar-bars">${menuBarBars}</span><span class="bar-focus"></span><span class="bar-frame"></span></span><span class="bar-clock">Sat&nbsp;&nbsp;9:41</span></div><div class="bar-screen"><div class="bar-track">${menuBarStrip}<i class="bar-ring"></i></div></div></div>`;
-const card = (cls, illustration, title, text) => `<article class="card ${cls}"><div class="card-art">${illustration}</div><div class="card-copy"><h3>${title}</h3><p>${text}</p></div></article>`;
-
-app.querySelector('.hero').insertAdjacentHTML('beforeend', `
-    <div class="keypad" role="group" aria-label="Try Defi shortcuts">${keypad.map(([code, glyph, label]) => `<button type="button" data-code="${code}"><span class="visually-hidden">Control-Option </span>${['⌃', '⌥', glyph].map(key => `<kbd aria-hidden="true">${key}</kbd>`).join('')}<span>${label}</span></button>`).join('')}${matchMedia('(hover:none)').matches ? '' : `<span class="keypad-swipe"><span class="visually-hidden">Control-Option and a two-finger trackpad swipe sideways: scroll the strip</span>${['⌃', '⌥'].map(key => `<kbd aria-hidden="true">${key}</kbd>`).join('')}<span aria-hidden="true">+</span><kbd aria-hidden="true">trackpad ← →</kbd><span aria-hidden="true">Scroll</span></span>`}<button type="button" class="keypad-hold"><span class="visually-hidden">Control-Option </span>${['⌃', '⌥'].map(key => `<kbd aria-hidden="true">${key}</kbd>`).join('')}<span>${matchMedia('(hover:none)').matches ? 'All shortcuts' : 'Hold for all shortcuts'}</span></button></div>
-    <p class="desk-caption visually-hidden" aria-live="polite"></p>`);
-
-// Copy buttons
-app.addEventListener('click', async event => {
-  const button = event.target.closest('[data-copy]');
-  if (!button) return;
-  const status = button.querySelector('[role=status]');
-  const text = button.dataset.copy || command;
-  try {
-    await navigator.clipboard.writeText(text);
-    button.dataset.copied = '';
-    status.textContent = 'Copied. Paste into Terminal.';
-    setTimeout(() => delete button.dataset.copied, 1600);
-  } catch {
-    status.textContent = `Copy failed. The command is ${text}`;
-  }
-});
-
-// The install menu closes like a menu: on a click elsewhere or Escape.
-const closeInstallMenus = (except) => app.querySelectorAll('.install-more[open]').forEach(menu => { if (!menu.contains(except)) menu.open = false; });
-document.addEventListener('click', event => closeInstallMenus(event.target));
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeInstallMenus(); });
-
-// Interactive desk: a short demo plays until the visitor takes over.
-const desk = app.querySelector('.desk');
-const caption = app.querySelector('.desk-caption');
-const keypadButtons = new Map([...app.querySelectorAll('.keypad button[data-code]')].map(button => [button.dataset.code, button]));
-const swipeLegend = app.querySelector('.keypad-swipe');
-let demoTimer;
-let demoStep = 0;
-let userDriven = false;
-let deskVisible = false;
-let deskOnScreen = false;
-let deskHovered = false;
-const onCommand = (code, command) => {
-  // A swipe lights its legend while the fingers move, then lets go like a key; any other command ends it.
-  swipeLegend?.classList.toggle('pressed', code === 'Swipe' && command === null);
-  if (code === 'Swipe' && (!command || command === 'cancel')) return;
-  const button = keypadButtons.get(code);
-  if (button) {
-    button.classList.add('pressed');
-    setTimeout(() => button.classList.remove('pressed'), 450);
-  }
-  if (command === 'click') return;
-  // Screen readers hear the visitor's commands, not the demo's; the keypad shows the press.
-  if (userDriven) caption.textContent = command;
-};
-// The desk opens to the full width as it reaches the top, and the light columns rise, as the page scrolls.
-let closing;
-let footArt;
-const stage = app.querySelector('.desk-stage');
-const growing = [desk, stage.querySelector('.desk-bezel')];
-const opening = [stage.querySelector('.desk-bezel'), stage.querySelector('.desk-horizon')];
-let scrollFrame = 0;
-const clamp01 = x => Math.min(1, Math.max(0, x));
-const updateScroll = () => {
-  scrollFrame = 0;
-  // Read all geometry before writing, so a frame never forces a second layout.
-  const stageBox = stage.getBoundingClientRect();
-  const rise = closing?.getBoundingClientRect();
-  const rest = Math.min(1060, stageBox.width - 40) / stageBox.width;
-  const eased = reducedMotion.matches ? 0 : 1 - (1 - clamp01(scrollY / Math.max(1, stageBox.top + scrollY - Math.min(innerHeight * 0.1, 90)))) ** 3;
-  const grow = (rest + (1 - rest) * eased).toFixed(4);
-  const open = (1 - eased).toFixed(4);
-  for (const element of growing) element.style.setProperty('--grow', grow);
-  for (const element of opening) element.style.setProperty('--open', open);
-  // Square the corners once the desk is about 96% wide, not at the very end of the scroll.
-  desk.classList.toggle('is-open', eased > 0.85);
-  if (controller && eased > 0.17 && !introDone) startIntro();
-  if (rise) footArt.firstElementChild.style.setProperty('--rise', reducedMotion.matches ? 1 : clamp01((innerHeight - rise.top) / rise.height).toFixed(4));
-};
-addEventListener('scroll', () => { scrollFrame ||= requestAnimationFrame(updateScroll); }, { passive: true });
-addEventListener('resize', updateScroll);
-
-// A visitor coming back or following a link to a section gets the whole page before load, so the browser lands in the right place.
-const direct = location.hash || performance.getEntriesByType('navigation')[0]?.type !== 'navigate';
-let introDone = false;
-let introTimer;
-let controller;
-// The empty desk's box is cheap to lay out. Mounting inside the browser's layout step, sized from it, costs one full layout instead of two.
-const deskBox = direct ? desk.getBoundingClientRect() : await new Promise(resolve => {
-  const observer = new ResizeObserver(([entry]) => { observer.disconnect(); resolve(entry.contentRect); });
-  observer.observe(desk);
-  // A hidden tab has no layout step.
-  setTimeout(() => { observer.disconnect(); resolve(desk.getBoundingClientRect()); }, 200);
-});
-updateScroll();
-controller = mountDesk(desk, { reducedMotion, onCommand, size: deskBox });
-new ResizeObserver(updateScroll).observe(stage);
-const touchOnly = matchMedia('(hover:none)').matches;
-desk.insertAdjacentHTML('beforeend', `<p class="desk-invite" aria-hidden="true">${touchOnly ? 'Go on, tap a key below' : `<span class="desk-invite-line">Go on, press <span class="desk-invite-keys">${kbd(['⌃', '⌥', '→'])}</span></span><small>Right</small>`}</p>`);
-const invite = desk.querySelector('.desk-invite');
-let demoPress;
-let demoRelease;
-// The demo plays its shortcuts on the invitation's keys: the modifiers go down and stay, then the key lands and the desk moves.
-const demoKeys = new Map([...keypad.map(([code, glyph, label]) => [code, [glyph, label]]), ['Semicolon', [';', 'Join left column']], ['KeyK', ['K', 'Window up']], ['KeyJ', ['J', 'Window down']], ['Period', ['.', 'Unjoin']], ['Home', ['↖', 'First column']]]);
-const playDemoKey = code => {
-  const key = invite.querySelector('kbd:last-child');
-  if (key) {
-    [key.textContent, invite.querySelector('small').textContent] = demoKeys.get(code);
-    invite.classList.add('held');
-  }
-  demoPress = setTimeout(() => {
-    controller.press(code);
-    invite.classList.add('press');
-    demoRelease = setTimeout(() => invite.classList.remove('held', 'press'), 350);
-  }, 450);
-};
-const clearDemo = () => {
-  clearInterval(demoTimer);
-  clearTimeout(demoPress);
-  clearTimeout(demoRelease);
-  invite.classList.remove('held', 'press');
-};
-const stopDemo = () => {
-  invite.classList.add('gone');
-  introDone = true;
-  userDriven = true;
-  clearDemo();
-};
-// The desk opens on an ordinary crowded desktop; Defi starts from Spotlight when the visitor scrolls or after a moment.
-const startIntro = () => {
-  clearTimeout(introTimer);
-  controller.launch({ done: () => setTimeout(() => { introDone = true; syncDemo(); }, 600) });
-};
-const syncDemo = () => {
-  clearDemo();
-  if (deskVisible && !introDone) introTimer ||= setTimeout(startIntro, 1600);
-  if (!introDone || userDriven || reducedMotion.matches || !deskVisible || document.hidden) return;
-  demoTimer = setInterval(() => playDemoKey(DEMO[demoStep++ % DEMO.length]), 1500);
-};
-new IntersectionObserver(([entry]) => {
-  deskVisible = entry.intersectionRatio >= 0.2;
-  deskOnScreen = entry.isIntersecting;
-  syncDemo();
-}, { threshold: [0, 0.2] }).observe(desk);
-document.addEventListener('visibilitychange', syncDemo);
-reducedMotion.addEventListener('change', syncDemo);
-
-desk.addEventListener('pointerenter', () => { deskHovered = true; });
-desk.addEventListener('pointerleave', () => { deskHovered = false; });
-desk.addEventListener('pointerdown', stopDemo);
-desk.addEventListener('wheel', event => { if (event.ctrlKey && event.altKey) stopDemo(); }, { passive: true });
-// Capture: Dock and menu handlers stop propagation, and keyboard activation sends no pointerdown.
-desk.addEventListener('click', () => {
-  stopDemo();
-  // Tidied on click, not pointerdown, so a click on a window in the pile still lands on it.
-  controller.launch({ quick: true });
-}, true);
-keypadButtons.forEach((button, code) => button.addEventListener('click', () => {
-  stopDemo();
-  controller.press(code);
-}));
-const showSheet = () => {
-  stopDemo();
-  controller.launch({ quick: true });
-  controller.holdModifier();
-};
-const holdButton = app.querySelector('.keypad-hold');
-if (!touchOnly) {
-  holdButton.addEventListener('pointerdown', showSheet);
-  ['pointerup', 'pointerleave'].forEach(type => holdButton.addEventListener(type, controller.hideSheet));
-}
-holdButton.addEventListener('blur', controller.hideSheet);
-// Touch and keyboard cannot hold a button, so for them it opens and closes.
-holdButton.addEventListener('click', event => {
-  if (!touchOnly && event.detail) return;
-  if (desk.querySelector('.cheatsheet').classList.contains('on')) controller.hideSheet(true);
-  else showSheet();
-});
-// Every shortcut works while the preview is on screen, no click needed; plain keys only act inside the Overview.
-const modifierKeys = ['Control', 'Alt'];
-document.addEventListener('keydown', event => {
-  // Command only counts on top of Control-Option, Defi's move layer; alone it stays the browser's.
-  if ((event.metaKey && !(event.ctrlKey && event.altKey)) || event.target.closest('input, textarea, select')) return;
-  // Any sliver of the desk counts: the invitation at its top shows long before a fifth of it does.
-  const engaged = deskOnScreen || document.activeElement === desk || deskHovered;
-  const mod = event.ctrlKey && event.altKey;
-  if (modifierKeys.includes(event.key)) {
-    if (mod && engaged && !event.repeat) {
-      showSheet();
+// Mounts the real desk; the visitor takes it over with a touch or a Control-Option shortcut.
+function desk(root, { onYours }) {
+  const controller = mountDesk(root, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'), onCommand: code => code === 'Swipe' && onYours(), size: root.getBoundingClientRect() });
+  root.insertAdjacentHTML('beforeend', '<i class="desk-veil" aria-hidden="true"></i>');
+  let onScreen = true;
+  setTimeout(() => controller.launch({ quick: !anim }), anim ? 900 : 0);
+  new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; }, { threshold: .25 }).observe(root);
+  root.addEventListener('pointerdown', onYours);
+  document.addEventListener('keydown', ev => {
+    if (!onScreen) return;
+    if (!(ev.ctrlKey && ev.altKey)) {
+      // Once the visitor has the desk, plain arrows, Return and Escape drive its Overview and pinned cheatsheet.
+      if (yours && !ev.target.closest('a, button, summary') && controller.pressInOverview(ev.code)) ev.preventDefault();
+      return;
     }
-    return;
-  }
-  // The hold entry's own Return and Space toggle the sheet in its click handler.
-  if (!(event.target.closest('.keypad-hold') && ['Enter', ' '].includes(event.key))) controller.hideSheet();
-  if (event.ctrlKey !== event.altKey) return;
-  if (!engaged) return;
-  // Before the visitor takes over, plain keys still scroll; Return still activates a focused link or button.
-  if (!mod && (!userDriven || (['Enter', ' '].includes(event.key) && event.target.closest('a, button, summary')))) return;
-  const handled = mod ? controller.press(event.code, event.shiftKey, event.metaKey) : controller.pressInOverview(event.code);
-  if (handled) {
-    event.preventDefault();
-    stopDemo();
-  } else if (!mod && event.key === 'Escape') desk.blur();
-});
-document.addEventListener('keyup', event => {
-  if (!modifierKeys.includes(event.key)) return;
-  controller.hideSheet();
-  controller.release();
-});
-addEventListener('blur', () => {
-  controller.hideSheet();
-  controller.cancelSwitcher();
-});
-
-// Below the first screen arrives after the desk has painted, so its layout never joins the desk's in one long task.
-// The timer covers hidden tabs and crawlers, where frames may never come.
-const nextFrame = () => (direct ? Promise.resolve() : new Promise(resolve => {
-  requestAnimationFrame(() => setTimeout(resolve));
-  setTimeout(resolve, 100);
-}));
-const main = app.querySelector('main');
-for (const section of [
-  `<section class="features" id="features" aria-labelledby="features-title">
-    <h2 id="features-title">What Defi does</h2>
-    <p class="section-lede left">A tiling window manager built around one idea from Niri: columns that scroll, on the Mac you already use.</p>
-    <div class="bento">
-      ${card('b-hero card-video', recording('feature-overview.mp4', 'feature-overview.jpg', 'Defi Overview browsing workspace rows and their windows'), 'Every window at a glance', 'Zoom out to every workspace, with live pictures of your windows. Type to filter them by title or app, click one to go there, or drag it to another workspace.')}
-      ${card('b-side', `<div class="ill-native"><div class="cmdtab">${['safari', 'ghostty', 'xcode', 'messages', 'music'].map((a, i) => `<span class="${i === 2 ? 'on' : ''}">${appIcon(a)}${i === 2 ? '<em>Xcode</em>' : ''}</span>`).join('')}</div><p>${kbd(['⌘'])}<span>+</span>${kbd(['⇥'])}</p></div>`, 'Still a Mac', 'Clicks, the Dock and Command-Tab take you to the right workspace. Full-screen apps keep their place in the strip.')}
-      ${card('b-split', `<div class="hz-light" aria-hidden="true">${[0.33, 0.5, 0.8, 0.5, 0.33].map((w, i) => `<i class="${i === 2 ? 'on' : ''}" style="flex:${w}"></i>`).join('')}</div><p class="ill-hz" aria-label="120 Hz"><b aria-hidden="true">120</b><span>Hz</span></p>`, 'Fast as your keys', 'Animations at up to 120&nbsp;Hz. Commands never wait for a slow app.')}
-      ${card('b-5 b-rules', `<img class="ill-shot" src="${media('feature-app-rules.webp')}" alt="Defi's Settings listing application rules, such as Xcode on the dev workspace" width="1000" height="384" loading="lazy">`, 'Every app in its place', 'Rules send an app to its named workspace, keep it floating or set its width when its window opens.')}
-      ${card('b-7', menuBarArt, 'Your strip in the menu bar', 'Every workspace of every display, one click away. Turn on the columns item for a map of the strip.')}
-      ${card('b-7', `<div class="ill-monitors"><div class="mini mon">${miniWin('safari', 'on')}${miniWin('ghostty')}${miniWin('notes')}</div><div class="mini mon small">${miniWin('music', 'on')}${miniWin('mail')}</div></div>`, 'One layout per monitor', 'Each display keeps its own workspaces, focus and scroll, with an empty workspace always ready.')}
-      ${card('b-5', `<div class="ill-swipe" aria-hidden="true"><div class="swipe-view"><div class="swipe-track">${['finder', 'notes', 'safari', 'ghostty', 'xcode', 'music', 'mail', 'messages', 'safari'].map(a => miniWin(a)).join('')}</div></div><div class="trackpad"><i></i><i></i></div></div>`, 'Swipe the strip', 'Turn on trackpad swipes and slide along your columns with your fingers, or swipe up to the Overview.')}
-    </div>
-  </section>`,
-  `<section class="shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
-    <h2 id="shortcuts-title">Hold <span class="key-pair"><kbd class="key-option" aria-label="Control"><small>⌃</small><span>control</span></kbd><kbd class="key-option" aria-label="Option"><small>⌥</small><span>option</span></kbd></span></h2><div><p class="section-lede left">Forget a shortcut? Hold Control and Option for a moment and Defi shows them all on the screen you are using. Release them and they are gone.</p><a class="text-link" href="${repo}/blob/main/CONFIGURATION.md">Change them in Settings or the config ${arrow}</a></div>
-    <div class="sheet-shot" aria-hidden="true"></div>
-  </section>`,
-  `<section class="faq" id="faq" aria-labelledby="faq-title">
-    <div><h2 id="faq-title">Questions</h2><p class="section-lede left">Short answers about compatibility, permissions and the beta.</p><a class="text-link" href="${repo}#troubleshooting">Troubleshooting notes ${arrow}</a></div>
-    <div class="faq-list">${faq.map(([q, a]) => `<details><summary>${q}<i aria-hidden="true"></i></summary><p>${a}</p></details>`).join('')}</div>
-  </section>`,
-  `<section class="cta" id="install" aria-labelledby="cta-title">
-    ${icon(72)}
-    <h2 id="cta-title">Try Defi on your Mac.</h2>
-    <p class="section-lede">Paste the command into Terminal, then open Defi from Applications.</p>
-    <div class="actions">${installButton()}<a class="pill pill-dark pill-lg" href="${repo}">${githubIcon}<span>Star on GitHub</span></a></div>
-  </section>`,
-]) {
-  await nextFrame();
-  main.insertAdjacentHTML('beforeend', section);
-}
-await nextFrame();
-app.insertAdjacentHTML('beforeend', `<div class="closing">
-<div class="foot-art" aria-hidden="true"><div class="fl-track">${lightColumns}${lightColumns}</div></div>
-<footer class="footer"><a class="wordmark" href="#top">${icon(22)}<span>Defi</span></a><p>Beta · <a href="${repo}/blob/main/LICENSE">MIT</a> · Inspired by <a href="https://github.com/YaLTeR/niri">Niri</a></p><a href="${repo}">GitHub</a></footer>
-</div>`);
-closing = app.querySelector('.closing');
-footArt = closing.querySelector('.foot-art');
-const sheetShot = app.querySelector('.sheet-shot');
-new ResizeObserver(([entry]) => entry.target.style.setProperty('--scale', entry.contentRect.width / 1440)).observe(sheetShot);
-const sheetDraw = new IntersectionObserver(([entry]) => {
-  if (!entry.isIntersecting) return;
-  sheetDraw.disconnect();
-  sheetShot.innerHTML = `<div class="sheet-screen"><div class="win" style="left:8px;width:944px">${windowMarkup({ app: 'safari', title: 'GitHub — qeude/Defi' })}</div><div class="win" style="left:960px;width:472px">${windowMarkup({ app: 'ghostty', title: '~' })}</div><div class="cheatsheet on">${cheatsheetMarkup()}</div></div>`;
-}, { rootMargin: '100%' });
-sheetDraw.observe(sheetShot);
-// After the browser's own layout of the new sections, so reading geometry forces none.
-new ResizeObserver(updateScroll).observe(closing);
-
-// The page's own rubber band: pulled past an end, the content moves away and the glow behind it stretches to fill the
-// gap, where the native one would show flat background. style.css turns the native one off.
-const footer = closing.querySelector('.footer');
-const heroBg = app.querySelector('.hero-bg');
-let stretch = 0;
-let settleTimer = 0;
-let settleFrame = 0;
-let pullClock = 0;
-const applyPull = () => {
-  const pull = 180 * (1 - 1 / (1 + Math.abs(stretch) * 0.55 / 180));
-  const y = Math.sign(stretch) * pull;
-  main.style.translate = y ? `0 ${y}px` : '';
-  footer.style.translate = stretch < 0 ? `0 ${y}px` : '';
-  footArt.style.scale = stretch < 0 ? `1 ${1 + pull / footArt.offsetHeight}` : '';
-  heroBg.style.translate = stretch > 0 ? `0 ${-y}px` : '';
-  heroBg.style.scale = stretch > 0 ? `1 ${1 + pull / heroBg.offsetHeight}` : '';
-};
-const settlePull = time => {
-  const elapsed = time - pullClock;
-  pullClock = time;
-  stretch *= Math.exp(-(elapsed || 16) / 110);
-  if (Math.abs(stretch) < 1) stretch = 0;
-  applyPull();
-  settleFrame = stretch ? requestAnimationFrame(settlePull) : 0;
-};
-addEventListener('wheel', event => {
-  if (reducedMotion.matches || event.ctrlKey || event.defaultPrevented || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-  const delta = event.deltaY * (event.deltaMode ? 16 : 1);
-  const atTop = scrollY <= 0;
-  const atBottom = scrollY >= document.documentElement.scrollHeight - innerHeight - 1;
-  // Positive stretch is a pull past the top, negative past the bottom; turning back lets the page scroll and settles.
-  const pulling = (delta < 0 && atTop) || (delta > 0 && atBottom);
-  if (!pulling && (!stretch || settleFrame)) return;
-  cancelAnimationFrame(settleFrame);
-  settleFrame = 0;
-  clearTimeout(settleTimer);
-  if (pulling) { stretch -= delta; applyPull(); }
-  settleTimer = setTimeout(() => { pullClock = performance.now(); settleFrame = requestAnimationFrame(settlePull); }, pulling ? 90 : 0);
-}, { passive: true });
-
-// Feature clips play while on screen in a visible tab; reduced motion shows controls instead.
-const videos = [...app.querySelectorAll('video')];
-const onScreen = new Set();
-const syncVideo = video => {
-  video.controls = reducedMotion.matches;
-  if (!onScreen.has(video) || document.hidden || reducedMotion.matches || video.dataset.userPaused) video.pause();
-  else video.play().catch(() => {});
-};
-const videoObserver = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
-  if (isIntersecting) onScreen.add(target);
-  else onScreen.delete(target);
-  syncVideo(target);
-}));
-videos.forEach(video => videoObserver.observe(video));
-// A click or tap pauses or resumes a clip, and the pause sticks; native controls handle this under reduced motion.
-videos.forEach(video => video.addEventListener('click', () => {
-  if (video.controls) return;
-  if (video.paused) delete video.dataset.userPaused;
-  else video.dataset.userPaused = 'true';
-  syncVideo(video);
-}));
-document.addEventListener('visibilitychange', () => videos.forEach(syncVideo));
-reducedMotion.addEventListener('change', () => videos.forEach(syncVideo));
-
-// The speed card snaps from 0 to 120 Hz: the count races up and brakes on an exponential curve while the number
-// rises into place from a blur; Hz settles in just after. It plays once, when the card comes into view.
-const hz = app.querySelector('.ill-hz');
-const [hzValue, hzUnit] = hz.children;
-const settle = 'cubic-bezier(.16,1,.3,1)';
-const countHz = () => {
-  const start = performance.now();
-  const step = now => {
-    const t = Math.min(1, (now - start) / 600);
-    hzValue.textContent = Math.round(120 * (1 - 2 ** (-10 * t)) / (1 - 2 ** -10));
-    if (t < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-  hzValue.animate([{ filter: 'blur(10px)', transform: 'translateY(.12em)', opacity: 0 }, { filter: 'blur(0)', transform: 'none', opacity: 1 }], { duration: 700, easing: settle });
-  hzUnit.animate([{ transform: 'translateY(-.3em)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 500, delay: 380, easing: settle, fill: 'backwards' });
-  // Defi's columns, as the footer's light, rise behind the number in a quick stagger, the focused one in the middle first.
-  hz.parentElement.querySelectorAll('.hz-light i').forEach((column, i) => column.animate([{ transform: 'scaleY(0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 650, delay: Math.abs(i - 2) * 60, easing: settle, fill: 'backwards' }));
-};
-if (!reducedMotion.matches) {
-  hzValue.textContent = '0';
-  new IntersectionObserver(([entry], observer) => {
-    if (!entry.isIntersecting) return;
-    observer.disconnect();
-    setTimeout(countHz, 150);
-  }, { threshold: 0.6 }).observe(hz);
-}
-
-// Reveal on scroll.
-const setUpReveal = () => {
-  const reveal = new IntersectionObserver(entries => entries.forEach(entry => {
-    if (!entry.isIntersecting) return;
-    entry.target.classList.add('in');
-    reveal.unobserve(entry.target);
-  }), { threshold: 0.12 });
-  app.querySelectorAll('.card, .shortcuts, .faq, .cta, .features > h2').forEach(element => {
-    element.classList.add('reveal');
-    reveal.observe(element);
+    if (ev.key === 'Control' || ev.key === 'Alt') { if (!ev.repeat) controller.holdModifier(); return; }
+    onYours();
+    controller.hideSheet();
+    if (controller.press(ev.code, ev.shiftKey, ev.metaKey)) ev.preventDefault();
   });
-};
-if (!reducedMotion.matches) {
-  // After load when the browser is restoring a position: the reveal's offset would move the place it restores to.
-  if (direct) addEventListener('load', () => setTimeout(setUpReveal));
-  else setUpReveal();
+  document.addEventListener('keyup', ev => {
+    if (!['Control', 'Alt'].includes(ev.key)) return;
+    controller.hideSheet();
+    controller.release();
+  });
+  return { controller };
 }
 
-// The title's reveal waits for the work above, which would otherwise block it and show every word at once.
-await nextFrame();
-mountHeroTitle(app.querySelector('.hero'), reducedMotion);
-document.documentElement.classList.remove('hold-title');
+function copyButtons(root = document) {
+  root.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
+    const label = btn.querySelector('.copy-label') || btn;
+    const was = label.textContent;
+    try { await navigator.clipboard.writeText(btn.dataset.copy); label.textContent = 'Copied'; } catch { label.textContent = 'Select it'; }
+    setTimeout(() => { label.textContent = was; }, 1600);
+  }));
+}
+
+// The landing page: the real desk driven by feature tabs, a bento grid of features, the FAQ and the closing.
+const $ = s => document.querySelector(s);
+const chord = s => kbd([...s]);
+document.querySelectorAll('[data-k]').forEach(el => { el.innerHTML = chord(el.dataset.k); });
+document.querySelectorAll('[data-actions]').forEach(el => {
+  el.innerHTML = `<a class="w-btn" href="${release}">${apple}<span>Download for Mac</span></a><button type="button" class="w-btn soft w-copy" data-copy="${brew}"><code>${brew}</code><span class="copy-label">Copy</span></button>`;
+});
+document.querySelector('[data-gh]').insertAdjacentHTML('afterbegin', '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>');
+copyButtons();
+
+// 1. The real desk. The feature tabs under it drive it until the visitor takes over.
+const hero = desk($('.w-hero .desk'), { onYours: () => yieldDesk() });
+
+// Swipe: real windows on a strip; each swipe moves one column with Defi's spring, and the fingers move with it.
+const STRIP = [['safari', 'GitHub — qeude/Defi', 900], ['ghostty', '~', 460], ['notes', 'Launch list', 700], ['xcode', 'WorkspaceScrolling.swift', 900], ['mail', 'Inbox', 700], ['messages', 'Hermance', 700]];
+const swipeArt = $('[data-swipe]');
+swipeArt.innerHTML = `<div class="x-strip"><div class="x-strip-track">${STRIP.map(([app, title, w]) => `<div class="win" style="width:${w}px">${windowMarkup({ app, title })}</div>`).join('')}</div></div><div class="x-pad"><i></i><i></i></div>`;
+{
+  const track = swipeArt.querySelector('.x-strip-track'), wins = [...track.children], pad = swipeArt.querySelector('.x-pad');
+  const GAP = 16, lefts = STRIP.reduce((a, [, , w], i) => (a.push(i ? a[i - 1] + STRIP[i - 1][2] + GAP : 0), a), []);
+  let col = 0, x = 0, v = 0, seen = false, last = 0, acc = 0, next = 0;
+  const focus = i => { col = i; wins.forEach((w, k) => w.classList.toggle('is-focused', k === i)); };
+  focus(0);
+  const paint = () => { track.style.transform = `translateX(${-x}px)`; };
+  if (anim) {
+    new IntersectionObserver(([e]) => { seen = e.isIntersecting; }, { threshold: .3 }).observe(swipeArt);
+    const tick = t => {
+      requestAnimationFrame(tick);
+      if (!seen) { last = 0; return; }
+      if (t > next) {
+        const back = col === 3;
+        focus(back ? 0 : col + 1);
+        pad.classList.remove('l', 'r'); void pad.offsetWidth; pad.classList.add(back ? 'r' : 'l');
+        next = t + 1800;
+      }
+      acc += Math.min(.1, (t - (last || t)) / 1000); last = t;
+      while (acc >= STEP) { acc -= STEP; v += (-SK * (x - lefts[col]) - SC * v) * STEP; x += v * STEP; }
+      paint();
+    };
+    requestAnimationFrame(tick);
+  }
+}
+// Command-Tab, with the switcher's real icons and the two keys as they look on a Mac keyboard; each press of tab moves on.
+const APPS = [['safari', 'Safari'], ['ghostty', 'Ghostty'], ['xcode', 'Xcode'], ['messages', 'Messages'], ['music', 'Music']];
+$('[data-cmdtab]').innerHTML = `<div class="x-switcher">${APPS.map(([a], i) => `<span class="${i === 2 ? 'on' : ''}">${appIcon(a)}</span>`).join('')}</div><p class="x-switch-name">Xcode</p><p class="x-keys"><span class="x-cap r"><i>⌘</i><b>command</b></span><span class="x-cap tab"><i>⇥</i><b>tab</b></span></p>`;
+if (anim) {
+  const box = $('[data-cmdtab]'), slots = [...box.querySelectorAll('.x-switcher span')], tab = box.querySelector('.tab');
+  let at = 2, t = 0;
+  const press = () => { at = (at + 1) % APPS.length; slots.forEach((s, i) => s.classList.toggle('on', i === at)); box.querySelector('.x-switch-name').textContent = APPS[at][1]; tab.classList.remove('down'); void tab.offsetWidth; tab.classList.add('down'); };
+  new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(press, 1200); }, { threshold: .4 }).observe(box);
+}
+// A MacBook and a Studio Display, each with its own strip: the laptop scrolls along its columns while the display
+// switches between its workspaces, on their own schedules.
+const LAP = [['safari', .5], ['ghostty', .34], ['notes', .5], ['xcode', .66]];
+const EXT = [[['music', .5], ['mail', .5]], [['messages', .4], ['safari', .6]]];
+const strip = cols => `<div class="x-ds-strip">${cols.map(([a, w]) => `<span style="width:${w * 100}%">${appIcon(a)}</span>`).join('')}</div>`;
+$('[data-mons]').innerHTML = `<div class="x-ds"><div class="x-lap"><div class="x-scr"><p class="x-dbar"><i class="on"></i><i></i><i></i></p><div class="x-ds-view">${strip(LAP)}</div></div><div class="x-lap-base"></div></div><div class="x-ext"><div class="x-scr"><p class="x-dbar"><i></i><i class="on"></i></p><div class="x-ds-view x-ds-ws">${EXT.map(strip).join('')}</div></div><div class="x-ext-stand"></div></div></div>`;
+{
+  const box = $('[data-mons]'), lap = box.querySelector('.x-lap .x-ds-strip'), lapCols = [...lap.children];
+  const ws = box.querySelector('.x-ds-ws'), wsDots = [...box.querySelectorAll('.x-ext .x-dbar i')], extStrips = [...ws.children];
+  let c = 0, view = 0, w = 0;
+  const lefts = LAP.map((_, i) => LAP.slice(0, i).reduce((a, [, x]) => a + x, 0));
+  const paintLap = () => {
+    view = Math.min(lefts[c], Math.max(view, lefts[c] + LAP[c][1] - 1));
+    lap.style.transform = `translateX(${-view * 100}%)`;
+    lapCols.forEach((el, i) => el.classList.toggle('on', i === c));
+  };
+  const paintExt = () => {
+    ws.style.transform = `translateY(${-w * 100}%)`;
+    wsDots.forEach((el, i) => el.classList.toggle('on', i === w));
+    extStrips.forEach((s, i) => [...s.children].forEach((el, j) => el.classList.toggle('on', i === w && j === 0)));
+  };
+  paintLap(); paintExt();
+  if (anim) {
+    let a = 0, b = 0;
+    new IntersectionObserver(([e]) => {
+      clearInterval(a); clearInterval(b);
+      if (!e.isIntersecting) return;
+      a = setInterval(() => { c = (c + 1) % LAP.length; if (!c) view = 0; paintLap(); }, 1400);
+      b = setInterval(() => { w = 1 - w; paintExt(); }, 2600);
+    }, { threshold: .4 }).observe(box);
+  }
+}
+// The menu bar, zoomed in: Defi's workspaces item (box indicator, icons) and its columns item. The active workspace
+// and the focused column change as if someone were working.
+const WS = [
+  ['dev', '<path d="M8 5C6 5 6 6.5 6 8s-1 3-2 4c1 1 2 2.5 2 4s0 3 2 3M16 5c2 0 2 1.5 2 3s1 3 2 4c-1 1-2 2.5-2 4s0 3-2 3"/>', [[.5], [.66], [.33], [.5]]],
+  ['web', '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.5 2.5 2.5 13.5 0 16M12 4c-2.5 2.5-2.5 13.5 0 16"/>', [[.66], [.5], [.5]]],
+  ['build', '<path d="M14 6l4 4-9 9-4-4zM14 6l2-2 4 4-2 2"/>', [[.5], [.5]]],
+  ['tools', '<path d="M5 19l7-7M14 5a4 4 0 0 0 5 5l-3 3-5-5zM5 5l4 4"/>', [[.8], [.33]]],
+];
+$('[data-menu]').innerHTML = `<div class="x-mb"><span class="x-mb-ws">${WS.map(([n, d]) => `<i title="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg></i>`).join('')}<i class="empty">5</i></span><span class="x-mb-cols"><span></span><b></b></span><svg viewBox="0 0 20 14"><path d="M10 13l2.2-2.6a3 3 0 0 0-4.4 0zM4.5 7.3l1.6 1.8a5.5 5.5 0 0 1 7.8 0l1.6-1.8a8 8 0 0 0-11 0zM1 3.6l1.6 1.8a10.5 10.5 0 0 1 14.8 0L19 3.6a13 13 0 0 0-18 0z" fill="currentColor"/></svg></div><p class="x-mb-tags"><span>Your workspaces</span><span>Your place in the strip</span></p>`;
+{
+  const box = $('[data-menu]'), ws = [...box.querySelectorAll('.x-mb-ws i')], bars = box.querySelector('.x-mb-cols span'), frame = box.querySelector('.x-mb-cols b');
+  // Bars are as wide as their columns, the frame as wide as the screen; the frame scrolls to keep the focused column in.
+  const U = 30, GAP = 2;
+  let w = 0, c = 1, view = 0;
+  const paint = () => {
+    ws.forEach((el, i) => el.classList.toggle('on', i === w));
+    const widths = WS[w][2].map(([f]) => f), lefts = widths.map((_, i) => widths.slice(0, i).reduce((a, b) => a + b, 0));
+    view = Math.min(lefts[c], Math.max(view, lefts[c] + widths[c] - 1));
+    const seen = i => lefts[i] < view + 1 - .01 && lefts[i] + widths[i] > view + .01;
+    bars.innerHTML = widths.map((f, i) => `<i class="${i === c ? 'on' : seen(i) ? 'in' : ''}" style="width:${f * U - GAP}px"></i>`).join('');
+    frame.style.cssText = `left:${view * U - 2}px;width:${U + 2}px`;
+  };
+  paint();
+  if (anim) {
+    let t = 0, n = 0;
+    // Three column moves, then a workspace switch.
+    const step = () => { if (++n % 4) c = (c + 1) % WS[w][2].length; else { w = (w + 1) % WS.length; c = 0; view = 0; } paint(); };
+    new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(step, 1300); }, { threshold: .4 }).observe(box);
+  }
+}
+const sheet = $('[data-sheet]');
+sheet.innerHTML = `<div class="cheatsheet on">${cheatsheetMarkup()}</div>`;
+new ResizeObserver(() => { const p = sheet.firstChild; p.style.zoom = 1; p.style.zoom = Math.min(.66, (sheet.clientWidth - 24) / p.offsetWidth); }).observe(sheet);
+
+// The agent card: a prompt is typed and sent, the agent reads the docs, edits config.toml, Defi reloads it.
+const RUNS = [
+  ['Always open Safari on my web workspace.', ['[[rules]]', 'app_id = "com.apple.Safari"', 'workspace = "web"'], 'Safari now opens on web.'],
+  ['Give Xcode two thirds of the screen.', ['[[rules]]', 'app_id = "com.apple.dt.Xcode"', 'initial_column_width = 0.66'], 'Xcode now opens at two thirds.'],
+];
+const ICON = {
+  read: '<path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  ok: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+};
+const msgs = $('[data-agent]'), ask = $('[data-ask]');
+const add = (cls, html) => { const el = document.createElement('div'); el.className = cls; el.innerHTML = html; msgs.append(el); return el; };
+const tool = (kind, label) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[kind]}</svg><span>${label}</span><i class="x-spin"></i>`;
+const diff = lines => `<pre><b>config.toml</b>${lines.map(l => `<s>+ ${l}</s>`).join('')}</pre>`;
+const staticRun = ([q, lines, done]) => { add('you', q); add('step done', tool('read', 'Read CONFIGURATION.md')); add('step done', tool('edit', 'Edited config.toml') + diff(lines)); add('step done', tool('ok', 'Defi reloaded its settings')); add('bot', done); };
+if (!anim) RUNS.forEach(staticRun);
+else {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let seen = false, running = false;
+  const play = async () => {
+    running = true;
+    for (;;) {
+      for (const [q, lines, done] of RUNS) {
+        for (let i = 1; i <= q.length; i++) { ask.textContent = q.slice(0, i); await wait(28); }
+        await wait(350); ask.textContent = ''; add('you', q); await wait(500);
+        const think = add('think', 'Thinking'); await wait(900); think.remove();
+        let s = add('step', tool('read', 'Reading CONFIGURATION.md')); await wait(900);
+        s.classList.add('done'); s.querySelector('span').textContent = 'Read CONFIGURATION.md';
+        s = add('step', tool('edit', 'Editing config.toml') + diff(lines)); await wait(1200);
+        s.classList.add('done'); s.querySelector('span').textContent = 'Edited config.toml';
+        s = add('step', tool('ok', 'Defi reloaded its settings')); await wait(500); s.classList.add('done');
+        await wait(300); add('bot', done); await wait(1800);
+      }
+      await wait(2500);
+      while (!seen) await wait(300);
+      msgs.innerHTML = '';
+    }
+  };
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen && !running) play(); }, { threshold: .3 }).observe(msgs);
+}
+
+const icon = d => `<svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const GRID = [
+  ['<g class="m"><path d="M9 4v10l3-3 2.5 5 2-1-2.5-5H18z"/></g>', 'Drag to reorder'],
+  ['<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><g class="m"><path d="M12.5 15h4"/></g>', 'CLI & Raycast extension'],
+  ['<rect x="4" y="4" width="16" height="16" rx="3"/><g class="m"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/></g>', 'Built-in window decorations'],
+  ['<g class="m"><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8.5 8.5-9 9z"/><circle cx="8" cy="8" r="1.4"/></g>', 'Named workspaces'],
+  ['<rect x="3" y="8" width="13" height="11" rx="2"/><g class="m"><rect x="9" y="4" width="12" height="9" rx="2"/></g>', 'Floating windows'],
+  ['<rect x="9" y="5" width="5" height="14" rx="1.5"/><rect x="16" y="5" width="5" height="14" rx="1.5"/><g class="m"><path d="M2.5 4v16"/><rect x="3" y="5" width="4" height="14" rx="1.5"/></g>', 'Pinned columns'],
+  ['<rect x="5" y="11" width="14" height="9" rx="2"/><g class="m"><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g>', 'Private by design'],
+  ['<path d="M4 7h16M10 4h4M6 7l1 13h10l1-13"/><g class="m"><path d="M10 11v5M14 11v5"/></g>', 'Gone in one command'],
+];
+$('[data-grid]').innerHTML = GRID.map(([d, t]) => `<li>${icon(d)}<b>${t}</b></li>`).join('');
+
+// The feature tabs: each tab is a state of the hero desk. Picking one leaves the current state and enters its own;
+// the tabs advance on their own until someone picks one or takes over the desk.
+const SVG = {
+  scroll: '<rect x="2" y="5" width="6" height="14" rx="1.5"/><rect x="10" y="5" width="6" height="14" rx="1.5"/><path d="M19 9l3 3-3 3"/>',
+  overview: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>',
+  widths: '<rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="12" y="5" width="9" height="14" rx="1.5"/><path d="M15 12h3"/>',
+  workspaces: '<rect x="4" y="3" width="16" height="8" rx="1.5"/><rect x="4" y="13" width="16" height="8" rx="1.5"/>',
+  sheet: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M11 10h2M16 10h2M7 14h10"/>',
+};
+const k = s => `<span class="w-k">${chord(s)}</span>`;
+// enter: keys that reach the state; leave: keys that undo it; loop: keys repeated while it shows.
+const STATES = [
+  { id: 'scroll', lead: 'Scroll the strip.', rest: `${k('⌃⌥←')} and ${k('⌃⌥→')} move focus from column to column; the strip follows.`, loop: ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft'], every: 1100 },
+  { id: 'overview', lead: 'See everything.', rest: `${k('⌃⌥O')} zooms out to every workspace. Type to filter.`, enter: ['KeyO'], leave: ['KeyO'] },
+  { id: 'widths', lead: 'Widths that snap.', rest: `${k('⌃⌥R')} steps a column through ⅓, ½, ⅔ and 80%.`, loop: ['KeyR'], every: 1300 },
+  { id: 'workspaces', lead: 'More room, one swipe down.', rest: `${k('⌃⌥U')} and ${k('⌃⌥I')} move between workspaces. Each display keeps its own.`, loop: ['KeyU', 'KeyI'], every: 1500 },
+  { id: 'sheet', lead: 'Every shortcut, one hold away.', rest: `Hold ${k('⌃⌥')} and Defi shows them all. Try it on the desk.`, enter: ['Shift+Slash'], leave: ['Shift+Slash'] },
+];
+const tabs = $('[data-tabs]'), stage = $('.w-hero .desk');
+tabs.innerHTML = STATES.map((s, i) => `<button type="button" role="tab" aria-selected="${!i}" data-i="${i}">${icon(SVG[s.id])}<p><b>${s.lead}</b> ${s.rest}</p><i class="x-bar"><i></i></i></button>`).join('');
+new ResizeObserver(([e]) => stage.style.setProperty('--tabs-h', `${e.borderBoxSize[0].blockSize}px`)).observe(tabs);
+const SHOW = 6000;
+let cur = -1, run = 0, net = {}, live = false, advance = 0;
+// Plays keys one after another; a newer call cancels the rest of an older one.
+const play = (keys, gap, then) => {
+  const id = ++run;
+  const step = i => {
+    if (id !== run) return;
+    if (i >= keys.length) return then?.();
+    const code = keys[i];
+    hero.controller.press(code.replace('Shift+', ''), code.startsWith('Shift+'));
+    net[code] = (net[code] || 0) + 1;
+    setTimeout(() => step(i + 1), gap);
+  };
+  step(0);
+};
+const loop = s => { let i = 0; const go = () => play([s.loop[i++ % s.loop.length]], s.every, go); go(); };
+const show = i => {
+  if (i === cur) return;
+  const prev = STATES[cur], next = STATES[i];
+  // Leaving a loop walks back to where it started, so every state begins from the same desk.
+  const down = (net.KeyU || 0) - (net.KeyI || 0), right = (net.ArrowRight || 0) - (net.ArrowLeft || 0);
+  const back = prev?.loop && !yours ? [...Array(Math.max(0, down)).fill('KeyI'), ...Array(Math.max(0, right)).fill('ArrowLeft')] : [];
+  cur = i; net = {};
+  [...tabs.children].forEach((b, j) => { b.setAttribute('aria-selected', j === i); b.style.setProperty('--d', `${SHOW}ms`); const bar = b.querySelector('.x-bar i'); bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = ''; });
+  // On phones the tabs are a row that scrolls; keep the playing one in view without moving the page.
+  if (tabs.scrollWidth > tabs.clientWidth) tabs.scrollTo({ left: tabs.children[i].offsetLeft - 16, behavior: anim ? 'smooth' : 'auto' });
+  play([...back, ...(prev?.leave || []), ...(next.enter || [])], 110, () => { net = {}; if (next.loop && anim) loop(next); });
+};
+let yours = false;
+function yieldDesk() { yours = true; run++; clearTimeout(advance); tabs.classList.add('paused'); }
+const auto = () => { clearTimeout(advance); tabs.classList.toggle('paused', !live || yours); if (yours) return; if (live && anim) advance = setTimeout(() => { show((cur + 1) % STATES.length); auto(); }, SHOW); };
+tabs.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; if (yours) { yours = false; cur = -1; hero.controller.hideSheet(true); hero.controller.pressInOverview('Escape'); } show(+b.dataset.i); auto(); });
+// The desk plays its launch first; the tabs start once it has settled.
+new IntersectionObserver(([e]) => { live = e.isIntersecting; if (live && cur < 0) setTimeout(() => cur < 0 && !yours && show(0), anim ? 2600 : 0); auto(); }, { threshold: .4 }).observe(stage);
+
+// The 120 fps card: one schematic window glides with Defi's default spring (stiffness 800, damping ratio 0.9),
+// stepped at 120 Hz, and leaves an outline at each frame, like a stroboscope. The number counts up once.
+const strobe = $('[data-strobe]'), count = $('[data-count]');
+const TRAIL = 14, SK = 800, SC = 2 * 0.9 * Math.sqrt(SK), STEP = 1 / 120, ENDS = [0.05, innerWidth < 900 ? 0.51 : 0.69];
+strobe.innerHTML = '<i class="x-sg"></i>'.repeat(TRAIL) + '<i class="x-sw"></i>';
+const ghosts = [...strobe.querySelectorAll('.x-sg')], sw = strobe.querySelector('.x-sw');
+let sx = ENDS[0], sv = 0, st = ENDS[0], hist = [];
+const springStep = () => { const f = -SK * (sx - st) - SC * sv; sv += f * STEP; sx += sv * STEP; hist.push(sx); if (hist.length > TRAIL) hist.shift(); };
+const paintStrobe = () => {
+  sw.style.left = `${sx * 100}%`;
+  ghosts.forEach((g, n) => { const p = hist[hist.length - 1 - n]; const far = p !== undefined && Math.abs(p - sx) > 0.004; g.style.left = `${(p ?? sx) * 100}%`; g.style.opacity = far ? (0.55 * (1 - n / TRAIL)).toFixed(2) : 0; });
+};
+if (anim) {
+  count.textContent = 0;
+  let seen = false, nextAt = 0, last = 0, acc = 0, side = 0;
+  new IntersectionObserver(([e]) => {
+    seen = e.isIntersecting;
+    if (!seen || count.dataset.done) return;
+    count.dataset.done = 1;
+    const t0 = performance.now();
+    const up = t => { const p = Math.min(1, (t - t0) / 650); count.textContent = Math.round(120 * (1 - (1 - p) ** 3)); if (p < 1) requestAnimationFrame(up); else count.parentElement.classList.add('pop'); };
+    requestAnimationFrame(up);
+  }, { threshold: .4 }).observe(strobe);
+  const tick = t => {
+    requestAnimationFrame(tick);
+    if (!seen) { last = 0; return; }
+    if (t > nextAt) { side = 1 - side; st = ENDS[side]; nextAt = t + 1500; }
+    acc += Math.min(0.1, (t - (last || t)) / 1000); last = t;
+    while (acc >= STEP) { acc -= STEP; springStep(); }
+    paintStrobe();
+  };
+  requestAnimationFrame(tick);
+} else {
+  // A still page shows the glide mid-way, with the frames it has left behind.
+  st = ENDS[1];
+  for (let i = 0; i < 9; i++) springStep();
+  paintStrobe();
+}
+
+// The closing light: columns at Defi's preset widths, one focused, scrolling past and rising as the page ends.
+const FL = [0.5, 0.33, 0.8, 0.5, 0.66, 0.33, 0.66, 0.5, 0.33, 0.66, 0.5, 0.8].map((w, i) => `<i class="${i === 2 ? 'on' : ''}" style="width:${Math.round(w * 420)}px;--h:${[100, 72, 88, 64, 94, 78, 60, 90, 70, 84, 66, 96][i]}%"></i>`).join('');
+const fl = $('[data-fl]'), closing = $('.x-closing');
+fl.innerHTML = FL + FL;
+const rise = () => fl.style.setProperty('--rise', anim ? Math.min(1, Math.max(0, (innerHeight - closing.getBoundingClientRect().top) / closing.offsetHeight)).toFixed(3) : 1);
+addEventListener('scroll', rise, { passive: true });
+rise();
+const FAQ = [
+  ['Is Defi free?', `<p>Yes. Defi is free and open source under the MIT license, with no account and nothing to buy. If it earns a place on your Mac, <a href="${repo}">star it</a> or <a href="https://github.com/sponsors/qeude">sponsor it</a> on GitHub.</p>`],
+  ['How do I start?', `<p>Install it with Homebrew:</p><button type="button" class="x-cmd" data-copy="${brew}"><code><i>$</i> ${brew}</code><span class="copy-label">Copy</span></button><p>Then open Defi and allow Accessibility and Screen Recording when macOS asks. It works right away with its built-in defaults.</p>`],
+  ['Which Macs does Defi support?', '<p>Apple Silicon Macs running macOS 15.4 or newer.</p>'],
+  ['Does it work with macOS Spaces?', '<p>Defi has its own workspaces, and they replace Spaces: keep one Space per display and switch workspaces with a shortcut. Each display keeps its own.</p><p>Full-screen apps still open in their own Space, as usual.</p>'],
+  ['Which permissions does it need, and why?', '<p><b>Accessibility</b> lets Defi move, resize and focus your windows.</p><p><b>Screen Recording</b> lets Defi animate pictures of your windows, so motion stays smooth even when an app is slow. The pictures stay in memory and never leave your Mac.</p>'],
+  ['Does it support several monitors?', '<p>Yes. Each monitor keeps its own workspaces, active workspace and layout. Switching on one leaves the others as they are.</p>'],
+  ['Can I change the shortcuts?', `<p>Yes. In Settings, click a shortcut and press the new keys. They also live in <code>config.toml</code>; see the <a href="${repo}/blob/main/CONFIGURATION.md">configuration reference</a>.</p>`],
+  ['Is it ready for everyday use?', `<p>Defi is in beta, self-signed and not notarized. Behavior and configuration may change before 1.0, and the release notes list every configuration change. Read <a href="${repo}#get-started">Get started</a> before installing.</p>`],
+];
+$('[data-faq]').innerHTML = FAQ.map(([q, a]) => `<details><summary>${q}<i aria-hidden="true"></i></summary><div class="x-ans">${a}</div></details>`).join('');
+copyButtons($('[data-faq]'));
+// Answers open and close with a spring instead of jumping.
+if (anim) document.querySelectorAll('.w-faq details').forEach(d => d.querySelector('summary').addEventListener('click', ev => {
+  ev.preventDefault();
+  const p = d.querySelector('.x-ans');
+  if (d.open) {
+    p.animate([{ height: `${p.offsetHeight}px` }, { height: '0px', paddingBottom: '0px', opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.4,0,.2,1)' }).onfinish = () => { d.open = false; };
+  } else {
+    d.open = true;
+    p.animate([{ height: '0px', paddingBottom: '0px', opacity: 0, transform: 'translateY(-8px)' }, { height: `${p.offsetHeight}px`, opacity: 1, transform: 'none' }], { duration: 650, easing: getComputedStyle(document.documentElement).getPropertyValue('--x-bounce').trim() || 'ease-out' });
+  }
+}));
+
+// Headings are tossed in letter by letter; each letter lands at its own slight angle, fixed by a seed so every visit
+// looks the same.
+let seed = 7;
+const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280 * 2 - 1).toFixed(2);
+const letters = (node, line) => [...node.childNodes].forEach(ch => {
+  if (ch.nodeType === 1) return letters(ch, line);
+  ch.replaceWith(...ch.textContent.split(/(\s+)/).map(w => {
+    if (!w.trim()) return document.createTextNode(w);
+    const i = document.createElement('i'); i.className = 'x-w';
+    i.append(...[...w].map(c => { const s = document.createElement('span'); s.className = 'x-c'; s.textContent = c; s.style.cssText = `--c:${line.c++};--r:${rnd()}`; return s; }));
+    return i;
+  }));
+});
+if (anim) document.querySelectorAll('.w-hero h1').forEach(el => {
+  const lines = [[]];
+  [...el.childNodes].forEach(ch => (ch.nodeName === 'BR' ? lines.push([]) : lines.at(-1).push(ch)));
+  el.replaceChildren(...lines.flatMap((nodes, i) => { const s = document.createElement('span'); s.className = 'x-l'; s.style.setProperty('--l', i); s.append(...nodes); return i ? [document.createElement('br'), s] : [s]; }));
+  el.querySelectorAll('.x-l').forEach(l => letters(l, { c: 0 }));
+  el.classList.add('x-lines');
+});
+// Below the hero, headings, cards and grid items rise once as they first come into view, a few at a time.
+if (anim) {
+  // Items that enter together rise in reading order; one entering alone starts at once.
+  const io = new IntersectionObserver(es => es.filter(e => e.isIntersecting).map(e => e.target)
+    .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+    .forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 6)); el.classList.add('in'); io.unobserve(el); }), { rootMargin: '0px 0px -8% 0px' });
+  document.querySelectorAll('.w-sec h2, .x-card, .w-grid li, .w-faq details, .w-end h2').forEach(el => { el.classList.add('x-rv'); io.observe(el); });
+}
+
+// The headline's icon leans towards the pointer: rotation only, by how far left or right it is.
+if (anim && matchMedia('(pointer: fine)').matches) {
+  const logo = $('.w-hero .x-logo');
+  const clamp = v => Math.max(-1, Math.min(1, v));
+  const look = x => logo.style.setProperty('--lr', `${x * 16}deg`);
+  addEventListener('pointermove', e => {
+    const r = logo.getBoundingClientRect();
+    look(clamp((e.clientX - r.left - r.width / 2) / (innerWidth / 2)));
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => look(0));
+}

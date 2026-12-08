@@ -1,12 +1,11 @@
 # Landing-page revision
 
 The page targets Mac users and developers arriving from GitHub and communities.
-The primary action is copying the Homebrew command. No analytics baseline was
-available; the expected effects below are hypotheses.
+The primary action is downloading Defi or copying the Homebrew command. No
+analytics baseline was available; the expected effects below are hypotheses.
 
 | Change | Reason |
 | --- | --- |
-| Replace the hero recording with an interactive preview | Visitors try the shortcuts themselves before installing. |
-| Group features in a bento of illustrations and real clips | Several features fit in one screen, each with a picture of what it does. |
-| Show Defi's real cheatsheet for the shortcuts | The keys are the product; the panel users will see shows how few there are. |
-| Fold first-launch steps into the FAQ | The hero and closing section keep one action each. |
+| Keep the interactive desk as the hero, driven by feature tabs | Visitors see each core gesture on the real thing, then try the shortcuts themselves. |
+| One bento of drawn illustrations instead of clips | Each card shows what its feature does at any width, with no video to load. |
+| A short FAQ in plain answers | First-launch steps and permissions stay out of the hero and closing, which keep one action each. |

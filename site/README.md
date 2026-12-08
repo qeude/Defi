@@ -1,8 +1,7 @@
 # Defi landing page
 
-The page follows the structure of [openbot.run](https://openbot.run/): a short
-hero over an interactive preview of the product, a bento grid of features, Defi's cheatsheet, the FAQ, and a
-closing install action.
+One page: a hero over Defi's interactive desk, feature tabs that drive it, a
+bento grid of features, the FAQ and a closing install action.
 
 ```sh
 cd site
@@ -21,12 +20,12 @@ The build creates `site/dist/` with relative asset URLs, suitable for a static
 host or repository subpath. Pushes to `main` that touch `site/` are published to
 GitHub Pages by `.github/workflows/site.yml`.
 
-- `index.html` holds the first screen as plain HTML, so it paints before any script runs.
-- `main.js` mounts the desk inside the browser's first layout step, adds the
-  other sections over the next frames and draws the cheatsheet picture when it
-  nears the screen, so no single task holds the page. It also runs the copy
-  buttons, the desk's opening on scroll, the columns of light at the page bottom,
-  and the feature clips' playback.
+- `index.html` holds the whole page as plain HTML, so it paints before any
+  script runs. The version beside the wordmark is written by hand; bump it with
+  each release.
+- `main.js` mounts the desk, fills the illustrations of the bento cards, runs
+  the feature tabs, the copy buttons, the FAQ's spring, the headline's entrance
+  and the reveals on scroll.
 - `desk.js` is the interactive preview: a Mac 900 points tall and at least 1440 wide, in dark mode,
   drawn in HTML at real size and scaled to fit. It uses Defi's built-in
   defaults: 8 pt gaps, a 4 pt border outside the focused window (drawn in white rather than the app default `#C099FF`),
@@ -42,23 +41,24 @@ GitHub Pages by `.github/workflows/site.yml`.
   and 1–9; Shift moves. The monitor shortcuts do nothing, as on a single display.
   In the Overview, plain arrows put the selected column at the row's left edge,
   the pills page a row by one column, cards drag into a stack or a new column,
-  and Return or Escape close it. A short demo plays
-  until the visitor takes over, never under reduced motion.
-- The preview opens on an ordinary crowded desktop. When the visitor scrolls,
-  or after a moment, Defi opens from Spotlight and the windows leave the pile
-  for their columns and workspaces. As the page scrolls, the framed desk opens to
-  the full viewport width. A short window widens the desk's Mac instead of
-  cropping it, so the opened desk and the keypad fit one screen, down to about 380 px of
-  window height. A key press or click before that skips the intro.
+  and Return or Escape close it.
+- The preview opens on an ordinary crowded desktop; Defi then opens from
+  Spotlight and the windows leave the pile for their columns and workspaces.
+  The five tabs under it (scrolling, Overview, widths, workspaces, cheatsheet)
+  then play their shortcuts on the desk in turn. A click or a Control-Option
+  key gives the desk to the visitor and stops the tabs until one is picked.
+  The desk is capped so it and the tabs fit one screen under the nav; a short
+  window widens the desk's Mac instead of pushing the tabs off.
 - Windows beyond the screen stay hidden, as Defi parks them: the desk shows
   only what the display would.
-- The desk's wallpaper is the CSS gradient `--wallpaper` in `style.css`, in the
-  hero's blues. The cheatsheet section reuses it.
-- `style.css` holds every style. Sizes inside the preview use container units,
-  so the same markup serves the hero desk and the cheatsheet section.
+- `style.css` holds every style: the base and the desk first, then the page.
+  Sizes inside the preview use container units. The page's motion uses one
+  spring curve, `--x-bounce`.
+- `icons/` holds the app icons the desk and the cards draw.
 
-Feature clips are muted, looping and `playsinline`, play while on screen in a
-visible tab, and show native controls instead under reduced motion.
+Under reduced motion, or when `navigator.webdriver` is set, the headline shows
+at once, the desk launches without its intro, the tabs do not advance and the
+card illustrations hold still.
 
-See [DESIGN.md](DESIGN.md), [MEDIA.md](MEDIA.md), [ART-DIRECTION.md](ART-DIRECTION.md)
-and [THIRD-PARTY.md](THIRD-PARTY.md).
+See [DESIGN.md](DESIGN.md), [MEDIA.md](MEDIA.md) and
+[THIRD-PARTY.md](THIRD-PARTY.md).

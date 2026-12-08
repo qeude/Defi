@@ -3,42 +3,68 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Defi tiles your Mac windows into scrolling columns. Move between windows with your keyboard, organize tasks in workspaces, and install with Homebrew." />
-    <meta name="theme-color" content="#1b1b1d" />
+    <meta name="description" content="Endless screens on the one you have. Defi tiles your Mac windows into scrolling columns. Move between windows with your keyboard, organize tasks in workspaces, and install with Homebrew." />
+    <meta name="theme-color" content="#0f0f10" />
     <link rel="icon" type="image/png" href="./media/defi-icon.png" />
     <title>Defi | Scrolling window manager for macOS</title>
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Defi" />
     <meta property="og:title" content="Defi | Scrolling window manager for macOS" />
-    <meta property="og:description" content="Your desktop, without the edges. Your Mac's windows line up on one scrolling strip, and the keyboard takes you along it. Free and open source." />
+    <meta property="og:description" content="Endless screens. On the one you have. Your Mac's windows line up on one scrolling strip, and the keyboard takes you along it. Free and open source." />
     <meta property="og:url" content="https://getdefi.app/" />
     <meta property="og:image" content="https://getdefi.app/media/og.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Meet Defi: a Mac desktop with its windows lined up in columns." />
     <meta name="twitter:card" content="summary_large_image" />
-    <!-- main.js starts the title's reveal; the timer keeps the title from staying hidden if it fails. -->
-    <script>document.documentElement.classList.add('hold-title');setTimeout(()=>document.documentElement.classList.remove('hold-title'),5000)</script>
-    <noscript><style>.nav-pill,.pill-light,.desk-stage{display:none}</style></noscript>
+    <meta name="color-scheme" content="dark" />
+    <!-- Hides the headline until main.js splits it into letters, so it never shows once before its entrance. -->
+    <script>if (!navigator.webdriver && !matchMedia("(prefers-reduced-motion: reduce)").matches) { document.documentElement.classList.add("x-pre"); setTimeout(() => document.documentElement.classList.remove("x-pre"), 3000) }</script>
   </head>
-  <body>
+  <body class="vw">
     <a class="skip-link" href="#main">Skip to content</a>
-    <div id="app">
-      <!-- The first screen is plain HTML so it paints, and its icon loads, before main.js runs. -->
-      <header class="nav"><a class="wordmark" href="#top"><img class="brand-icon" src="./media/defi-icon.png" alt="" width="28" height="28"><span>Defi</span></a>
-        <nav aria-label="Main navigation" class="nav-pill"><a href="#features">Features</a><a href="#shortcuts">Shortcuts</a><a href="#faq">FAQ</a></nav>
-        <div class="nav-actions"><a class="pill pill-dark" href="https://github.com/qeude/Defi"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a><a class="pill pill-light" href="#install">Install</a></div></header>
-      <main id="main">
-        <section class="hero" id="top">
-          <div class="hero-bg" aria-hidden="true"><i class="hb-cols"></i><i class="hb-aurora"></i></div>
-          <p class="badge"><span>BETA</span>For Apple Silicon Macs on macOS 15.4+</p>
-          <h1 aria-label="Your desktop, without the edges."><span aria-hidden="true"><span class="hword" style="--d:80ms">Your</span> <span class="hword" style="--d:160ms">desktop,</span><br><span class="hword" style="--d:400ms">without</span> <span class="hword" style="--d:480ms">the</span> <span class="hword" data-dissolve style="--d:560ms">edges.</span></span></h1>
-          <p class="lede">Defi is a scrolling window manager for macOS: windows line up side by side on one strip, and the keyboard takes you along it.</p>
-          <div class="actions"><div class="install"><button type="button" class="install-button" data-copy title="Copy the Homebrew command"><code>brew install --cask qeude/tap/defi</code><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="visually-hidden" role="status"></span></button><details class="install-more"><summary aria-label="Other ways to install" title="Other ways to install"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg></summary><div class="install-menu"><p><b>With curl</b></p><button type="button" class="copy-line" data-copy="curl -fsSL https://raw.githubusercontent.com/qeude/Defi/main/script/install.sh | sh" title="Copy the curl command"><code>curl -fsSL https://raw.githubusercontent.com/qeude/Defi/main/script/install.sh | sh</code><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="visually-hidden" role="status"></span></button><p><b>With the DMG.</b> Download it from the <a href="https://github.com/qeude/Defi/releases/latest">latest release</a> and drag Defi to Applications. macOS blocks its first launch: open Defi, close the warning, click Open Anyway in System Settings › Privacy &amp; Security, and confirm.</p><p class="note">Defi is self-signed and not notarized, so only install it if you trust this source.</p></div></details></div><a class="pill pill-dark pill-lg" href="https://github.com/qeude/Defi"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a></div>
-          <div class="desk-stage"><div class="desk-horizon" aria-hidden="true"></div><div class="desk-bezel" aria-hidden="true"></div><div class="desk" tabindex="0" role="application" aria-label="Interactive Defi preview. Use Control-Option with the arrow keys, minus, equal, O or F, or with a two-finger swipe. Hold Control-Option to see the shortcuts."></div></div>
-        </section>
-      </main>
-    </div>
-    <script type="module" src="./main.js"></script>
-  </body>
+<header class="w-nav"><div class="x-blur" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <a class="w-brand" href="#top"><img src="./media/defi-icon.png" alt="" width="26" height="26">Defi<small>0.13</small></a>
+  <a class="w-link" href="#faq">FAQ</a>
+  <a class="w-link" href="https://github.com/qeude/Defi">GitHub</a>
+  <a class="w-btn soft sm" href="https://github.com/qeude/Defi/releases/latest">Download for Mac</a>
+</header>
+<main id="main">
+<section class="w-hero" id="top">
+  <h1>Endless screens<br><span>On the one you have <img class="x-logo" src="./media/defi-icon.png" alt=""></span></h1>
+  <div class="w-actions" data-actions></div>
+  <div class="w-frame"><div class="desk" tabindex="0" role="application" aria-label="Interactive Defi preview. Use Control-Option with the arrow keys, U, I and O."></div></div>
+  <div class="x-tabs" role="tablist" data-tabs></div>
+</section>
+
+<section class="w-sec">
+  <h2>Built for the Mac</h2>
+  <div class="x-bento">
+    <article class="x-card s2 row x-fast" style="--glow:#a98bff24"><div class="x-copy"><h3>Smooth at 120 fps</h3><p>Windows glide at your display’s full refresh rate, even when an app is busy.</p><p class="x-num"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2 4 13.5h6.5L9.5 22 20 9.5h-6.5z"/></svg><b data-count>120</b><span>fps</span></p></div><div class="x-art x-strobe" data-strobe aria-hidden="true"></div></article>
+    <article class="x-card" style="--glow:#ffffff12"><div class="x-copy"><h3>Still a Mac</h3><p>Clicks, the Dock and Command-Tab take you to the right workspace. Full-screen apps keep their place.</p></div><div class="x-art x-cmdtab" data-cmdtab aria-hidden="true"></div></article>
+    <article class="x-card" style="--glow:#f5a6231a"><div class="x-copy"><h3>Every app in its place</h3><p>Rules send an app to its workspace, keep it floating or set its width when it opens.</p></div><div class="x-art x-shot"><img data-rules src="./media/app-rules.jpg" alt="Defi Settings listing application rules: Xcode, Zed and T3 Code on the dev workspace, Proxyman on tools, a browser on web" loading="lazy"></div></article>
+    <article class="x-card s2" style="--glow:#5b8cff1f"><div class="x-copy"><h3>Swipe the strip</h3><p>Slide along your columns with your fingers, one column at a time.</p></div><div class="x-art x-swipe" data-swipe aria-hidden="true"></div></article>
+    <article class="x-card s2" style="--glow:#ffffff12"><div class="x-copy"><h3>Learn as you go</h3><p>Hold <span class="w-k" data-k="⌃⌥"></span> and your shortcuts appear on the display you’re using.</p></div><div class="x-art x-sheet" data-sheet aria-hidden="true"></div></article>
+    <article class="x-card r2" style="--glow:#8fb4ff1a"><div class="x-copy"><h3>Let your agent set it up</h3><p>Ask your coding agent in plain words. It edits Defi’s settings, and Defi applies them at once.</p></div><div class="x-art"><div class="x-mwin x-chat"><div class="x-mbar"><i></i><i></i><i></i><span>Agent</span></div><div class="x-msgs" data-agent></div><p class="x-compose"><span data-ask></span><i class="x-caret"></i><b class="x-send">↑</b></p></div></div></article>
+    <article class="x-card" style="--glow:#54afff17"><div class="x-copy"><h3>Always know where you are</h3><p>The menu bar shows every workspace and the one you’re on, and can map your columns.</p></div><div class="x-art x-menu" data-menu aria-hidden="true"></div></article>
+    <article class="x-card" style="--glow:#7fd18a17"><div class="x-copy"><h3>One layout per display</h3><p>Each display keeps its own workspaces, focus and scroll.</p></div><div class="x-art x-mons" data-mons aria-hidden="true"></div></article>
+    <article class="x-card x-mini s3" style="--glow:#ffffff10"><div class="x-copy"><h3>Free and open source, for good <span class="x-chip">MIT</span></h3><p>Defi costs nothing and stays that way.</p></div><div class="x-oss-act"><a class="w-btn soft" href="https://github.com/qeude/Defi" data-gh>View on GitHub</a></div></article>
+  </div>
+  <ul class="w-grid" data-grid></ul>
+</section>
+
+<section class="w-sec w-faq" id="faq">
+  <h2>Fair questions</h2>
+  <div data-faq></div>
+</section>
+
+<section class="w-end" id="get">
+  <h2>Always room for one more window</h2>
+  <div class="w-actions" data-actions></div>
+  <p class="w-meta">Free and open source · macOS 15.4+ on Apple Silicon</p>
+</section>
+</main>
+<div class="x-closing"><div class="x-fl" aria-hidden="true"><div class="x-fl-track" data-fl></div></div><footer class="w-foot"><span>Defi · inspired by <a href="https://github.com/YaLTeR/niri">Niri</a></span><span class="x-links"><a href="https://github.com/qeude/Defi">GitHub</a><a href="https://github.com/qeude/Defi/blob/main/CONFIGURATION.md">Configuration</a><a href="https://github.com/qeude/Defi/releases">Changelog</a></span><small class="x-credit">App icons belong to their makers. Apple, macOS, Safari, Mail, Messages, Music, Notes, Finder and Xcode are trademarks of Apple Inc.</small></footer></div>
+<script type="module" src="./main.js"></script>
+</body>
 </html>

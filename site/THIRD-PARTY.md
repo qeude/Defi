@@ -4,7 +4,6 @@
 | --- | --- | --- |
 | Allo | [allo.joshpuckett.me](https://allo.joshpuckett.me/) | SIL Open Font License; a copy is included in `public/fonts/allo-OFL.txt`. |
 | IBM Plex Mono | Google Fonts | SIL Open Font License; a copy is included in `public/fonts/`. |
+| App icons in `icons/` | Finder, Mail, Messages, Music, Notes, Safari and Xcode by Apple; Ghostty by its authors | Shown only to depict those apps on the preview desktop; they remain their owners' marks. |
 
-The custom horizon artwork, the preview's wallpaper, was generated for this landing. Its prompt and
-provenance are documented in [ART-DIRECTION.md](ART-DIRECTION.md). Desktop media
-provenance is documented in [MEDIA.md](MEDIA.md).
+Desktop media provenance is documented in [MEDIA.md](MEDIA.md).

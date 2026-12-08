@@ -8,7 +8,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Allo,sans-ser
 /* Allo's roundness axis: the page title fully round, everything else sharp.
    Important because every `font` shorthand resets font-variation-settings to its default, half round. */
 *,::before,::after{font-variation-settings:'ROND' 0!important}
-.hero h1,.hero h1 *{font-variation-settings:'ROND' 100!important}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
 h1,h2,h3,p,pre,ol,figure{margin:0}
@@ -20,94 +19,22 @@ ol{padding:0;list-style:none}
 ::selection{background:var(--accent);color:#fff}
 .skip-link{position:fixed;top:-100px;left:16px;z-index:50;background:var(--ink);padding:12px;color:var(--bg)}
 .skip-link:focus{top:12px}
-.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.brand-icon{display:block;object-fit:contain;flex-shrink:0}
 kbd{display:inline-grid;place-items:center;min-width:1.7em;height:1.7em;padding:0 .35em;border-radius:.4em;background:#2e2e33;border:1px solid #ffffff1f;border-bottom-width:2px;font:500 .8em/1 Allo,sans-serif;color:var(--ink)}
 
-/* Navigation */
-.nav{position:sticky;top:0;z-index:40;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:68px;padding:0 max(20px,calc(50% - var(--page) / 2));pointer-events:none}
-.nav>*{pointer-events:auto}
-.wordmark{display:flex;align-items:center;gap:9px;font:600 21px var(--display);letter-spacing:-.03em}
-.nav-pill{display:flex;gap:2px;padding:4px;border:1px solid var(--line);border-radius:999px;background:#26262ad9;backdrop-filter:blur(20px) saturate(1.5)}
-.nav-pill a{padding:6px 14px;border-radius:999px;font-size:13px;color:var(--muted);transition:color .2s,background .2s}
-.nav-pill a:hover{color:var(--ink);background:#ffffff0c}
-.nav-actions{display:flex;gap:8px;justify-content:flex-end}
-.pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px;border-radius:999px;font-size:13px;font-weight:500;transition:background .2s,transform .2s}
-.pill-light{background:var(--ink);color:#111}
-.pill-light:hover{background:#fff}
-.pill-dark{border:1px solid #ffffff26;background:#ffffff08}
-.pill-dark:hover{background:#ffffff14}
-.nav .wordmark{justify-self:start;padding:5px 14px 5px 6px;border:1px solid var(--line);border-radius:999px;background:#26262ad9;backdrop-filter:blur(20px) saturate(1.5)}
-.nav .pill-dark{background:#26262ad9;backdrop-filter:blur(20px) saturate(1.5)}
-.pill-lg{height:46px;padding:0 20px;font-size:14px}
 
-/* Hero. --grow and --open change every scroll frame; not inheriting keeps the desk's subtree out of style recalc. */
-@property --grow{syntax:'<number>';inherits:false;initial-value:.82}
-@property --open{syntax:'<number>';inherits:false;initial-value:1}
+/* The closing columns rise with the scroll; not inheriting keeps the subtree out of style recalc. */
 @property --rise{syntax:'<number>';inherits:false;initial-value:0}
-.hero{position:relative;isolation:isolate;padding:56px 20px 0;text-align:center}
-/* The opened desk runs edge to edge and fits one screen with its legend: the reserve is the nav offset, the legend and their gaps. */
-.desk-stage{--desk-max-h:calc(100svh - var(--legend-reserve,150px));position:relative;margin:64px -20px 0}
-.desk-invite{position:absolute;inset:0 0 auto;z-index:10;display:flex;flex-direction:column;align-items:center;gap:.14em;padding:clamp(14px,5%,44px) 12px clamp(48px,12%,110px);background:linear-gradient(#060911f2,#060911b3 60%,#06091100);font:600 clamp(20px,5vw,68px)/1.1 var(--display);letter-spacing:-.035em;color:var(--ink);white-space:nowrap;pointer-events:none;transition:opacity .4s}
-.desk-invite.gone{opacity:0}
-.desk-invite-line{display:flex;align-items:center;gap:.28em}
-.desk-invite small{font-size:.4em;letter-spacing:-.01em;color:var(--muted)}
-.desk-invite-keys{display:inline-flex;gap:.1em}
-.desk-invite-keys kbd{min-width:1.45em;height:1.45em;border-radius:.26em;font-size:.68em;letter-spacing:0;transition:transform .1s,background .1s,color .1s}
-.desk-invite-keys kbd:nth-child(2){transition-delay:.08s}
-.desk-invite.held kbd:not(:last-child),.desk-invite.press kbd:last-child{transform:translateY(2px);background:#fff;border-color:#fff;color:#111}
-/* Hero backdrop: a strip of columns scrolling past, an aurora, and a lit horizon behind the desk. */
-.hero-bg{transform-origin:50% 0;position:absolute;inset:-68px 0 auto;height:min(1500px,170vh);z-index:-1;overflow:hidden;pointer-events:none}
-.hero-bg i{position:absolute;display:block}
-.hb-cols{inset:0 -360px 0 0;background:linear-gradient(180deg,#54afff12,transparent 60%) 0 0/360px 100%,repeating-linear-gradient(90deg,#ffffff12 0 1px,transparent 1px 120px),repeating-linear-gradient(90deg,#54afff1f 0 1px,transparent 1px 360px);mask-image:radial-gradient(85% 70% at 50% 0%,#000 25%,transparent 80%);animation:hb-scroll 18s linear infinite}
-.hb-aurora{left:50%;top:26%;width:1600px;height:820px;translate:-50% 0;background:radial-gradient(closest-side at 32% 58%,#54afff8c,transparent),radial-gradient(closest-side at 70% 42%,#2b6df280,transparent),radial-gradient(closest-side at 50% 80%,#3ad0ff33,transparent);animation:hb-drift 12s ease-in-out infinite alternate}
-@keyframes hb-scroll{to{transform:translateX(-360px)}}
-@keyframes hb-drift{to{transform:translateX(80px) rotate(4deg) scale(1.1)}}
-.desk-horizon{position:absolute;inset:-320px 0 auto;height:1100px;overflow:hidden;pointer-events:none;opacity:var(--open);mask-image:linear-gradient(180deg,#000 70%,transparent);will-change:opacity}
-.desk-horizon::before{content:'';position:absolute;left:50%;top:300px;width:max(2600px,240vw);aspect-ratio:1;translate:-50% 0;border-radius:50%;background:radial-gradient(closest-side,var(--bg) 97%,#54afff33);box-shadow:0 -1px 0 #dff6ffcc,0 -6px 24px #54afffaa,0 -40px 120px #54afff59,0 -120px 260px #2b6df240}
-
-.badge{display:inline-flex;align-items:center;gap:10px;padding:4px 12px 4px 4px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--muted);background:#ffffff05}
-.badge span{padding:2px 8px;border-radius:999px;background:var(--ink);color:#111;font-size:11px;font-weight:700;letter-spacing:.06em}
-.hero h1{margin:22px 0 18px;font:600 clamp(54px,7vw,96px)/1.04 var(--display);letter-spacing:-.045em}
-.hword{display:inline-block;animation:hword .8s var(--d) var(--ease) both}
-.hold-title .hword{animation-play-state:paused}
-@keyframes hword{from{opacity:0;filter:blur(10px);transform:translateY(.18em)}}
-.hletter{display:inline-block}
-.hero-baseline{display:inline-block;width:0;height:0}
-.hero-dust{position:absolute;left:0;top:0;width:100%;pointer-events:none}
-.lede{max-width:620px;margin:auto;font-size:19px;line-height:1.55;color:var(--muted)}
-.actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:30px}
-.actions.left{justify-content:flex-start;align-items:center;gap:18px;margin-top:26px}
-.install-button{position:relative;display:inline-flex;align-items:center;gap:12px;height:46px;padding:0 18px 0 20px;border-radius:999px;background:var(--ink);color:#111;transition:background .2s}
-.install-button:hover{background:#fff}
-.install-button code{font:500 13px var(--mono)}
-/* One pill: copy on the left, the other install methods on the chevron. */
-.install{position:relative;z-index:5;display:inline-flex;border-radius:999px;background:var(--ink);color:#111;transition:background .2s}
-.install:hover{background:#fff}
-.install .install-button{background:none}
-.install-more{display:flex}
-.install-more summary{display:grid;place-items:center;width:40px;margin:9px 0;padding-right:4px;border-left:1px solid #0000001f;cursor:pointer;list-style:none}
-.install-more summary::-webkit-details-marker{display:none}
-.install-more summary svg{transition:transform .2s}
-.install-more[open] summary svg{transform:rotate(180deg)}
-.install-menu{position:absolute;top:calc(100% + 10px);right:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;width:min(560px,calc(100vw - 40px));padding:16px;border:1px solid #ffffff1f;border-radius:16px;background:var(--card);box-shadow:0 24px 60px -12px #000c;font-size:13px;color:var(--muted);text-align:left}
-.install-menu b{color:var(--ink);font-weight:500}
-.install-menu a{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
-.install-menu .note{color:var(--dim)}
-.copy-line{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:9px 12px;border-radius:9px;background:#111113;text-align:left;color:var(--ink)}
-.copy-line code{overflow-x:auto;white-space:nowrap;font:500 12px var(--mono)}
-.copy-line svg{flex:none}
-.copy-line[data-copied]::after{content:'Copied';position:absolute;inset:0;display:grid;place-items:center;border-radius:inherit;background:#111113;font-weight:600}
-.install-button[data-copied]::after{content:'Copied';position:absolute;inset:0;display:grid;place-items:center;border-radius:inherit;background:var(--ink);font-weight:600;font-size:14px}
 
 /* The interactive desk: a Mac 900 pt tall drawn at real size, scaled to the frame */
-.desk{position:relative;z-index:1;width:100%;aspect-ratio:16/10;min-height:200px;max-height:var(--desk-max-h);border-radius:24px;overflow:hidden;background:#000;transform:scale(var(--grow));transform-origin:50% 0;box-shadow:0 0 0 1.2px #ffffff26;text-align:left;cursor:default;user-select:none;-webkit-user-select:none;will-change:transform;transition:border-radius .3s}
-.desk.is-open{border-radius:0}
-/* Until main.js sets --grow, the frame would show at full width. */
-.desk:empty,.desk-stage:has(.desk:empty) .desk-bezel{visibility:hidden}
-/* The display bezel lives on its own layer so the desk only changes transform while scrolling. */
-.desk-bezel{position:absolute;top:0;left:0;width:100%;aspect-ratio:16/10;min-height:200px;max-height:var(--desk-max-h);border-radius:24px;transform:scale(var(--grow));transform-origin:50% 0;box-shadow:0 0 0 12px #0b0b0d,0 0 0 13.4px #ffffff14,0 50px 120px -30px #000;opacity:var(--open);pointer-events:none;will-change:transform,opacity}
+.desk{position:relative;z-index:1;width:100%;aspect-ratio:16/10;min-height:200px;max-height:var(--desk-max-h);border-radius:24px;overflow:hidden;background:#000;box-shadow:0 0 0 1.2px #ffffff26;text-align:left;cursor:default;user-select:none;-webkit-user-select:none;transition:border-radius .3s}
+.desk:empty{visibility:hidden}
 .desk:focus-visible{outline:3px solid var(--accent-soft);outline-offset:-3px}
+/* Defi's strip doesn't stop at the display: the columns on either side stay laid out past its edges, dimmed by the veil.
+   Clipped to the desk's height, and to the display until Defi runs, so the messy desktop before launch stays inside. */
+.desk,.desk .screen{overflow:visible}
+.desk{clip-path:inset(-1px -100vw -1px -100vw)}
+.desk:not(.defi-running){clip-path:inset(0 round 24px)}
+.desk-veil{position:absolute;inset:0;z-index:20;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 100vmax #1b1b1dc2}
 .screen{position:absolute;top:0;left:0;width:var(--screen-w,1440px);height:900px;transform:scale(var(--scale,.8));transform-origin:0 0;overflow:hidden;font:13px/1.4 -apple-system,BlinkMacSystemFont,'SF Pro Text',Allo,sans-serif;color:#f5f5f7;-webkit-font-smoothing:antialiased}
 .wallpaper,.ov-backdrop{position:absolute;inset:0;background:var(--wallpaper)}
 .ov-backdrop{filter:blur(40px) saturate(1.3) brightness(.7);transform:scale(1.15);opacity:0;transition:opacity .35s}
@@ -366,242 +293,663 @@ aside p.on{background:#ffffff1f}
 .player span{margin-left:auto;letter-spacing:6px}
 @keyframes blink{50%{opacity:0}}
 
-.keypad{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;max-width:100%;margin:24px auto 0}
-@media (max-width:1479px){.desk-stage{--legend-reserve:190px}}
-@media (min-width:601px) and (max-width:700px){.desk-stage{--legend-reserve:230px}}
-.keypad button,.keypad-swipe{display:inline-flex;align-items:center;gap:4px;height:34px;white-space:nowrap;padding:0 6px;background:none;font-size:13px;color:var(--muted);transition:transform .15s,color .15s}
-.keypad button span:not(.visually-hidden),.keypad-swipe span:not(.visually-hidden){margin-left:5px}
-.keypad button:hover kbd{background:#3a3a40}
-.keypad button:hover,.keypad button.pressed,.keypad-swipe.pressed{color:var(--ink)}
-.keypad button.pressed{transform:translateY(1px)}
-.keypad button.pressed kbd,.keypad-swipe.pressed kbd{background:#fff;border-color:#fff;color:#111}
+
+.eyebrow{font-size:17px;color:var(--muted)}
 
 /* Sections */
 section{scroll-margin-top:80px}
 h2{font:600 clamp(40px,5.6vw,64px)/1.02 var(--display);letter-spacing:-.04em}
-.section-lede{max-width:560px;margin:20px auto 0;font-size:19px;line-height:1.55;color:var(--muted)}
-.section-lede.left{margin-left:0}
-.eyebrow{font-size:17px;color:var(--muted)}
-.text-link{display:inline-flex;gap:6px;font-size:14px;font-weight:500;color:var(--ink)}
-.text-link:hover span{transform:translateX(3px)}
-.text-link span{transition:transform .2s}
+@media (max-width:600px){h2{letter-spacing:-.03em}.desk{border-radius:10px;margin-top:44px}}
+@media (max-width:600px){.desk:not(.defi-running){clip-path:inset(0 round 10px)}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
-/* Bento */
-.features{max-width:var(--page);margin:0 auto;padding:var(--section) 20px 0}
-.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin-top:48px}
-.card{display:flex;flex-direction:column;min-height:440px;border-radius:24px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
-.card-art{position:relative;flex:1;display:grid;place-items:center;padding:28px 28px 0;overflow:hidden;container-type:inline-size}
-.card-copy{padding:22px 28px 28px}
-.card h3{font-size:24px;font-weight:600;line-height:1.2;letter-spacing:-.02em}
-.card-copy p{margin-top:10px;max-width:440px;font-size:16px;color:var(--muted)}
-.card-video .card-art{padding:22px 22px 0;align-items:end}
-.card-video video{display:block;width:100%;height:auto;border-radius:12px;box-shadow:0 0 0 1px #ffffff1f}
-/* An uneven grid: the Overview leads on two rows beside two stacked cards, then two rows of 5 and 7 that swap sides. */
-.b-hero{grid-column:span 7;grid-row:span 2}
-.b-side,.b-split{grid-column:span 5}
-.b-5{grid-column:span 5}.b-7{grid-column:span 7}
-.b-side{min-height:0}
-.b-side .card-art{padding-top:36px}
-/* The speed card sets its copy beside the number. */
-.b-split{flex-direction:row-reverse;align-items:flex-end;min-height:0}
-.b-split .card-copy{flex:1;align-self:flex-end}
-.b-split .card-art{flex:1.15;align-self:stretch;place-items:stretch;padding:28px}
-/* The Overview fills its tall card; the recording's centred windows survive the side crop. */
-.b-hero .card-art{min-height:360px}
-.b-hero video{position:absolute;inset:22px 22px 0;width:calc(100% - 44px);height:calc(100% - 22px);object-fit:cover}
-/* The illustrations are small Defi desktops: the landing's wallpaper, real windows, the white focus border. */
-.mini{position:relative;display:flex;gap:6px;width:100%;height:clamp(200px,20vw,280px);padding:22px 8px 8px;border-radius:14px;overflow:hidden;background:var(--wallpaper);box-shadow:0 0 0 1px #ffffff1f,0 24px 50px -24px #000}
-.mini::before{content:'';position:absolute;inset:0 0 auto;height:14px;background:#0006}
-.mw{position:relative;flex:1;min-width:0;display:grid;place-items:center;border-radius:8px;background:#1b1b20;box-shadow:0 0 0 .5px #ffffff2e,0 12px 22px -12px #000b}
-.mw::before{content:'';position:absolute;inset:0 0 auto;height:16px;border-radius:8px 8px 0 0;background:radial-gradient(circle at 9px 8px,#ff5f57 2.2px,#0000 2.8px),radial-gradient(circle at 17px 8px,#febc2e 2.2px,#0000 2.8px),radial-gradient(circle at 25px 8px,#28c840 2.2px,#0000 2.8px),#ffffff0d}
-.mw:not(.on)::before{background:radial-gradient(circle at 9px 8px,#fff4 2.2px,#0000 2.8px),radial-gradient(circle at 17px 8px,#fff4 2.2px,#0000 2.8px),radial-gradient(circle at 25px 8px,#fff4 2.2px,#0000 2.8px),#ffffff0d}
-.mw.on{box-shadow:0 0 0 2px #fff,0 14px 28px -10px #000}
-.mw .app-icon{width:min(56%,44px);height:auto;aspect-ratio:1;border-radius:22%}
-.mw:not(.on) .app-icon{opacity:.8}
-/* Behind 120 Hz, Defi's columns as light, like the footer's: preset widths, the focused one brighter. They rise when the number snaps up. */
-.b-split{position:relative}
-.b-split .card-art{position:static;overflow:visible}
-.b-split .card-copy,.b-split .ill-hz{position:relative;z-index:1}
-.hz-light{position:absolute;inset:12% 0 0 30%;display:flex;align-items:flex-end;gap:8px;pointer-events:none;-webkit-mask-image:linear-gradient(transparent,#000 60%),linear-gradient(90deg,transparent,#000 45%);-webkit-mask-composite:source-in;mask-image:linear-gradient(transparent,#000 60%),linear-gradient(90deg,transparent,#000 45%);mask-composite:intersect}
-.hz-light i{height:100%;border-radius:22px 22px 0 0;background:linear-gradient(to top,#54afff73,#2b6df240 45%,transparent 90%);filter:blur(12px);transform-origin:50% 100%;animation:hz-breathe 4s ease-in-out infinite alternate}
-/* A slow breath on each column, out of step; it uses `scale`, so it composes with the rise played on `transform`. */
-.hz-light i:nth-child(2){animation-duration:5s;animation-delay:-2s}
-.hz-light i:nth-child(3){animation-duration:3.6s;animation-delay:-3s}
-.hz-light i:nth-child(4){animation-duration:5.4s;animation-delay:-1s}
-.hz-light i:nth-child(5){animation-duration:4.4s;animation-delay:-2.6s}
-@keyframes hz-breathe{from{scale:1 1;opacity:1}to{scale:1 .4;opacity:.55}}
-.hz-light i.on{background:linear-gradient(to top,#54afffbf,#2b6df280 40%,#2b6df226 75%,transparent)}
-/* Speed: 120 Hz snaps up from 0 (see main.js). The digits use Allo's tabular figures, so the number
-   holds still while it counts. */
-.ill-hz{display:flex;align-items:flex-start;justify-content:center;align-self:center;gap:.08em;margin:0;font:600 clamp(56px,36cqi,128px)/1 var(--display);letter-spacing:-.045em;font-variant-numeric:tabular-nums;color:var(--ink)}
-.ill-hz b{font-weight:inherit}
-.ill-hz>span{margin-top:.14em;font-size:.28em;letter-spacing:0;color:var(--muted)}
-.b-rules .card-art{min-height:260px;-webkit-mask-image:linear-gradient(90deg,#000 74%,transparent);mask-image:linear-gradient(90deg,#000 74%,transparent)}
-/* The capture bleeds off the right edge, centred below the art padding like the other illustrations. */
-.ill-shot{position:absolute;top:calc(50% + 14px);left:28px;max-width:none;width:max(130%,460px);height:auto;translate:0 -50%}
-.ill-monitors{display:flex;align-items:flex-end;gap:12px;width:min(100%,560px)}
-.mon{flex:5;height:auto;aspect-ratio:16/10;gap:3px;padding:11px 4px 4px;border-radius:8px;overflow:visible;box-shadow:0 0 0 3px #0b0b0d,0 0 0 4px #ffffff24,0 24px 40px -18px #000}
-.mon::before{height:7px;border-radius:8px 8px 0 0}
-.mon::after{content:'';position:absolute;bottom:-17px;left:50%;width:28%;height:12px;transform:translateX(-50%);border-radius:0 0 6px 6px;background:linear-gradient(#26262a,#35353b)}
-.mon.small{flex:3}
-.mon .mw{border-radius:4px}
-.mon .mw::before,.mon .mw:not(.on)::before{height:7px;border-radius:4px 4px 0 0;background:#ffffff14}
-.mon .mw.on{box-shadow:0 0 0 1.5px #fff}
-.mon .mw .app-icon{width:62%;max-width:30px}
-/* One 8 s timeline: fingers land, drag, lift; the strip follows, coasts past and settles on the next column, then back. */
-.ill-swipe{--swipe:8s;display:grid;justify-items:center;gap:18px;width:100%}
-.swipe-view{position:relative;width:min(100%,320px);height:84px;padding:16px 0 8px;border-radius:12px;overflow:hidden;background:var(--wallpaper);-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
-.swipe-view::before{content:'';position:absolute;inset:0 0 auto;height:10px;background:#0006}
-.swipe-track{display:flex;gap:6px;height:100%;margin-left:calc(50% - 214px);animation:swipe-track var(--swipe) infinite}
-.swipe-track .mw{flex:none;width:56px}
-.swipe-track .mw:nth-child(4){box-shadow:0 0 0 2px #fff,0 14px 28px -10px #000;animation:swipe-focus-a var(--swipe) infinite}
-.swipe-track .mw:nth-child(5){animation:swipe-focus-b var(--swipe) infinite}
-.trackpad{position:relative;width:180px;height:112px;border-radius:14px;background:linear-gradient(#2c2c32,#1e1e23);box-shadow:inset 0 1px #ffffff14,inset 0 0 0 1px #ffffff1a,0 18px 36px -18px #000}
-.trackpad i{position:absolute;top:34%;left:62%;width:18px;height:18px;border-radius:50%;background:#ffffff59;box-shadow:0 0 0 1px #ffffff40,0 0 18px 4px #ffffff1f;animation:swipe-finger var(--swipe) infinite}
-.trackpad i+i{top:44%;left:calc(62% + 26px);animation-delay:40ms}
-@keyframes swipe-track{
-  0%,11%{transform:translateX(0);animation-timing-function:cubic-bezier(.45,0,.75,.6)}
-  28%{transform:translateX(-44px);animation-timing-function:cubic-bezier(.15,.6,.3,1)}
-  38%{transform:translateX(-68px);animation-timing-function:cubic-bezier(.4,0,.2,1)}
-  45%,56%{transform:translateX(-62px);animation-timing-function:cubic-bezier(.45,0,.75,.6)}
-  73%{transform:translateX(-18px);animation-timing-function:cubic-bezier(.15,.6,.3,1)}
-  83%{transform:translateX(6px);animation-timing-function:cubic-bezier(.4,0,.2,1)}
-  90%,100%{transform:translateX(0)}
+/* Base of the landing page: warm black, heavy type, product shown large in rounded frames. */
+:root{--w-bg:#0f0f10;--w-ink:#f3f2ef;--w-muted:#97938c;--w-card:#19191a;--w-line:#ffffff12;--w-btn:#f3f2ef;--w-btn-ink:#111;--w-soft:#232324;--w-key:#2b2b2d;--w-shadow:0 0 0 1px #ffffff10,0 30px 60px -30px #000}
+
+body.vw{background:var(--w-bg);color:var(--w-ink);font:500 17px/1.5 var(--display)}
+.vw main{overflow-x:clip}
+.vw h1,.vw h2{font-weight:800;letter-spacing:-.035em;color:var(--w-ink)}
+.vw h1 span,.vw h2 span{color:var(--w-muted)}
+.vw main kbd,.vw .w-seg kbd{min-width:1.6em;height:1.6em;background:var(--w-key);border:1px solid var(--w-line);border-bottom-width:2px;color:var(--w-ink);font-weight:600}
+
+.w-nav{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:28px;width:min(1180px,100% - 48px);margin:0 auto;padding:18px 0;background:linear-gradient(var(--w-bg) 70%,transparent)}
+.w-brand{display:flex;align-items:center;gap:10px;margin-right:auto;font:800 22px var(--display);letter-spacing:-.03em}
+.w-brand img{border-radius:7px}
+.w-brand small{padding:2px 7px;border-radius:7px;background:var(--w-soft);font:600 11px var(--mono);color:var(--w-muted)}
+.w-link{font-weight:700;font-size:15px;color:var(--w-ink);opacity:.8;transition:opacity .2s}
+.w-link:hover{opacity:1}
+.w-btn{display:inline-flex;align-items:center;gap:10px;height:54px;padding:0 24px;border-radius:16px;background:var(--w-btn);color:var(--w-btn-ink);font:700 16px var(--display);box-shadow:0 14px 30px -14px #0000008c;transition:transform .15s}
+.w-btn:hover{transform:translateY(-1px)}
+.w-btn:active{transform:translateY(1px)}
+.w-btn.soft{background:var(--w-soft);color:var(--w-ink);box-shadow:none}
+.w-btn.sm{height:40px;padding:0 16px;border-radius:12px;font-size:14px}
+.w-copy code{font:500 13px var(--mono)}
+.w-copy .copy-label{padding:5px 9px;border-radius:8px;background:var(--w-btn);color:var(--w-btn-ink);font-size:12px}
+
+.w-hero{width:min(1180px,100% - 48px);margin:0 auto;padding-top:72px}
+.w-hero h1{font-size:clamp(52px,8vw,124px);line-height:.98}
+.w-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:40px}
+.w-frame{position:relative;margin-top:64px;border-radius:30px;overflow:hidden;background:var(--wallpaper);box-shadow:var(--w-shadow)}
+.vw .w-frame .desk{width:100%;max-height:none;border-radius:0;box-shadow:none;transform:none}
+
+.w-sec{width:min(1180px,100% - 48px);margin:180px auto 0;text-align:center}
+
+.w-sec h2{margin-top:8px;font-size:clamp(40px,5.4vw,72px);line-height:1.02}
+
+.w-k{display:inline-flex;gap:2px;vertical-align:1px}
+.w-k kbd{font-size:.72em}
+
+/* The live display: the strip carries on, faded, past its edges. */
+
+/* Workspaces: rows slide under a display-sized window; the others stay dim. */
+
+/* Every corner: one column of cards, each a sentence and the real thing. */
+
+.w-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:56px 24px;max-width:960px;margin:120px auto 0;list-style:none}
+.w-grid li{display:flex;flex-direction:column;align-items:center;gap:14px;font:800 22px/1.15 var(--display);letter-spacing:-.02em}
+.w-grid b{max-width:9em}
+
+.w-faq{max-width:760px;text-align:left}
+.w-faq h2{text-align:center}
+.w-faq>div{margin-top:40px}
+.vw details{border-bottom:2px solid var(--w-line)}
+.vw summary{display:flex;justify-content:space-between;align-items:center;padding:22px 0;font:700 19px var(--display);cursor:pointer;list-style:none}
+.vw summary::-webkit-details-marker{display:none}
+.vw summary i{position:relative;width:12px;height:12px}
+.vw summary i::before,.vw summary i::after{content:'';position:absolute;left:0;top:5px;width:12px;height:2px;border-radius:2px;background:var(--w-muted);transition:transform .2s}
+.vw summary i::after{transform:rotate(90deg)}
+.vw details[open] summary i::after{transform:none}
+.vw details p{padding:0 0 22px;font-weight:600;font-size:16px;line-height:1.6;color:var(--w-muted)}
+
+.w-end{display:flex;flex-direction:column;align-items:center;margin:200px auto 0;padding:0 24px 160px;text-align:center}
+.w-end h2{font-size:clamp(48px,7vw,104px);line-height:.98}
+.w-end .w-actions{justify-content:center}
+.w-meta{margin-top:20px;font-weight:600;font-size:14px;color:var(--w-muted)}
+.w-foot{display:flex;justify-content:space-between;width:min(1180px,100% - 48px);margin:0 auto;padding:28px 0 40px;border-top:2px solid var(--w-line);font-weight:600;font-size:14px;color:var(--w-muted)}
+
+.w-foot a:hover{color:var(--w-ink)}
+
+@media (max-width:900px){.w-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.w-nav .w-link{display:none}}
+
+/* Narrow screens: keys without labels, the install line on its own row, the footer stacked. */
+
+@media (max-width:560px){
+  .w-actions{flex-direction:column;align-items:stretch}
+  .w-actions .w-btn{justify-content:center}
+  .w-copy{justify-content:space-between;padding:0 8px 0 16px}
+  .w-copy code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+  .w-foot{flex-direction:column;gap:14px}
+  .w-hero{padding-top:40px}
+  .w-sec{margin-top:120px}
+  .w-grid li{font-size:18px}
 }
-@keyframes swipe-finger{
-  0%,8%{opacity:0;translate:0;scale:1.35}
-  11%{opacity:1;translate:0;scale:1;animation-timing-function:cubic-bezier(.45,0,.75,.6)}
-  28%{opacity:1;translate:-70px;scale:1;animation-timing-function:ease-out}
-  33%{opacity:0;translate:-80px;scale:1.15}
-  53%{opacity:0;translate:-70px;scale:1.35}
-  56%{opacity:1;translate:-70px;scale:1;animation-timing-function:cubic-bezier(.45,0,.75,.6)}
-  73%{opacity:1;translate:0;scale:1;animation-timing-function:ease-out}
-  78%{opacity:0;translate:10px;scale:1.15}
-  100%{opacity:0;translate:0;scale:1.35}
-}
-@keyframes swipe-focus-a{0%,38%,87%,100%{box-shadow:0 0 0 2px #fff,0 14px 28px -10px #000}42%,83%{box-shadow:0 0 0 .5px #ffffff2e,0 12px 22px -12px #000b}}
-@keyframes swipe-focus-b{0%,38%,87%,100%{box-shadow:0 0 0 .5px #ffffff2e,0 12px 22px -12px #000b}42%,83%{box-shadow:0 0 0 2px #fff,0 14px 28px -10px #000}}
-/* The menu bar card. Sizes follow the real item in units of one point (--u). */
-.ill-bar{--u:min(1.8px,calc(100cqi / 230));--mb:10s;width:100%;border-radius:14px;overflow:hidden;background:var(--wallpaper);box-shadow:0 0 0 1px #ffffff1f,0 24px 50px -24px #000}
-.bar-strip{display:flex;align-items:center;justify-content:flex-end;gap:calc(10 * var(--u));height:calc(24 * var(--u));padding:0 calc(10 * var(--u));background:#0006;color:#fff;font:500 calc(13 * var(--u))/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
-.bar-ws{display:flex;align-items:center;gap:calc(4 * var(--u))}
-.bar-ws b{padding:calc(2 * var(--u)) calc(6 * var(--u));border-radius:99px;background:#fff;color:#0c1a3d;font-size:calc(11 * var(--u));font-weight:600}
-.bar-ws i{width:calc(6 * var(--u));height:calc(6 * var(--u));border-radius:50%;background:#ffffff8c}
-.bar-ws i.empty{background:none;box-shadow:inset 0 0 0 calc(1.2 * var(--u)) #ffffff59}
-.bar-cols{flex:none;position:relative;width:calc(73 * var(--u));height:calc(18 * var(--u))}
-.bar-bars{position:absolute;inset:calc(3 * var(--u)) 0 auto calc(3 * var(--u));display:flex;gap:calc(2 * var(--u));height:calc(12 * var(--u))}
-.bar-bars i{flex:none;border-radius:calc(1.5 * var(--u));background:#ffffff47}
-.bar-bars i.stack{background:linear-gradient(#ffffff47 calc(5.5 * var(--u)),transparent 0 calc(6.5 * var(--u)),#ffffff47 0)}
-/* As in the real item, a whole bar brightens while its column's centre is on screen; the focused one is covered by .bar-focus. */
-.bar-bars i:nth-child(3){animation:bar-c3 var(--mb) infinite var(--ease)}
-.bar-bars i:nth-child(4){animation:bar-c4 var(--mb) infinite var(--ease)}
-.bar-focus{position:absolute;top:calc(3 * var(--u));left:0;width:calc(14.4 * var(--u));height:calc(12 * var(--u));border-radius:calc(1.5 * var(--u));background:#fff;translate:calc(21.94 * var(--u));animation:bar-focus var(--mb) infinite var(--ease)}
-.bar-frame{position:absolute;top:calc(.75 * var(--u));left:0;width:calc(25 * var(--u));height:calc(16.5 * var(--u));border-radius:calc(3 * var(--u));box-shadow:inset 0 0 0 calc(1.2 * var(--u)) #fff;translate:calc(16.64 * var(--u));animation:bar-frame var(--mb) infinite var(--ease)}
-.bar-clock{white-space:nowrap}
-/* The screen under the bar: the same strip, one screen wide, scrolling with the frame above. */
-.bar-screen{position:relative;height:clamp(140px,32cqi,230px);padding:10px 0;container-type:inline-size}
-.bar-track{position:relative;display:flex;gap:8px;height:100%;translate:-73cqi;animation:bar-track var(--mb) infinite var(--ease)}
-.bar-track>span{flex:none;display:flex;flex-direction:column;gap:8px}
-.bar-ring{position:absolute;inset:0 auto 0 0;width:calc(80cqi - 8px);border-radius:8px;box-shadow:0 0 0 2px #fff;translate:83cqi;animation:bar-ring var(--mb) infinite var(--ease)}
-/* Focus steps right twice and back; the screen scrolls only as far as keeps the focused column on it, and the frame maps each screen edge through its column. */
-@keyframes bar-frame{0%,16%,84%,100%{translate:calc(16.64 * var(--u));width:calc(25 * var(--u))}22%,38%,62%,78%{translate:calc(25.84 * var(--u));width:calc(23 * var(--u))}44%,56%{translate:calc(39.72 * var(--u));width:calc(23 * var(--u))}}
-@keyframes bar-focus{0%,16%,84%,100%{translate:calc(21.94 * var(--u));width:calc(14.4 * var(--u))}22%,38%,62%,78%{translate:calc(38.34 * var(--u));width:calc(9 * var(--u))}44%,56%{translate:calc(49.34 * var(--u));width:calc(11.88 * var(--u))}}
-@keyframes bar-c3{0%,16%,44%,56%,84%,100%{background:#ffffff47}22%,38%,62%,78%{background:#ffffff8c}}
-@keyframes bar-c4{0%,16%,84%,100%{background:#ffffff47}22%,78%{background:#ffffff8c}}
-@keyframes bar-track{0%,16%,84%,100%{translate:-73cqi}22%,38%,62%,78%{translate:-113cqi}44%,56%{translate:-179cqi}}
-@keyframes bar-ring{0%,16%,84%,100%{translate:83cqi;width:calc(80cqi - 8px)}22%,38%,62%,78%{translate:163cqi;width:calc(50cqi - 8px)}44%,56%{translate:213cqi;width:calc(66cqi - 8px)}}
-.ill-native{display:grid;justify-items:center;gap:22px;width:100%}
-/* macOS Command-Tab: glass panel, a rounded highlight behind the chosen app, its name below */
-.cmdtab{display:flex;gap:4px;padding:10px 10px 28px;border-radius:22px;background:#2a2a30d9;backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px #ffffff1f,0 24px 50px -16px #000}
-.cmdtab span{position:relative;display:block;padding:6px;border-radius:14px}
-.cmdtab .app-icon{display:block;width:clamp(30px,calc((100cqi - 96px) / 5),56px);height:clamp(30px,calc((100cqi - 96px) / 5),56px);border-radius:11px}
-.cmdtab span.on{background:#ffffff26}
-.cmdtab em{position:absolute;top:calc(100% + 5px);left:50%;transform:translateX(-50%);font:500 12px Allo,sans-serif;font-style:normal;color:#ffffffd9}
-.ill-native p{display:flex;align-items:center;gap:8px;margin:0;font-size:22px;color:var(--dim)}
-.ill-native p span{font-size:14px}
 
-/* Shortcuts: the real cheatsheet, as it appears over your windows */
-.shortcuts{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:44px 56px;align-items:start;max-width:var(--page);margin:0 auto;padding:var(--section) 20px 0}
-.key-option{display:inline-flex;flex-direction:column;justify-content:space-between;align-items:flex-end;width:1.05em;height:.95em;padding:.1em .12em;border-radius:.14em;background:linear-gradient(#34343a,#232327);box-shadow:inset 0 1px #ffffff2e,0 .05em 0 #0b0b0d,0 .12em .3em #0009;font:500 .22em/1 Allo,sans-serif;font-size:inherit;vertical-align:-.08em;box-sizing:border-box;border:0;min-width:0}
-.key-pair{display:inline-flex;gap:.08em}
-.key-option small,.key-option span{font:500 .2em/1 Allo,sans-serif;letter-spacing:0;color:#d6d6dc}
-.shortcuts .text-link{margin-top:18px}
-.shortcuts h2{display:flex;align-items:flex-end;gap:.22em;margin:0;line-height:1}
-.shortcuts .key-pair{margin-bottom:.13em}
-.shortcuts .section-lede{margin-top:0}
-.sheet-shot{grid-column:1/-1;position:relative;aspect-ratio:16/10;border-radius:18px;overflow:hidden;box-shadow:0 0 0 1px #ffffff1a,0 40px 80px -30px #000}
-.sheet-screen{position:absolute;top:0;left:0;width:1440px;height:900px;transform:scale(var(--scale,.45));transform-origin:0 0;background:var(--wallpaper);font:13px/1.4 -apple-system,BlinkMacSystemFont,Allo,sans-serif;color:#f5f5f7}
-.sheet-screen .win{position:absolute;top:40px;bottom:16px;border-radius:16px}
-.sheet-screen .cheatsheet{transition:none}
+/* The landing page, on top of w.css: hero, feature tabs, bento grid, FAQ and closing. Later rules refine earlier ones. */
 
-/* FAQ */
-.faq{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;max-width:var(--page);margin:0 auto;padding:var(--section) 20px 0}
-.faq .text-link{margin-top:22px}
-.faq-list{border-top:1px solid var(--line)}
-.faq details{border-bottom:1px solid var(--line)}
-.faq summary{display:flex;justify-content:space-between;gap:20px;padding:22px 0;font-size:17px;font-weight:500;list-style:none;cursor:pointer}
-.faq summary::-webkit-details-marker{display:none}
-.faq summary i{position:relative;width:14px;height:14px;flex:none;margin-top:6px}
-.faq summary i::before,.faq summary i::after{content:'';position:absolute;inset:6px 0 auto;height:1.5px;background:var(--muted);transition:transform .25s var(--ease)}
-.faq summary i::after{transform:rotate(90deg)}
-.faq details[open] summary i::after{transform:rotate(0)}
-.faq details p{padding:0 40px 24px 0;color:var(--muted)}
-.faq details a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-.faq .perm{display:block}
-.faq .perm+.perm{margin-top:12px}
-.faq .perm b{color:var(--ink);font-weight:500}
-.faq code{font:500 13px var(--mono);color:var(--ink)}
+.x-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:28px;text-align:left}
+.x-tabs button{position:relative;display:flex;flex-direction:column;gap:14px;padding:22px;border-radius:24px;border:2px solid transparent;overflow:hidden;color:var(--w-ink);text-align:left;transition:border-color .25s,background .25s}
+.x-tabs button:hover{background:var(--w-card)}
+.x-tabs button[aria-selected="true"]{border-color:var(--w-line);background:var(--w-card)}
+.x-tabs p{font-weight:600;font-size:16px;line-height:1.45;color:var(--w-muted)}
+.x-tabs b{color:var(--w-ink)}
 
-/* Closing */
-.cta{display:grid;justify-items:center;padding:calc(var(--section) + 40px) 20px 100px;text-align:center}
-.cta .brand-icon{margin-bottom:26px;filter:drop-shadow(0 16px 40px #2b6df266)}
-.footer{display:flex;justify-content:space-between;align-items:center;gap:20px;max-width:var(--page);margin:auto;padding:28px 20px 40px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
-.footer a:hover{color:var(--ink)}
-.footer p a{text-decoration:underline;text-underline-offset:3px}
-
-/* Closing: the wordmark, cut into Defi's columns (preset widths, 12 px gaps) that scroll past in a seamless loop at the page bottom */
-/* The art clips itself: a clip here would cut the light with a hard edge as it stretches upward. */
-.closing{position:relative;isolation:isolate;padding-top:300px}
-.closing::after{content:'';position:absolute;inset:auto 0 0;height:120px;background:linear-gradient(#1b1b1d00,#1b1b1da6);pointer-events:none}
-.closing .footer{position:relative;z-index:1;border-top:0;color:#ffffffd9;text-shadow:0 1px 10px #000}
-.foot-art{transform-origin:50% 100%;position:absolute;inset:auto 0 0;z-index:-1;height:440px;overflow:hidden;pointer-events:none}
-.foot-art i{position:absolute;display:block}
-.fl-track{position:absolute;inset:0 auto 0 0;display:flex;translate:0 calc((1 - var(--rise,0)) * 25%);will-change:translate;animation:foot-loop 50s linear infinite;mask-image:linear-gradient(transparent,#000 60%)}
-.fl-track i{position:relative;flex:none;height:100%;margin-right:8px;border-radius:28px 28px 0 0;background:linear-gradient(to top,#54afff8c,#2b6df24d 45%,transparent 90%);filter:blur(14px);opacity:.75}
-.fl-track i.on{background:linear-gradient(to top,#54afffd9,#2b6df299 40%,#2b6df233 75%,transparent);opacity:1}
-/* The track holds two identical copies with trailing margins, so -50% lands on the same frame. */
-@keyframes foot-loop{to{transform:translateX(-50%)}}
-
-/* Reveal */
-.reveal{opacity:0;transform:translateY(24px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
-.reveal.in{opacity:1;transform:none}
+@keyframes x-fill{to{transform:none}}
 
 @media (max-width:900px){
-  .nav{grid-template-columns:1fr auto}
-  .nav-pill{display:none}
-  .bento{grid-template-columns:1fr}
-  .bento>.card{grid-column:1/-1;grid-row:auto}
-  .b-split{flex-direction:column;align-items:stretch}
-  .b-split .card-art{min-height:200px;padding:28px 28px 0}
-  .hz-light{inset:0 0 36%;-webkit-mask-image:linear-gradient(transparent,#000 55%,#000 70%,transparent),linear-gradient(90deg,transparent,#000 25%,#000 75%,transparent);mask-image:linear-gradient(transparent,#000 55%,#000 70%,transparent),linear-gradient(90deg,transparent,#000 25%,#000 75%,transparent)}
-  .card{min-height:0}
-  .card-art{min-height:240px}
-  .faq{grid-template-columns:1fr;gap:36px}
-  .shortcuts{grid-template-columns:1fr;gap:36px}
+  .x-tabs{grid-template-columns:1fr;gap:8px}
+  .x-tabs button{flex-direction:row;align-items:center;padding:16px}
+  .x-tabs svg{flex:none;width:30px;height:30px}
 }
-@media (max-width:600px){
-  .hero h1{font-size:44px;letter-spacing:-.03em}
-  .section-lede{font-size:17px}
-  h2{letter-spacing:-.03em}
-  .lede{font-size:17px}
-  .install-button code{font-size:11px}
-  .keypad button:not(.keypad-hold) span:not(.visually-hidden){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
-  .desk{border-radius:10px;margin-top:44px}
-  .footer{flex-direction:column;text-align:center}
+.vw .w-grid svg{width:52px;height:52px;stroke-width:1.9}
+
+/* Desk windows reflow at narrow widths, like the apps they stand for. */
+.vw .win .app{container-type:inline-size}
+@container (max-width:780px){.gh-about,.gh-head .gh-act,.gh-goto,.gh-commit span{display:none}.gh-files small{display:none}}
+@container (max-width:560px){.gh-files em,.gh-bar .gh-muted{display:none}.gh-files span{flex:1;width:auto}.gh-tabs span:nth-child(n+3){display:none}.docs aside,.xc aside,.music aside{display:none}.mail article{display:none}.term{white-space:pre-wrap;word-break:break-all}}
+@container (max-width:420px){.notes aside,.mail aside,.msg .thread{display:none}.msg aside{width:100%}}
+
+/* Motion: one staged entrance on load, a light rise on first view, springs on hover. */
+:root{--x-out:cubic-bezier(.2,.8,.2,1);--x-spring:cubic-bezier(.34,1.3,.64,1)}
+@keyframes x-rise{from{opacity:0;transform:translateY(14px) scale(.8) rotate(5deg)}}
+@keyframes x-fade{from{opacity:0}}
+@keyframes x-title{from{opacity:0;transform:translateY(30px) rotate(1.5deg)}}
+@keyframes x-lift{from{opacity:0;transform:translateY(20px)}}
+@keyframes x-pop{40%{transform:scale(1.3) rotate(-8deg)}}
+.w-brand{animation:x-rise .55s var(--x-out) 80ms backwards}
+.w-nav .w-link,.w-nav .w-btn{animation:x-fade .7s ease-in 80ms backwards}
+.w-hero .w-actions{animation:x-lift .55s var(--x-out) .55s backwards}
+.w-hero .w-frame{animation:x-lift .75s var(--x-out) .7s backwards}
+
+.x-num.pop svg{animation:x-pop .5s var(--x-spring)}
+/* Hover: each grid icon moves its one part. */
+.vw .w-grid .m{transform-box:fill-box;transform-origin:center;transition:transform .45s var(--x-spring)}
+.vw .w-grid li:hover .m{transition-duration:.35s}
+.vw .w-grid li:nth-child(1):hover .m{transform:translate(1.5px,1.5px) rotate(-12deg)}
+.vw .w-grid li:nth-child(2):hover .m{transform:translateX(2.5px)}
+.vw .w-grid li:nth-child(3):hover .m{transform:scale(1.25)}
+.vw .w-grid li:nth-child(4):hover .m{transform-origin:0 50%;transform:scaleX(1.55)}
+.vw .w-grid li:nth-child(5):hover .m{transform:translateX(-2.5px) scaleY(1.15)}
+.vw .w-grid li:nth-child(6):hover .m{transform:scale(1.14)}
+.vw .w-grid li:nth-child(7):hover .m{transform:translateY(-2.5px)}
+.vw .w-grid li:nth-child(8):hover .m{transform:translateX(2px) scaleX(.6)}
+.x-tabs svg{transition:transform .5s var(--x-spring)}
+.x-tabs button:hover svg{transform:scale(1.1) rotate(-4deg)}
+@media (prefers-reduced-motion:reduce){.vw *{animation:none!important}}
+
+/* The bento: one card recipe. Title and line on top, then an illustration that fills the rest and bleeds off the edge. */
+.x-bento{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(340px,auto);gap:16px;margin-top:56px;text-align:left}
+.x-card{position:relative;isolation:isolate;display:flex;flex-direction:column;border-radius:28px;overflow:hidden;background:#161617;box-shadow:inset 0 0 0 1px #ffffff0d;transition:box-shadow .3s}
+.x-card:hover{box-shadow:inset 0 0 0 1px #ffffff21}
+.x-card::before{content:'';position:absolute;z-index:-1;left:-10%;right:-10%;bottom:-45%;height:90%;background:radial-gradient(closest-side,var(--glow,#ffffff10),transparent)}
+.x-copy{padding:30px 32px 0}
+.x-card h3{font:700 20px/1.3 var(--display);letter-spacing:-.01em;color:var(--w-ink)}
+.x-copy>p:not(.x-num){max-width:34ch;margin-top:6px;font-weight:500;font-size:16px;line-height:1.5;color:var(--w-muted)}
+.x-art{position:relative;flex:1;min-height:170px;margin-top:26px}
+
+/* 120 fps: the number, then a stroboscope of one window's glide. */
+.x-num{display:flex;align-items:center;gap:4px;margin-bottom:auto;font:800 clamp(64px,8vw,112px)/.9 var(--display);letter-spacing:-.05em;color:var(--w-muted)}
+.x-num b{display:inline-block;min-width:3ch;color:var(--w-ink);font-variant-numeric:tabular-nums;text-align:right}
+.x-num span{margin-left:.06em}
+.x-num svg{flex:none;width:.6em;height:.6em;color:#f1c27d}
+.x-strobe{margin:28px 28px 28px 0;border-radius:20px;background:radial-gradient(#ffffff14 1px,transparent 1.5px) 0 0/22px 22px,#0f0f10;box-shadow:inset 0 0 0 1px #ffffff12;overflow:hidden}
+.x-sw,.x-sg{position:absolute;top:20%;width:38%;height:60%;border-radius:14px}
+.x-sw{background:linear-gradient(#f1c27d2e,#f1c27d14);box-shadow:inset 0 0 0 1.5px #f1c27d,0 24px 50px -10px #000}
+.x-sw::before{content:'';position:absolute;inset:0 0 auto;height:30px;border-bottom:1.5px solid #f1c27d66;background:radial-gradient(circle at 18px 15px,#f1c27d 4px,transparent 4.5px),radial-gradient(circle at 34px 15px,#f1c27d99 4px,transparent 4.5px),radial-gradient(circle at 50px 15px,#f1c27d66 4px,transparent 4.5px)}
+.x-sg{box-shadow:inset 0 0 0 1.5px #f1c27d}
+/* Real captures and mock windows sit in the card's bottom-right corner. */
+.x-shot{margin-left:32px}
+.x-shot img{position:absolute;left:0;top:0;width:calc(100% + 40px);border-radius:12px 0 0 0;box-shadow:0 0 0 1px #ffffff1a,0 30px 60px #0009}
+.x-sheet{margin-left:32px;border-radius:12px 0 0 0;overflow:hidden;background:var(--wallpaper);box-shadow:0 0 0 1px #ffffff14}
+.x-mwin{position:absolute;inset:0 -1px -1px 32px;border-radius:12px 0 0 0;background:#0c0c0d;box-shadow:0 0 0 1px #ffffff14,0 30px 60px #0008;overflow:hidden}
+.x-mbar{display:flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-bottom:1px solid #ffffff0d}
+.x-mbar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}
+.x-mbar i+i{background:#febc2e}
+.x-mbar i+i+i{background:#28c840}
+.x-mbar span{margin-left:10px;font:600 12px var(--display);color:#ffffff73}
+.x-mwin pre{padding:18px 20px;font:500 14px/1.75 var(--mono);color:#e9e7e3;white-space:pre}
+.x-mwin .c,.x-mwin i{color:#ffffff59;font-style:normal}
+.x-mwin s{text-decoration:none;color:#f1c27d}
+
+.x-chip{padding:6px 12px;border-radius:20px;background:#ffffff0d;font:600 12px var(--mono);color:var(--w-muted);white-space:nowrap}
+@media (max-width:900px){
+  .x-bento{grid-template-columns:1fr;grid-auto-rows:auto}
+  .x-copy{padding:28px 28px 0}
+  .x-art{min-height:220px}
+  .x-strobe{margin:24px;min-height:200px}
+  .x-shot{min-height:320px}
+  .x-shot,.x-sheet{margin-left:28px}
+  .x-mwin{left:28px}
+  .x-oss-act{padding:22px 28px 28px;flex-wrap:wrap}
 }
-@media (prefers-reduced-motion:reduce){
-  .hero-bg i,.hword{animation:none}
-  html{scroll-behavior:auto}
-  .term u,.foot-art *,.hz-light i,.swipe-track,.swipe-track .mw,.trackpad i,.bar-bars i,.bar-focus,.bar-frame,.bar-track,.bar-ring{animation:none!important}
-  .reveal{opacity:1;transform:none}
+
+/* The closing light, in monochrome: columns at Defi's widths scroll past and rise as the page ends. */
+.x-closing{position:relative;isolation:isolate;margin-top:40px;padding-top:220px;overflow:hidden}
+.x-fl{position:absolute;inset:auto 0 0;z-index:-1;height:400px;pointer-events:none;-webkit-mask:linear-gradient(transparent,#000 60%);mask:linear-gradient(transparent,#000 60%)}
+.x-fl-track{position:absolute;inset:0 auto 0 0;display:flex;translate:0 calc((1 - var(--rise,1)) * 35%);animation:x-loop 60s linear infinite}
+@keyframes x-loop{to{transform:translateX(-50%)}}
+.x-fl-track i{flex:none;height:100%;margin-right:8px;border-radius:28px 28px 0 0;background:linear-gradient(to top,#ffffff2e,#ffffff0f 45%,transparent 90%);filter:blur(14px)}
+.x-fl-track i.on{background:linear-gradient(to top,#ffffff73,#ffffff26 40%,transparent)}
+.x-closing .w-foot{position:relative;flex-wrap:wrap;row-gap:10px;border-top:0;color:#ffffffb3}
+.x-credit{flex-basis:100%;font-size:11px;font-weight:500;color:#ffffff59}
+
+/* The desk's apps wear their real icons. */
+.vw .app-icon{background:none!important;box-shadow:none!important;border-radius:0!important;overflow:visible!important}
+.vw .app-icon svg{display:none}
+.vw .app-icon::after{content:'';grid-area:1/1;width:122%;height:122%;background:var(--icon) center/contain no-repeat}
+.vw .app-icon[data-app=finder]{--icon:url(./icons/finder.png)}
+.vw .app-icon[data-app=safari]{--icon:url(./icons/safari.png)}
+.vw .app-icon[data-app=ghostty]{--icon:url(./icons/ghostty.png)}
+.vw .app-icon[data-app=xcode]{--icon:url(./icons/xcode.png)}
+.vw .app-icon[data-app=messages]{--icon:url(./icons/messages.png)}
+.vw .app-icon[data-app=notes]{--icon:url(./icons/notes.png)}
+.vw .app-icon[data-app=mail]{--icon:url(./icons/mail.png)}
+.vw .app-icon[data-app=music]{--icon:url(./icons/music.png)}
+@media (prefers-reduced-motion:reduce){.x-fl-track,.x-strip-track,.x-pad i{animation:none}}
+.x-closing .w-foot .x-links{display:flex;gap:22px}
+.x-bento{grid-auto-rows:auto}
+.x-card{min-height:340px}
+.x-closing{padding-top:160px}
+.x-fl-track i{background:linear-gradient(to top,#ffffff38,#ffffff14 45%,transparent 90%)}
+@media (max-width:900px){.x-card{min-height:0}}
+
+/* Smaller cards close the grid with less weight. */
+.x-card.x-mini{min-height:0;flex-direction:row;align-items:center;justify-content:space-between;gap:20px;padding:0 28px 0 0}
+.x-mini .x-copy{padding:28px 0 28px 32px}
+.x-mini h3{font-size:18px}
+.x-mini .x-copy>p:not(.x-num){font-size:15px;max-width:30ch}
+.x-oss-act{display:flex;flex-direction:column;align-items:flex-end;gap:10px;flex:none}
+.x-chip{padding:4px 10px;border-radius:20px;background:#ffffff0d;font:600 12px var(--mono);color:var(--w-muted)}
+/* The agent: a short exchange, then the line it added. */
+.x-msgs{display:grid;gap:10px;align-content:start;padding:16px 18px;font-size:13.5px;line-height:1.45}
+
+.x-msgs .you{justify-self:end;background:#0a84ff;color:#fff;border-bottom-right-radius:5px}
+.x-msgs .bot{background:#ffffff0f;color:#e9e7e3;border-bottom-left-radius:5px}
+
+.x-mwin .x-msgs pre{margin:0;padding:8px 12px;border-radius:10px;background:#7fd18a12;font-size:12.5px;line-height:1.6}
+.x-msgs pre s{color:#7fd18a}
+/* Command-Tab: the system switcher. */
+.x-cmdtab{display:grid;align-content:center;justify-items:center;gap:10px;padding-bottom:26px}
+.x-switcher{display:flex;gap:6px;padding:12px;border-radius:26px;background:#ffffff14;box-shadow:inset 0 0 0 1px #ffffff1f,0 20px 50px #0008;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+.x-switcher span{display:grid;place-items:center;width:78px;height:78px;border-radius:18px}
+.x-switcher span.on{background:#ffffff26}
+.x-switcher .app-icon{width:62px;height:62px}
+.x-switch-name{margin:0;font-weight:600;font-size:14px;color:var(--w-ink)}
+.x-keys{display:flex;gap:6px;margin:8px 0 0}
+/* Two displays side by side, the second one smaller. */
+.x-mons{display:flex;align-items:flex-end;justify-content:center;gap:18px;padding:0 24px 34px}
+
+@media (max-width:560px){
+  .x-card.x-mini{flex-direction:column;align-items:flex-start;padding:0 0 26px}
+  .x-mini .x-copy{padding:26px 26px 0}
+  .x-net,.x-oss-act{margin-left:26px}
+  .x-oss-act{flex-direction:row;align-items:center}
+  .x-switcher span{width:56px;height:56px}.x-switcher .app-icon{width:44px;height:44px}
 }
+
+/* macOS 27 windows: large radii, sidebars inset as glass panes, toolbar controls in capsules, no toolbar rules. */
+.vw .win{border-radius:22px}
+.vw .win:has(.app-ghostty){border-radius:16px}
+.vw .is-overview .win{border-radius:26px}
+.vw .win .app::after{content:'';position:absolute;inset:0;z-index:3;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff1c;pointer-events:none}
+.vw .app{background:#1e1e1e}
+.vw .app-safari{background:#0d1117}
+.vw .app-safari .tb,.vw .tb-xcode,.vw .tb-term{background:none;box-shadow:none}
+.vw .tb{gap:10px;padding:0 12px 0 20px}
+.vw .tb-btns,.vw .run,.vw .scheme,.vw .status{display:flex;align-items:center;gap:16px;height:34px;padding:0 14px;border-radius:999px;background:#ffffff14;box-shadow:inset 0 0 0 .5px #ffffff26,0 1px 4px #0003;font-size:15px}
+.vw .tb-btns{font-size:17px}
+.vw .url{height:34px;display:grid;place-items:center;padding:0 16px;border-radius:999px;background:#ffffff14;box-shadow:inset 0 0 0 .5px #ffffff26,0 1px 4px #0003}
+.vw .status{justify-content:center}
+.vw .msg aside,.vw .notes aside,.vw .mail aside,.vw .music aside,.vw .xc aside,.vw .docs aside{margin:8px 0 8px 8px;padding-top:14px;border:0;border-radius:16px;background:#2c2c2ef2;box-shadow:inset 0 0 0 .5px #ffffff1f,0 4px 16px #0005}
+.vw .msg aside .lights,.vw .notes aside .lights,.vw .mail aside .lights,.vw .music aside .lights{margin:0 0 16px 6px}
+.vw aside p,.vw .xc aside p,.vw .docs aside p{border-radius:9px}
+.vw .xc aside .on,.vw .docs .on{background:#0a84ff}
+.vw .msg .search{border-radius:999px}
+.vw .mail .list{border-right:0}
+.vw .mail .row{margin:0 8px;border:0;border-radius:10px}
+.vw .mail .row.on{margin:6px 8px}
+.vw .code .crumb{border-bottom:0}
+.x-mwin .x-msgs pre b{display:block;margin-bottom:2px;font-weight:600;color:#ffffff73}
+.x-mini .x-copy{flex:1}
+.x-oss-act{flex-direction:row;align-items:center}
+.x-oss-act{padding:0}
+
+/* Motion: a real spring (overshoot, then settle), titles word by word, cards lifting out of a blur. */
+:root{--x-bounce:linear(0,.124,.356,.593,.786,.92,.999,1.037,1.048,1.043,1.033,1.021,1.011,1.005,1,.998,.998,.999,1)}
+@keyframes x-unblur{from{filter:blur(8px)}}
+.x-rv{opacity:0;translate:0 36px;scale:.96;filter:blur(8px);transition:opacity .5s ease-out calc(var(--i,0) * 80ms),translate .95s var(--x-bounce) calc(var(--i,0) * 80ms),scale .95s var(--x-bounce) calc(var(--i,0) * 80ms),filter .5s ease-out calc(var(--i,0) * 80ms)}
+.x-rv.in{opacity:1;translate:none;scale:none;rotate:none;filter:none;transition-property:opacity,translate,scale,filter,rotate}
+.x-rv.in{transition:opacity .5s ease-out calc(var(--i,0) * 80ms),translate .95s var(--x-bounce) calc(var(--i,0) * 80ms),scale .95s var(--x-bounce) calc(var(--i,0) * 80ms),rotate .95s var(--x-bounce) calc(var(--i,0) * 80ms),filter .5s ease-out calc(var(--i,0) * 80ms)}
+.w-hero .w-actions{animation:x-lift .9s var(--x-bounce) .6s backwards,x-unblur .5s ease-out .6s backwards}
+.w-hero .w-frame{animation:x-lift 1.1s var(--x-bounce) .75s backwards,x-unblur .6s ease-out .75s backwards}
+.w-brand{animation:x-rise .9s var(--x-bounce) 80ms backwards}
+
+/* Carousel timers: every state has a track; the shown one fills, then the next one starts. */
+.x-bar{display:block;height:3px;margin-top:auto;border-radius:3px;background:#ffffff14;overflow:hidden}
+.x-bar i{display:block;height:100%;background:var(--w-ink);opacity:.6;transform:scaleX(0);transform-origin:0 0}
+.x-tabs [aria-selected="true"] .x-bar i{animation:x-fill var(--d,6s) linear forwards}
+.x-tabs.paused .x-bar i{animation-play-state:paused}
+
+/* The bento on three columns, cards of different spans. */
+.x-bento{grid-template-columns:repeat(3,minmax(0,1fr))}
+.x-card.s2{grid-column:span 2}
+.x-card.s3{grid-column:1/-1}
+.x-card.r2{grid-row:span 2}
+.x-card.row{flex-direction:row}
+.x-card.row .x-copy{flex:0 0 40%;display:flex;flex-direction:column;justify-content:flex-end;padding:36px}
+.x-card.x-mini.s3{padding-right:36px}
+.x-chat{inset:0 -1px -1px 32px}
+.x-switcher{gap:4px;padding:10px;border-radius:22px}
+.x-switcher span{width:60px;height:60px;border-radius:15px}
+.x-switcher .app-icon{width:48px;height:48px}
+/* The cheatsheet on its own, as Defi shows it over any window. */
+.x-sheet{display:grid;place-items:center;margin:20px 24px 28px;background:none;box-shadow:none;overflow:visible}
+.x-sheet .cheatsheet{position:static;transform:none;opacity:1;background:#0a0a0bd9}
+.x-sheet .cheatsheet:not(.on){opacity:.15}
+/* Swipe: real windows, scaled down; two fingers on a trackpad. */
+.x-swipe{display:grid;grid-template-rows:1fr auto;justify-items:center;gap:18px;padding-bottom:28px}
+.x-strip{position:relative;width:100%;height:100%;min-height:190px;overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 6%,#000 80%,transparent);mask:linear-gradient(90deg,transparent,#000 6%,#000 80%,transparent)}
+.x-strip-track{position:absolute;top:8px;left:32px;display:flex;gap:16px;height:560px;zoom:.36;will-change:transform}
+.x-strip .win{position:relative;flex:none;height:100%;transition:none}
+.x-strip .win .app{position:absolute}
+.x-strip .win.is-focused .app{box-shadow:0 0 0 4px #54afff,0 26px 60px -10px #000b}
+.x-pad{position:relative;width:132px;height:84px;border-radius:14px;background:#ffffff08;box-shadow:inset 0 0 0 1px #ffffff17}
+.x-pad i{position:absolute;top:30px;left:52px;width:12px;height:12px;border-radius:50%;background:#ffffffb3;opacity:0}
+.x-pad i+i{left:70px;top:27px}
+.x-pad.l i{animation:x-swl .55s ease-out}
+.x-pad.r i{animation:x-swr .55s ease-out}
+@keyframes x-swl{0%{opacity:0;transform:translateX(26px)}20%{opacity:1}80%{opacity:1}100%{opacity:0;transform:translateX(-26px)}}
+@keyframes x-swr{0%{opacity:0;transform:translateX(-26px)}20%{opacity:1}80%{opacity:1}100%{opacity:0;transform:translateX(26px)}}
+/* Menu bar: Defi's item and its menu. */
+.x-menu{margin:24px 0 0 32px;border-radius:12px 0 0 0;background:linear-gradient(160deg,#1b2a52,#0d1022);box-shadow:inset 0 0 0 1px #ffffff14;overflow:hidden}
+.x-mb{display:flex;align-items:center;justify-content:flex-end;gap:14px;height:30px;padding:0 14px;font-size:13px;font-weight:600;color:#fff}
+.x-mb svg{width:16px}
+
+.x-mb-cols{display:flex;gap:2px;width:44px;height:12px}
+.x-mb-cols i{border-radius:2px;background:#ffffff59}
+.x-mb-cols i.on{background:#fff}
+
+@media (max-width:900px){
+  .x-card.s2,.x-card.s3{grid-column:auto}
+  .x-card.r2{grid-row:auto}
+  .x-card.row{flex-direction:column}
+  .x-card.row .x-copy{flex:none;padding:28px 28px 0}
+  .x-chat{position:relative;inset:auto;margin-left:28px;height:520px}
+}
+
+/* The closing light, softer: columns of uneven height, faded top and sides. */
+.x-fl{height:460px;-webkit-mask:linear-gradient(transparent,#000 85%),linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent);-webkit-mask-composite:source-in;mask:linear-gradient(transparent,#000 85%) intersect,linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent)}
+.x-fl-track{align-items:flex-end}
+.x-fl-track i{height:var(--h,100%);background:linear-gradient(to top,#ffffff26,#ffffff0d 40%,transparent 75%);filter:blur(22px)}
+.x-fl-track i.on{background:linear-gradient(to top,#ffffff52,#ffffff1a 40%,transparent 80%)}
+
+/* macOS 27 details: sidebar symbols, list headers, Safari capsules. */
+.vw .sym{flex:none;width:15px;height:15px;color:#0a84ff}
+.vw aside p:has(.sym){display:flex;align-items:center;gap:8px;font-size:13px}
+.vw aside p:has(.sym) span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.vw aside p small{font-size:12px;color:#ffffff73}
+.vw aside p.on .sym{color:#fff}
+.vw .notes aside .sym{color:#f7c948}
+.vw .music aside .sym{color:#fa2d55}
+.vw .notes aside p.on,.vw .mail aside p.on,.vw .music aside p.on{background:#ffffff26}
+.vw .tb-btns .sym{width:16px;height:16px;color:#ffffffd9}
+.vw .tb-btns{gap:14px}
+.vw .url{flex:1;color:#ffffffd9;font-size:13px}
+.vw .mh{display:grid;margin:0;padding:12px 16px 8px}
+.vw .mh b{font-size:15px}
+.vw .mh span{font-size:12px;color:#ffffff73}
+.vw .nlist{width:230px;flex:none;padding:0 8px;overflow:hidden}
+.vw .nlist p:not(.mh){display:grid;margin:0 0 2px;padding:8px 10px;border-radius:10px;font-size:13px}
+.vw .nlist p.on{background:#f7c94833}
+.vw .nlist span{color:#ffffff8c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vw .nlist i{font-style:normal;color:#ffffffbf;margin-right:4px}
+.vw .menubar{text-shadow:none}
+.vw .dock{background:#ffffff1f;box-shadow:inset 0 0 0 .5px #ffffff59,inset 0 1px #ffffff33,0 12px 34px #0006}
+@container (max-width:780px){.nlist{display:none}}
+.x-shot img[data-rules]{width:auto;height:100%;max-width:none;object-fit:cover;object-position:0 0}
+.x-sheet .cheatsheet{width:max-content}
+.x-strip-track{zoom:.46}
+.x-strip{min-height:270px}
+.x-pad{width:110px;height:66px}
+.x-pad i{top:22px;left:42px}.x-pad i+i{left:58px;top:19px}
+.x-mons{gap:12px;padding:0 20px 30px;align-items:center}
+
+.x-compose{position:absolute;left:14px;right:14px;bottom:14px;margin:0;padding:9px 14px;border-radius:999px;background:#ffffff0d;box-shadow:inset 0 0 0 .5px #ffffff1f;font-size:13px;color:#ffffff59}
+.x-shot img[data-rules]{width:540px;height:auto}
+.x-sheet{place-items:start center;max-height:320px;overflow:hidden;-webkit-mask:linear-gradient(#000 70%,transparent);mask:linear-gradient(#000 70%,transparent)}
+@media (max-width:900px){.x-bento{grid-template-columns:1fr}.x-sheet{max-height:240px}}
+@media (max-width:900px){.x-chat{height:640px}}
+
+/* Motion in the manner of a hand-placed card: each heading line tips in a few degrees, blurred, and lands on
+   a spring; cards, buttons and icons do the same with less tilt. */
+.x-lines .x-l{display:inline-block;transform-origin:0 100%}
+.w-hero h1 .x-l{animation:x-tip 1.15s var(--x-bounce) calc(.2s + var(--l) * 130ms) backwards,x-unblur .55s ease-out calc(.2s + var(--l) * 130ms) backwards}
+@keyframes x-tip{from{opacity:0;transform:translate(.06em,.45em) rotate(4.5deg) scale(.97)}}
+
+.x-rv{transform-origin:50% 100%;translate:0 44px;scale:.94}
+.x-rv:nth-child(odd){rotate:1.6deg}.x-rv:nth-child(even){rotate:-1.6deg}
+.x-rv.in{rotate:none}
+.w-grid li.x-rv{translate:0 18px;scale:.7;rotate:-8deg}
+.w-grid li.x-rv:nth-child(even){rotate:8deg}
+.w-grid li.x-rv.in{translate:none;scale:none;rotate:none}
+.w-faq details.x-rv{rotate:none;scale:1;translate:0 16px}
+.w-hero .w-actions .w-btn{animation:x-btn .9s var(--x-bounce) backwards,x-unblur .45s ease-out backwards}
+.w-hero .w-actions .w-btn:nth-child(1){animation-delay:.55s}.w-hero .w-actions .w-btn:nth-child(2){animation-delay:.65s}
+.w-hero .w-actions{animation:none}
+
+.w-hero .w-frame{animation:x-frame 1.2s var(--x-bounce) .8s backwards,x-unblur .6s ease-out .8s backwards}
+
+
+/* The FAQ answers open with a spring; the clip keeps the text from spilling while it grows. */
+.vw .w-faq details p{overflow:hidden}
+.vw .w-faq details a{color:var(--w-ink);text-decoration:underline;text-underline-offset:3px}
+.vw .w-faq details b{color:var(--w-ink)}
+
+/* 120 fps: a smaller number leaves the glide its room. */
+.x-fast .x-copy{flex-basis:38%}
+.x-fast .x-num{font-size:clamp(52px,5.4vw,78px)}
+.x-fast .x-strobe{min-width:0}
+.x-sw,.x-sg{width:32%}
+
+/* Mac keycaps: symbol on top, word below, as printed on the keyboard. */
+.x-keys{gap:8px;margin-top:12px}
+.x-cap{position:relative;display:flex;flex-direction:column;justify-content:space-between;width:84px;height:52px;padding:7px 9px;border-radius:9px;background:linear-gradient(#2d2d30,#232325);box-shadow:inset 0 1px 0 #ffffff1a,0 2px 0 #0d0d0e,0 4px 10px #0008;font:500 11px var(--display);color:#d9d7d3;text-align:left;transition:transform .12s,box-shadow .12s}
+.x-cap i{font-style:normal;font-size:15px;line-height:1}
+.x-cap b{font-weight:500;line-height:1}
+.x-cap.r i{align-self:flex-end}
+.x-cap.tab{width:72px}
+.x-cap.down{animation:x-press .32s ease-out}
+@keyframes x-press{30%{transform:translateY(2px);box-shadow:inset 0 1px 0 #ffffff12,0 0 0 #0d0d0e,0 1px 4px #0008}}
+.x-switcher span{transition:background .2s}
+
+/* Menu bar, zoomed in: workspaces as boxes with icons, then the columns map. */
+.x-menu{display:grid;align-content:center;gap:18px;margin:24px 0 0;padding:0 0 24px;border-radius:0;background:none;box-shadow:none;overflow:visible}
+.x-mb{zoom:1.45;justify-content:center;gap:12px;width:max-content;max-width:100%;margin:0 auto;padding:0 12px;border-radius:9px;background:linear-gradient(90deg,#1d2b55,#2a2347);box-shadow:inset 0 0 0 .5px #ffffff26,0 14px 30px #0007}
+.x-mb-ws{display:flex;gap:3px}
+.x-mb-ws i{display:grid;place-items:center;width:24px;height:17px;border-radius:4px;background:#ffffff3d;color:#1d2b55;font:800 10px var(--display);font-style:normal;transition:background .25s,color .25s}
+.x-mb-ws i svg{width:12px;height:12px}
+.x-mb-ws i.on{background:#fff}
+.x-mb-ws i.empty{background:none;box-shadow:inset 0 0 0 1.2px #ffffff59;color:#ffffff8c}
+.x-mb-cols{display:flex;gap:2px;width:46px;height:13px;padding:1px;border-radius:3px;box-shadow:inset 0 0 0 1px #ffffffb3}
+.x-mb-cols i{border-radius:2px;background:#ffffff47;transition:background .25s,flex .4s var(--x-bounce)}
+.x-mb-cols i.on{background:#fff}
+.x-mb-tags{display:flex;justify-content:center;gap:28px;margin:0;font:600 12px var(--display);color:var(--w-muted)}
+.x-mb-tags span::before{content:'↑ ';color:var(--w-ink)}
+
+/* Agent: a typed prompt, tool steps with a spinner then a check, a diff, and the reply. */
+.x-msgs{position:absolute;inset:36px 0 62px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;-webkit-mask:linear-gradient(transparent,#000 18%);mask:linear-gradient(transparent,#000 18%)}
+.x-msgs>div{flex:none;max-width:88%;animation:x-msg .6s var(--x-bounce) backwards}
+@keyframes x-msg{from{opacity:0;transform:translateY(10px) scale(.96)}}
+.x-msgs .you{align-self:flex-end;padding:8px 12px;border-radius:14px 14px 5px 14px;background:#0a84ff;color:#fff}
+.x-msgs .bot{padding:8px 12px;border-radius:14px 14px 14px 5px;background:#ffffff0f;color:#e9e7e3}
+.x-msgs .think{font-weight:600;color:transparent;background:linear-gradient(90deg,#ffffff40 30%,#fff 50%,#ffffff40 70%) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;animation:x-msg .4s ease-out backwards,x-shine 1.2s linear infinite}
+@keyframes x-shine{to{background-position:-200% 0}}
+.x-msgs .step{display:grid;grid-template-columns:16px 1fr 14px;align-items:center;gap:8px;width:88%;color:#ffffffa6;font-size:13px}
+.x-msgs .step svg{width:16px;height:16px}
+.x-msgs .step pre{grid-column:2/-1;margin:4px 0 0;padding:8px 12px;border-radius:10px;background:#7fd18a12;font:500 12px/1.6 var(--mono)}
+.x-msgs .step pre b{display:block;color:#ffffff73;font-weight:600}
+.x-msgs .step pre s{display:block;text-decoration:none;color:#7fd18a;animation:x-msg .4s ease-out backwards}
+.x-msgs .step pre s:nth-of-type(2){animation-delay:.25s}.x-msgs .step pre s:nth-of-type(3){animation-delay:.5s}
+.x-spin{width:12px;height:12px;border-radius:50%;border:1.6px solid #ffffff33;border-top-color:#fff;animation:x-turn .7s linear infinite}
+@keyframes x-turn{to{transform:rotate(1turn)}}
+.x-msgs .step.done .x-spin{border:0;animation:none;background:radial-gradient(circle,#7fd18a 3px,transparent 3.5px)}
+.x-msgs .step.done{color:#ffffffd9}
+.x-compose{display:flex;align-items:center;gap:2px;color:#ffffffd9}
+.x-compose [data-ask]:empty::before{content:'Ask anything';color:#ffffff59}
+.x-caret{width:1.5px;height:15px;background:#0a84ff;animation:x-blink 1s steps(1) infinite}
+@keyframes x-blink{50%{opacity:0}}
+.x-send{display:grid;place-items:center;width:24px;height:24px;margin:-4px -8px -4px auto;border-radius:50%;background:#ffffff26;color:#fff;font-size:13px}
+
+/* Open source: the license sits by the title. */
+.x-mini h3 .x-chip{display:inline-block;margin-left:8px;padding:3px 9px;vertical-align:3px;font-size:11px}
+
+/* Grid hovers: the prompt's cursor blinks, the tag swings, the pinned column holds while the others slide. */
+.vw .w-grid li:nth-child(2):hover .m{transform:none;animation:x-blink .8s steps(1) infinite}
+.vw .w-grid li:nth-child(3) .m{transform-origin:center}
+.vw .w-grid li:nth-child(4) .m{transform-origin:8px 8px;transform-box:view-box}
+.vw .w-grid li:nth-child(4):hover .m{transform-origin:8px 8px;transform:rotate(-14deg)}
+.vw .w-grid li:nth-child(6) svg>rect{transition:transform .45s var(--x-spring)}
+.vw .w-grid li:nth-child(6):hover svg>rect{transform:translateX(3px)}
+.vw .w-grid li:nth-child(6):hover .m{transform:none}
+.x-card{overflow:clip}
+.x-mb{zoom:1.5}
+@media (max-width:900px){.x-mb{zoom:1.3}}
+.x-card{min-width:0}
+@media (max-width:900px){.x-bento{grid-template-columns:minmax(0,1fr)}}
+
+/* Lines enter like columns joining the strip: from the right, leaning into the motion, then a spring. */
+.w-hero h1 .x-l{animation:x-slide 1.2s var(--x-bounce) calc(.15s + var(--l) * 120ms) backwards}
+@keyframes x-slide{from{opacity:0;transform:translateX(55vw) skewX(-14deg)}35%{opacity:1}}
+
+.x-rv{translate:64px 0;scale:1;filter:none;transform-origin:0 50%}
+.x-rv:nth-child(odd),.x-rv:nth-child(even){rotate:none}
+.x-rv.in{translate:none}
+.w-grid li.x-rv{translate:0 14px;scale:.8;rotate:none}
+.w-grid li.x-rv:nth-child(even){rotate:none}
+.w-faq details.x-rv{translate:0 14px}
+
+
+.w-hero .w-actions .w-btn{animation:x-btn .9s var(--x-bounce) backwards}
+.w-hero .w-frame{animation:x-frame 1.1s var(--x-bounce) .75s backwards}
+
+
+/* 120 fps: the glide fills the whole card behind the copy, which keeps the left side. */
+.x-fast{min-height:360px}
+.x-fast .x-copy{position:relative;z-index:1;flex:1 1 auto;justify-content:space-between}
+.x-fast .x-num{font-size:clamp(72px,8vw,120px)}
+.x-fast .x-strobe{position:absolute;inset:0;margin:0;border-radius:0;box-shadow:none;background:radial-gradient(#ffffff12 1px,transparent 1.5px) 0 0/22px 22px;-webkit-mask:linear-gradient(90deg,transparent 30%,#000 55%);mask:linear-gradient(90deg,transparent 30%,#000 55%)}
+.x-fast .x-sw,.x-fast .x-sg{top:18%;width:20%;height:64%}
+
+/* Menu bar columns: bars at their columns' widths, a frame for what the screen shows. */
+.x-mb-cols{position:relative;display:block;width:auto;height:13px;padding:0;box-shadow:none}
+.x-mb-cols span{display:flex;gap:2px;height:100%}
+.x-mb-cols i{flex:none;height:100%;border-radius:2px;background:#ffffff26;transition:background .25s}
+.x-mb-cols i.in{background:#ffffff6b}
+.x-mb-cols i.on{background:#fff}
+.x-mb-cols b{position:absolute;top:-2px;bottom:-2px;border-radius:4px;box-shadow:inset 0 0 0 1.3px #fff;transition:left .5s var(--x-bounce),width .3s}
+
+/* FAQ: answers in paragraphs, the install command in a block you can copy. */
+.vw .w-faq .x-ans{overflow:hidden;padding:0 0 22px;font-weight:600;font-size:16px;line-height:1.6;color:var(--w-muted)}
+.vw .w-faq .x-ans p{padding:0}
+.vw .w-faq .x-ans p+p,.x-cmd+p{margin-top:10px}
+.x-ans code{font:500 14px var(--mono);color:var(--w-ink)}
+.x-cmd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:10px;padding:12px 12px 12px 16px;border-radius:12px;background:var(--w-soft);text-align:left;cursor:copy}
+.x-cmd i{font-style:normal;color:var(--w-muted);margin-right:6px}
+.x-cmd .copy-label{flex:none;padding:5px 9px;border-radius:8px;background:var(--w-btn);color:var(--w-btn-ink);font:700 12px var(--display)}
+@media (max-width:640px){.x-cmd code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}}
+.x-fast .x-strobe{-webkit-mask:linear-gradient(90deg,transparent 38%,#000 60%);mask:linear-gradient(90deg,transparent 38%,#000 60%)}
+.x-fast .x-copy>p:not(.x-num){max-width:24ch}
+@media (max-width:900px){.x-fast .x-strobe{position:relative;inset:auto;min-height:200px;-webkit-mask:none;mask:none}.x-fast .x-num{font-size:64px}}
+
+.x-fast .x-num{font-size:clamp(60px,6vw,88px)}
+@media (max-width:900px){.x-fast .x-num{font-size:60px;margin-bottom:28px}}
+
+
+/* 120 fps: number and copy read as one block; the window keeps a window's proportions. */
+.x-fast .x-copy{justify-content:center;gap:0}
+.x-fast .x-num{margin-bottom:22px}
+.x-fast .x-sw,.x-fast .x-sg{top:30%;width:26%;height:40%}
+.x-fast .x-strobe{-webkit-mask:linear-gradient(90deg,transparent 48%,#000 62%);mask:linear-gradient(90deg,transparent 48%,#000 62%)}
+@media (max-width:900px){.x-fast .x-strobe{-webkit-mask:none;mask:none}}
+
+
+/* 120 fps: copy at the top left, the number under it, the glide on the right. */
+.x-card.row.x-fast .x-copy{justify-content:flex-start;padding:32px 36px}
+.x-fast .x-num{order:0;margin:26px 0 0}
+
+/* One layout per display: a MacBook and a Studio Display, each with its own strip and focus. */
+.x-mons{display:block;padding:8px 28px 30px}
+.x-ds{display:flex;align-items:flex-end;justify-content:center;gap:22px;height:100%}
+.x-lap{flex:0 0 50%}
+.x-ext{flex:0 0 40%;display:flex;flex-direction:column;align-items:center}
+.x-scr{position:relative;width:100%;aspect-ratio:16/10;padding:4px;border-radius:9px;background:#050506;box-shadow:inset 0 0 0 1px #ffffff26}
+.x-lap .x-scr{border-radius:9px 9px 3px 3px}
+.x-lap .x-scr::before{content:'';position:absolute;z-index:2;top:4px;left:50%;width:16%;height:5px;border-radius:0 0 4px 4px;background:#050506;translate:-50% 0}
+.x-lap-base{height:6px;margin:0 -7%;border-radius:1px 1px 6px 6px;background:linear-gradient(#b9b8b6,#6d6c6a)}
+.x-ext-stand{width:22%;height:16px;background:linear-gradient(90deg,#8d8c8a,#c5c4c2,#8d8c8a);clip-path:polygon(18% 0,82% 0,100% 100%,0 100%)}
+.x-dbar{position:absolute;z-index:1;top:4px;left:4px;right:4px;display:flex;justify-content:flex-end;gap:2px;height:9px;margin:0;padding:2px 6px;border-radius:5px 5px 0 0;background:#ffffff14}
+.x-dbar i{width:5px;height:5px;border-radius:50%;background:#ffffff59;transition:width .3s var(--x-bounce),background .3s}
+.x-dbar i.on{width:11px;border-radius:3px;background:#fff}
+.x-ds-view{position:absolute;inset:13px 4px 4px;overflow:hidden;border-radius:0 0 5px 5px;background:linear-gradient(160deg,#1b2a52,#0d1022)}
+.x-ds-ws{overflow:visible}
+.x-ds-view:has(.x-ds-ws),.x-ext .x-scr{overflow:hidden}
+.x-ds-ws{display:block;transition:transform .7s var(--x-bounce)}
+.x-ds-strip{display:flex;height:100%;padding:5px 0;transition:transform .6s var(--x-bounce)}
+.x-ds-ws .x-ds-strip{height:100%}
+.x-ds-strip span{flex:none;display:grid;place-items:center;margin:0 2px;border-radius:5px;background:#26272bdd;box-shadow:inset 0 0 0 1px #ffffff14;transition:box-shadow .3s}
+.x-ds-strip span.on{box-shadow:inset 0 0 0 1.5px #ffc099}
+.x-ds-strip .app-icon{width:22px;height:22px}
+@media (max-width:900px){.x-mons{min-height:220px}}
+.x-mons{padding:8px 16px 26px}
+.x-ds{gap:14px}.x-lap{flex-basis:56%}.x-ext{flex-basis:40%}
+.x-ds-strip .app-icon{width:26px;height:26px}
+
+/* 120 fps: copy top left, the number top right, the glide across the card below. */
+.x-card.row.x-fast{flex-direction:column}
+.x-card.row.x-fast .x-copy{display:grid;grid-template-columns:1fr auto;column-gap:24px;align-items:start;padding:32px 36px 0}
+.x-fast .x-copy h3,.x-fast .x-copy>p:not(.x-num){grid-column:1}
+.x-fast .x-num{grid-column:2;grid-row:1/3;margin:-6px 0 0;font-size:clamp(56px,5.6vw,84px)}
+.x-fast .x-strobe{position:relative;inset:auto;flex:1;min-height:210px;margin:24px 28px 28px;border-radius:20px;background:radial-gradient(#ffffff14 1px,transparent 1.5px) 0 0/22px 22px,#0f0f10;box-shadow:inset 0 0 0 1px #ffffff12;-webkit-mask:none;mask:none}
+.x-fast .x-sw,.x-fast .x-sg{top:18%;width:26%;height:64%}
+@media (max-width:900px){.x-card.row.x-fast .x-copy{grid-template-columns:1fr;padding:28px 28px 0}.x-fast .x-num{grid-column:1;grid-row:auto;margin-top:18px}.x-fast .x-strobe{margin:20px}}
+@media (max-width:900px){.x-fast .x-sw,.x-fast .x-sg{top:24%;width:44%;height:52%}}
+
+/* Letters are tossed in and land at their own slight angle; cards land the same way, barely tilted. */
+.x-w{display:inline-block;font-style:normal;white-space:nowrap}
+.x-c{display:inline-block;transform-origin:50% 100%}
+
+
+.w-hero h1 .x-l{animation:none}
+.w-hero h1 .x-c{animation:x-toss .8s var(--x-bounce) calc(.15s + var(--l) * 120ms + var(--c) * 18ms) backwards}
+
+.x-rv,.w-grid li.x-rv,.w-faq details.x-rv{opacity:1;translate:none;scale:none;rotate:none;filter:none;transition:none;transform-origin:50% 100%}
+.x-rv:not(.in),.w-grid li.x-rv:not(.in),.w-faq details.x-rv:not(.in){opacity:0}
+.x-rv.in{animation:x-land .9s var(--x-bounce) calc(var(--i,0) * 90ms) backwards}
+.w-grid li.x-rv.in{animation-duration:.8s;animation-delay:calc(var(--i,0) * 60ms)}
+.w-faq details.x-rv{--r:0}
+
+@keyframes x-btn{from{opacity:0;transform:translateY(16px) rotate(-2deg)}}
+@keyframes x-frame{from{opacity:0;transform:translateY(50px) rotate(.8deg) scale(.97)}}
+.vw :is(h1,h2) :is(.x-l,.x-c){color:inherit}
+/* The headline waits, hidden, until main.js has split it into letters, so it never shows once before its entrance. */
+.x-pre .w-hero h1:not(.x-lines){visibility:hidden}
+
+/* A quieter toss; the app icon sits inside the headline, slightly askew, and lands with the letters. */
+@keyframes x-toss{from{opacity:0;transform:translateY(.35em) rotate(calc(var(--r) * 6deg)) scale(.93)}35%{opacity:1}}
+
+.x-logo{display:inline-block;height:.8em;width:auto;margin:0 .02em;vertical-align:-.04em;border-radius:.19em;rotate:calc(-7deg + var(--lr,0deg));box-shadow:0 .08em .25em #0008;transition:rotate .6s var(--x-bounce)}
+.w-hero h1 .x-logo{--r:-1;transform-origin:50% 100%;animation:x-toss .8s var(--x-bounce) calc(.15s + 7 * 18ms) backwards}
+/* The Studio Display is the bigger screen. */
+.x-lap{flex-basis:38%}.x-ext{flex-basis:56%}
+.x-ext .x-scr{aspect-ratio:16/9}
+
+/* The toss stays in the hero; below it, things only fade up a little. */
+@keyframes x-land{from{opacity:0;transform:translateY(16px)}}
+.x-rv.in{animation:x-land .7s var(--x-bounce) calc(var(--i,0) * 70ms) backwards}
+.w-grid li.x-rv.in{animation-duration:.6s;animation-delay:calc(var(--i,0) * 50ms)}
+/* The feature tabs sit under the hero desk and drive it. */
+.w-hero .x-tabs{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:22px;animation:x-lift .7s var(--x-bounce) 1s backwards}
+.w-hero .x-tabs button{gap:12px;padding:18px}
+.w-hero .x-tabs p{font-size:14px}
+.w-hero .x-tabs svg{width:34px;height:34px}
+@media (max-width:900px){.w-hero .x-tabs{grid-template-columns:1fr}}
+/* 120 fps: the glide sits straight on the card. */
+.x-fast .x-strobe{background:none;box-shadow:none;margin:12px 36px 28px}
+/* Grid icons play their gesture once per hover, then rest. */
+@keyframes x-once{45%{transform:var(--g)}}
+.vw .w-grid li:nth-child(1){--g:translate(1.5px,1.5px) rotate(-12deg)}
+.vw .w-grid li:nth-child(3){--g:scale(1.25)}
+.vw .w-grid li:nth-child(4){--g:rotate(-14deg)}
+.vw .w-grid li:nth-child(5){--g:translateX(-2.5px) scaleY(1.15)}
+.vw .w-grid li:nth-child(6){--g:translateX(3px)}
+.vw .w-grid li:nth-child(7){--g:translateY(-2.5px)}
+.vw .w-grid li:nth-child(8){--g:translateX(2px) scaleX(.6)}
+.vw .w-grid li:is(:nth-child(1),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(8)):hover .m{transform:none;animation:x-once .7s var(--x-bounce)}
+.vw .w-grid li:nth-child(6):hover svg>rect{transform:none;animation:x-once .7s var(--x-bounce)}
+.vw .w-grid li:nth-child(2):hover .m{animation:x-blink .5s steps(1)}
+@media (max-width:900px){.w-hero .x-tabs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:80%;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}.w-hero .x-tabs button{scroll-snap-align:center;flex-direction:column;align-items:flex-start}}
+
+/* The icon closes the headline and lands last. */
+.w-hero h1 .x-logo{margin-left:.06em;animation-delay:calc(.15s + 120ms + 16 * 18ms)}
+/* 120 fps in its own color, apart from the app rules card. */
+.x-fast{--c:#b49cff}
+.x-fast .x-num svg{color:var(--c)}
+.x-fast .x-sw{background:linear-gradient(color-mix(in srgb,var(--c) 18%,transparent),color-mix(in srgb,var(--c) 8%,transparent));box-shadow:inset 0 0 0 1.5px var(--c),0 24px 50px -10px #000}
+.x-fast .x-sw::before{border-bottom-color:color-mix(in srgb,var(--c) 40%,transparent);background:radial-gradient(circle at 18px 15px,var(--c) 4px,transparent 4.5px),radial-gradient(circle at 34px 15px,color-mix(in srgb,var(--c) 60%,transparent) 4px,transparent 4.5px),radial-gradient(circle at 50px 15px,color-mix(in srgb,var(--c) 40%,transparent) 4px,transparent 4.5px)}
+.x-fast .x-sg{box-shadow:inset 0 0 0 1.5px var(--c)}
+/* Navbar: a progressive blur, stronger at the top, fading out under the bar. */
+.vw .w-nav{background:none}
+.x-blur{position:absolute;z-index:-1;top:0;left:calc(50% - 50vw);width:100vw;height:calc(100% + 36px);pointer-events:none}
+.x-blur i,.x-blur::after{position:absolute;inset:0}
+.x-blur i:nth-child(1){-webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px);-webkit-mask:linear-gradient(#000 50%,transparent);mask:linear-gradient(#000 50%,transparent)}
+.x-blur i:nth-child(2){-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);-webkit-mask:linear-gradient(#000 35%,transparent 80%);mask:linear-gradient(#000 35%,transparent 80%)}
+.x-blur i:nth-child(3){-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);-webkit-mask:linear-gradient(#000 25%,transparent 60%);mask:linear-gradient(#000 25%,transparent 60%)}
+.x-blur i:nth-child(4){-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);-webkit-mask:linear-gradient(#000 10%,transparent 40%);mask:linear-gradient(#000 10%,transparent 40%)}
+.x-blur::after{content:'';background:linear-gradient(color-mix(in srgb,var(--w-bg) 85%,transparent),color-mix(in srgb,var(--w-bg) 45%,transparent) 45%,transparent)}
+body.vw{overflow-x:clip}
+
+.w-hero h1{--w-muted:var(--w-ink)}
+/* The rules list is larger than the card; it shows its top left at the size Settings draws it. */
+.x-shot img[data-rules]{width:680px}
+.w-hero h1 .x-logo{margin-left:.14em}
+/* The desk and its tabs fit one screen under the nav: a short window widens the desk's Mac instead of pushing the tabs off. */
+.w-hero .w-frame .desk{max-height:max(360px,calc(100svh - 76px - 22px - var(--tabs-h,202px) - 24px))}
