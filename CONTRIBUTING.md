@@ -398,7 +398,8 @@ a clip to `~/Library/Logs/Defi/FlightRecorder` at each diagnostics marker: the
 Nothing reaches the disk between markers, and the folder keeps at most 500 MB,
 deleting the oldest clips first. Each clip folder holds the marker with its
 trace, and `clip.txt` gives each video's start in the uptime the trace lines
-use. `uninstall` removes the agent and keeps the clips.
+use. `stop` pauses it until the next login, `start` resumes it, and `uninstall`
+removes the agent and keeps the clips.
 
 Install signs the binary with the installed app's certificate and keeps the
 identifier of an earlier copy, so macOS asks for Screen Recording once. On a

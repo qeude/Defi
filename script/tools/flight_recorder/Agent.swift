@@ -61,6 +61,17 @@ enum Agent {
     return output.split(separator: "\n").first { $0.hasPrefix("Identifier=") }.map { String($0.dropFirst(11)) }
   }
 
+  static func stop() throws {
+    try run(["launchctl", "bootout", "\(domain)/\(label)"], check: false)
+    print("stopped \(label) until the next login; `start` resumes it")
+  }
+
+  static func start() throws {
+    guard FileManager.default.fileExists(atPath: plist.path) else { throw RecorderError("not installed; run `flight-recorder install`") }
+    try run(["launchctl", "bootstrap", domain, plist.path])
+    print("started \(label)")
+  }
+
   static func uninstall() throws {
     try run(["launchctl", "bootout", "\(domain)/\(label)"], check: false)
     try? FileManager.default.removeItem(at: plist)

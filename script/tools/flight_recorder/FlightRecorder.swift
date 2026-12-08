@@ -176,6 +176,8 @@ public enum FlightRecorder {
     case "self-test": return try selfTest()
     case "install": return try Agent.install()
     case "uninstall": return try Agent.uninstall()
+    case "stop": return try Agent.stop()
+    case "start": return try Agent.start()
     default: break
     }
     let options = try Options(arguments)
