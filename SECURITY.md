@@ -3,12 +3,7 @@
 ## Supported Versions
 
 Only the latest published release receives security fixes.
-Defi is currently alpha software.
-
-| Version | Supported |
-| ------- | --------- |
-| 0.2.0-alpha | Yes |
-| Earlier versions | No |
+Defi is currently beta software.
 
 ## Reporting a Vulnerability
 

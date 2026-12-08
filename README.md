@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Download the latest release" src="docs/assets/badges/download.svg"></a>
   <img alt="macOS 15.4+ on Apple Silicon" src="docs/assets/badges/macos.svg">
-  <img alt="Status: alpha" src="docs/assets/badges/status.svg">
+  <img alt="Status: beta" src="docs/assets/badges/status.svg">
   <a href="LICENSE"><img alt="MIT License" src="docs/assets/badges/license.svg"></a>
 </p>
 
@@ -30,7 +30,8 @@ window adds a column, and focusing one off screen scrolls it into view. Clicks,
 the Dock, and Command-Tab work as usual.
 
 Inspired by [Niri](https://github.com/YaLTeR/niri), built for native macOS windows.
-Defi is in alpha, so behavior and configuration may still change.
+Defi is in beta. Behavior and configuration may still change before 1.0, and
+the release notes list every configuration change.
 
 ## Features
 
