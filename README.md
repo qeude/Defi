@@ -11,10 +11,10 @@
 <p align="center">A scrolling window manager for macOS.</p>
 
 <p align="center">
-  <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/badge/download-latest%20release-ea7233?style=flat-square"></a>
-  <img alt="macOS 15.4+ on Apple Silicon" src="https://img.shields.io/badge/macOS-15.4%2B%20·%20Apple%20Silicon-blue?style=flat-square">
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square">
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-green?style=flat-square"></a>
+  <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Download the latest release" src="docs/assets/badges/download.svg"></a>
+  <img alt="macOS 15.4+ on Apple Silicon" src="docs/assets/badges/macos.svg">
+  <img alt="Status: alpha" src="docs/assets/badges/status.svg">
+  <a href="LICENSE"><img alt="MIT License" src="docs/assets/badges/license.svg"></a>
 </p>
 
 <p align="center">
