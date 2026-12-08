@@ -265,7 +265,9 @@ public enum FlightRecorder {
   static func prune(_ root: URL, maxBytes: Int, keeping: URL) throws {
     let manager = FileManager.default
     let clips = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-      .filter(\.hasDirectoryPath).sorted { $0.lastPathComponent < $1.lastPathComponent }
+      // Only folders this recorder wrote: `--out` may point at a folder holding other things.
+      .filter { manager.fileExists(atPath: $0.appending(path: "marker.json").path) }
+      .sorted { $0.lastPathComponent < $1.lastPathComponent }
     func size(_ url: URL) -> Int {
       (manager.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey])?.allObjects as? [URL] ?? [])
         .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
@@ -290,6 +292,16 @@ public enum FlightRecorder {
     try check(manual?.auto == false && manual?.uptime == 12.5, "manual marker")
     try check(Marker(#"{"kind":"marker","event":"auto","reason":"focusMS=521","uptimeSeconds":1}"#)?.label == "focusMS=521", "auto marker")
     try check(Marker(#"{"kind":"anomaly","uptimeSeconds":1}"#) == nil, "anomalies are not markers")
+    let root = FileManager.default.temporaryDirectory.appending(path: "flight-recorder-self-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    for (folder, file) in [("Other", "keep.txt"), ("2026-01-01T00-00-00.000-manual", "marker.json"), ("2026-01-02T00-00-00.000-manual", "marker.json")] {
+      let directory = root.appending(path: folder)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try Data("x".utf8).write(to: directory.appending(path: file))
+    }
+    try prune(root, maxBytes: 0, keeping: root.appending(path: "2026-01-02T00-00-00.000-manual"))
+    let left = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+    try check(left == ["2026-01-02T00-00-00.000-manual", "Other"], "prune deletes only older clips, never other folders: \(left)")
     print("self-test passed")
   }
 }

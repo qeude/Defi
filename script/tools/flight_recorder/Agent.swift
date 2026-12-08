@@ -50,6 +50,7 @@ enum Agent {
       "StandardOutPath": log.path,
       "StandardErrorPath": log.path,
     ]
+    try manager.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
     try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0).write(to: plist)
     try run(["launchctl", "bootstrap", domain, plist.path])
     print("installed \(label) (signed \(identifier)); allow Screen Recording for \(binary.path) if macOS asks")
