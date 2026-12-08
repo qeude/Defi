@@ -298,6 +298,8 @@ Choose verification by the changed behavior:
 - Proof is observed behavior: a passing test that fails without the change, or
   a recording of the installed build. "Verify passes" or "seen in the code" does
   not show that a reported bug is fixed; reproduce it first.
+- A reported glitch may already be filmed: check
+  `~/Library/Logs/Defi/FlightRecorder` first (see `CONTRIBUTING.md`).
 - Extend before you add: when an existing test or table covers the behavior,
   add a case there. Test at the lowest layer that fails, once.
 - Drive time with a virtual clock, such as `VirtualObservationClock`, and await

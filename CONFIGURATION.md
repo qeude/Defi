@@ -1382,9 +1382,8 @@ without changing focus, layout, or windows:
 ```
 
 Defi also records a marker on its own (`kind=marker`, `event=auto`, with a
-`reason`) when a command's first write takes over 150 ms, its focus over 500 ms,
-or an animation frame gap over 50 ms, at most once per 30 seconds and 20 times
-per hour.
+`reason`) when a command's first write takes over 150 ms or its focus over
+500 ms, at most once per 30 seconds and 20 times per hour.
 
 When Defi tiles, floats, or ignores a window you expected it to place
 differently, open the window and run `defi trace`. Each time a window's

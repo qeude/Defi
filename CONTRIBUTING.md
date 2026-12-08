@@ -385,7 +385,26 @@ dashes, such as `script/dev.sh glitch-vm`, and each Swift tool in `script/tools`
 | `install.sh` | The end-user install script the README points to; not a `dev.sh` command. |
 | `perf_release.sh` | Release performance check: previous release against the candidate, in the VM (needs Tart and jq). |
 | `glitch_vm.sh` | Optional: count visible glitches, focus errors, incoherent states and daemon counters (AX writes, snapshots, parking repairs) per scenario for one or more staged bundles, in the VM. `script/dev.sh glitch-table` compares runs side by side and judges each against the first, from one trial each, beyond the per-machine noise floors that `glitch-table noise` derives once from A/A runs. `DEFI_GLITCH_CACHE=main:COMMIT` keeps that label's results in `~/Library/Caches/defi-dev/glitch/` and reuses them, so `main` runs once per commit. |
-| `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against base trials pooled from every worktree in `~/Library/Caches/defi-dev/bench/`, or against the pool alone when the run has no base build, `perf-report` summarizes a `perf_release.sh` run. |
+| `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against base trials pooled from every worktree in `~/Library/Caches/defi-dev/bench/`, or against the pool alone when the run has no base build, `perf-report` summarizes a `perf_release.sh` run, `flight-recorder` films your own displays for glitch reports (below). |
 | `prove.sh` | One-command proof that a fix works: `--test DesktopE2ETests/testName` or `--scenario NAME [--kind DEFECT]` on `--base REV` (default `main`) and on this checkout, in one VM session. Exits 0 only when it fails on base and passes on head; writes `dist/prove/<run>/prove.json` and `summary.md`. Caches products per commit in `~/Library/Caches/defi-dev`. |
+
+### Flight recorder
+
+`script/dev.sh flight-recorder install` starts a recorder at login on your own
+Mac; it never ships in Defi.app. It keeps the last 60 seconds of every display
+in memory, at a quarter of the resolution and the full refresh rate, and writes
+a clip to `~/Library/Logs/Defi/FlightRecorder` at each diagnostics marker: the
+60 seconds before `diagnostic-mark`, or 10 seconds around an automatic marker.
+Nothing reaches the disk between markers, and the folder keeps at most 500 MB,
+deleting the oldest clips first. Each clip folder holds the marker with its
+trace, and `clip.txt` gives each video's start in the uptime the trace lines
+use. `uninstall` removes the agent and keeps the clips.
+
+Install signs the binary with the installed app's certificate and keeps the
+identifier of an earlier copy, so macOS asks for Screen Recording once. On a
+built-in display during continuous animations, the recorder took about 2 % of
+a core and WindowServer one point more, with no measurable loss of smoothness.
+It captures at the full rate throughout: switching ScreenCaptureKit's rate takes
+50 to 80 ms, longer than the 15 to 20 ms before a motion's first frame.
 
 See [PERFORMANCE.md](PERFORMANCE.md) for performance investigation.
