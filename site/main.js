@@ -10,14 +10,19 @@ const apple = '<svg aria-hidden="true" width="15" height="18" viewBox="0 0 814 1
 
 // Mounts the real desk; the visitor takes it over with a touch or a Control-Option shortcut.
 function desk(root, { onYours }) {
-  const controller = mountDesk(root, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'), onCommand: () => {}, size: root.getBoundingClientRect() });
+  const controller = mountDesk(root, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'), onCommand: code => code === 'Swipe' && onYours(), size: root.getBoundingClientRect() });
   root.insertAdjacentHTML('beforeend', '<i class="desk-veil" aria-hidden="true"></i>');
   let onScreen = true;
   setTimeout(() => controller.launch({ quick: !anim }), anim ? 900 : 0);
   new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; }, { threshold: .25 }).observe(root);
   root.addEventListener('pointerdown', onYours);
   document.addEventListener('keydown', ev => {
-    if (!onScreen || !(ev.ctrlKey && ev.altKey)) return;
+    if (!onScreen) return;
+    if (!(ev.ctrlKey && ev.altKey)) {
+      // Once the visitor has the desk, plain arrows, Return and Escape drive its Overview and pinned cheatsheet.
+      if (yours && !ev.target.closest('a, button, summary') && controller.pressInOverview(ev.code)) ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Control' || ev.key === 'Alt') { if (!ev.repeat) controller.holdModifier(); return; }
     onYours();
     controller.hideSheet();
@@ -47,7 +52,6 @@ document.querySelectorAll('[data-k]').forEach(el => { el.innerHTML = chord(el.da
 document.querySelectorAll('[data-actions]').forEach(el => {
   el.innerHTML = `<a class="w-btn" href="${release}">${apple}<span>Download for Mac</span></a><button type="button" class="w-btn soft w-copy" data-copy="${brew}"><code>${brew}</code><span class="copy-label">Copy</span></button>`;
 });
-$('[data-dl]').href = release;
 document.querySelector('[data-gh]').insertAdjacentHTML('afterbegin', '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>');
 copyButtons();
 
@@ -264,7 +268,7 @@ const show = i => {
 let yours = false;
 function yieldDesk() { yours = true; run++; clearTimeout(advance); tabs.classList.add('paused'); }
 const auto = () => { clearTimeout(advance); tabs.classList.toggle('paused', !live || yours); if (yours) return; if (live && anim) advance = setTimeout(() => { show((cur + 1) % STATES.length); auto(); }, SHOW); };
-tabs.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; if (yours) { yours = false; cur = -1; } show(+b.dataset.i); auto(); });
+tabs.addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; if (yours) { yours = false; cur = -1; hero.controller.hideSheet(true); hero.controller.pressInOverview('Escape'); } show(+b.dataset.i); auto(); });
 // The desk plays its launch first; the tabs start once it has settled.
 new IntersectionObserver(([e]) => { live = e.isIntersecting; if (live && cur < 0) setTimeout(() => cur < 0 && !yours && show(0), anim ? 2600 : 0); auto(); }, { threshold: .4 }).observe(stage);
 

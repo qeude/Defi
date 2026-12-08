@@ -19,7 +19,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="color-scheme" content="dark" />
     <!-- Hides the headline until main.js splits it into letters, so it never shows once before its entrance. -->
-    <script>if (!navigator.webdriver && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("x-pre")</script>
+    <script>if (!navigator.webdriver && !matchMedia("(prefers-reduced-motion: reduce)").matches) { document.documentElement.classList.add("x-pre"); setTimeout(() => document.documentElement.classList.remove("x-pre"), 3000) }</script>
   </head>
   <body class="vw">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -27,7 +27,7 @@
   <a class="w-brand" href="#top"><img src="./media/defi-icon.png" alt="" width="26" height="26">Defi<small>0.13</small></a>
   <a class="w-link" href="#faq">FAQ</a>
   <a class="w-link" href="https://github.com/qeude/Defi">GitHub</a>
-  <a class="w-btn soft sm" data-dl>Download for Mac</a>
+  <a class="w-btn soft sm" href="https://github.com/qeude/Defi/releases/latest">Download for Mac</a>
 </header>
 <main id="main">
 <section class="w-hero" id="top">
