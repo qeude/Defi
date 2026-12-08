@@ -244,7 +244,7 @@ public enum FlightRecorder {
     _ marker: Marker, _ recorders: [DisplayRecorder], from: Double, to: Double, hostOffset: Double, options: Options
   ) async throws {
     let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
+    formatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss.SSS"
     let name = formatter.string(from: Date()) + "-" + marker.label.replacingOccurrences(of: "=", with: "-")
     let directory = URL(filePath: options.output).appending(path: name, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

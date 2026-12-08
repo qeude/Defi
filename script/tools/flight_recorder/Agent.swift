@@ -68,6 +68,7 @@ enum Agent {
 
   static func start() throws {
     guard FileManager.default.fileExists(atPath: plist.path) else { throw RecorderError("not installed; run `flight-recorder install`") }
+    try run(["launchctl", "bootout", "\(domain)/\(label)"], check: false)
     try run(["launchctl", "bootstrap", domain, plist.path])
     print("started \(label)")
   }
