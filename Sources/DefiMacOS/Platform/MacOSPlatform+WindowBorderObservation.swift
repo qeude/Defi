@@ -665,6 +665,7 @@ extension MacOSPlatform {
       selectedWindowID: borderSelectedWindowID,
       hiddenWindowIDs: borderHiddenWindowIDs,
       monitorFrames: lastMonitorFrames,
+      floatingWindowIDs: borderFloatingWindowIDs,
       style: drawnBorderStyle
     )
     let planWindowIDs = Set(plan.tracked.map(\.windowID))

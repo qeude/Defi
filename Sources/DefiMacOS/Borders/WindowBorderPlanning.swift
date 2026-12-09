@@ -79,6 +79,8 @@ struct WindowBorderRenderPlan: Equatable, Sendable {
   let style: WindowBorderStyle
   /// Unfocused windows under the inactive dim.
   var dimmed: [FrameAssignment] = []
+  /// Floating windows, which never take the inactive dim or ring.
+  var floating: Set<WindowID> = []
 }
 
 public struct WindowBorderPerformance: Equatable, Sendable {
@@ -120,6 +122,7 @@ func planWindowBorders(
   selectedWindowID: WindowID?,
   hiddenWindowIDs: Set<WindowID>,
   monitorFrames: [Rect],
+  floatingWindowIDs: Set<WindowID> = [],
   style: WindowBorderStyle
 ) -> WindowBorderRenderPlan {
   guard style.drawsAnything else {
@@ -131,16 +134,19 @@ func planWindowBorders(
       && monitorFrames.contains { targetIntersects(assignment.frame, monitor: $0) }
   }
   let tracked = frames.filter(isVisible).sorted { $0.windowID.rawValue < $1.windowID.rawValue }
-  let unfocused = tracked.filter { $0.windowID != selectedWindowID }
+  // A floating window, such as a dialog, gets only the focus ring: it may sit under other apps.
+  let unfocused = tracked.filter { $0.windowID != selectedWindowID && !floatingWindowIDs.contains($0.windowID) }
   let dimmed = style.inactiveDim > 0 ? unfocused : []
   let active =
     style.drawsRings && windowBorderAlpha(of: style.activeColor) > 0
     ? tracked.first { $0.windowID == selectedWindowID } : nil
   guard style.drawsRings, style.inactiveEnabled, windowBorderAlpha(of: style.inactiveColor) > 0 else {
-    return WindowBorderRenderPlan(active: active, inactive: [], tracked: tracked, style: style, dimmed: dimmed)
+    return WindowBorderRenderPlan(active: active, inactive: [], tracked: tracked, style: style, dimmed: dimmed,
+      floating: floatingWindowIDs)
   }
-  let inactive = tracked.filter { $0.windowID != active?.windowID }
-  return WindowBorderRenderPlan(active: active, inactive: inactive, tracked: tracked, style: style, dimmed: dimmed)
+  let inactive = tracked.filter { $0.windowID != active?.windowID && !floatingWindowIDs.contains($0.windowID) }
+  return WindowBorderRenderPlan(active: active, inactive: inactive, tracked: tracked, style: style, dimmed: dimmed,
+      floating: floatingWindowIDs)
 }
 
 package func overviewWindowBorderAppearance(

@@ -98,28 +98,40 @@ struct WindowBorderTests {
   }
 
   @Test(arguments: [false, true])
-  func inactiveDimCoversEveryVisibleWindowButTheSelection(bordersEnabled: Bool) {
-    let frames = (1...3).map {
+  func inactiveDimCoversEveryVisibleTiledWindowButTheSelection(bordersEnabled: Bool) {
+    let frames = (1...4).map {
       FrameAssignment(windowID: WindowID(rawValue: UInt64($0)), frame: Rect(x: 10, y: 20, width: 500, height: 800))
     }
     let plan = planWindowBorders(frames: frames, selectedWindowID: WindowID(rawValue: 2),
       hiddenWindowIDs: [WindowID(rawValue: 3)], monitorFrames: [monitor],
+      floatingWindowIDs: [WindowID(rawValue: 4)],
       style: WindowBorderStyle(enabled: bordersEnabled, width: 4, activeColor: 0xffff_ffff, inactiveEnabled: false,
         inactiveColor: 0x66ff_ffff, inactiveDim: 0.3, captureEnabled: false, placement: .outside))
     #expect(plan.dimmed.map(\.windowID.rawValue) == [1])
-    #expect(plan.tracked.map(\.windowID.rawValue) == [1, 2])
+    #expect(plan.tracked.map(\.windowID.rawValue) == [1, 2, 4])
     #expect(plan.active?.windowID.rawValue == (bordersEnabled ? 2 : nil))
     #expect(plan.inactive.isEmpty)
 
     // A refused resize rings the selection alone, keeping the dim, whatever the config draws;
     // a ring the config lacks lies inside the window, where no layout reserved room for it.
     let ringing = planWindowBorders(frames: frames, selectedWindowID: WindowID(rawValue: 2),
-      hiddenWindowIDs: [WindowID(rawValue: 3)], monitorFrames: [monitor], style: plan.style.ringingFocusedWindow)
+      hiddenWindowIDs: [WindowID(rawValue: 3)], monitorFrames: [monitor], floatingWindowIDs: [WindowID(rawValue: 4)],
+      style: plan.style.ringingFocusedWindow)
     #expect(ringing.active?.windowID.rawValue == 2)
     #expect(ringing.inactive.isEmpty)
     #expect(ringing.dimmed == plan.dimmed)
     #expect(ringing.style.width == 4)
     #expect(ringing.style.placement == (bordersEnabled ? .outside : .inside))
+
+    // A floating window, such as an app-modal dialog under another app, is never dimmed or ringed
+    // inactive; selected, it takes the focus ring like any window.
+    let floating = planWindowBorders(frames: frames, selectedWindowID: WindowID(rawValue: 4),
+      hiddenWindowIDs: [WindowID(rawValue: 3)], monitorFrames: [monitor], floatingWindowIDs: [WindowID(rawValue: 4)],
+      style: WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff, inactiveEnabled: true,
+        inactiveColor: 0x66ff_ffff, inactiveDim: 0.3, captureEnabled: false))
+    #expect(floating.active?.windowID.rawValue == 4)
+    #expect(floating.dimmed.map(\.windowID.rawValue) == [1, 2])
+    #expect(floating.inactive.map(\.windowID.rawValue) == [1, 2])
   }
 
   @Test
@@ -163,6 +175,15 @@ struct WindowBorderTests {
       displayedFrames: displayed, stacking: frontmostStacking(for: two))
     #expect(manager.dimmedWindowIDs == [one])
     #expect(manager.performance.allocated == allocated)
+
+    // A floating window losing focus on the fast path stays undimmed.
+    manager.sync(
+      planWindowBorders(frames: frames, selectedWindowID: two, hiddenWindowIDs: [], monitorFrames: [monitor],
+        floatingWindowIDs: [two], style: dimStyle),
+      displayedFrames: displayed, stacking: frontmostStacking(for: two))
+    manager.prepareForSelection(one, displayedFrame: displayed[one])
+    manager.revealPendingBorders()
+    #expect(manager.dimmedWindowIDs.isEmpty)
   }
 
   @Test

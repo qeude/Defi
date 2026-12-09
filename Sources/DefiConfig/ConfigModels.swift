@@ -16,6 +16,8 @@ public struct InputConfig: Codable, Equatable, Sendable {
   public var scrollGestureSpeed: Double
   /// Whether a released swipe rests on a column as a key press would place it.
   public var scrollGestureSnap: Bool
+  /// Light trackpad taps as a swipe or a dragged window crosses a column.
+  public var haptics: Bool
   /// Swiping up opens the Overview and down closes it, as Niri's four-finger swipe.
   public var overviewGesture: Bool
   /// Three or four.
@@ -33,6 +35,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     scrollGestureFingers: Int = 2,
     scrollGestureSpeed: Double = 1,
     scrollGestureSnap: Bool = true,
+    haptics: Bool = true,
     overviewGesture: Bool = false,
     overviewGestureFingers: Int = 4,
     overviewGestureFocusesHovered: Bool = false
@@ -46,6 +49,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     self.scrollGestureFingers = scrollGestureFingers
     self.scrollGestureSpeed = scrollGestureSpeed
     self.scrollGestureSnap = scrollGestureSnap
+    self.haptics = haptics
     self.overviewGesture = overviewGesture
     self.overviewGestureFingers = overviewGestureFingers
     self.overviewGestureFocusesHovered = overviewGestureFocusesHovered
@@ -66,6 +70,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     case scrollGestureFingers = "scroll_gesture_fingers"
     case scrollGestureSpeed = "scroll_gesture_speed"
     case scrollGestureSnap = "scroll_gesture_snap"
+    case haptics
     case overviewGesture = "overview_gesture"
     case overviewGestureFingers = "overview_gesture_fingers"
     case overviewGestureFocusesHovered = "overview_gesture_focuses_hovered"
@@ -95,6 +100,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
       try values.decodeIfPresent(Double.self, forKey: .scrollGestureSpeed) ?? defaults.scrollGestureSpeed
     scrollGestureSnap =
       try values.decodeIfPresent(Bool.self, forKey: .scrollGestureSnap) ?? defaults.scrollGestureSnap
+    haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? defaults.haptics
     overviewGesture =
       try values.decodeIfPresent(Bool.self, forKey: .overviewGesture) ?? defaults.overviewGesture
     overviewGestureFingers =

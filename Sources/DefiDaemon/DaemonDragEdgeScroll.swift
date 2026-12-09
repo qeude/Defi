@@ -122,7 +122,7 @@ extension Daemon {
     }
     guard force || target != proxyPreviewTarget else { return }
     if target != proxyPreviewTarget {
-      if mouseDropSlotMoved(windowID, from: proxyPreviewTarget, to: target, state: viewed,
+      if config.input.haptics, mouseDropSlotMoved(windowID, from: proxyPreviewTarget, to: target, state: viewed,
         viewports: viewports, monitorFrames: monitorFrames)
       {
         platform.playDropSlotHaptic()

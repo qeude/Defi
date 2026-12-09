@@ -64,6 +64,11 @@ struct PointerSettingsView: View {
             .settingsSearchTarget(.scrollGestureSnap)
             .onHover { if $0 { gestureDemo = .swipe } }
         }
+        Toggle(isOn: boolBinding("input", "haptics", input.haptics)) {
+          SettingsInfoLabel(SettingsOption.haptics.title,
+            "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace.")
+        }
+          .settingsSearchTarget(.haptics)
         OverviewGestureSettings(model: model, request: request)
           .onHover { if $0 { gestureDemo = .overview } }
         WindowTilingConflict()

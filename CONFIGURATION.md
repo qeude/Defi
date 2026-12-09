@@ -832,6 +832,7 @@ scroll_gestures = false
 scroll_gesture_fingers = 2
 scroll_gesture_speed = 1.0
 scroll_gesture_snap = true
+haptics = true
 overview_gesture = false
 overview_gesture_fingers = 4
 overview_gesture_focuses_hovered = false
@@ -848,6 +849,7 @@ overview_gesture_focuses_hovered = false
 | `scroll_gesture_fingers` | `2` | `2`, `3`, `4` | Fingers that swipe the strip. Two-finger swipes are scrolls, so they need the modifier. |
 | `scroll_gesture_snap` | `true` | boolean | Settles a sideways swipe on a column. `false` leaves the strip where the swipe stops. |
 | `scroll_gesture_speed` | `1.0` | `0.25` to `4` | Multiplies how far a swipe moves the strip and the workspaces. |
+| `haptics` | `true` | boolean | Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace. |
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. Needs Mission Control's swipe elsewhere; see [Overview gesture](#overview-gesture). |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
 | `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed focuses the window under the pointer, as in Mission Control. |
@@ -872,7 +874,8 @@ starts with the modifier held works on the display under the pointer:
 - A **mouse wheel** focuses one column per notch sideways (or with Shift), and one
   workspace per notch vertically, at most one every 150 ms.
 - On a Force Touch trackpad, a light tap marks each column, or workspace, the
-  swipe would land on if you let go there. A fast flick taps once.
+  swipe would land on if you let go there. A fast flick taps once. `haptics = false`
+  turns the taps off.
 - In the **Overview**, a three- or four-finger swipe scrolls the Overview,
   modifier or not: the same travel moves it as many columns and workspaces as
   it moves the strip. Two-finger scrolling works there too.
@@ -1428,6 +1431,7 @@ scroll_gestures = false
 scroll_gesture_fingers = 2
 scroll_gesture_speed = 1.0
 scroll_gesture_snap = true
+haptics = true
 overview_gesture = false
 overview_gesture_fingers = 4
 overview_gesture_focuses_hovered = false
