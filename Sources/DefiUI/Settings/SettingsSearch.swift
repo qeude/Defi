@@ -56,6 +56,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case scrollGestureModifier
   case scrollGestureSpeed
   case scrollGestureSnap
+  case haptics
   case overviewGesture
   case modKey
   case customShortcut
@@ -128,6 +129,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .scrollGestureModifier: (.input, "Only while holding the modifier", "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier")
     case .scrollGestureSnap: (.input, "Snap to columns", "input.scroll_gesture_snap trackpad swipe free position center")
     case .scrollGestureSpeed: (.input, "Swipe speed", "input.scroll_gesture_speed trackpad swipe gesture faster slower")
+    case .haptics: (.input, "Haptic feedback", "input.haptics trackpad tap vibration force touch swipe drag")
     case .overviewGesture: (.input, "Overview swipe", "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control")
     case .modKey: (.keyboard, "Mod key", "mod modifier keyboard hyper prefix")
     case .customShortcut: (.keyboard, "Add Custom Shortcut", "custom command keybinding keyboard binding")

@@ -266,6 +266,8 @@ struct ConfigTests {
     #expect(Config().input.scrollGestureFingers == 2)
     #expect(Config().input.scrollGestureSnap)
     #expect(try !Config.decode(Data("[input]\nscroll_gesture_snap = false".utf8)).input.scrollGestureSnap)
+    #expect(Config().input.haptics)
+    #expect(try !Config.decode(Data("[input]\nhaptics = false".utf8)).input.haptics)
     #expect(!Config().input.overviewGesture)
     #expect(Config().input.overviewGestureFingers == 4)
     let overview = try Config.decode(Data("[input]\noverview_gesture = true\noverview_gesture_fingers = 3".utf8))
