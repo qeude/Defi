@@ -297,7 +297,9 @@ extension Daemon {
         fullscreenWindowIDs: platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs),
         monitorOf: state.monitorID(containing:)
       ).map(\.windowID))
+    let floatingWindowIDs = platform.layoutFloatingWindowIDs
     platform.enqueuePresentation {
+      $0.borderFloatingWindowIDs = floatingWindowIDs
       // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
       $0.presentStageWindowBorderSelection(selectedWindowID)

@@ -38,7 +38,9 @@ public final class MacOSPlatform {
   }
   public var windowProxyMonitors: [WindowProxyMonitor] = []
   /// Windows the layout floats, including those floated by command, which the snapshot cannot see.
-  public var layoutFloatingWindowIDs: Set<WindowID> = []
+  public var layoutFloatingWindowIDs: Set<WindowID> = [] {
+    didSet { RibbonProxyPresenter.floatingWindowIDs = layoutFloatingWindowIDs }
+  }
   /// Scratchpad windows, which slide in from above the screen as they show and back up as they park.
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
@@ -726,6 +728,7 @@ public final class MacOSPlatform {
   @MainActor var pointerHitTestSnapshotTimestamp: TimeInterval?
   @MainActor var borderFrames: [FrameAssignment] = []
   @MainActor var borderSelectedWindowID: WindowID?
+  @MainActor public var borderFloatingWindowIDs: Set<WindowID> = []
   /// Accessibility was revoked: focus no longer reaches Defi, so no border or dim shows.
   @MainActor var bordersLackAccessibility = false
   @MainActor var borderTrustTimer: Timer?
