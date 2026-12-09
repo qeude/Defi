@@ -41,6 +41,44 @@ struct OverviewNavigationTests {
     #expect(!controller.isOpen)
   }
 
+  /// Window 1 has focus; the pointer rests on `hovered` while four fingers swipe down.
+  @Test(arguments: [
+    (enabled: true, hovered: 2, commit: true, focuses: [2]),
+    (enabled: false, hovered: 2, commit: true, focuses: []),
+    (enabled: true, hovered: 1, commit: true, focuses: []),
+    (enabled: true, hovered: nil, commit: true, focuses: []),
+    (enabled: true, hovered: 2, commit: false, focuses: []),
+  ] as [(enabled: Bool, hovered: UInt64?, commit: Bool, focuses: [UInt64])])
+  func closingSwipeFocusesTheWindowUnderThePointer(
+    _ swipe: (enabled: Bool, hovered: UInt64?, commit: Bool, focuses: [UInt64])
+  ) {
+    let monitor = MonitorID(rawValue: .max)
+    let ids = [WindowID(rawValue: 1), WindowID(rawValue: 2)]
+    let workspace = Workspace(id: WorkspaceID(rawValue: "test"), columns:
+      ids.map { Column(window: $0, width: .fraction(0.5)) })
+    var focuses: [WindowID] = []
+    let controller = OverviewController(focusWindow: { id, _, _, _ in focuses.append(id) },
+      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
+      openStateChanged: { _ in }, waitsForNativeSelectionCommit: true,
+      notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+    controller.open(snapshot: OverviewSnapshot(monitors: [Monitor(id: monitor,
+      workspaces: [workspace], activeWorkspace: workspace.id)], monitorFrames: [:],
+      windows: Dictionary(uniqueKeysWithValues: ids.map { id in
+        (id, Window(id: id, appID: "test", title: "Window", frame: Rect(x: 0, y: 0, width: 100, height: 100)))
+      })), layout: LayoutSettings())
+    defer { controller.close() }
+    controller.swipeFocusesHoveredWindow = swipe.enabled
+    controller.hoveredWindow = {
+      swipe.hovered.map { .window(windowID: WindowID(rawValue: $0), monitorID: monitor, workspaceID: workspace.id) }
+    }
+    controller.handleSwipe(.began(opening: false))
+    controller.handleSwipe(.changed(progress: 0.6))
+    controller.handleSwipe(.ended(commit: swipe.commit))
+    #expect(focuses == swipe.focuses.map(WindowID.init(rawValue:)))
+    #expect(controller.isOpen == (!swipe.commit || !swipe.focuses.isEmpty),
+      "A chosen window keeps the Overview open until its focus commits")
+  }
+
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {
     let monitor = MonitorID(rawValue: .max)
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }

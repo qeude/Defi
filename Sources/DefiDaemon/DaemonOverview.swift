@@ -144,6 +144,7 @@ extension Daemon {
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if request.isOpen {
         if controller.isOpen {
           controller.update(snapshot: snapshot, layout: layout,
@@ -172,6 +173,7 @@ extension Daemon {
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if controller.isOpen {
         controller.update(snapshot: snapshot, layout: layout,
           borders: config.decorations.borders, animation: config.animation,

@@ -270,6 +270,9 @@ struct ConfigTests {
     #expect(try !Config.decode(Data("[input]\nhaptics = false".utf8)).input.haptics)
     #expect(!Config().input.overviewGesture)
     #expect(Config().input.overviewGestureFingers == 4)
+    #expect(!Config().input.overviewGestureFocusesHovered)
+    #expect(try Config.decode(Data("[input]\noverview_gesture_focuses_hovered = true".utf8))
+      .input.overviewGestureFocusesHovered)
     let overview = try Config.decode(Data("[input]\noverview_gesture = true\noverview_gesture_fingers = 3".utf8))
     #expect(overview.input.overviewGestureActive && overview.input.overviewGestureFingers == 3)
     // Swipes that move the strip keep their vertical axis for the workspaces.
