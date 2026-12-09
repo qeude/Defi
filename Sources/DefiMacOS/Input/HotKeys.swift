@@ -6,8 +6,9 @@ import Foundation
 
 /// NSEventType.gesture: trackpad touches, which CGEventType does not name.
 let gestureEventType: UInt32 = 29
-/// NSEventType.magnify: a pinch.
-let magnifyEventType: UInt32 = 30
+/// The undocumented field naming a gesture event's IOHIDEventType, and that type for a pinch.
+let gestureHIDTypeField = CGEventField(rawValue: 110)!
+let hidZoomEventType: Int64 = 8
 let hotKeyEventTapPlacement = CGEventTapPlacement.tailAppendEventTap
 let inputMonitorTapOptions = CGEventTapOptions.listenOnly
 
@@ -172,11 +173,8 @@ public final class HotKeyManager {
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
     // Swipes with three or four fingers arrive only as gesture events, with their touches;
     // the passive tap reads them, so no touch on the trackpad waits for Defi.
-    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil {
-      mask |= CGEventMask(1 << gestureEventType)
-    }
-    // The Overview's panel never activates Defi, and macOS gives a pinch to the active app only.
-    mask |= CGEventMask(1 << magnifyEventType)
+    // They carry the Overview's pinch too: its panel never activates Defi, so AppKit never sends it there.
+    mask |= CGEventMask(1 << gestureEventType)
     let pointerMask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
       .reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
     // Display routing has its own tap, enabled only while a staircase is up.
@@ -545,6 +543,17 @@ final class InputMonitor: @unchecked Sendable {
     event: CGEvent
   ) -> Unmanaged<CGEvent>? {
     let swipeBits = scrollGestureFingers >= 3 ? scrollGestureModifierBits : nil
+    // A pinch reaches the tap as a gesture event of the HID zoom type; AppKit reads it as a magnify.
+    // Only those leave this thread: every touch is a gesture event too.
+    if type.rawValue == gestureEventType, event.getIntegerValueField(gestureHIDTypeField) == hidZoomEventType,
+      lock.withLock({ overviewModeEnabled }), let pinch = event.copy() {
+      let main = CFRunLoopGetMain()!
+      CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) { [deliverOverviewSwipe] in
+        guard let magnification = pinchMagnification(pinch) else { return }
+        deliverOverviewSwipe(.magnified(magnification))
+      }
+      CFRunLoopWakeUp(main)
+    }
     if type.rawValue == gestureEventType, swipeBits != nil || overviewSwipe != nil {
       let announced = lock.withLock { announcedModifierBits }
       let minFingers = min(
@@ -783,20 +792,6 @@ final class InputMonitor: @unchecked Sendable {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: 0)
       }
       return Unmanaged.passUnretained(event)
-    }
-    if type.rawValue == magnifyEventType {
-      guard lock.withLock({ overviewModeEnabled }) else { return Unmanaged.passUnretained(event) }
-      // The app under the Overview would zoom too.
-      // Read on the main thread, as the swipes' touches are.
-      if let pinch = event.copy() {
-        let main = CFRunLoopGetMain()!
-        CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) { [deliverOverviewSwipe] in
-          guard let magnification = pinchMagnification(pinch) else { return }
-          deliverOverviewSwipe(.magnified(magnification))
-        }
-        CFRunLoopWakeUp(main)
-      }
-      return nil
     }
     if type == .scrollWheel, swipeTakesScroll(event) { return nil }
     if type == .scrollWheel, let bits = scrollGestureModifierBits, bits != 0 {
