@@ -206,7 +206,10 @@ extension Daemon {
     overviewController = controller
     controller.handleSwipe(swipe)
     // A scroll changes nothing the presentation state reports.
-    if case .scrolled = swipe { return }
+    switch swipe {
+    case .scrolled, .magnified: return
+    default: break
+    }
     publishOverviewState()
   }
 

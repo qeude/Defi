@@ -100,6 +100,12 @@ struct OverviewHotKeyTests {
     #expect(try !intercepted(bound.code, "Q", .maskShift), "A bound key keeps its command")
     #expect(try intercepted(53, "\u{1B}"))
     #expect(actions.withLock { $0 } == [.filter(.text("a")), .escape])
+    // A pinch zooms the Overview, not the app beneath it.
+    let pinch = try #require(CGEvent(source: nil))
+    let magnify = try #require(CGEventType(rawValue: magnifyEventType))
+    #expect(context.intercept(type: magnify, event: pinch) == nil)
+    context.setOverviewModeEnabled(false)
+    #expect(context.intercept(type: magnify, event: pinch) != nil)
   }
 
   @Test

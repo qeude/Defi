@@ -899,10 +899,6 @@ final class OverviewView: NSView {
     rightDragPoint = nil
   }
 
-  override func magnify(with event: NSEvent) {
-    delegate?.overviewView(self, magnifiedBy: event.magnification, at: convert(event.locationInWindow, from: nil))
-  }
-
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     // Command as a scroll starts pans the whole Overview, momentum included, even if released meanwhile.

@@ -256,6 +256,8 @@ public enum OverviewSwipeEvent: Equatable, Sendable {
   case ended(commit: Bool)
   /// The strip's swipe, while the Overview is open: travel in scroll points, on one axis.
   case scrolled(dx: Double, dy: Double)
+  /// A pinch while the Overview is open: the zoom's relative change, as `NSEvent.magnification`.
+  case magnified(Double)
 }
 
 /// Niri moves the view one working-area width per 1,200 touchpad units, and one workspace per
@@ -390,6 +392,12 @@ func trackpadTouches(
     cachedAspect = size.height / size.width
   }
   return (touching.map { (($0.identity as AnyObject).hash, $0.normalizedPosition) }, cachedAspect)
+}
+
+/// How much a pinch event zooms, or nil for one that does not.
+func pinchMagnification(_ event: CGEvent) -> Double? {
+  guard let event = NSEvent(cgEvent: event), event.type == .magnify, event.magnification != 0 else { return nil }
+  return event.magnification
 }
 
 extension ScrollGestureInput {

@@ -19,7 +19,6 @@ protocol OverviewViewDelegate: AnyObject {
   )
   func overviewView(_ view: OverviewView, rightDraggedBy deltaX: Double, at: NSPoint)
   func overviewView(_ view: OverviewView, pageWorkspace: WorkspaceID, direction: Int)
-  func overviewView(_ view: OverviewView, magnifiedBy magnification: Double, at: NSPoint)
 }
 
 /// ProMotion: without a preference the compositor may settle for 60 Hz.

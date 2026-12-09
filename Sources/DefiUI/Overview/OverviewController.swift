@@ -729,6 +729,10 @@ public final class OverviewController: NSObject {
         hasPreciseScrollingDeltas: true,
         pansFreely: false,
         at: view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
+    case .magnified(let magnification):
+      let mouse = NSEvent.mouseLocation
+      guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return }
+      pinch(panel.view, by: magnification, at: panel.view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
       swipe = OverviewSwipeState(opening: opening)
@@ -2083,7 +2087,7 @@ extension OverviewController: OverviewViewDelegate {
     }
   }
 
-  func overviewView(_ view: OverviewView, magnifiedBy magnification: Double, at point: NSPoint) {
+  private func pinch(_ view: OverviewView, by magnification: Double, at point: NSPoint) {
     guard isOpen, !selectionCommitPending, drag == nil, let snapshot,
       let monitor = snapshot.monitors.first(where: { $0.id == view.monitorID }),
       let monitorFrame = snapshot.monitorFrames[monitor.id]
