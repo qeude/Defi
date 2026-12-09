@@ -8,8 +8,13 @@ Settings › App Rules in Dark Mode, taken on 8 December 2026 from the installed
 build on the maintainer's Mac, with its real rules. The card shows its top
 left at the size Settings draws it.
 
-`og.jpg` (1200 × 630) is the link preview image declared in `index.html`, made
-from real window captures in the desk's frame. Its URLs are absolute, so they
+`og.jpg` (1200 × 630) is the link preview image declared in `index.html`. It
+is drawn, not captured: the icon, the wordmark and the tagline above a Mac
+screen on the desk's wallpaper, holding three empty glass windows with the
+real Ghostty, Xcode and Safari icons from `icons/`, and dimmed Notes and Music
+windows past its edges. Real window content is unreadable at preview size, so
+the windows carry only their app icons. It was rendered in headless Chromium
+at 2x and downscaled. Its URLs are absolute, so they
 must change if the site moves to another domain.
 
 The film for the README and social media (not on the site) is one continuous
