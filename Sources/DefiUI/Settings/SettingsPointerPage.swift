@@ -64,7 +64,7 @@ struct PointerSettingsView: View {
             .settingsSearchTarget(.scrollGestureSnap)
             .onHover { if $0 { gestureDemo = .swipe } }
         }
-        OverviewGestureSettings(model: model)
+        OverviewGestureSettings(model: model, request: request)
           .onHover { if $0 { gestureDemo = .overview } }
         WindowTilingConflict()
       }
@@ -214,6 +214,7 @@ struct MoreGesturesButton: View {
 @MainActor
 struct OverviewGestureSettings: View {
   let model: DefiSettingsModel
+  let request: SettingsRevealRequest
 
   var body: some View {
     let input = model.config.input
@@ -228,6 +229,17 @@ struct OverviewGestureSettings: View {
       .settingsSearchTarget(.overviewGesture)
     if input.overviewGesture, input.overviewSwipesMoveStrip || systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
       caption(input)
+    }
+    if input.overviewGesture || request.reveals(.overviewGestureFocusesHovered) {
+      Toggle(isOn: Binding(
+        get: { input.overviewGestureFocusesHovered },
+        set: { model.set(table: "input", key: "overview_gesture_focuses_hovered", value: $0 ? "true" : "false") }
+      )) {
+        SettingsInfoLabel(SettingsOption.overviewGestureFocusesHovered.title,
+          "Like Mission Control: point at a window in the Overview, then swipe down to focus it.")
+      }
+        .settingsSearchTarget(.overviewGestureFocusesHovered)
+        .disabled(!input.overviewGesture)
     }
   }
 

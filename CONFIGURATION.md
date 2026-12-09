@@ -834,6 +834,7 @@ scroll_gesture_speed = 1.0
 scroll_gesture_snap = true
 overview_gesture = false
 overview_gesture_fingers = 4
+overview_gesture_focuses_hovered = false
 ```
 
 | Setting | Default | Values | Description |
@@ -849,6 +850,7 @@ overview_gesture_fingers = 4
 | `scroll_gesture_speed` | `1.0` | `0.25` to `4` | Multiplies how far a swipe moves the strip and the workspaces. |
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. Needs Mission Control's swipe elsewhere; see [Overview gesture](#overview-gesture). |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
+| `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed focuses the window under the pointer, as in Mission Control. |
 
 Pointer-driven focus never moves the pointer, and CLI commands and native app
 focus changes never do either, so the two options can run together without
@@ -926,6 +928,11 @@ halfway. A flick needs 15% of the way, so a twitch of the fingers opens
 nothing.
 Once the Overview has changed since it opened, for example after scrolling,
 or with animations off, closing waits for the fingers to lift.
+
+With `overview_gesture_focuses_hovered`, a swipe down that starts with the
+pointer over a window focuses that window, as a click on it would. Over the
+window that already has focus, or over no window, the swipe closes as usual.
+A swipe that focuses another window waits for the fingers to lift.
 
 macOS opens Mission Control with a three- or four-finger swipe up by default,
 and Defi leaves a swipe macOS uses to it. To give it to Defi, set the Mission
@@ -1423,6 +1430,7 @@ scroll_gesture_speed = 1.0
 scroll_gesture_snap = true
 overview_gesture = false
 overview_gesture_fingers = 4
+overview_gesture_focuses_hovered = false
 
 [menu_bar]
 enabled = true

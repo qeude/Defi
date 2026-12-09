@@ -99,6 +99,10 @@ public final class OverviewController: NSObject {
   public var showsSearchBar = OverviewConfig().searchBar {
     didSet { for panel in panels.values { panel.view.showsSearchBar = showsSearchBar } }
   }
+  /// `[input].overview_gesture_focuses_hovered`; set before opening or updating.
+  public var swipeFocusesHoveredWindow = InputConfig().overviewGestureFocusesHovered
+  /// The window card under the pointer.
+  lazy var hoveredWindow: @MainActor () -> OverviewSelection? = { [weak self] in self?.windowUnderPointer() }
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
   private var viewportAnimations: [MonitorID: OverviewViewportAnimation] = [:]
   private var projectionAnimations: [MonitorID: OverviewProjectionAnimation] = [:]
@@ -127,6 +131,8 @@ public final class OverviewController: NSObject {
     var progress = 0.0
     /// The zoom follows the fingers; otherwise the release only decides.
     var interactive = false
+    /// The window a committed closing swipe chooses, as a click would.
+    var choice: OverviewSelection?
   }
   private var swipe: OverviewSwipeState?
   private var skipsOpeningUntil: CFTimeInterval = 0
@@ -721,7 +727,14 @@ public final class OverviewController: NSObject {
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
       swipe = OverviewSwipeState(opening: opening)
-      guard !opening, isOpen, !selectionCommitPending, canZoomBack else { return }
+      guard !opening, isOpen, !selectionCommitPending else { return }
+      // Over the focused window the swipe closes as usual; another one waits for the fingers to lift.
+      if swipeFocusesHoveredWindow, let hovered = hoveredWindow(), let snapshot,
+        hovered.windowID != initialSelection(in: snapshot)?.windowID {
+        swipe?.choice = hovered
+        return
+      }
+      guard canZoomBack else { return }
       swipe?.interactive = panels.values.map { $0.beginSurfaceClosing() }.allSatisfy { $0 }
     case .changed(let progress):
       guard swipe != nil else { return }
@@ -754,7 +767,11 @@ public final class OverviewController: NSObject {
         }
         close(duration: remaining)
       case (false, true):
-        close(duration: swipe.interactive ? remaining : 0.22)
+        if let choice = swipe.choice, let windowID = choice.windowID, snapshot?.windows[windowID] != nil {
+          choose(choice, on: choice.location.monitorID)
+        } else {
+          close(duration: swipe.interactive ? remaining : 0.22)
+        }
       case (false, false):
         for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining) }
       }
@@ -1925,16 +1942,31 @@ extension OverviewController: OverviewViewDelegate {
       let hit = projection.hitTest(OverviewPoint(x: point.x, y: point.y)),
       let snapshot
     else { return }
-    activateMonitorHandler(view.monitorID)
     switch hit {
     case .window(let windowID, let monitorID, let workspaceID):
       guard snapshot.windows[windowID] != nil else { return }
-      selection = .window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID)
+      choose(.window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID), on: view.monitorID)
     case .workspace(let monitorID, let workspaceID):
-      selection = .workspace(monitorID: monitorID, workspaceID: workspaceID)
+      choose(.workspace(monitorID: monitorID, workspaceID: workspaceID), on: view.monitorID)
     }
-    if let selection { selectionsByWorkspace[selection.location.workspaceID] = selection }
+  }
+
+  private func choose(_ choice: OverviewSelection, on monitorID: MonitorID) {
+    activateMonitorHandler(monitorID)
+    selection = choice
+    selectionsByWorkspace[choice.location.workspaceID] = choice
     chooseSelection()
+  }
+
+  private func windowUnderPointer() -> OverviewSelection? {
+    let mouse = NSEvent.mouseLocation
+    guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return nil }
+    let point = panel.view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil)
+    guard case .window(let windowID, let monitorID, let workspaceID)? =
+      projections[panel.monitorID]?.hitTest(OverviewPoint(x: point.x, y: point.y)),
+      snapshot?.windows[windowID] != nil
+    else { return nil }
+    return .window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID)
   }
 
   func overviewView(
