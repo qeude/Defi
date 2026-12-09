@@ -121,6 +121,43 @@ func overviewViewportAfterScroll(
   return viewport
 }
 
+/// How far a pinch may zoom the Overview out and in.
+let overviewPinchZoomRange = 0.1...0.9
+
+/// The viewport that keeps the point under `anchor` in place while the zoom changes.
+/// `bounds` are the projection bounds, `monitorSize` the strip's display.
+func overviewViewportAfterZoom(
+  _ viewport: OverviewViewport,
+  from oldZoom: Double,
+  to newZoom: Double,
+  anchor: NSPoint,
+  bounds: NSRect,
+  monitorSize: NSSize,
+  activeWorkspaceIndex: Int,
+  workspaceCount: Int,
+  panRange: ClosedRange<Double>
+) -> OverviewViewport {
+  var viewport = viewport
+  let oldStride = overviewWorkspaceStride(boundsHeight: bounds.height, zoom: oldZoom)
+  let newStride = overviewWorkspaceStride(boundsHeight: bounds.height, zoom: newZoom)
+  let gap = overviewDefaultWorkspaceGap
+  let dy = anchor.y - bounds.midY
+  // The ribbon nearest the pointer and where in its height the pointer is: the gaps keep their size.
+  let position = dy / oldStride + viewport.workspaceOffset
+  let ribbon = position.rounded()
+  let withinRibbon = (position - ribbon) * oldStride / max(oldStride - gap, 1)
+  viewport.workspaceOffset = min(
+    max(ribbon - (dy - withinRibbon * (newStride - gap)) / newStride, Double(-activeWorkspaceIndex)),
+    Double(workspaceCount - activeWorkspaceIndex - 1)
+  )
+  // Display widths per point at each zoom: the cards scale with the ribbon's height.
+  let oldWidth = max(monitorSize.width * (oldStride - gap) / max(monitorSize.height, 1), 1)
+  let newWidth = max(monitorSize.width * (newStride - gap) / max(monitorSize.height, 1), 1)
+  let dx = anchor.x - bounds.midX
+  viewport.pan = overviewPan(viewport.pan + dx / oldWidth - dx / newWidth, from: viewport.pan, range: panRange)
+  return viewport
+}
+
 /// Clamps a pan to `range`, except that one already outside it, after a layout change, may only move inward.
 func overviewPan(_ pan: Double, from start: Double, range: ClosedRange<Double>) -> Double {
   min(max(pan, min(start, range.lowerBound)), max(range.upperBound, start))

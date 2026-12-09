@@ -94,7 +94,10 @@ public final class OverviewController: NSObject {
   private var hasRequestedPreviewPermission = false
   private var alignSelectionOnNextUpdate = false
   private var animationsEnabled = true
-  private var overviewZoom = OverviewStyle.standard.zoom
+  private var configuredZoom = OverviewStyle.standard.zoom
+  /// A pinch's zoom, for this Overview session only.
+  private var pinchedZoom: Double?
+  private var overviewZoom: Double { pinchedZoom ?? configuredZoom }
   /// `[overview].search_bar`; set before opening or updating.
   public var showsSearchBar = OverviewConfig().searchBar {
     didSet { for panel in panels.values { panel.view.showsSearchBar = showsSearchBar } }
@@ -374,7 +377,8 @@ public final class OverviewController: NSObject {
     previewCacheExpiry?.cancel()
     previewCacheExpiry = nil
     animationsEnabled = animation.enabled
-    overviewZoom = zoom
+    configuredZoom = zoom
+    pinchedZoom = nil
     self.windowCornerRadius = windowCornerRadius
     self.windowPreviewsEnabled = windowPreviewsEnabled
     usesWorkspaceParking = overviewUsesWorkspaceParking(
@@ -526,7 +530,7 @@ public final class OverviewController: NSObject {
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     animationsEnabled = animation.enabled
-    overviewZoom = zoom
+    configuredZoom = zoom
     self.windowCornerRadius = windowCornerRadius
     var movedSelectionPositions: (
       previous: OverviewTiledPosition,
@@ -703,7 +707,7 @@ public final class OverviewController: NSObject {
 
   /// The windows can zoom back to the desktop they left: nothing scrolled or chose another place.
   private var canZoomBack: Bool {
-    nativeExitCanZoom && animationsEnabled
+    nativeExitCanZoom && animationsEnabled && pinchedZoom == nil
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       && snapshot?.monitors.allSatisfy({ monitor in
         let viewport = viewports[monitor.id] ?? OverviewViewport()
@@ -2077,6 +2081,27 @@ extension OverviewController: OverviewViewDelegate {
     } else {
       animateViewport(on: view.monitorID, to: target)
     }
+  }
+
+  func overviewView(_ view: OverviewView, magnifiedBy magnification: Double, at point: NSPoint) {
+    guard isOpen, !selectionCommitPending, drag == nil, let snapshot,
+      let monitor = snapshot.monitors.first(where: { $0.id == view.monitorID }),
+      let monitorFrame = snapshot.monitorFrames[monitor.id]
+    else { return }
+    let oldZoom = overviewZoom
+    let newZoom = min(max(oldZoom * (1 + magnification), overviewPinchZoomRange.lowerBound),
+      overviewPinchZoomRange.upperBound)
+    guard newZoom != oldZoom else { return }
+    activateMonitorHandler(view.monitorID)
+    // One zoom for every display; only the one under the fingers keeps the pointer's spot.
+    for monitorID in panels.keys { cancelAnimations(on: monitorID) }
+    let viewport = viewports[monitor.id] ?? OverviewViewport()
+    viewports[monitor.id] = overviewViewportAfterZoom(viewport, from: oldZoom, to: newZoom, anchor: point,
+      bounds: view.projectionBounds, monitorSize: NSSize(width: monitorFrame.width, height: monitorFrame.height),
+      activeWorkspaceIndex: monitor.workspaces.firstIndex { $0.id == monitor.activeWorkspace } ?? 0,
+      workspaceCount: monitor.workspaces.count, panRange: panRange(on: monitor, viewport: viewport))
+    pinchedZoom = newZoom
+    for monitorID in panels.keys { requestViewportFrame(on: monitorID) }
   }
 
   private func panRange(on monitor: Monitor, viewport: OverviewViewport) -> ClosedRange<Double> {

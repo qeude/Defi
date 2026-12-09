@@ -1062,6 +1062,9 @@ search_bar = true
 | `window_corner_radius` | `12` | `0` to `64` | Corner radius of window cards and their borders. |
 | `search_bar` | `true` | boolean | Keeps a search field above the cards. When `false`, the cards take the whole height and a field appears only while you type. |
 
+Pinching with two fingers zooms the Overview in and out around the pointer,
+from 10% to 90%, for as long as it stays open; the next one opens at `zoom`.
+
 A two-finger scroll that starts with Command held moves the whole Overview in
 any direction, diagonally too, while the windows keep their places: sideways,
 all workspaces move together, until none has a column left to show. The
