@@ -86,6 +86,31 @@ struct OverviewScrollTests {
   }
 
   @Test
+  func `A free pan moves both axes at once and leaves every strip where it is`() {
+    let size = NSSize(width: 1_512, height: 900)
+    func scrolled(_ delta: NSPoint, precise: Bool = true, from start: OverviewViewport = OverviewViewport(
+      horizontalOffsets: [workspaceID: 0.5])) -> OverviewViewport {
+      overviewViewportAfterScroll(start, delta: delta, hasPreciseScrollingDeltas: precise, viewSize: size,
+        activeWorkspaceIndex: 1, workspaceCount: 9, horizontalWorkspaceID: nil, maximumHorizontalOffset: nil,
+        panRange: -0.5...2)
+    }
+    let diagonal = scrolled(overviewScrollDelta(travelX: -scrollPanWidthTravel / 2,
+      travelY: -scrollPanWorkspaceTravel, viewSize: size, zoom: 0.5))
+    #expect(abs(diagonal.pan - 0.5) < 1e-9)
+    #expect(abs(diagonal.workspaceOffset - 1) < 1e-9)
+    #expect(diagonal.horizontalOffsets == [workspaceID: 0.5])
+    #expect(scrolled(NSPoint(x: 100_000, y: 0)).pan == -0.5)
+    #expect(scrolled(NSPoint(x: -100_000, y: 0)).pan == 2)
+    // A wheel keeps to one axis per notch.
+    let wheel = scrolled(NSPoint(x: -3, y: -20), precise: false)
+    #expect(wheel.pan == 0 && wheel.workspaceOffset > 0)
+    // Out of range after a layout change, it only moves inward.
+    #expect(scrolled(NSPoint(x: -1, y: 0), from: OverviewViewport(pan: 3)).pan == 3)
+    #expect(overviewPanRange(strips: [(offset: 0.5, maximum: 2), (offset: 0, maximum: 0.25)]) == -0.5...1.5)
+    #expect(overviewPanRange(strips: []) == 0...0)
+  }
+
+  @Test
   func `Moving a selection clamps its source ribbon and discards the stale target`() {
     let sourceWorkspaceID = WorkspaceID(rawValue: "dev")
     let transition = overviewViewportTransitionAfterSelectionAlignment(

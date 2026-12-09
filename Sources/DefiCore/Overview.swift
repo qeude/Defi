@@ -43,13 +43,17 @@ public struct OverviewSnapshot: Equatable, Sendable {
 public struct OverviewViewport: Equatable, Sendable {
   public var workspaceOffset: Double
   public var horizontalOffsets: [WorkspaceID: Double]
+  /// Moves every ribbon sideways together, in display widths, leaving each strip's scrolling offset alone.
+  public var pan: Double
 
   public init(
     workspaceOffset: Double = 0,
-    horizontalOffsets: [WorkspaceID: Double] = [:]
+    horizontalOffsets: [WorkspaceID: Double] = [:],
+    pan: Double = 0
   ) {
     self.workspaceOffset = workspaceOffset
     self.horizontalOffsets = horizontalOffsets
+    self.pan = pan
   }
 }
 
@@ -80,7 +84,8 @@ public func interpolateOverviewViewport(
   }
   return OverviewViewport(
     workspaceOffset: workspaceOffset,
-    horizontalOffsets: horizontalOffsets
+    horizontalOffsets: horizontalOffsets,
+    pan: from.pan + (to.pan - from.pan) * progress
   )
 }
 
@@ -392,7 +397,8 @@ public func projectOverview(
     )
     let visibleFrame = Rect(
       x: workspaceFrame.x
-        + (workspaceFrame.width - monitorFrame.width * contentScale) / 2,
+        + (workspaceFrame.width - monitorFrame.width * contentScale) / 2
+        - viewport.pan * monitorFrame.width * contentScale,
       y: workspaceFrame.y,
       width: monitorFrame.width * contentScale,
       height: workspaceFrame.height

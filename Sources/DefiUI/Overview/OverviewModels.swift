@@ -88,12 +88,15 @@ func overviewViewportAfterScroll(
   activeWorkspaceIndex: Int,
   workspaceCount: Int,
   horizontalWorkspaceID: WorkspaceID?,
-  maximumHorizontalOffset: Double?
+  maximumHorizontalOffset: Double?,
+  panRange: ClosedRange<Double>? = nil
 ) -> OverviewViewport {
   var viewport = viewport
   let deltaScale = hasPreciseScrollingDeltas ? 1.0 : 16.0
-  switch overviewScrollAxis(for: delta) {
-  case .vertical:
+  let axis = overviewScrollAxis(for: delta)
+  // A pan over the whole Overview takes both axes of a trackpad scroll at once.
+  let pansFreely = panRange != nil && hasPreciseScrollingDeltas
+  if axis == .vertical || pansFreely && delta.y != 0 {
     let stride = overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom)
     viewport.workspaceOffset = min(
       max(
@@ -102,21 +105,32 @@ func overviewViewportAfterScroll(
       ),
       Double(workspaceCount - activeWorkspaceIndex - 1)
     )
-  case .horizontal:
-    guard let horizontalWorkspaceID, let maximumHorizontalOffset else {
-      return viewport
-    }
-    let projectedPointsPerScrollUnit = overviewProjectedWidth(viewSize: viewSize, zoom: zoom)
+  }
+  guard axis == .horizontal || pansFreely && delta.x != 0 else { return viewport }
+  let travel = delta.x * deltaScale / max(overviewProjectedWidth(viewSize: viewSize, zoom: zoom), 1)
+  if let panRange {
+    viewport.pan = overviewPan(viewport.pan - travel, from: viewport.pan, range: panRange)
+  } else if let horizontalWorkspaceID, let maximumHorizontalOffset {
     let start = viewport.horizontalOffsets[horizontalWorkspaceID, default: 0]
     viewport.horizontalOffsets[horizontalWorkspaceID] = overviewHorizontalOffset(
-      start - delta.x * deltaScale / max(projectedPointsPerScrollUnit, 1),
+      start - travel,
       from: start,
       maximum: maximumHorizontalOffset
     )
-  case nil:
-    break
   }
   return viewport
+}
+
+/// Clamps a pan to `range`, except that one already outside it, after a layout change, may only move inward.
+func overviewPan(_ pan: Double, from start: Double, range: ClosedRange<Double>) -> Double {
+  min(max(pan, min(start, range.lowerBound)), max(range.upperBound, start))
+}
+
+/// The pans that keep some ribbon's columns in view. `maximum` is the offset that puts a strip's last column at the left edge.
+func overviewPanRange(strips: [(offset: Double, maximum: Double)]) -> ClosedRange<Double> {
+  let lower = strips.map { min(0, -$0.offset) }.min() ?? 0
+  let upper = strips.map { max(0, $0.maximum - $0.offset) }.max() ?? 0
+  return lower...upper
 }
 
 /// The width a strip's viewport takes in the Overview.

@@ -248,17 +248,21 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
   public var windowPreviews: Bool
   public var windowCornerRadius: Double
   public var searchBar: Bool
+  /// Scrolling pans the whole Overview in any direction; windows keep their places.
+  public var freeScroll: Bool
 
   public init(
     zoom: Double = 0.5,
     windowPreviews: Bool = true,
     windowCornerRadius: Double = 12,
-    searchBar: Bool = true
+    searchBar: Bool = true,
+    freeScroll: Bool = false
   ) {
     self.zoom = zoom
     self.windowPreviews = windowPreviews
     self.windowCornerRadius = windowCornerRadius
     self.searchBar = searchBar
+    self.freeScroll = freeScroll
   }
 
   enum CodingKeys: String, CodingKey {
@@ -266,6 +270,7 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
     case windowPreviews = "window_previews"
     case windowCornerRadius = "window_corner_radius"
     case searchBar = "search_bar"
+    case freeScroll = "free_scroll"
   }
 
   public init(from decoder: Decoder) throws {
@@ -277,6 +282,7 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
     windowCornerRadius =
       try values.decodeIfPresent(Double.self, forKey: .windowCornerRadius) ?? defaults.windowCornerRadius
     searchBar = try values.decodeIfPresent(Bool.self, forKey: .searchBar) ?? defaults.searchBar
+    freeScroll = try values.decodeIfPresent(Bool.self, forKey: .freeScroll) ?? defaults.freeScroll
   }
 }
 
