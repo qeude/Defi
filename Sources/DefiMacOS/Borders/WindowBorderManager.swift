@@ -216,14 +216,15 @@ final class WindowBorderManager {
         handedOff = true
       } else {
         overlay.setStacking(.inactive(for: previousActiveWindowID))
-        if style.inactiveEnabled {
+        let floating = lastPlan?.floating.contains(previousActiveWindowID) == true
+        if style.inactiveEnabled, !floating {
           overlay.updateAppearance(to: style.inactiveColor)
         } else if style.inactiveDim > 0 {
           overlay.removeRing()
         } else {
           overlay.hide()
         }
-        overlay.setDim(style.inactiveDim, animated: true)
+        overlay.setDim(floating ? 0 : style.inactiveDim, animated: true)
       }
     }
     if let windowID { overlays[windowID]?.setDim(0, animated: false) }
