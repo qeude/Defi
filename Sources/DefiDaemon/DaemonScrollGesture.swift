@@ -162,7 +162,7 @@ extension Daemon {
       bounds: ribbonPanBounds(resting, start: start ?? 0), dimension: dimension, stiffness: stiffness,
       rest: workspace.targetScrollOffset, stripWidth: stripWidth, workspaceHeight: display.height,
       steps: steps)
-    if let pan = scrollPan {
+    if let pan = scrollPan, config.input.haptics {
       let windows = tiled.compactMap { state.windows[$0] }, settings = state.layout
       let snaps = config.input.scrollGestureSnap
       platform.beginScrollPanDetents(id) { travel in
