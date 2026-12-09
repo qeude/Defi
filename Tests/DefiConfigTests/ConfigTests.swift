@@ -286,8 +286,6 @@ struct ConfigTests {
     #expect(config.workspaces.showNameOnSwitch && !Config().workspaces.showNameOnSwitch)
     #expect(config.overview.windowCornerRadius == 18)
     #expect(!config.overview.searchBar)
-    #expect(!Config().overview.freeScroll)
-    #expect(try Config.decode(Data("[overview]\nfree_scroll = true".utf8)).overview.freeScroll)
     #expect(config.decorations.borders.width == 3.5)
     #expect(config.decorations.borders.inactiveEnabled)
     #expect(config.decorations.borders.inactiveDim == 0.25)

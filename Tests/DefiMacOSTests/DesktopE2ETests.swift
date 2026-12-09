@@ -1669,7 +1669,8 @@ final class DesktopE2ETests: XCTestCase {
     let before = group.accessibilityFrame()
     let updates = input.presentationUpdateCount
     for _ in 0..<100 {
-      controller.overviewView(input, scrolled: NSPoint(x: 0, y: -1), hasPreciseScrollingDeltas: true, at: NSPoint(x: 100, y: 100))
+      controller.overviewView(input, scrolled: NSPoint(x: 0, y: -1), hasPreciseScrollingDeltas: true,
+        pansFreely: false, at: NSPoint(x: 100, y: 100))
     }
     XCTAssertLessThan(input.presentationUpdateCount - updates, 5, "Precise events must coalesce rather than project every input event")
     let scrolled = await waitUntil(timeout: 1) {

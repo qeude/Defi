@@ -14,6 +14,7 @@ protocol OverviewViewDelegate: AnyObject {
     _ view: OverviewView,
     scrolled delta: NSPoint,
     hasPreciseScrollingDeltas: Bool,
+    pansFreely: Bool,
     at: NSPoint
   )
   func overviewView(_ view: OverviewView, rightDraggedBy deltaX: Double, at: NSPoint)

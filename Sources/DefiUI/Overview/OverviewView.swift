@@ -73,6 +73,7 @@ final class OverviewView: NSView {
   private var mouseDownOverflow: (workspaceID: WorkspaceID, direction: Int)?
   private var leftDragStarted = false
   private var rightDragPoint: NSPoint?
+  private var scrollPansFreely = false
   private var iconCache: [String: NSImage] = [:]
   private let titleScrimImage = overviewLabelBitmap(size: CGSize(width: 1, height: 128), scale: 1) {
       NSGradient(
@@ -900,10 +901,15 @@ final class OverviewView: NSView {
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
+    // Command as a scroll starts pans the whole Overview, momentum included, even if released meanwhile.
+    if event.phase == .mayBegin || event.phase == .began || event.phase.isEmpty && event.momentumPhase.isEmpty {
+      scrollPansFreely = event.modifierFlags.contains(.command)
+    }
     delegate?.overviewView(
       self,
       scrolled: NSPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
       hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+      pansFreely: scrollPansFreely,
       at: point
     )
   }

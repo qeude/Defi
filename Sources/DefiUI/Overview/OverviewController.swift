@@ -99,8 +99,6 @@ public final class OverviewController: NSObject {
   public var showsSearchBar = OverviewConfig().searchBar {
     didSet { for panel in panels.values { panel.view.showsSearchBar = showsSearchBar } }
   }
-  /// `[overview].free_scroll`: scrolling pans the whole Overview instead of a ribbon's strip.
-  public var scrollsFreely = OverviewConfig().freeScroll
   /// `[input].overview_gesture_focuses_hovered`; set before opening or updating.
   public var swipeFocusesHoveredWindow = InputConfig().overviewGestureFocusesHovered
   /// The window card under the pointer.
@@ -725,6 +723,7 @@ public final class OverviewController: NSObject {
       overviewView(view,
         scrolled: overviewScrollDelta(travelX: dx, travelY: dy, viewSize: view.projectionBounds.size, zoom: overviewZoom),
         hasPreciseScrollingDeltas: true,
+        pansFreely: false,
         at: view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
@@ -2031,6 +2030,7 @@ extension OverviewController: OverviewViewDelegate {
     _ view: OverviewView,
     scrolled delta: NSPoint,
     hasPreciseScrollingDeltas: Bool,
+    pansFreely: Bool,
     at point: NSPoint
   ) {
     guard isOpen, !selectionCommitPending else { return }
@@ -2039,7 +2039,7 @@ extension OverviewController: OverviewViewDelegate {
     else { return }
     activateMonitorHandler(view.monitorID)
     let scrollAxis = overviewScrollAxis(for: delta)
-    let workspaceID = scrollAxis == .horizontal && !scrollsFreely
+    let workspaceID = scrollAxis == .horizontal && !pansFreely
       ? projections[view.monitorID]?.hitTest(
         OverviewPoint(x: point.x, y: point.y)
       )?.workspaceID
@@ -2068,7 +2068,7 @@ extension OverviewController: OverviewViewDelegate {
       maximumHorizontalOffset: workspaceID.flatMap {
         maximumHorizontalOffset(for: $0, on: monitor)
       },
-      panRange: scrollsFreely ? panRange(on: monitor, viewport: viewport) : nil
+      panRange: pansFreely ? panRange(on: monitor, viewport: viewport) : nil
     )
     if hasPreciseScrollingDeltas {
       guard target != viewport else { return }
@@ -2079,6 +2079,14 @@ extension OverviewController: OverviewViewDelegate {
     }
   }
 
+  private func panRange(on monitor: Monitor, viewport: OverviewViewport) -> ClosedRange<Double> {
+    overviewPanRange(strips: monitor.workspaces.compactMap { workspace in
+      maximumHorizontalOffset(for: workspace.id, on: monitor).map {
+        (viewport.horizontalOffsets[workspace.id] ?? workspace.scrollOffset, $0)
+      }
+    })
+  }
+
   func overviewView(
     _ view: OverviewView,
     rightDraggedBy deltaX: Double,
@@ -2087,13 +2095,12 @@ extension OverviewController: OverviewViewDelegate {
     guard isOpen, !selectionCommitPending else { return }
     guard let snapshot,
       let monitor = snapshot.monitors.first(where: { $0.id == view.monitorID }),
-      let viewport = viewports[view.monitorID]
+      let viewport = viewports[view.monitorID],
+      let workspaceID = projections[view.monitorID]?.hitTest(
+        OverviewPoint(x: point.x, y: point.y)
+      )?.workspaceID,
+      let maximumOffset = maximumHorizontalOffset(for: workspaceID, on: monitor)
     else { return }
-    let workspaceID = scrollsFreely ? nil : projections[view.monitorID]?.hitTest(
-      OverviewPoint(x: point.x, y: point.y)
-    )?.workspaceID
-    let maximumOffset = workspaceID.flatMap { maximumHorizontalOffset(for: $0, on: monitor) }
-    guard scrollsFreely || maximumOffset != nil else { return }
     activateMonitorHandler(view.monitorID)
     cancelAnimations(on: view.monitorID)
     let activeIndex = monitor.workspaces.firstIndex(where: {
@@ -2108,18 +2115,9 @@ extension OverviewController: OverviewViewDelegate {
       activeWorkspaceIndex: activeIndex,
       workspaceCount: monitor.workspaces.count,
       horizontalWorkspaceID: workspaceID,
-      maximumHorizontalOffset: maximumOffset,
-      panRange: scrollsFreely ? panRange(on: monitor, viewport: viewport) : nil
+      maximumHorizontalOffset: maximumOffset
     )
     requestViewportFrame(on: view.monitorID)
-  }
-
-  private func panRange(on monitor: Monitor, viewport: OverviewViewport) -> ClosedRange<Double> {
-    overviewPanRange(strips: monitor.workspaces.compactMap { workspace in
-      maximumHorizontalOffset(for: workspace.id, on: monitor).map {
-        (viewport.horizontalOffsets[workspace.id] ?? workspace.scrollOffset, $0)
-      }
-    })
   }
 
   func overviewView(
@@ -2136,12 +2134,6 @@ extension OverviewController: OverviewViewDelegate {
       ?? viewports[view.monitorID]
       ?? OverviewViewport()
     activateMonitorHandler(view.monitorID)
-    if scrollsFreely {
-      let range = panRange(on: monitor, viewport: viewport)
-      viewport.pan = overviewPan(viewport.pan + Double(direction), from: viewport.pan, range: range)
-      animateViewport(on: view.monitorID, to: viewport)
-      return
-    }
     let currentOffset = viewport.horizontalOffsets[workspaceID] ?? 0
     viewport.horizontalOffsets[workspaceID] = overviewHorizontalOffset(
       currentOffset + Double(direction), from: currentOffset, maximum: maximumOffset

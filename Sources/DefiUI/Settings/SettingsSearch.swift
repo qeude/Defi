@@ -75,7 +75,6 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case overviewCornerRadius
   case windowPreviews
   case overviewSearchBar
-  case overviewFreeScroll
   case namedWorkspaces
   case defaultWorkspace
   case workspaceNameOnSwitch
@@ -150,7 +149,6 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .overviewCornerRadius: (.appearance, "Corner radius", "overview.window_corner_radius")
     case .windowPreviews: (.appearance, "Show optional window previews", "overview.window_previews screen recording")
     case .overviewSearchBar: (.appearance, "Show search bar", "overview.search_bar filter type to filter")
-    case .overviewFreeScroll: (.appearance, "Scroll the whole Overview freely", "overview.free_scroll pan diagonal canvas trackpad two fingers swipe static windows")
     case .namedWorkspaces: (.workspaces, "Named workspaces", "workspaces.names workspace name rename reorder add delete")
     case .defaultWorkspace: (.workspaces, "Default workspace", "workspaces.default startup workspace")
     case .workspaceNameOnSwitch: (.workspaces, "Show the workspace name when switching", "workspaces.show_name_on_switch hud overlay announce lost")

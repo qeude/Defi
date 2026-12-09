@@ -878,8 +878,8 @@ starts with the modifier held works on the display under the pointer:
   turns the taps off.
 - In the **Overview**, a three- or four-finger swipe scrolls the Overview,
   modifier or not: the same travel moves it as many columns and workspaces as
-  it moves the strip. Two-finger scrolling works there too. With
-  `[overview].free_scroll`, both move the whole Overview instead of one strip.
+  it moves the strip. Two-finger scrolling works there too; with Command held,
+  it moves the whole Overview instead (see [`[overview]`](#overview)).
 - Every swipe follows the scroll direction set in System Settings > Trackpad:
   with **Natural scrolling** off, the strip and the workspaces move against
   your fingers, as two-finger scrolls do. The Overview gesture always opens
@@ -1053,7 +1053,6 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
-free_scroll = false
 ```
 
 | Setting | Default | Values | Description |
@@ -1062,15 +1061,14 @@ free_scroll = false
 | `window_previews` | `true` | boolean | Shows window pictures in cards. With `[animation].enabled = false` too, Defi takes no pictures at all. |
 | `window_corner_radius` | `12` | `0` to `64` | Corner radius of window cards and their borders. |
 | `search_bar` | `true` | boolean | Keeps a search field above the cards. When `false`, the cards take the whole height and a field appears only while you type. |
-| `free_scroll` | `false` | boolean | Scrolling moves the whole Overview in any direction, diagonally too, instead of one workspace's strip; see below. |
 
-With `free_scroll`, the windows keep their places and the Overview moves over
-them. A two-finger scroll moves it sideways and through the workspaces at once.
-Sideways, all workspaces move together, also with a three- or four-finger
-swipe, a right-drag, or the `← 3` and `3 →` badges, and stop once no workspace
-has a column left to show.
-Moving the selection with the keyboard brings the view back to its windows.
-Closing the Overview leaves every strip where it was.
+A two-finger scroll that starts with Command held moves the whole Overview in
+any direction, diagonally too, while the windows keep their places: sideways,
+all workspaces move together, until none has a column left to show. The
+scroll's momentum keeps that mode after Command is released. Without Command,
+a sideways scroll moves only the strip under the pointer. Moving the selection
+with the keyboard brings the view back to its windows, and closing the Overview
+leaves every strip where it was.
 
 Opening the Overview zooms your windows out to their cards, and closing it zooms
 them back, with or without previews. Reduce Motion or
@@ -1461,7 +1459,6 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
-free_scroll = false
 
 [decorations.borders]
 enabled = true
