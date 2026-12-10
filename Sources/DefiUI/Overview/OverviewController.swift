@@ -448,7 +448,8 @@ public final class OverviewController: NSObject {
         let scene = OverviewSurfaceScene(projection: projection,
           workspaceID: monitor.activeWorkspace, screen: screen, pictures: previews,
           windows: snapshot.windows, cornerRadius: windowCornerRadius,
-          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID)
+          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
+          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
       {
         let ids = Set(scene.nativeFrames.keys)
         // Zoomed with their own fresh picture: no recapture swaps it mid-zoom.
@@ -763,7 +764,7 @@ public final class OverviewController: NSObject {
       }
       switch (swipe.opening, commit) {
       case (true, true):
-        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining) }
+        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining, fromRest: false) }
       case (true, false):
         guard isOpen else {
           // The opening it asked for is still on its way.
@@ -853,7 +854,8 @@ public final class OverviewController: NSObject {
             return workspace
           }(), viewport: viewport,
             windows: Array(snapshot.windows.values), settings: layout), windows: snapshot.windows,
-          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID)
+          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
+          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
       {
         panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest)
         previewClosingCount += 1

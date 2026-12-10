@@ -13,6 +13,8 @@ final class OverviewPreviewClosingScene {
   private let entries: [(CALayer, CGRect, CGRect)]
   /// Inactive dims the closing zoom fades in, to the opacity the desktop draws on arrival.
   private var arrivingDims: [(CALayer, Float)] = []
+  /// The focused card's ring, posed like it, fading in toward the desktop's own.
+  private var ring: (layer: CALayer, item: CALayer)?
   private let cornerRadius: CGFloat
   // An empty workspace zooms its wallpaper card to the full, square-cornered screen.
   private let endsSquare: Bool
@@ -22,7 +24,8 @@ final class OverviewPreviewClosingScene {
 
   init?(projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
     previews: [WindowID: WindowPicture], wallpaper: NSImage? = nil, cornerRadius: Double = 12,
-    targets: [FrameAssignment], windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil) {
+    targets: [FrameAssignment], windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil,
+    floatingWindowIDs: Set<WindowID> = [], borderStyle: WindowBorderStyle? = nil) {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID })
     else { return nil }
     self.cornerRadius = max(cornerRadius, 0)
@@ -88,13 +91,20 @@ final class OverviewPreviewClosingScene {
         image: previews[card.windowID]?.contents,
         size: source.size)
       Self.place(item, source: source, scale: screen.backingScaleFactor, cornerRadius: self.cornerRadius)
-      if dim > 0, card.windowID != focusedWindowID {
+      if dim > 0, card.windowID != focusedWindowID, !floatingWindowIDs.contains(card.windowID) {
         let shade = overviewDimLayer(size: source.size)
         shade.opacity = 0
         item.addSublayer(shade)
         arrivingDims.append((shade, dim))
       }
       layer.addSublayer(item)
+      if card.windowID == focusedWindowID, let borderStyle,
+        let ringLayer = overviewFocusRingLayer(size: source.size, style: borderStyle, cornerRadius: self.cornerRadius) {
+        ringLayer.position = source.origin
+        ringLayer.opacity = 0
+        layer.addSublayer(ringLayer)
+        ring = (ringLayer, item)
+      }
       entries.append((item, source, target.offsetBy(dx: -origin.x, dy: -origin.y)))
     }
     guard entries.count == desired.count else { return nil }
@@ -112,7 +122,9 @@ final class OverviewPreviewClosingScene {
     item.masksToBounds = true
   }
 
-  func animate(duration: TimeInterval, lead: CFTimeInterval = 0) {
+  /// `fromRest` false: the fingers let the zoom go mid-motion, and it eases out from their speed.
+  func animate(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
+    let timing = CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut)
     func add(_ animation: CAAnimation, to layer: CALayer) {
       if lead > 0 {
         animation.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
@@ -138,16 +150,29 @@ final class OverviewPreviewClosingScene {
       let animation = CAAnimationGroup()
       animation.animations = [position, transform, radius]
       animation.duration = duration
-      animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      animation.timingFunction = timing
       animation.preferredFrameRateRange = overviewAnimationFrameRate
       add(animation, to: item)
+      if let ring, ring.item === item {
+        ring.layer.position = target.origin
+        ring.layer.transform = item.transform
+        ring.layer.opacity = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        let rides = CAAnimationGroup()
+        rides.animations = [position, transform, fade]
+        rides.duration = duration
+        rides.timingFunction = timing
+        rides.preferredFrameRateRange = overviewAnimationFrameRate
+        add(rides, to: ring.layer)
+      }
     }
     if let dim {
       dim.opacity = 0
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 1
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.timingFunction = timing
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       add(fade, to: dim)
     }
@@ -156,7 +181,7 @@ final class OverviewPreviewClosingScene {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 0
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.timingFunction = timing
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       add(fade, to: shade)
     }

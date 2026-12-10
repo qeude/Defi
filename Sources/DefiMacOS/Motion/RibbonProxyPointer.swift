@@ -110,6 +110,24 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
   }
 }
 
+/// Flashes an accent ring on a stretched window as it meets the app's width limit.
+func ribbonProxyLimitPulse(_ layer: CALayer, borderStyle: WindowBorderStyle?) {
+  let ring = layer.sublayers?.first { $0.name == "limit" } ?? {
+    let ring = CALayer()
+    ring.name = "limit"; ring.cornerCurve = .continuous; ring.borderWidth = 3; ring.opacity = 0
+    layer.addSublayer(ring)
+    return ring
+  }()
+  ring.frame = layer.bounds
+  ring.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
+  ring.borderColor = ribbonProxyAccentColor(borderStyle)
+  let flash = CAKeyframeAnimation(keyPath: "opacity")
+  flash.values = [0, 1, 0]
+  flash.keyTimes = [0, 0.25, 1]
+  flash.duration = 0.3
+  ribbonProxyStartNow(flash, on: ring, key: "limit")
+}
+
 struct RibbonProxyStretch {
   let id: WindowID
   let layer: CALayer
@@ -120,6 +138,10 @@ struct RibbonProxyStretch {
   let widths: ClosedRange<Double>
   let ribbon: [(CALayer, Rect)]
   let borderStyle: WindowBorderStyle?
+  /// A trackpad tap marks the width limit; `input.haptics` and a trackpad drag only.
+  var haptics = false
+  /// Whether the pointer pulls past a width limit, so only reaching it gives feedback.
+  var clamped = false
   /// Fixed at the first event: the pointer's start, the native frame then, which edge moves.
   var anchor: (pointerX: Double, frame: Rect, movesLeft: Bool)?
 }
@@ -257,8 +279,14 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       }
       if let anchor = stretch.anchor {
         let delta = point.x - anchor.pointerX
-        let width = min(max(anchor.frame.width + (anchor.movesLeft ? -delta : delta),
-          stretch.widths.lowerBound), stretch.widths.upperBound)
+        let pulled = anchor.frame.width + (anchor.movesLeft ? -delta : delta)
+        let width = min(max(pulled, stretch.widths.lowerBound), stretch.widths.upperBound)
+        let clamped = width != pulled
+        if clamped, !stretch.clamped {
+          ribbonProxyLimitPulse(stretch.layer, borderStyle: stretch.borderStyle)
+          if stretch.haptics { DispatchQueue.main.async { playAlignmentHaptic() } }
+        }
+        stretch.clamped = clamped
         let held = Rect(x: anchor.movesLeft ? anchor.frame.x + anchor.frame.width - width : anchor.frame.x,
           y: anchor.frame.y, width: width, height: anchor.frame.height)
         let frame = ribbonProxyLocal(held, in: stretch.area)

@@ -331,6 +331,29 @@ struct RibbonProxyTests {
     #expect(ribbonProxyEnteringStart(column(774), to: column(774), beside: [far, above, left]) == nil)
   }
 
+  @Test func fullWidthColumnSwapIsTheNeighbourCrossingBeneathIt() {
+    let area = Rect(x: 0, y: 0, width: 2560, height: 1440)
+    let column = Rect(x: 16, y: 40, width: 2528, height: 1384)
+    let left = Rect(x: -2528, y: 40, width: 2528, height: 1384)
+    let right = Rect(x: 2560, y: 40, width: 2528, height: 1384)
+    func swap(_ selected: (Rect, Rect), _ neighbour: (Rect, Rect)) -> CGFloat? {
+      ribbonColumnSwap(selected: WindowID(rawValue: 1), windows: [
+        RibbonProxyWindow(id: WindowID(rawValue: 1), appID: "a", processID: 1, from: selected.0, to: selected.1),
+        RibbonProxyWindow(id: WindowID(rawValue: 2), appID: "b", processID: 2, from: neighbour.0, to: neighbour.1),
+      ], area: area)?.direction
+    }
+    // Moved left, the column stays put while its left neighbour ends on its right.
+    #expect(swap((column, column), (left, right)) == -1)
+    #expect(swap((column, column), (right, left)) == 1)
+    // A narrower column, or one moving itself, already shows the move.
+    let narrow = Rect(x: 680, y: 40, width: 1200, height: 1384)
+    #expect(swap((narrow, narrow), (left, right)) == nil)
+    #expect(swap((column, Rect(x: 40, y: 40, width: 2528, height: 1384)), (left, right)) == nil)
+    // A neighbour staying on one side, or leaving with a workspace switch, swapped nothing.
+    #expect(swap((column, column), (left, left)) == nil)
+    #expect(swap((column, column), (left, Rect(x: 2560, y: -1400, width: 2528, height: 1384))) == nil)
+  }
+
   @Test func macOSActivatedSwitchSlidesLeavingWindowsOffVertically() {
     let leaving = WindowID(rawValue: 1), arriving = WindowID(rawValue: 2)
     let plan = windowProxyMotion(

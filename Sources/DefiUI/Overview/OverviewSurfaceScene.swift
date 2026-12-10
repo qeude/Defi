@@ -22,13 +22,19 @@ final class OverviewSurfaceScene {
   /// The inactive dim over each card, so the zoom starts and ends as the desktop shows it.
   private var dims: [WindowID: CALayer] = [:]
   private let dim: Float
+  /// Floating windows, which the desktop never dims.
+  private let floatingWindowIDs: Set<WindowID>
   /// The window left undimmed; a close takes the Overview's selection.
   var focusedWindowID: WindowID?
+  private let borderStyle: WindowBorderStyle?
+  /// The focused window's ring, fading with the zoom: the desktop draws it at either end.
+  private var ring: (id: WindowID, layer: CALayer)?
 
   init?(
     projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
     pictures: [WindowID: WindowPicture], windows: [WindowID: Window], cornerRadius: Double = 12,
-    dim: Float = 0, focusedWindowID: WindowID? = nil
+    dim: Float = 0, focusedWindowID: WindowID? = nil, floatingWindowIDs: Set<WindowID> = [],
+    borderStyle: WindowBorderStyle? = nil
   ) {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID }),
       !workspace.windows.isEmpty
@@ -65,6 +71,8 @@ final class OverviewSurfaceScene {
     self.cornerRadius = max(cornerRadius, 0)
     self.dim = dim
     self.focusedWindowID = focusedWindowID
+    self.floatingWindowIDs = floatingWindowIDs
+    self.borderStyle = borderStyle
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -114,7 +122,7 @@ final class OverviewSurfaceScene {
       item.masksToBounds = true
       if dim > 0 {
         let shade = overviewDimLayer(size: source.size)
-        shade.opacity = windowID == focusedWindowID ? 0 : dim
+        shade.opacity = windowID == focusedWindowID || floatingWindowIDs.contains(windowID) ? 0 : dim
         item.addSublayer(shade)
         dims[windowID] = shade
       }
@@ -125,6 +133,29 @@ final class OverviewSurfaceScene {
     self.entries = entries
     openingContentDescription = "surfaces:\(entries.count - fallbackIDs.count),cached:\(cachedCount),cards:\(fallbackIDs.count - cachedCount)"
     nativeFrames = frames.filter { id, _ in entries.contains { $0.0 == id } }
+    syncRing(opacity: 1)
+  }
+
+  private func lit(_ windowID: WindowID) -> Bool {
+    windowID == focusedWindowID || floatingWindowIDs.contains(windowID)
+  }
+
+  /// Rings the focused window's card, posed like it, at `opacity` when the ring is new.
+  private func syncRing(opacity: Float) {
+    guard ring?.id != focusedWindowID else { return }
+    ring?.layer.removeFromSuperlayer()
+    ring = nil
+    guard let borderStyle, let id = focusedWindowID, let (_, item, source, _) = entries.first(where: { $0.0 == id }),
+      let ringLayer = overviewFocusRingLayer(size: source.size, style: borderStyle, cornerRadius: cornerRadius)
+    else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    ringLayer.position = item.position
+    ringLayer.transform = item.transform
+    ringLayer.opacity = opacity
+    layer.insertSublayer(ringLayer, above: item)
+    CATransaction.commit()
+    ring = (id, ringLayer)
   }
 
   // Compact/placeholder layers only bridge the opening. The regular card owns
@@ -156,46 +187,38 @@ final class OverviewSurfaceScene {
   func finishOpening() -> Set<WindowID> {
     let released = fallbackIDs
     for (id, item, _, _) in entries where released.contains(id) { item.removeFromSuperlayer() }
+    if let ring, released.contains(ring.id) { ring.layer.removeFromSuperlayer(); self.ring = nil }
     entries.removeAll { released.contains($0.0) }
     nativeFrames = nativeFrames.filter { !released.contains($0.key) }
     fallbackIDs = []
     return released
   }
 
-  /// Takes the zoom `progress` of the way from the desktop to the Overview. Core Animation
-  /// glides between the fingers' samples at the display's rate rather than the trackpad's.
-  func setProgress(_ progress: Double, glide: TimeInterval) {
+  /// Puts the zoom `progress` of the way from the desktop to the Overview, where the fingers
+  /// hold it: set outright, so the cards follow them without trailing and nothing is allocated per event.
+  func setProgress(_ progress: Double) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for (_, item, source, target) in entries {
+    for (id, item, source, target) in entries {
       let lerp = { (from: CGFloat, to: CGFloat) in from + (to - from) * progress }
       let frame = CGRect(x: lerp(source.minX, target.minX), y: lerp(source.minY, target.minY),
         width: lerp(source.width, target.width), height: lerp(source.height, target.height))
-      let presented = item.presentation() ?? item
-      let from = (presented.position, presented.transform, presented.cornerRadius, presented.contentsRect)
+      item.removeAnimation(forKey: "overview-surface")
       item.position = frame.origin
       item.transform = CATransform3DMakeScale(frame.width / source.width, frame.height / source.height, 1)
       item.cornerRadius = cornerRadius * source.width / frame.width
       item.contentsRect = overviewAspectFillContentsRect(for: source.size, in: frame.size)
-      let position = CABasicAnimation(keyPath: "position")
-      position.fromValue = NSValue(point: from.0)
-      let transform = CABasicAnimation(keyPath: "transform")
-      transform.fromValue = NSValue(caTransform3D: from.1)
-      let radius = CABasicAnimation(keyPath: "cornerRadius")
-      radius.fromValue = from.2
-      let crop = CABasicAnimation(keyPath: "contentsRect")
-      crop.fromValue = NSValue(rect: from.3)
-      let group = CAAnimationGroup()
-      group.animations = [position, transform, radius, crop]
-      group.duration = glide
-      group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      group.preferredFrameRateRange = overviewAnimationFrameRate
-      // A frame composited before the commit lands draws the start, not the end.
-      group.beginTime = item.convertTime(CACurrentMediaTime(), from: nil)
-      group.fillMode = .backwards
-      item.add(group, forKey: "overview-surface")
+      if let ring, ring.id == id {
+        ring.layer.removeAllAnimations()
+        ring.layer.position = item.position
+        ring.layer.transform = item.transform
+        ring.layer.opacity = Float(1 - progress)
+      }
     }
-    fadeDims(toward: 1 - progress, duration: glide, timing: .easeOut)
+    for (id, shade) in dims {
+      shade.removeAnimation(forKey: "overview-dim")
+      shade.opacity = lit(id) ? 0 : dim * Float(min(max(1 - progress, 0), 1))
+    }
     CATransaction.commit()
   }
 
@@ -205,7 +228,7 @@ final class OverviewSurfaceScene {
     for (windowID, shade) in dims {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = (shade.presentation() ?? shade).opacity
-      shade.opacity = windowID == focusedWindowID ? 0 : dim * Float(min(max(share, 0), 1))
+      shade.opacity = lit(windowID) ? 0 : dim * Float(min(max(share, 0), 1))
       fade.duration = duration
       fade.timingFunction = CAMediaTimingFunction(name: timing)
       fade.preferredFrameRateRange = overviewAnimationFrameRate
@@ -216,11 +239,14 @@ final class OverviewSurfaceScene {
   }
 
   /// `lead` starts a zoom from rest that much later: its first frames reach the compositor
-  /// before its clock runs, as the ribbon's do.
-  func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0) {
+  /// before its clock runs, as the ribbon's do. A zoom the fingers let go of (`fromRest` false)
+  /// eases out only: easing in from a standstill braked the motion the fingers had under way.
+  func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
+    let timing: CAMediaTimingFunctionName = fromRest ? .easeInEaseOut : .easeOut
+    if !opening { syncRing(opacity: 0) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for (_, item, source, target) in entries {
+    for (id, item, source, target) in entries {
       // A closing zoom lands on the real window, which the filter never dims.
       if !opening { fadeOpacity(item, to: 1, duration: duration) }
       let start = opening ? source : target
@@ -256,14 +282,30 @@ final class OverviewSurfaceScene {
       let group = CAAnimationGroup()
       group.animations = [position, transform, radius, crop]
       group.duration = duration
-      group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      group.timingFunction = CAMediaTimingFunction(name: timing)
       group.preferredFrameRateRange = overviewAnimationFrameRate
       // A frame composited before the commit lands draws the start, not the end.
       group.beginTime = item.convertTime(CACurrentMediaTime() + lead, from: nil)
       group.fillMode = .backwards
       item.add(group, forKey: "overview-surface")
+      if let ring, ring.id == id {
+        // The ring rides its card and fades toward the desktop's own, which takes over at the end.
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = (ring.layer.presentation() ?? ring.layer).opacity
+        ring.layer.opacity = opening ? 0 : 1
+        let rides = CAAnimationGroup()
+        rides.animations = [position, transform, fade]
+        rides.duration = duration
+        rides.timingFunction = group.timingFunction
+        rides.preferredFrameRateRange = overviewAnimationFrameRate
+        rides.beginTime = group.beginTime
+        rides.fillMode = .backwards
+        ring.layer.position = item.position
+        ring.layer.transform = item.transform
+        ring.layer.add(rides, forKey: "overview-surface")
+      }
     }
-    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: .easeInEaseOut, lead: lead)
+    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead)
     CATransaction.commit()
   }
 
@@ -315,6 +357,27 @@ func overviewDimLayer(size: CGSize) -> CALayer {
   shade.frame = CGRect(origin: .zero, size: size)
   shade.backgroundColor = CGColor(gray: 0, alpha: 1)
   return shade
+}
+
+/// The desktop's focus ring around a zoom card of `size`, scaled with it; nil without a ring.
+/// It sits beside the card, which clips, so an outside ring is not cut off.
+func overviewFocusRingLayer(size: CGSize, style: WindowBorderStyle, cornerRadius: CGFloat) -> CALayer? {
+  guard let appearance = overviewWindowBorderAppearance(isSelected: true, style: style, scale: 1) else { return nil }
+  let holder = CALayer()
+  holder.name = "ring"
+  holder.anchorPoint = .zero
+  holder.bounds = CGRect(origin: .zero, size: size)
+  let ring = CALayer()
+  let outset = style.placement == .outside ? appearance.width : 0
+  ring.frame = CGRect(x: -outset, y: -outset, width: size.width + 2 * outset, height: size.height + 2 * outset)
+  ring.cornerRadius = cornerRadius + outset
+  ring.cornerCurve = .continuous
+  ring.borderWidth = appearance.width
+  let color = appearance.color
+  ring.borderColor = CGColor(srgbRed: CGFloat((color >> 16) & 255) / 255, green: CGFloat((color >> 8) & 255) / 255,
+    blue: CGFloat(color & 255) / 255, alpha: CGFloat(windowBorderAlpha(of: color)) / 255)
+  holder.addSublayer(ring)
+  return holder
 }
 
 /// A window-sized stand-in for a zoom transition. Without an image it keeps the

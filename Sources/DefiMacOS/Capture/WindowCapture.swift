@@ -798,7 +798,7 @@ final package class WindowCaptureCache {
       // Aged pictures refresh only with a landing, or on screen while the user is active.
       // Outstanding Overview refreshes stay selected across passes until attempted.
       return overviewRefreshes.contains(window.id)
-        || (afterLanding && now - picture.capturedAt > (window.distance == 0 ? 0.45 : 60))
+        || (afterLanding && now - picture.capturedAt > (window.distance == 0 ? ribbonProxyPictureFreshness : 60))
         || warm.contains(window.id)
     }.sorted { $0.distance < $1.distance }
     // The wallpaper gates every presentation, so it is captured first, once per

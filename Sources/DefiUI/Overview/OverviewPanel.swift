@@ -55,6 +55,8 @@ final class OverviewPanel {
   private var closingHoldGeneration: UInt64 = 0
   /// The fingers hold the zoom: a newer layout waits for them to let go.
   var surfaceHeld = false
+  /// The windows matched the scene when the fingers began zooming it back.
+  private var closingVerified = false
   /// While the zoom runs, the menu bar and Dock show through the panel as much as the desktop does.
   private var chromeMask: (mask: CALayer, strips: [CALayer])?
   private lazy var presentationProbe = OverviewPresentationProbe(host: rootView.layer)
@@ -243,20 +245,18 @@ final class OverviewPanel {
     surfaceStartPending = false
     surfaceTask?.cancel()
     surfaceTask = nil
-    // About two trackpad samples: smooth at 120 Hz without trailing the fingers.
-    let glide = 0.05
-    scene.setProgress(progress, glide: glide)
-    fadeGlass(to: progress, duration: glide)
-    coverChrome(progress, duration: glide)
+    scene.setProgress(progress)
+    fadeGlass(to: progress, duration: 0)
+    coverChrome(progress, duration: 0)
   }
 
   /// Plays the rest of the opening from the pose on screen.
-  func finishSurfaceOpening(duration: TimeInterval, lead: CFTimeInterval = 0) {
+  func finishSurfaceOpening(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
     guard openingTransitionInProgress, let scene = surfaceScene else { return }
     let generation = surfaceGeneration
     surfaceStartPending = false
     surfaceTask?.cancel()
-    scene.animate(opening: true, duration: duration, lead: lead)
+    scene.animate(opening: true, duration: duration, lead: lead, fromRest: fromRest)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     fadeGlass(to: 1, duration: duration, lead: lead)
     if chromeMask != nil { coverChrome(1, duration: duration) }
@@ -287,18 +287,22 @@ final class OverviewPanel {
 
   /// Lifts the open Overview's windows above its cards, so the fingers can zoom them back.
   func beginSurfaceClosing() -> Bool {
+    closingVerified = false
     guard !openingTransitionInProgress, let surfaceScene, let screen = window.screen,
       surfaceScene.matchesNativeFrames(screen: screen) else { return false }
     view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
     rootView.layer?.addSublayer(surfaceScene.layer)
     coverChrome(1, duration: 0)
+    closingVerified = true
     return true
   }
 
   /// Returns a zoom the fingers took back toward the desktop to the open Overview.
   func restoreSurfaceScene(duration: TimeInterval) {
     guard !openingTransitionInProgress, let surfaceScene else { return }
-    surfaceScene.animate(opening: true, duration: duration)
+    // Back open, the windows may move again before a later close.
+    closingVerified = false
+    surfaceScene.animate(opening: true, duration: duration, fromRest: false)
     MotionSignpost.span("overview-zoom", duration)
     fadeGlass(to: 1, duration: duration)
     coverChrome(1, duration: duration)
@@ -322,8 +326,10 @@ final class OverviewPanel {
   }
 
   func hideSurfaceSceneIfUnchanged(duration: TimeInterval, focusedWindowID: WindowID?, fromRest: Bool) -> Bool {
+    // The fingers zooming it back just checked the windows: no second WindowServer read at release.
     guard let surfaceScene, let screen = window.screen,
-      surfaceScene.matchesNativeFrames(screen: screen) else { return false }
+      (!fromRest && closingVerified) || surfaceScene.matchesNativeFrames(screen: screen) else { return false }
+    closingVerified = false
     surfaceScene.focusedWindowID = focusedWindowID
     // After a few seconds open, the compositor held a zoom started at once on its first frame
     // for 40 to 70 ms: it starts after that instead, unless the scene is already moving.
@@ -337,7 +343,7 @@ final class OverviewPanel {
     let generation = surfaceGeneration
     view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
     rootView.layer?.addSublayer(surfaceScene.layer)
-    surfaceScene.animate(opening: false, duration: duration, lead: lead)
+    surfaceScene.animate(opening: false, duration: duration, lead: lead, fromRest: fromRest)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
@@ -358,7 +364,7 @@ final class OverviewPanel {
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
     rootView.layer?.addSublayer(scene.layer)
-    scene.animate(duration: duration, lead: lead)
+    scene.animate(duration: duration, lead: lead, fromRest: fromRest)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
@@ -419,7 +425,14 @@ final class OverviewPanel {
   /// Compositor-driven with a 120 Hz preference: an AppKit animator stays on the main
   /// thread's clock and never asks ProMotion for more than 60 Hz.
   private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0) {
-    guard let layer = glassView.layer else { glassView.alphaValue = alpha; return }
+    guard let layer = glassView.layer, duration > 0 else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      glassView.layer?.removeAnimation(forKey: "overview-glass-fade")
+      glassView.alphaValue = alpha
+      CATransaction.commit()
+      return
+    }
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (layer.presentation() ?? layer).opacity
     fade.duration = duration
@@ -497,6 +510,7 @@ final class OverviewPanel {
 
   private func cancelSurfaceTransition(reason: String = "replaced") {
     surfaceHeld = false
+    closingVerified = false
     if openingTransitionInProgress {
       openingTransitionInProgress = false
       openingTransitionChanged?("interrupted(\(reason))")

@@ -66,7 +66,7 @@ struct PointerSettingsView: View {
         }
         Toggle(isOn: boolBinding("input", "haptics", input.haptics)) {
           SettingsInfoLabel(SettingsOption.haptics.title,
-            "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace.")
+            "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit.")
         }
           .settingsSearchTarget(.haptics)
         OverviewGestureSettings(model: model)

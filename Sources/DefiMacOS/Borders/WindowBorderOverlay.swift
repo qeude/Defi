@@ -171,7 +171,8 @@ final class BorderOverlay {
   /// Fades a dim in when `animated`, and drops one at once, so the focused window brightens at once.
   func setDim(_ opacity: Float, animated: Bool) {
     guard opacity != dimOpacity else { return }
-    let fades = animated && opacity > dimOpacity
+    // Hidden under a motion, nothing would show the fade: it lands at once.
+    let fades = animated && opacity > dimOpacity && !isPresentationHidden
     dimOpacity = opacity
     if opacity > 0, dimSurface == nil {
       let surface = BorderSegment(targetWindowNumber: targetWindowNumber, now: now, fills: true)
@@ -499,7 +500,7 @@ private final class BorderSegment {
     if !hidden, let pending = pendingPanelFrame {
       pendingPanelFrame = nil
       if !appKitFramesMatch(panel.frame, pending) {
-        MotionSignpost.cause("border-frame") { panel.setFrame(pending, display: false) }
+        setPanelFrame(pending)
       }
     }
     // Both: AppKit rewrites a layer-backed view's layer visibility on its next update,
@@ -542,7 +543,7 @@ private final class BorderSegment {
         pendingPanelFrame = targetFrame
       } else {
         pendingPanelFrame = nil
-        MotionSignpost.cause("border-frame") { panel.setFrame(targetFrame, display: false) }
+        setPanelFrame(targetFrame)
       }
     }
 
@@ -657,6 +658,7 @@ private final class BorderSegment {
     guard !orderedIn, !orderingSuspended else { return }
     panel.alphaValue = 0
     orderForCurrentStacking()
+    ribbonProxyClearEventShape?(panel.windowNumber)
     orderedIn = true
   }
 
@@ -686,7 +688,7 @@ private final class BorderSegment {
       pendingPanelFrame = expectedFrame
     } else if !appKitFramesMatch(panel.frame, expectedFrame) {
       pendingPanelFrame = nil
-      MotionSignpost.cause("border-frame") { panel.setFrame(expectedFrame, display: false) }
+      setPanelFrame(expectedFrame)
     }
     let wasOrderedIn = orderedIn
     ensureOrderedIn()
@@ -737,7 +739,7 @@ private final class BorderSegment {
       pendingPanelFrame = compactBounds
     } else {
       pendingPanelFrame = nil
-      MotionSignpost.cause("border-frame") { panel.setFrame(compactBounds, display: false) }
+      setPanelFrame(compactBounds)
     }
     frame = nil
     backingScale = 1
@@ -761,6 +763,14 @@ private final class BorderSegment {
         panel.order(.above, relativeTo: targetWindowNumber)
       }
     }
+  }
+
+  /// The pointer never hit-tests these panels, a full-window dim least of all: an empty event
+  /// shape, set again when the size changes, keeps WindowServer from routing moves to them.
+  private func setPanelFrame(_ frame: CGRect) {
+    let resized = panel.frame.size != frame.size
+    MotionSignpost.cause("border-frame") { panel.setFrame(frame, display: false) }
+    if resized { ribbonProxyClearEventShape?(panel.windowNumber) }
   }
 
   private func appKitRect(for frame: Rect) -> CGRect {
@@ -853,8 +863,16 @@ private final class BorderOpacityFades: NSObject {
   func add(_ fade: BorderOpacityFade, view: NSView) {
     fades.append(fade)
     guard link == nil else { return }
-    let link = view.displayLink(target: self, selector: #selector(step))
-    link.preferredFrameRateRange = borderFrameRateRange(for: view)
+    // A dim panel created for this fade is not on a screen yet; its view's link would never
+    // tick and the fade would only snap to its end.
+    let link: CADisplayLink
+    if view.window?.screen == nil, let screen = NSScreen.main ?? NSScreen.screens.first {
+      link = screen.displayLink(target: self, selector: #selector(step))
+      link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
+    } else {
+      link = view.displayLink(target: self, selector: #selector(step))
+      link.preferredFrameRateRange = borderFrameRateRange(for: view)
+    }
     link.add(to: .main, forMode: .common)
     self.link = link
   }

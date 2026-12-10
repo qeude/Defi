@@ -36,6 +36,8 @@ public final class MacOSPlatform {
   public var windowProxySpring = AnimationConfig() {
     didSet { if oldValue != windowProxySpring { RibbonProxyStore.shared.spring = windowProxySpring } }
   }
+  /// `input.haptics`: a mouse resize taps the trackpad as the window meets its width limit.
+  public var windowProxyHaptics = false
   public var windowProxyMonitors: [WindowProxyMonitor] = []
   /// Windows the layout floats, including those floated by command, which the snapshot cannot see.
   public var layoutFloatingWindowIDs: Set<WindowID> = [] {
@@ -162,6 +164,7 @@ public final class MacOSPlatform {
     let maximumWidth = window?.maximumTiledWidth ?? .infinity
     let minimumWidth = min(max(window?.minimumTiledWidth ?? 0, 240), maximumWidth)
     presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth,
+      haptics: windowProxyHaptics && leftDragFromTrackpad.load(ordering: .relaxed),
       windows: windowProxyCarryWindows(monitor), viewport: monitor.viewport,
       slot: previousLogicalRibbonFrames[windowID], generation: frameSubmissionGeneration)
     // A drag event arrives every frame: a refused carry waits instead of re-reading the
