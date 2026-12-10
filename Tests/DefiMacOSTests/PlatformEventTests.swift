@@ -472,9 +472,9 @@ struct PlatformEventTests {
     #expect(!applicationLifecycleRefreshDelays(for: .space).isEmpty)
     #expect(applicationLifecycleRetryInvalidation(for: .application, processID: 7, knownWindowCount: nil) == .process(7))
     #expect(applicationLifecycleRetryInvalidation(for: .application, processID: 7, knownWindowCount: 0) == .process(7))
-    #expect(applicationLifecycleRetryInvalidation(for: .application, processID: 7, knownWindowCount: 1) == .full)
+    #expect(applicationLifecycleRetryInvalidation(for: .application, processID: 7, knownWindowCount: 1) == .none)
     #expect(applicationLifecycleRetryInvalidation(for: .application, processID: nil, knownWindowCount: nil) == .full)
-    #expect(applicationLifecycleRetryInvalidation(for: .applicationTerminated, processID: 7, knownWindowCount: nil) == .full)
+    #expect(applicationLifecycleRetryInvalidation(for: .applicationTerminated, processID: 7, knownWindowCount: nil) == .process(7))
     #expect(applicationLifecycleRefreshDelays(for: .applicationVisibility) == [50, 150, 350, 700])
     #expect(nativeFocusRefreshDelays.last == 3_500)
     #expect(applicationLifecycleRetryInvalidation(for: .applicationVisibility, processID: 7, knownWindowCount: 3) == .process(7))
@@ -1826,7 +1826,7 @@ struct PlatformEventTests {
 
   @Test(
     arguments: [
-      (PlatformEventKind.applicationTerminated, pid_t(42), WindowSnapshotInvalidation.full),
+      (PlatformEventKind.applicationTerminated, pid_t(42), WindowSnapshotInvalidation.process(42)),
       (.applicationTerminated, nil, .full),
       (.windows, 7, .process(7)),
       (.windows, nil, .full),

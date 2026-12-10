@@ -152,6 +152,8 @@ final class SnapshotEngine: @unchecked Sendable {
         }
       default: break
       }
+      if let processID, kind == .applicationTerminated { storage.terminatedProcessIDs.insert(processID) }
+      if let processID, kind == .application { storage.terminatedProcessIDs.remove(processID) }
       if kind == .applicationTerminated || (kind == .windows && windowID != nil) {
         let invalidated = kind == .applicationTerminated
           ? Set(storage.processIDs.compactMap { $0.value == processID ? $0.key : nil })

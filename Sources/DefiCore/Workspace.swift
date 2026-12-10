@@ -194,9 +194,9 @@ public func removeWindow(
   // Measured with its window, whose own size may set the column's width.
   let shift =
     workspace.columns[columnIndex].windows.count == 1 && columnIndex < workspace.focusedColumn
-    ? columnLayoutWidths(
+    ? columnWidthsInViewports(
       workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings
-    )[columnIndex] / stripViewport(viewport, settings: settings).width
+    )[columnIndex]
     : 0
   workspace.columns[columnIndex].windows.remove(at: windowIndex)
   workspace.columns[columnIndex].windowHeights?[windowID] = nil
@@ -406,7 +406,10 @@ public func joinFocusedWindow(
   case .up, .down, .first, .last:
     throw LayoutError.unsupportedDirection
   }
-  guard let targetColumnIndex else { return }
+  // Windows cross a pinned column's edge only through pin commands, as moves do.
+  guard let targetColumnIndex, workspace.columns[sourceColumnIndex].pin == nil,
+    workspace.columns[targetColumnIndex].pin == nil
+  else { return }
 
   let sourceWindowIndex = workspace.columns[sourceColumnIndex].focusedWindow
   guard workspace.columns[sourceColumnIndex].windows.indices.contains(sourceWindowIndex) else {
@@ -454,7 +457,7 @@ public func unjoinFocusedWindow(
   guard workspace.columns.indices.contains(columnIndex) else {
     throw LayoutError.emptyWorkspace
   }
-  let insertionIndex: Int
+  var insertionIndex: Int
   switch direction {
   case .left, .previous:
     insertionIndex = columnIndex
@@ -462,6 +465,12 @@ public func unjoinFocusedWindow(
     insertionIndex = columnIndex + 1
   case .up, .down, .first, .last:
     throw LayoutError.unsupportedDirection
+  }
+  // A window leaving a pinned stack joins the strip beside it, never past its edge.
+  switch workspace.columns[columnIndex].pin {
+  case .left: insertionIndex = columnIndex + 1
+  case .right: insertionIndex = columnIndex
+  case nil: break
   }
   guard workspace.columns[columnIndex].windows.count > 1 else { return }
 
@@ -524,7 +533,8 @@ public func swapFocusedWindow(
     throw LayoutError.unsupportedDirection
   }
   guard workspace.columns.indices.contains(targetColumnIndex),
-    !workspace.columns[targetColumnIndex].windows.isEmpty
+    !workspace.columns[targetColumnIndex].windows.isEmpty,
+    workspace.columns[sourceColumnIndex].pin == nil, workspace.columns[targetColumnIndex].pin == nil
   else { return }
   let sourceRow = workspace.columns[sourceColumnIndex].focusedWindow
   guard workspace.columns[sourceColumnIndex].windows.indices.contains(sourceRow) else {

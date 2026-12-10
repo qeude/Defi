@@ -143,6 +143,8 @@ struct DiscoveryPerformanceTests {
     let lifecyclePlatform = NavigationActor.shared.queue.sync {
       NavigationActor.assumeIsolated { MacOSPlatform() }
     }
+    // Only a quit app Defi read keeps a tail.
+    lifecyclePlatform.applicationWindowCounts = [41: 0]
     let lifecycleClock = VirtualObservationClock()
     lifecycleClock.attach(lifecyclePlatform)
     lifecyclePlatform.observationMeasurementAccess!.receive!(.application, 41, nil)

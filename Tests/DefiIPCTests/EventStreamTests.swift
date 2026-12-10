@@ -179,6 +179,24 @@ struct EventStreamTests {
   }
 
   @Test
+  func `Subscriber after unpublished changes waits for the fresh state`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.publish(makeState())
+    #expect(!hub.hasSubscribers)
+    // Nobody listened, so the daemon skipped a change: the kept state is stale.
+    hub.forget()
+    hub.subscribe(server)
+    hub.publish(makeState(focusedColumn: 1))
+
+    let snapshot = try readEvents(from: client, count: 1)
+    #expect(snapshot.map(\.event) == ["snapshot"])
+    #expect(snapshot.first?.windows?.first(where: \.focused)?.id == 3)
+    #expect(hub.hasSubscribers)
+  }
+
+  @Test
   func `Subscriber that falls behind is disconnected`() throws {
     let (server, client) = try socketPair()
     defer { Darwin.close(client) }

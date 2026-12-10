@@ -97,6 +97,9 @@ final class AXFrameCoordinator: @unchecked Sendable {
     [UInt64: Set<WindowID>] = [:]
   var latestWriteSucceededByWindowID: [WindowID: Bool] = [:]
   var traceEntries: [String] = []
+  /// The oldest entry once `traceEntries` holds `traceCapacity`.
+  var traceStart = 0
+  let traceCapacity = 512
   var lastFrameDurationMS = 0.0
   var maximumFrameDurationMS = 0.0
   var slowFrameCount = 0
@@ -485,6 +488,14 @@ final class AXFrameCoordinator: @unchecked Sendable {
     lock.unlock()
   }
 
+  /// Every window's write history under one lock, for a layout that reads it per window.
+  func writeHistory() -> (completedPositions: [WindowID: CGPoint], completedSizes: [WindowID: CGSize],
+    unconfirmedPositions: [WindowID: CGPoint], latestWriteSucceeded: [WindowID: Bool]) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (completedPositions, completedSizes, unconfirmedPositions, latestWriteSucceededByWindowID)
+  }
+
   func completedPosition(for windowID: WindowID) -> CGPoint? {
     lock.lock()
     defer { lock.unlock() }
@@ -555,7 +566,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var trace: String {
     lock.lock()
     defer { lock.unlock() }
-    return traceEntries.joined(separator: "\n")
+    return (traceEntries[traceStart...] + traceEntries[..<traceStart]).joined(separator: "\n")
   }
 
   func recordTrace(_ event: String) {

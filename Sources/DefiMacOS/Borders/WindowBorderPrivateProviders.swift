@@ -218,7 +218,10 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
     guard let rawWindowID = UInt32(exactly: windowID.rawValue),
       let (minimum, maximum, _) = rawConstraints(for: rawWindowID)
     else {
-      constraintsDisabled = true
+      // A window that closed between its event and this read is not a backend failure.
+      if let rawWindowID = UInt32(exactly: windowID.rawValue), windowExists(rawWindowID) {
+        constraintsDisabled = true
+      }
       constraintFallbackCount += 1
       return nil
     }
@@ -377,9 +380,5 @@ final class WindowCornerRadiusProvider {
 
 @Sendable
 func publicWindowExists(_ windowID: UInt32) -> Bool {
-  let ids = [CGWindowID(windowID)] as CFArray
-  guard let descriptions = CGWindowListCreateDescriptionFromArray(ids) as? [[CFString: Any]] else {
-    return false
-  }
-  return !descriptions.isEmpty
+  !ribbonProxyWindowDescriptions([windowID]).isEmpty
 }

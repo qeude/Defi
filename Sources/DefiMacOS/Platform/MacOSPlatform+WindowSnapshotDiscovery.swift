@@ -158,12 +158,15 @@ extension SnapshotEngine {
       var cachedSnapshotWindowIDs = Set<WindowID>()
   
       var deferredReadProcessIDs = Set<pid_t>()
+      // Reported quit: dropped as an inventory reread would, without rereading every app.
+      let terminatedProcessIDs = withLockedStorage { $0.terminatedProcessIDs }
       let ownProcessID = ProcessInfo.processInfo.processIdentifier
       // Defi is regular only while its Settings window is open; that window is tiled.
       let readsOwnProcess = NSRunningApplication.current.activationPolicy == .regular
       func reuseCachedProcess(_ processID: pid_t) -> Bool {
         // Once Settings closes, Defi drops out of the cache so its next opening reads afresh.
         guard processID != ownProcessID || readsOwnProcess,
+          !terminatedProcessIDs.contains(processID),
           let cachedApplication = previousApplications[processID] else { return false }
         let cachedWindows = previousWindowsByProcess[processID] ?? []
         let cachedElements = cachedWindows.compactMap { window in
@@ -315,6 +318,7 @@ extension SnapshotEngine {
       for runningApplication in runningApplications {
         let processID = runningApplication.processID
         guard processID > 0, processID != ownProcessID || readsOwnProcess else { continue }
+        if runningApplication.application == nil, terminatedProcessIDs.contains(processID) { continue }
         if preparedIncremental?.deferredProcessIDs.contains(processID) == true || !shouldReadProcess(processID),
           reuseCachedProcess(processID)
         {

@@ -144,6 +144,8 @@ final class Daemon {
   var lastWorkspacePublishDisplayOrder: [MonitorID] = []
   var lastWorkspacePublishFocusedMonitorID: MonitorID?
   var lastWorkspacePublishIcons: [String: String] = [:]
+  let workspaceStateEncoder = JSONEncoder()
+  var lastMenuBarUpdate: (monitors: [MenuMonitor], config: MenuBarConfig)?
   var timer: DispatchSourceTimer?
   var timerFrequencyHz = 2.0
   var tickScheduled = false
@@ -515,11 +517,13 @@ final class Daemon {
       pendingCommandFocusInputTimestamp.map {
         latestFocusIntentTimestamp > $0
       } ?? true
-    if liveBorderGesture {
+    // A selection or a scroll bar held down moves no window: it keeps the follow-up rate.
+    let windowGestureLive = liveBorderGesture
+      && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || platform.leftPressMovesWindow)
+    if windowGestureLive {
       setTimerFrequency(min(activeDisplayRefreshRate, 120))
       advanceDragEdgeScroll()
-    }
-    if !liveBorderGesture {
+    } else {
       // Defi's own moves under the overlay would bounce back as notifications mid-motion.
       if frameNotificationsSuspended && !platform.windowProxiesMoving {
         platform.enqueuePresentation { $0.presentSetFrameNotificationsEnabled(true) }

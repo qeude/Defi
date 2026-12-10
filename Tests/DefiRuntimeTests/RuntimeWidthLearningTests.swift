@@ -699,4 +699,21 @@ struct RuntimeWidthLearningTests {
     #expect(try changedState(after: command, on: monitorID, from: state, viewports: viewports) == nil)
     #expect(resizeRefusal(command, on: monitorID, state: state, viewports: viewports) == expected)
   }
+
+  @Test
+  func `A refused resize leaves the strip where it is on any monitor width`() throws {
+    var (state, _) = try singleWindowState(width: .pixels(300))
+    try discoverWindow(
+      Window(id: WindowID(rawValue: 2), appID: "terminal", title: "Terminal",
+        frame: Rect(x: 512, y: 12, width: 476, height: 676), monitorID: monitorID),
+      decision: RuleDecision(), state: &state)
+    state.monitors[0].workspaces[0].columns[1].width = .fraction(1)
+    state.monitors[0].workspaces[0].focusedColumn = 1
+    let wide = Rect(x: 0, y: 0, width: 2_000, height: 700)
+    state.monitors[0].workspaces[0].targetScrollOffset = focusedColumnLeftScrollOffset(
+      workspace: state.monitors[0].workspaces[0], viewport: wide,
+      windows: Array(state.windows.values), settings: state.layout)
+    let command = Command.setColumnWidth(.adjust(.fraction(0.1)))
+    #expect(try changedState(after: command, on: monitorID, from: state, viewports: [monitorID: wide]) == nil)
+  }
 }

@@ -97,15 +97,19 @@ final class RibbonProxyRenderer {
   func prepareSurface(area: Rect, display: CGDirectDisplayID) -> RibbonProxyLayers? {
     guard enabled else { return nil }
     let appKitFrame = appKitFrame(area)
+    let created = panels[display] == nil
     let panel = panels[display] ?? Self.overlayPanel(frame: appKitFrame)
     panels[display] = panel
-    if panel.frame != appKitFrame { panel.setFrame(appKitFrame, display: false) }
+    let reframed = panel.frame != appKitFrame
+    if reframed { panel.setFrame(appKitFrame, display: false) }
     guard let root = panel.contentView?.layer, let backdrop = root.sublayers?.first else { return nil }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     root.frame = CGRect(origin: .zero, size: appKitFrame.size)
     root.isHidden = true
     CATransaction.commit()
-    if !panel.isVisible { panel.orderFrontRegardless() }
+    let ordered = !panel.isVisible
+    if ordered { panel.orderFrontRegardless() }
+    if created || reframed || ordered { ribbonProxyClearEventShape?(panel.windowNumber) }
     return RibbonProxyLayers(root: root, backdrop: backdrop, area: area)
   }
 
@@ -1657,6 +1661,36 @@ func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
     NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
   }
 }
+
+// Private and optional, on Defi's own overlay only: an empty event shape leaves WindowServer no
+// part of the always-ordered panel to route the pointer to. Missing symbols keep the panel as is.
+private let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
+  typealias Connection = @convention(c) () -> Int32
+  typealias NewRegion = @convention(c) (UnsafeMutablePointer<OpaquePointer?>) -> Int32
+  typealias SetShape = @convention(c) (Int32, UInt32, OpaquePointer) -> Int32
+  typealias ReleaseRegion = @convention(c) (OpaquePointer) -> Int32
+  let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+  func symbol(_ names: String...) -> UnsafeMutableRawPointer? {
+    names.lazy.compactMap { dlsym(skyLight, $0) }.first
+  }
+  guard skyLight != nil,
+    let connection = symbol("SLSMainConnectionID", "CGSMainConnectionID"),
+    let setShape = symbol("SLSSetWindowEventShape", "CGSSetWindowEventShape"),
+    let newRegion = symbol("CGSNewEmptyRegion", "SLSNewEmptyRegion"),
+    let releaseRegion = symbol("CGSReleaseRegion", "SLSReleaseRegion")
+  else { return nil }
+  let connectionID = unsafeBitCast(connection, to: Connection.self)
+  let setEventShape = unsafeBitCast(setShape, to: SetShape.self)
+  let newEmptyRegion = unsafeBitCast(newRegion, to: NewRegion.self)
+  let release = unsafeBitCast(releaseRegion, to: ReleaseRegion.self)
+  return { windowNumber in
+    guard let windowID = UInt32(exactly: windowNumber), windowID > 0 else { return }
+    var region: OpaquePointer?
+    guard newEmptyRegion(&region) == 0, let region else { return }
+    defer { _ = release(region) }
+    _ = setEventShape(connectionID(), windowID, region)
+  }
+}()
 
 // Private, read-only and optional: SkyLight's window capture reads the window's
 // own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs

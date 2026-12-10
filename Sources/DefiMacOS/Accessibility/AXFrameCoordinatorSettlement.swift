@@ -423,12 +423,17 @@ extension AXFrameCoordinator {
 
   func appendTraceLocked(_ event: String) {
     let uptime = ProcessInfo.processInfo.systemUptime
-    traceEntries.append(String(format: "%.6f %@", uptime, event))
-    if traceEntries.count > 512 {
-      traceEntries.removeFirst(traceEntries.count - 512)
+    let entry = String(format: "%.6f %@", uptime, event)
+    // A ring: once full, the oldest entry is overwritten in place.
+    if traceEntries.count < traceCapacity {
+      traceEntries.append(entry)
+    } else {
+      traceEntries[traceStart] = entry
+      traceStart = (traceStart + 1) % traceCapacity
     }
-    if traceEventIsDiagnosticAnomaly(event) {
-      diagnosticAnomalyHandler?(uptime, event)
+    // Delivered outside the coordinator's lock, which every caller here holds.
+    if traceEventIsDiagnosticAnomaly(event), let handler = diagnosticAnomalyHandler {
+      DispatchQueue.global(qos: .utility).async { handler(uptime, event) }
     }
   }
 }

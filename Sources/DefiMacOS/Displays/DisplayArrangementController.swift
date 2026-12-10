@@ -62,6 +62,7 @@ public final class DisplayArrangementController {
     self.pointerRouter = pointerRouter
     self.stateURL = stateURL
     self.sessionID = sessionID
+    Self.flushPersistence()
     if let stateURL, let data = try? Data(contentsOf: stateURL),
       let stored = try? JSONDecoder().decode(StoredDisplayArrangement.self, from: data),
       stored.version == 2, stored.sessionID == sessionID,
@@ -251,6 +252,7 @@ public final class DisplayArrangementController {
 
   @discardableResult
   public func restore() -> [MonitorID: Rect] {
+    defer { Self.flushPersistence() }
     pointerRouter.update(technical: [:], desk: [:])
     let current = readFrames()
     guard !deskFrames.isEmpty else { return current }
@@ -272,16 +274,21 @@ public final class DisplayArrangementController {
       sessionID: sessionID, technical: appliedFrames, identities: appliedIdentities, desk: deskFrames
     )
     guard updated != savedState else { return }
-    do {
-      try FileManager.default.createDirectory(
-        at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true
-      )
-      try JSONEncoder().encode(updated).write(to: stateURL, options: .atomic)
-      savedState = updated
-    } catch {
-      FileHandle.standardError.write(Data("[defi] display arrangement persistence failed: \(error)\n".utf8))
+    savedState = updated
+    displayArrangementWrites.async {
+      do {
+        try FileManager.default.createDirectory(
+          at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(updated).write(to: stateURL, options: .atomic)
+      } catch {
+        FileHandle.standardError.write(Data("[defi] display arrangement persistence failed: \(error)\n".utf8))
+      }
     }
   }
+
+  /// Waits for arrangement writes already queued, so a reader sees the latest file.
+  public static func flushPersistence() { displayArrangementWrites.sync {} }
 
   static func currentFrames() -> [MonitorID: Rect] {
     var count: UInt32 = 0
@@ -320,7 +327,9 @@ public final class DisplayArrangementController {
   }
 }
 
-private struct StoredDisplayArrangement: Codable, Equatable {
+private let displayArrangementWrites = DispatchQueue(label: "defi.display-arrangement.writes", qos: .utility)
+
+private struct StoredDisplayArrangement: Codable, Equatable, Sendable {
   var version = 2
   let sessionID: String
   let technical: [MonitorID: Rect]

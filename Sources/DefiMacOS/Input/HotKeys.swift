@@ -686,10 +686,13 @@ final class InputMonitor: @unchecked Sendable {
         matches: hasRegisteredHotKeys && bits != 0 && bits == cheatsheetModifierBits && !keyboardCaptured(),
         released: bits == 0
       ))
-    } else if type == .keyDown {
-      deliverCheatsheet(.keyDown(modifiersHeld: hotKeyModifierBits(event.flags) != 0))
-    } else if eventIsMouseButtonDown(type) {
-      deliverCheatsheet(.dismiss)
+    } else if type == .keyDown || eventIsMouseButtonDown(type) {
+      // Without a modifier held or the sheet shown, a key or a click changes nothing in its
+      // state (flag changes already cleared it): plain typing and clicks stay on this thread.
+      let modifiersHeld = hotKeyModifierBits(event.flags) != 0
+      if modifiersHeld || lock.withLock({ cheatsheetVisible }) {
+        deliverCheatsheet(type == .keyDown ? .keyDown(modifiersHeld: modifiersHeld) : .dismiss)
+      }
     }
     guard isKeyDown else {
       return Unmanaged.passUnretained(event)

@@ -164,7 +164,9 @@ extension Daemon {
       platform.enqueuePresentation { $0.presentSetFrameNotificationsEnabled(false) }
       frameNotificationsSuspended = true
     }
-    setTimerFrequency(min(activeDisplayRefreshRate, 120))
+    // The overlay runs the motion on its own display link: ticks keep the follow-up rate,
+    // and only a held window (tick()) asks for the display's.
+    scheduleTick()
   }
 
   func snapScrollOffsetsToTargets() {

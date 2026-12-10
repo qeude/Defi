@@ -72,11 +72,13 @@ public func displayPointerDestination(
     let source = technical[sourceID], let logical = desk[sourceID]
   else { return nil }
   let localX = x - source.x, localY = y - source.y
+  // Only from the edge pixel itself, pushed past it: the pixel beside it (a resize
+  // handle, the Dock, a hot corner) stays reachable.
   let edges: [(Direction, Bool)] = [
-    (.left, localX <= 1 && deltaX < 0),
-    (.right, localX >= source.width - 2 && deltaX > 0),
-    (.up, localY <= 1 && deltaY < 0),
-    (.down, localY >= source.height - 2 && deltaY > 0),
+    (.left, localX < 1 && localX + deltaX < 0),
+    (.right, localX >= source.width - 1 && localX + deltaX > source.width - 1),
+    (.up, localY < 1 && localY + deltaY < 0),
+    (.down, localY >= source.height - 1 && localY + deltaY > source.height - 1),
   ]
   for (direction, crossing) in edges where crossing {
     var edgeX = x, edgeY = y

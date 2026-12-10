@@ -88,6 +88,7 @@ public final class MacOSPlatform {
   public func endWindowProxyPreview() { windowProxyPreview = nil }
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
+  public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
   /// A light trackpad tap as a dragged window's drop slot moves, for a trackpad drag
   /// only: macOS plays it on a Force Touch trackpad even while a mouse drags.
   public func playDropSlotHaptic() {
@@ -143,6 +144,7 @@ public final class MacOSPlatform {
   /// Hands a tiled window dragged by the pointer to the overlay: its proxy follows the
   /// pointer over every window drawn where it is now.
   public func carryWindowProxy(_ windowID: WindowID, stretches: Bool) {
+    leftPressMovesWindowFlag.store(true, ordering: .relaxed)
     if RibbonProxyPresenter.isCarrying {
       if hostWindowProxyPreview() { presentPendingWindowProxyPreview() }
       return
@@ -231,6 +233,7 @@ public final class MacOSPlatform {
         && ((frame.x - 8)...(frame.x + 3) ~= Double(pointer.x)
           || (frame.x + frame.width - 3)...(frame.x + frame.width + 8) ~= Double(pointer.x))
       pressedWindow = (windowID, frame, onSideEdge ? Double(pointer.x) : nil)
+      if onSideEdge { leftPressMovesWindowFlag.store(true, ordering: .relaxed) }
       return
     }
     guard let (pressedID, start, edgePointerX) = pressedWindow, pressedID == windowID else { return }
@@ -328,6 +331,14 @@ public final class MacOSPlatform {
 
   nonisolated public func accessibilityTrusted(prompt: Bool) -> Bool {
     return snapshotEngine.accessibilityTrusted(prompt: prompt)
+  }
+
+  /// For `status`: the last answer, asked again off the navigation actor for the next call.
+  nonisolated public var accessibilityTrustedForStatus: Bool {
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      self?.statusAccessibilityTrust.store(AXIsProcessTrusted(), ordering: .relaxed)
+    }
+    return statusAccessibilityTrust.load(ordering: .relaxed)
   }
 
   @MainActor public func snapshot(config: Config) -> DesktopSnapshot {
@@ -462,6 +473,7 @@ public final class MacOSPlatform {
   }
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
+  nonisolated let statusAccessibilityTrust = Atomic<Bool>(AXIsProcessTrusted())
   nonisolated let focusWriter = AXFocusWriter()
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
   @MainActor lazy var windowIDProvider = AXWindowIDProvider()

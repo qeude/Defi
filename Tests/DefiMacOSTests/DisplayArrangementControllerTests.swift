@@ -54,7 +54,10 @@ struct DisplayArrangementControllerTests {
   @Test
   func incompleteDisplayListDoesNotOverwriteSavedArrangement() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     let desk = [
       first: Rect(x: 0, y: 0, width: 1_000, height: 700),
@@ -69,18 +72,23 @@ struct DisplayArrangementControllerTests {
     }
     let initial = controller()
     #expect(initial.reconcile())
+    DisplayArrangementController.flushPersistence()
     let saved = try Data(contentsOf: stateURL)
     current = [second: desk[second]!]
     let pending = controller()
     #expect(!pending.reconcile())
     #expect(pending.needsReconciliation)
+    DisplayArrangementController.flushPersistence()
     #expect(try Data(contentsOf: stateURL) == saved)
   }
 
   @Test
   func restartRetainsPointerCrossingsWhenMacOSKeepsTheTechnicalArrangement() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     let desk = [
       first: Rect(x: -1_512, y: 50, width: 1_512, height: 982),
@@ -362,7 +370,10 @@ struct DisplayArrangementControllerTests {
   @Test
   func `A committed staircase never replaces the desk after a failed apply`() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     let desk = [
       first: Rect(x: 0, y: 0, width: 2_560, height: 1_440),
@@ -402,7 +413,10 @@ struct DisplayArrangementControllerTests {
   @Test
   func `A staircase without a desk record stays ambiguous until the user rearranges`() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     var current = [
       first: Rect(x: 0, y: 0, width: 2_560, height: 1_440),
@@ -452,7 +466,10 @@ struct DisplayArrangementControllerTests {
   @Test
   func `A corrupted desk record is never adopted for the staircase`() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     var current = [
       first: Rect(x: 0, y: 0, width: 2_560, height: 1_440),
@@ -466,6 +483,7 @@ struct DisplayArrangementControllerTests {
       )
     }
     _ = controller().reconcile()
+    DisplayArrangementController.flushPersistence()
     let saved = try String(contentsOf: stateURL, encoding: .utf8)
     try saved.replacingOccurrences(of: "1512", with: "0").write(to: stateURL, atomically: true, encoding: .utf8)
     let restarted = controller()
@@ -630,7 +648,10 @@ struct DisplayArrangementControllerTests {
   @Test
   func `A restart without the hardware identity recovers the saved desk`() throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    defer {
+      DisplayArrangementController.flushPersistence()
+      try? FileManager.default.removeItem(at: directory)
+    }
     let stateURL = directory.appending(path: "arrangement.json")
     let desk = [
       first: Rect(x: 0, y: 0, width: 1_512, height: 982),

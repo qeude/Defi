@@ -22,6 +22,9 @@ delayed 8 of 32 motion starts past the slowest start of the always-ordered
 overlay (up to 75 ms, once 162 ms) and raised late frames from 104 to 135 over
 four trials. Alpha 0 or resetting `ignoresMouseEvents` kept most of the pointer
 cost.
+The panel now also gets an empty event shape through `SLSSetWindowEventShape`,
+resolved at run time and skipped when missing, so WindowServer has no region to
+hit-test; its effect on that pointer cost is not measured yet.
 
 ## Measured limit
 

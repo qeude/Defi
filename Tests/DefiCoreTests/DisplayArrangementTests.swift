@@ -49,6 +49,14 @@ struct DisplayArrangementTests {
     ))
     #expect(back.monitorID == laptop)
     #expect(back.y == left.y + 200)
+    // One pixel short of the edge (a resize handle, the Dock), the pointer stays.
+    #expect(displayPointerDestination(
+      x: 1, y: 250, deltaX: -1, deltaY: 0, technical: technical, desk: desk
+    ) == nil)
+    #expect(displayPointerDestination(
+      x: left.x + left.width - 2, y: left.y + 200, deltaX: 1, deltaY: 0,
+      technical: technical, desk: desk
+    ) == nil)
   }
 
   @Test

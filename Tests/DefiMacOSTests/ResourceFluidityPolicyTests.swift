@@ -99,4 +99,33 @@ struct ResourceFluidityPolicyTests {
     #expect(fixture.state.withLock { $0.listCalls[42] } == 1)
     #expect(fixture.state.withLock { $0.listCalls[41] ?? 0 } == 0)
   }
+
+  /// A quit app is read alone, not with every app: that read must still drop it.
+  @MainActor @Test func quitApplicationLeavesOnItsOwnRefresh() {
+    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let engine = platform.snapshotEngine
+    let fixture = DiscoveryReadFixture()
+    fixture.revealsNewWindow = false
+    engine.discoveryMeasurementAccess = fixture.access()
+    engine.applications = [41: AXUIElementCreateApplication(-41), 42: AXUIElementCreateApplication(-42)]
+    engine.applicationIDsByProcess = [41: "app-41", 42: "app-42"]
+    engine.enhancedUIByProcess = [41: false, 42: false]
+    engine.lastApplicationWindowElements = [41: [], 42: []]
+    engine.hasCompletedWindowSnapshot = true
+    engine.recordObservation(.applicationTerminated, processID: 41)
+    #expect(windowSnapshotInvalidation(for: .applicationTerminated, processID: 41) == .process(41))
+    func discover() -> SnapshotWindowDiscoveryResult {
+      engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [41],
+        forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
+        capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [41], createdElements: [:],
+        preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
+        explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] })
+    }
+    let result = discover()
+    #expect(result.nextApplications[41] == nil)
+    #expect(result.nextApplications[42] != nil)
+    // The identifier reused by a new launch is read again.
+    engine.recordObservation(.application, processID: 41)
+    #expect(discover().nextApplications[41] != nil)
+  }
 }

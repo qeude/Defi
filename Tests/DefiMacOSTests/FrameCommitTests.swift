@@ -621,6 +621,18 @@ struct FrameCommitTests {
       target: target, positionsOnly: true, horizontalOnly: true).position)
   }
 
+  /// With two displays, a column moving within one keeps its clamped y; one crossing to the
+  /// other (offset by the staircase) or leaving a parked spot takes the ribbon's.
+  @Test
+  func horizontalNavigationKeepsNativeYOnlyWithinOneDisplay() {
+    let displays = [Rect(x: 0, y: 0, width: 1_000, height: 800), Rect(x: 1_000, y: 300, width: 1_000, height: 800)]
+    let left = Rect(x: 100, y: 37, width: 400, height: 700)
+    #expect(framesShareDisplay(left, Rect(x: 500, y: 41, width: 400, height: 700), displays: displays))
+    #expect(!framesShareDisplay(left, Rect(x: 1_200, y: 341, width: 400, height: 700), displays: displays))
+    #expect(!framesShareDisplay(Rect(x: -399, y: 37, width: 400, height: 700), left, displays: displays))
+    #expect(framesShareDisplay(Rect(x: -399, y: 37, width: 400, height: 700), left, displays: [displays[0]]))
+  }
+
   private func makeMotionWrite(
     fromX: Double, toX: Double, sizeChanged: Bool = false, processID: pid_t = 42,
     isParked: Bool = false, toY: Double = 40,
