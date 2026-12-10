@@ -484,6 +484,17 @@ struct RibbonProxyTests {
     #expect(layer.animationKeys() == ["position"])
   }
 
+  @Test func aReverseFlickLaunchesNoFasterThanTheSpring() {
+    let layer = CALayer(), frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+    let omega = RibbonProxyStore.shared.spring.omega
+    let reverse = ribbonProxyMove(layer, from: frame, to: frame.offsetBy(dx: 10, dy: 0),
+      velocity: CGPoint(x: -50_000, y: 0))
+    #expect(reverse == -omega)
+    let forward = ribbonProxyMove(layer, from: frame, to: frame.offsetBy(dx: 10, dy: 0),
+      velocity: CGPoint(x: 50_000, y: 0))
+    #expect(forward == omega)
+  }
+
   @Test func theCardRingHugsTheWindowLikeTheNativeRing() throws {
     let layer = CALayer(), ring = CALayer()
     ring.name = "border"; ring.borderWidth = 4

@@ -17,6 +17,12 @@ extension Daemon {
       cheatsheetHoldTask?.cancel()
       cheatsheetHoldTask = nil
     } else if !wasPending {
+      let config = config
+      DispatchQueue.main.async { [self] in
+        let controller = cheatsheetController ?? CheatsheetController(config: config)
+        cheatsheetController = controller
+        controller.prepare()
+      }
       let inputTimestamp = platform.userInputTracker.latestEventTimestamp
       cheatsheetHoldTask = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(600)) }

@@ -34,23 +34,30 @@ final class OverviewSurfaceScene {
       !workspace.windows.isEmpty
     else { return nil }
     let workspaceIDs = Set(workspace.windows.map(\.windowID))
-    let infos = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [NSDictionary] ?? []
+    // Only this workspace's descriptions, not every window of the session; the on-screen list,
+    // front to back, gives their stacking.
+    let infos = ribbonProxyWindowDescriptions(workspaceIDs.compactMap { CGWindowID(exactly: $0.rawValue) })
+    let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [NSDictionary] ?? []
+    var stacking: [WindowID: Int] = [:]
+    for (index, info) in onScreen.enumerated() {
+      if let number = info[kCGWindowNumber as String] as? NSNumber { stacking[WindowID(rawValue: number.uint64Value)] = index }
+    }
     let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
     let screenOrigin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
     var frames: [WindowID: CGRect] = [:]
     var order: [WindowID: Int] = [:]
     var owners: [WindowID: Int32] = [:]
-    for (index, info) in infos.enumerated() {
-      // Every window of the session is listed: skip the others before reading their bounds.
+    for info in infos {
       guard let number = info[kCGWindowNumber as String] as? NSNumber else { continue }
       let id = WindowID(rawValue: number.uint64Value)
-      guard workspaceIDs.contains(id), let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
         let rect = CGRect(dictionaryRepresentation: bounds),
         let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
         windows[id]?.processID == owner.int32Value else { continue }
       owners[id] = owner.int32Value
       frames[id] = rect.offsetBy(dx: -screenOrigin.x, dy: -screenOrigin.y)
-      order[id] = index
+      order[id] = stacking[id] ?? stacking.count
     }
     nativeFrames = frames
     nativeOwners = owners

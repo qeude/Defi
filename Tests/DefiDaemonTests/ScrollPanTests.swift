@@ -36,6 +36,23 @@ struct ScrollPanTests {
     #expect(abs(scrollPanProjection - 0.333) < 0.001)
   }
 
+  @Test
+  func `A release past an end keeps the rubber band's speed`() {
+    let pan = ScrollPan(id: 1, vertical: false, monitorID: MonitorID(rawValue: 1),
+      workspaceID: WorkspaceID(rawValue: "a"), viewport: Rect(x: 0, y: 0, width: 1000, height: 800),
+      start: 0, scale: 1, bounds: -500...0, dimension: 1000, stiffness: 0.5,
+      rest: 0, stripWidth: 1000, workspaceHeight: 800, steps: 0...0)
+    #expect(pan.releaseSpeed(travel: -100, velocity: -800) == -800)
+    // 200 points past the end: the drawn content moves at the band's slope, 0.5 / 1.1².
+    let outward = pan.releaseSpeed(travel: 200, velocity: 800)
+    #expect(abs(outward - 800 * 0.5 / 1.21) < 0.001)
+    // Pulling back in keeps its speed through the band instead of stopping dead.
+    #expect(pan.releaseSpeed(travel: 200, velocity: -800) == -outward)
+    // The drawn shift's own slope, so the release continues it without a jump in speed.
+    let slope = (pan.shift(travel: 200.001) - pan.shift(travel: 200)) / 0.001
+    #expect(abs(outward / 800 - slope) < 0.001)
+  }
+
   /// A swipe reaches the native fullscreen placeholder at the strip's end, as key presses do,
   /// and only selects it: the fullscreen Space stays where it is.
   @Test @NavigationActor

@@ -52,8 +52,11 @@ struct ScrollGestureRecognizer {
   private static let mayBegin: Int64 = 128, momentumEnded: Int64 = 3
   /// GNOME Shell's and Niri's threshold before a swipe picks its axis.
   static let axisLock = 16.0
-  /// Niri's swipe tracker keeps this much history for the release velocity.
-  static let velocityHistory = 0.15
+  /// The release velocity reads this much history, as AppKit's scroll views do: a longer
+  /// window carried the slower start of a flick into its release.
+  static let velocityHistory = 0.07
+  /// Fingers resting this long before they lift release without momentum.
+  static let liftPause = 0.05
   static let wheelWorkspaceCooldown = 0.15
 
   private var gesture: Gesture?
@@ -128,7 +131,8 @@ struct ScrollGestureRecognizer {
       // Idle time before the lift counts, as in Niri: a pause releases without momentum.
       Self.push(0, at: input.clock, to: &current.history)
       return (true, [.panEnded(id: current.id, travel: current.travel,
-        velocity: phase == Self.ended ? Self.velocity(current.history) : 0, timestamp: input.timestamp)])
+        velocity: phase == Self.ended ? Self.velocity(current.history, liftedAt: input.clock) : 0,
+        timestamp: input.timestamp)])
     }
     if input.momentumPhase != 0 {
       guard swallowsMomentum else { return (false, []) }
@@ -156,8 +160,9 @@ struct ScrollGestureRecognizer {
   }
 
   /// Niri's swipe tracker: the travel over the kept history divided by its duration.
-  private static func velocity(_ history: [(time: TimeInterval, delta: Double)]) -> Double {
-    guard let first = history.first, let last = history.last, last.time > first.time else { return 0 }
+  private static func velocity(_ history: [(time: TimeInterval, delta: Double)], liftedAt lift: TimeInterval) -> Double {
+    guard let moved = history.last(where: { $0.delta != 0 }), lift - moved.time <= liftPause,
+      let first = history.first, let last = history.last, last.time > first.time else { return 0 }
     return history.reduce(0) { $0 + $1.delta } / (last.time - first.time)
   }
 }
@@ -443,6 +448,36 @@ func systemNaturalScrolling() -> Bool {
   // Drops this process's cached copy, so a change in System Settings shows up.
   CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
   return CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) as? Bool ?? true
+}
+
+/// The trackpad settings the event tap reads, kept off its thread: each read synchronizes with
+/// cfprefsd over XPC, which a swipe must never wait for. They change in System Settings, so
+/// they are read again whenever it stops being the active app.
+final class SystemTrackpadSettings: @unchecked Sendable {
+  static let shared = SystemTrackpadSettings()
+  private let lock = NSLock()
+  private var natural = true
+  private var swipes: [Int: (horizontal: Bool, vertical: Bool)] = [:]
+
+  private init() {
+    refresh()
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: nil
+    ) { notification in
+      let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      guard application?.bundleIdentifier == "com.apple.systempreferences" else { return }
+      DispatchQueue.global(qos: .utility).async { SystemTrackpadSettings.shared.refresh() }
+    }
+  }
+
+  func refresh() {
+    let natural = systemNaturalScrolling()
+    let swipes = Dictionary(uniqueKeysWithValues: [3, 4].map { ($0, systemTrackpadSwipes(fingers: $0)) })
+    lock.withLock { (self.natural, self.swipes) = (natural, swipes) }
+  }
+
+  var naturalScrolling: Bool { lock.withLock { natural } }
+  func swipes(fingers: Int) -> (horizontal: Bool, vertical: Bool) { lock.withLock { swipes[fingers] } ?? (false, false) }
 }
 
 private let machNanoseconds: Double = {

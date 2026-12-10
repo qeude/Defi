@@ -31,6 +31,16 @@ struct ScrollPan {
     rubberBanded(start + travel * scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
   }
 
+  /// How fast the drawn content moves as the fingers lift at `velocity` travel per second, so the
+  /// release continues it: past an end, at the rubber band's slope, which fades an outward flick
+  /// with the stretch and keeps an inward one pulling back.
+  func releaseSpeed(travel: Double, velocity: Double) -> Double {
+    let raw = start + travel * scale
+    let overshoot = max(bounds.lowerBound - raw, raw - bounds.upperBound, 0)
+    let slope = overshoot > 0 ? stiffness / pow(overshoot * stiffness / dimension + 1, 2) : 1
+    return min(max(velocity * scale * slope, -10_000), 10_000)
+  }
+
   /// Vertical: the workspace step a release lands on, Niri's projected position rounded to the
   /// nearest workspace in reach.
   func step(travel: Double, momentum: Double = 0) -> Int {
@@ -163,11 +173,18 @@ extension Daemon {
       rest: workspace.targetScrollOffset, stripWidth: stripWidth, workspaceHeight: display.height,
       steps: steps)
     if let pan = scrollPan, config.input.haptics {
+      // The resting places, read once here: each frame of the gesture then only looks its landing up.
       let windows = tiled.compactMap { state.windows[$0] }, settings = state.layout
-      let snaps = config.input.scrollGestureSnap
+      let snapped = vertical || !config.input.scrollGestureSnap ? nil
+        : ScrollGestureSnapRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings,
+          rest: pan.rest)
+      let free = vertical || config.input.scrollGestureSnap ? nil
+        : ScrollGestureFreeRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings)
       platform.beginScrollPanDetents(id) { travel in
-        vertical ? pan.step(travel: travel)
-          : pan.landing(travel: travel, workspace: workspace, windows: windows, settings: settings, snaps: snaps)?.column
+        if vertical { return pan.step(travel: travel) }
+        let current = pan.rest - pan.shift(travel: travel) / pan.stripWidth
+        let projected = pan.rest - (pan.start + travel * pan.scale) / pan.stripWidth
+        return snapped?.landing(current: current) ?? free?.column(current: current, projected: projected)
       }
     }
     platform.recordPerformanceTrace(
@@ -186,8 +203,7 @@ extension Daemon {
       return
     }
     let shift = pan.shift(travel: travel)
-    // Past the ends the rubber band absorbs the flick.
-    let speed = pan.bounds.contains(shift) ? min(max(velocity * pan.scale, -10_000), 10_000) : 0
+    let speed = pan.releaseSpeed(travel: travel, velocity: velocity)
     let momentum = velocity * scrollPanProjection
     if pan.vertical {
       let target = pan.step(travel: travel, momentum: momentum)

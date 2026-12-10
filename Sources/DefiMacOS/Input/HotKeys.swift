@@ -161,6 +161,8 @@ public final class HotKeyManager {
 
   public func start() throws {
     guard context == nil else { return }
+    // Read here, on the main thread, so the tap thread never synchronizes preferences.
+    _ = SystemTrackpadSettings.shared
     bindingError = configurationError
     var mask = CGEventMask(
       (1 << CGEventType.keyDown.rawValue)
@@ -882,17 +884,17 @@ final class InputMonitor: @unchecked Sendable {
   private func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
-      natural: systemNaturalScrolling(), modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
+      natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
     else { return }
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: systemTrackpadSwipes(fingers: scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = systemTrackpadSwipes(fingers: scrollGestureFingers)
+      let system = SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)
       scrollGestures.horizontal = !system.horizontal
       scrollGestures.vertical = !system.vertical
     }
@@ -905,7 +907,7 @@ final class InputMonitor: @unchecked Sendable {
       touches, time: eventSeconds(event.timestamp), overviewOpen: lock.withLock { overviewModeEnabled })
     else { return }
     // Mission Control already answers this swipe.
-    if case .began = swipe, systemTrackpadSwipes(fingers: fingers).vertical {
+    if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
       overviewSwipe?.ignore()
       return
     }

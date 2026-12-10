@@ -263,15 +263,20 @@ final class OverviewPanel {
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
+      // One commit: released cards draw in the frame their zoom layers leave, never a frame apart.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       uncoverChrome()
       openingTransitionInProgress = false
       openingTransitionChanged?("completed")
       glassView.alphaValue = 1
       view.suppressedSurfaceWindowIDs.subtract(scene.finishOpening())
+      view.displayIfNeeded()
       if scene.nativeFrames.isEmpty {
         scene.layer.removeFromSuperlayer()
         surfaceScene = nil
       }
+      CATransaction.commit()
       surfaceTask = nil
     }
   }

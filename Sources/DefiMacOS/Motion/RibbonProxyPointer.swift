@@ -89,7 +89,7 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
     switch sublayer.name {
     case "content": return (sublayer, CGRect(origin: .zero, size: size))
     case "dim":
-      sublayer.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? 12
+      sublayer.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
       return (sublayer, CGRect(origin: .zero, size: size))
     // The shadow falls 6 pt below the window, like the system's.
     case "shadow":
@@ -100,7 +100,7 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
     case "border":
       guard let borderStyle else { return nil }
       // The native ring exactly: outside, it starts at the window edge and keeps its curve.
-      let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? 12
+      let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
       let outset = borderStyle.placement == .outside ? sublayer.borderWidth : 0
       sublayer.cornerRadius = radius + outset
       return (sublayer, CGRect(x: -outset, y: -outset, width: size.width + 2 * outset,
@@ -171,25 +171,61 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   private var guests: [(layer: CALayer, area: Rect)] = []
   /// The running scroll gesture's travel, written from the input thread.
   private var panTravel: (id: UInt64, travel: Double)?
+  /// What the layers show: the pointer, or a pan's travel as x. The same input again
+  /// changes nothing on screen, so its frame commits nothing.
+  private var drawnInput: CGPoint?
+  /// The pointer the display link read last, and the refresh that shows it.
+  private var pointerFrame: (point: CGPoint, time: CFTimeInterval)?
+  /// Counts modes, so a frame drawn for one never writes back into the next.
+  private var modeGeneration: UInt64 = 0
 
   func setPanTravel(_ travel: (id: UInt64, travel: Double)?) { lock.withLock { panTravel = travel } }
 
   func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
-    lock.withLock { self.mode = mode; if mode == nil { guests = [] } }
+    lock.withLock {
+      self.mode = mode; drawnInput = nil; modeGeneration &+= 1
+      if mode == nil { guests = []; pointerFrame = nil }
+    }
     let displayID: CGDirectDisplayID? = mode == nil ? nil : display
     DispatchQueue.main.async { MainActor.assumeIsolated { RibbonProxyPointerTicker.shared.run(on: displayID) } }
   }
 
   var isStretching: Bool { lock.withLock { if case .stretch = mode { true } else { false } } }
+  /// A pan follows the fingers, not the pointer.
+  var followsPointer: Bool {
+    lock.withLock {
+      switch mode {
+      case .carry, .stretch: true
+      case .pan, nil: false
+      }
+    }
+  }
+  /// Where the display link last read the pointer (global top-left coordinates), and the
+  /// refresh that shows it: what the held window follows, so a drag reads the same.
+  var latestPointer: (point: CGPoint, time: CFTimeInterval)? { lock.withLock { pointerFrame } }
 
-  func addGuest(_ layer: CALayer, area: Rect) { lock.withLock { guests.append((layer, area)) } }
+  /// Another motion moved the layers this track holds: the next frame places them again.
+  func redraw() { lock.withLock { drawnInput = nil } }
+
+  func addGuest(_ layer: CALayer, area: Rect) { lock.withLock { guests.append((layer, area)); drawnInput = nil } }
   func removeGuest(_ layer: CALayer?) { lock.withLock { guests.removeAll { $0.layer === layer } } }
 
-  /// `point` is in global top-left coordinates.
-  func move(to point: CGPoint) {
-    guard let (current, guests, panTravel) = lock.withLock({ self.mode.map { ($0, self.guests, self.panTravel) } })
+  /// `point` is in global top-left coordinates, shown at the refresh at `time`; a pan ignores it.
+  func move(to point: CGPoint, at time: CFTimeInterval? = nil) {
+    guard let (current, guests, input, generation) = lock.withLock({
+      () -> (Mode, [(layer: CALayer, area: Rect)], CGPoint, UInt64)? in
+      guard let mode else { return nil }
+      var input = point
+      if case .pan(let pan) = mode {
+        input = CGPoint(x: panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0, y: 0)
+      } else if let time {
+        pointerFrame = (point, time)
+      }
+      return input == drawnInput ? nil : (mode, guests, input, modeGeneration)
+    })
     else { return }
     var mode = current
+    var drawn: CGPoint? = input
     CATransaction.begin(); CATransaction.setDisableActions(true)
     switch mode {
     case .carry(let id, let layer, let area, let grab):
@@ -242,10 +278,13 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
           layer.removePositionAnimations()
           layer.position = CGPoint(x: moved.midX, y: moved.midY)
         }
+      } else {
+        // Nothing drawn yet: the next frame reads the native frame again.
+        drawn = nil
       }
       mode = .stretch(stretch)
     case .pan(let pan):
-      let shift = pan.shift(travel: panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0)
+      let shift = pan.shift(travel: Double(input.x))
       for (layer, rest) in pan.ribbon {
         layer.removePositionAnimations()
         layer.position = pan.vertical ? CGPoint(x: rest.x, y: rest.y - shift) : CGPoint(x: rest.x + shift, y: rest.y)
@@ -253,10 +292,13 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
     }
     ribbonProxyCommit(#line)
     let updated = mode
-    lock.withLock { if self.mode != nil { self.mode = updated } }
+    lock.withLock {
+      guard modeGeneration == generation else { return }
+      self.mode = updated
+      drawnInput = drawn
+    }
   }
 }
-
 
 /// A CGImage carrying the capture's colour space: an untagged IOSurface is read as
 /// sRGB and Display P3 windows looked washed out next to the real ones.
@@ -266,31 +308,56 @@ func ribbonProxyTaggedImage(_ buffer: CVPixelBuffer) -> CGImage? {
   return image
 }
 
-/// Reads the cursor once per frame while a window is held.
+
+/// Reads the cursor once per frame while a window is held, and moves a pan's ribbon.
 @MainActor
 final class RibbonProxyPointerTicker: NSObject {
   package static let shared = RibbonProxyPointerTicker()
   private var link: CADisplayLink?
   private var displayID: CGDirectDisplayID?
+  /// The screen the link ticks with (AppKit coordinates), and the primary screen's height.
+  private var linkScreen = CGRect.null
+  private var primaryHeight: CGFloat = 0
 
   /// Ticks at the refresh of the display holding the window, none without one.
   func run(on displayID: CGDirectDisplayID?) {
     guard displayID != self.displayID else { return }
-    link?.invalidate(); link = nil
     self.displayID = displayID
-    guard let displayID, let screen = NSScreen.screens.first(where: {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
-    }) ?? NSScreen.screens.first else { return }
-    let link = screen.displayLink(target: self, selector: #selector(tick))
-    let rate = Float(max(screen.maximumFramesPerSecond, 60))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
-    link.add(to: .main, forMode: .common)
-    self.link = link
+    guard let displayID, let screen = NSScreen.screens.first(where: { $0.displayID == displayID })
+      ?? NSScreen.screens.first
+    else {
+      link?.invalidate(); link = nil
+      return
+    }
+    tick(with: screen)
   }
 
-  @objc private func tick() {
+  private func tick(with screen: NSScreen) {
+    link?.invalidate()
+    let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
+    let rate = RibbonProxyStore.shared.allScreens.first { $0.displayID == screen.displayID }?.refreshRate
+      ?? Double(screen.maximumFramesPerSecond)
+    link.preferredFrameRateRange = ribbonProxyFrameRateRange(rate)
+    link.add(to: .main, forMode: .common)
+    self.link = link
+    linkScreen = screen.frame
+    primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    let track = RibbonProxyPointerTrack.shared
+    guard track.followsPointer else { return track.move(to: .zero) }
     let location = NSEvent.mouseLocation
-    let top = NSScreen.screens.first?.frame.height ?? 0
-    RibbonProxyPointerTrack.shared.move(to: CGPoint(x: location.x, y: top - location.y))
+    track.move(to: CGPoint(x: location.x, y: primaryHeight - location.y), at: link.targetTimestamp)
+    // A window carried onto another display follows the pointer at that display's refresh.
+    if !linkScreen.contains(location), let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) {
+      tick(with: screen)
+    }
+  }
+}
+
+private extension NSScreen {
+  var displayID: CGDirectDisplayID? {
+    (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
   }
 }

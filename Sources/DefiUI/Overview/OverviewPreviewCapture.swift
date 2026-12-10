@@ -18,10 +18,12 @@ func overviewPreviewBlurFadeHeight(
 // Shared so each derivation does not pay for a new Core Image context.
 let overviewPreviewRenderingContext = CIContext(options: [.cacheIntermediates: false])
 
-/// A small blurred copy of a shared window picture. Cards draw it over their title
-/// band, masked to fade into the sharp picture, so the picture itself is never copied.
+/// A small blurred copy of some `rows` of a shared window picture (shares of its height, from
+/// the top), ready to lay over a card's title band. It fades into the sharp picture and darkens
+/// under the title on its own, so the card needs no mask (an offscreen pass) and no scrim layer.
 func overviewBlurredPreview(
   _ image: CGImage,
+  rows: ClosedRange<CGFloat> = 0...1,
   context: CIContext = overviewPreviewRenderingContext
 ) -> CGImage? {
   let source = CIImage(cgImage: image)
@@ -31,7 +33,35 @@ func overviewBlurredPreview(
   guard extent.width > 1, extent.height > 1 else { return nil }
   let blurred = small.clampedToExtent()
     .applyingGaussianBlur(sigma: max(extent.height * 0.04, 3)).cropped(to: extent)
-  return context.createCGImage(blurred, from: extent)
+  // Core Image's origin is at the bottom: the picture's top is the extent's top.
+  let start = (extent.height * min(max(rows.lowerBound, 0), 1)).rounded(.down)
+  let height = min(max((extent.height * rows.upperBound).rounded(.up) - start, 1), extent.height - start)
+  let top = CGRect(x: extent.minX, y: extent.maxY - start - height, width: extent.width, height: height)
+  guard let blurredTop = context.createCGImage(blurred, from: top),
+    let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let drawing = CGContext(data: nil, width: Int(top.width), height: Int(top.height), bitsPerComponent: 8,
+      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
+  let bounds = CGRect(x: 0, y: 0, width: top.width, height: top.height)
+  func gradient(_ stops: [(alpha: CGFloat, at: CGFloat)]) -> CGGradient? {
+    CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 0, green: 0, blue: 0, alpha: $0.alpha) } as CFArray,
+      locations: stops.map(\.at))
+  }
+  // From the band's top edge (location 0) to its end.
+  let topEdge = CGPoint(x: 0, y: bounds.maxY), bottomEdge = CGPoint(x: 0, y: 0)
+  drawing.draw(blurredTop, in: bounds)
+  // Opaque at the top edge, clear at the band's end: the blur fades into the picture.
+  drawing.setBlendMode(.destinationIn)
+  if let fade = gradient([(1, 0), (1, 0.35), (0.5, 0.7), (0, 1)]) {
+    drawing.drawLinearGradient(fade, start: topEdge, end: bottomEdge, options: [])
+  }
+  // The title's scrim, darkest at the top.
+  drawing.setBlendMode(.normal)
+  let scrim = [0, 0.25, 0.5, 0.75, 0.9, 0.97, 1].map { (overviewTitleScrimAlpha(progress: $0, opacity: 1), $0) }
+  if let scrim = gradient(scrim) {
+    drawing.drawLinearGradient(scrim, start: topEdge, end: bottomEdge, options: [])
+  }
+  return drawing.makeImage()
 }
 
 let overviewPreviewFadeDuration: TimeInterval = 0.45

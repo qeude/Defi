@@ -254,60 +254,113 @@ public func scrollGestureSnap(
   current: Double,
   projected: Double
 ) -> (column: Int, offset: Double, focus: ScrollFocus?)? {
-  // Each column as successive key presses from the selected one would leave it. Starting
-  // from the released view instead would leave any column already fully in view where the
-  // fingers stopped, half-cut neighbours included.
-  guard workspace.columns.indices.contains(workspace.focusedColumn) else { return nil }
-  let pinned = Set(pinnedColumnIndices(workspace.columns).values)
-  var rests: [(column: Int, offset: Double, focus: ScrollFocus?)] = []
-  for direction in [-1, 1] {
-    var stepped = workspace
-    stepped.focusedLayer = .tiled
-    stepped.scrollOffset = rest
-    var column = workspace.focusedColumn
-    if direction == 1, !pinned.contains(column) {
-      let target = focusedColumnScrollTarget(
-        workspace: stepped, viewport: viewport, windows: windows,
-        settings: settings)
-      rests.append((column, target.offset, target.focus))
+  ScrollGestureSnapRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings, rest: rest)?
+    .snap(current: current, projected: projected)
+}
+
+/// The resting places a snapping scroll gesture chooses from. They depend only on the view
+/// before the gesture, so a gesture reads them once and each of its frames then finds where
+/// a release would land by bisection.
+public struct ScrollGestureSnapRests: Sendable {
+  /// By column.
+  private let rests: [(column: Int, offset: Double, focus: ScrollFocus?)]
+  /// The same, by offset then column.
+  private let byOffset: [(offset: Double, column: Int)]
+  private let focusedColumn: Int
+  private let rest: Double
+
+  public init?(workspace: Workspace, viewport: Rect, windows: [Window] = [], settings: LayoutSettings, rest: Double) {
+    // Each column as successive key presses from the selected one would leave it. Starting
+    // from the released view instead would leave any column already fully in view where the
+    // fingers stopped, half-cut neighbours included.
+    guard workspace.columns.indices.contains(workspace.focusedColumn) else { return nil }
+    let pinned = Set(pinnedColumnIndices(workspace.columns).values)
+    var rests: [(column: Int, offset: Double, focus: ScrollFocus?)] = []
+    for direction in [-1, 1] {
+      var stepped = workspace
+      stepped.focusedLayer = .tiled
+      stepped.scrollOffset = rest
+      var column = workspace.focusedColumn
+      if direction == 1, !pinned.contains(column) {
+        let target = focusedColumnScrollTarget(
+          workspace: stepped, viewport: viewport, windows: windows,
+          settings: settings)
+        rests.append((column, target.offset, target.focus))
+      }
+      while workspace.columns.indices.contains(column + direction) {
+        column += direction
+        stepped.focusedColumn = column
+        guard !pinned.contains(column) else { continue }
+        let target = focusedColumnScrollTarget(
+          workspace: stepped, viewport: viewport, windows: windows,
+          settings: settings)
+        stepped.scrollOffset = target.offset
+        stepped.scrollFocus = target.focus
+        rests.append((column, target.offset, target.focus))
+      }
     }
-    while workspace.columns.indices.contains(column + direction) {
-      column += direction
-      stepped.focusedColumn = column
-      guard !pinned.contains(column) else { continue }
-      let target = focusedColumnScrollTarget(
-        workspace: stepped, viewport: viewport, windows: windows,
-        settings: settings)
-      stepped.scrollOffset = target.offset
-      stepped.scrollFocus = target.focus
-      rests.append((column, target.offset, target.focus))
+    guard !rests.isEmpty else { return nil }
+    rests.sort { $0.column < $1.column }
+    self.rests = rests
+    byOffset = rests.map { ($0.offset, $0.column) }.sorted { ($0.offset, $0.column) < ($1.offset, $1.column) }
+    focusedColumn = workspace.focusedColumn
+    self.rest = rest
+  }
+
+  public func snap(current: Double, projected: Double) -> (column: Int, offset: Double, focus: ScrollFocus?)? {
+    let offsets = byOffset.map(\.offset)
+    // A flick carries to the next resting place at most, never several columns at once:
+    // macOS's accelerated scroll speeds would otherwise make the landing hard to predict.
+    let forward = projected >= current
+    let limit = forward
+      ? offsets.first { $0 > current + 1e-6 } ?? offsets.last
+      : offsets.last { $0 < current - 1e-6 } ?? offsets.first
+    let projected = limit.map { forward ? min(projected, $0) : max(projected, $0) } ?? projected
+    guard let nearest = rests.min(by: { abs($0.offset - projected) < abs($1.offset - projected) - 1e-9 })
+    else { return nil }
+    // Columns resting at the same place are all in view there: as in Niri, the furthest in the
+    // gesture's direction takes focus, even when the strip springs back. A gesture that has not
+    // moved keeps the selection.
+    let tied = rests.filter { abs($0.offset - nearest.offset) < 1e-6 }
+    let chosen: (column: Int, offset: Double, focus: ScrollFocus?)?
+    if abs(projected - current) > 1e-6 {
+      chosen = forward ? tied.last : tied.first
+    } else if abs(current - rest) > 1e-6 {
+      chosen = current > rest ? tied.last : tied.first
+    } else {
+      chosen = tied.first { $0.column == focusedColumn } ?? tied.first
     }
+    guard let chosen else { return nil }
+    return (chosen.column, chosen.offset, chosen.focus)
   }
-  rests.sort { $0.column < $1.column }
-  let offsets = rests.map(\.offset).sorted()
-  // A flick carries to the next resting place at most, never several columns at once:
-  // macOS's accelerated scroll speeds would otherwise make the landing hard to predict.
-  let forward = projected >= current
-  let limit = forward
-    ? offsets.first { $0 > current + 1e-6 } ?? offsets.last
-    : offsets.last { $0 < current - 1e-6 } ?? offsets.first
-  let projected = limit.map { forward ? min(projected, $0) : max(projected, $0) } ?? projected
-  guard let nearest = rests.min(by: { abs($0.offset - projected) < abs($1.offset - projected) - 1e-9 })
-  else { return nil }
-  // Columns resting at the same place are all in view there: as in Niri, the furthest in the
-  // gesture's direction takes focus, even when the strip springs back. A gesture that has not
-  // moved keeps the selection.
-  let tied = rests.filter { abs($0.offset - nearest.offset) < 1e-6 }
-  let chosen: (column: Int, offset: Double, focus: ScrollFocus?)?
-  if abs(projected - current) > 1e-6 {
-    chosen = forward ? tied.last : tied.first
-  } else if abs(current - rest) > 1e-6 {
-    chosen = current > rest ? tied.last : tied.first
-  } else {
-    chosen = tied.first { $0.column == workspace.focusedColumn } ?? tied.first
+
+  /// The column a release at `current` without momentum lands on, as `snap` chooses it:
+  /// without allocating, so a gesture can ask at every frame.
+  public func landing(current: Double) -> Int {
+    // The first resting place at or past `current`, and the one before it.
+    var low = 0, high = byOffset.count
+    while low < high {
+      let middle = (low + high) / 2
+      if byOffset[middle].offset < current { low = middle + 1 } else { high = middle }
+    }
+    let after = min(low, byOffset.count - 1), before = max(low - 1, 0)
+    let pick = abs(byOffset[before].offset - current) <= abs(byOffset[after].offset - current) + 1e-9 ? before : after
+    let target = byOffset[pick].offset
+    var first = pick
+    while first > 0, abs(byOffset[first - 1].offset - target) < 1e-6 { first -= 1 }
+    var lowest = Int.max, highest = Int.min, keepsFocus = false
+    var index = first
+    while index < byOffset.count, abs(byOffset[index].offset - target) < 1e-6 {
+      let column = byOffset[index].column
+      lowest = min(lowest, column); highest = max(highest, column)
+      keepsFocus = keepsFocus || column == focusedColumn
+      index += 1
+    }
+    // Past the last resting place, the release is held back to it, moving forward.
+    if target < current - 1e-6, byOffset[byOffset.count - 1].offset <= current + 1e-6 { return highest }
+    if abs(current - rest) > 1e-6 { return current > rest ? highest : lowest }
+    return keepsFocus ? focusedColumn : lowest
   }
-  guard let chosen else { return nil }
-  return (chosen.column, chosen.offset, chosen.focus)
 }
 
 /// Where an unsnapped scroll gesture released at `projected` rests: there, within the strip,
@@ -322,34 +375,71 @@ public func scrollGestureFreeRest(
   current: Double,
   projected: Double
 ) -> (column: Int, offset: Double, focus: ScrollFocus?)? {
-  // Where each column is fully in view, whatever the centring policy.
-  var revealing = settings
-  revealing.centerFocusedColumn = .never
-  revealing.alwaysCenterSingleColumn = false
-  let extents = scrollGestureExtents(workspace: workspace, viewport: viewport, windows: windows,
-    settings: revealing)
-  guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
-  else { return nil }
-  let wanted = min(max(projected, lowest), highest)
-  let forward = projected >= current
-  let widths = columnWidthsInViewports(workspace.columns, viewport: viewport,
-    windowsByID: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), settings: settings)
-  let distance = { (column: Int) in
-    (max(extents[column].lowerBound - wanted, wanted - extents[column].upperBound, 0),
-      abs(widths.prefix(column).reduce(0, +) + widths[column] / 2 - (wanted + 0.5)),
-      forward ? -column : column)
+  ScrollGestureFreeRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings)?
+    .rest(current: current, projected: projected)
+}
+
+/// What an unsnapped scroll gesture rests against, read once per gesture: where each column
+/// is fully in view and where its middle lies.
+public struct ScrollGestureFreeRests: Sendable {
+  private let workspace: Workspace
+  private let widths: [Double]
+  /// Each column's middle, in strip widths from the strip's start.
+  private let middles: [Double]
+  private let extents: [ClosedRange<Double>]
+  private let pinned: Set<Int>
+  private let range: ClosedRange<Double>
+
+  public init?(workspace: Workspace, viewport: Rect, windows: [Window] = [], settings: LayoutSettings) {
+    // Where each column is fully in view, whatever the centring policy.
+    var revealing = settings
+    revealing.centerFocusedColumn = .never
+    revealing.alwaysCenterSingleColumn = false
+    let extents = scrollGestureExtents(workspace: workspace, viewport: viewport, windows: windows,
+      settings: revealing)
+    guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
+    else { return nil }
+    self.workspace = workspace
+    self.extents = extents
+    range = lowest...highest
+    widths = columnWidthsInViewports(workspace.columns, viewport: viewport,
+      windowsByID: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), settings: settings)
+    var left = 0.0
+    middles = widths.map { width in
+      defer { left += width }
+      return left + width / 2
+    }
+    pinned = Set(pinnedColumnIndices(workspace.columns).values)
   }
-  let pinned = Set(pinnedColumnIndices(workspace.columns).values)
-  guard let column = workspace.columns.indices.filter({ !pinned.contains($0) })
-    .min(by: { distance($0) < distance($1) })
-  else { return nil }
-  let extent = extents[column]
-  let rows = workspace.columns[column]
-  let windowID = rows.windows.indices.contains(rows.focusedWindow) ? rows.windows[rows.focusedWindow] : nil
-  let offset = clearingPinnedEdge(
-    min(max(wanted, extent.lowerBound), extent.upperBound), columns: workspace.columns,
-    widths: widths, keeping: column)
-  return (column, offset, windowID.map { ScrollFocus(windowID: $0, centered: false, free: true) })
+
+  /// The column a release at `projected` rests on, moving forward from `current`; without
+  /// allocating, so a gesture can ask at every frame.
+  public func column(current: Double, projected: Double) -> Int? {
+    let wanted = min(max(projected, range.lowerBound), range.upperBound)
+    let forward = projected >= current
+    func distance(_ column: Int) -> (Double, Double, Int) {
+      (max(extents[column].lowerBound - wanted, wanted - extents[column].upperBound, 0),
+        abs(middles[column] - (wanted + 0.5)), forward ? -column : column)
+    }
+    var best: (column: Int, distance: (Double, Double, Int))?
+    for column in workspace.columns.indices where !pinned.contains(column) {
+      let candidate = distance(column)
+      if best.map({ candidate < $0.distance }) ?? true { best = (column, candidate) }
+    }
+    return best?.column
+  }
+
+  public func rest(current: Double, projected: Double) -> (column: Int, offset: Double, focus: ScrollFocus?)? {
+    guard let column = column(current: current, projected: projected) else { return nil }
+    let wanted = min(max(projected, range.lowerBound), range.upperBound)
+    let extent = extents[column]
+    let rows = workspace.columns[column]
+    let windowID = rows.windows.indices.contains(rows.focusedWindow) ? rows.windows[rows.focusedWindow] : nil
+    let offset = clearingPinnedEdge(
+      min(max(wanted, extent.lowerBound), extent.upperBound), columns: workspace.columns,
+      widths: widths, keeping: column)
+    return (column, offset, windowID.map { ScrollFocus(windowID: $0, centered: false, free: true) })
+  }
 }
 
 /// Each column's resting offsets: the focus policy pushed from the right, then from the

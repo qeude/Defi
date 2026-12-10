@@ -44,6 +44,18 @@ struct ScrollGestureTests {
   }
 
   @Test
+  func `Fingers that rest before lifting release without momentum`() {
+    var recognizer = ScrollGestureRecognizer()
+    _ = recognizer.handle(touch(1, at: 0), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.01), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.02), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.03), enabled: true)
+    // 60 ms of rest: a 150 ms window still read a drift of several hundred points per second.
+    let end = recognizer.handle(touch(4, at: 0.09), enabled: true)
+    #expect(end.actions == [.panEnded(id: 1, travel: -40, velocity: 0, timestamp: 0.09)])
+  }
+
+  @Test
   func `Three fingers swipe by how far they moved, through a finger slipping, until they lift`() {
     var swipe = FingerSwipe(fingers: 3)
     let at = { (x: Double, ids: [Int]) in ids.map { (id: $0, position: CGPoint(x: x, y: 0.5)) } }

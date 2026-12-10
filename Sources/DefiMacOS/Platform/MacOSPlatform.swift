@@ -60,6 +60,11 @@ public final class MacOSPlatform {
   /// The overlay holds the pointer's window (a carry or a stretch).
   public var windowProxyCarrying: Bool { RibbonProxyPresenter.isCarrying }
   public var windowProxyStretching: Bool { RibbonProxyPointerTrack.shared.isStretching }
+  /// The pointer the held window last followed (global top-left coordinates), with the time of
+  /// the refresh that showed it; nil while no window is held.
+  public var windowProxyPointer: (x: Double, y: Double, time: Double)? {
+    RibbonProxyPointerTrack.shared.latestPointer.map { (Double($0.point.x), Double($0.point.y), $0.time) }
+  }
   /// The window's frame now, from the WindowServer: desktop reads wait while the
   /// overlay draws, so a snapshot can still hold an older frame.
   public func windowServerFrame(_ windowID: WindowID) -> Rect? {

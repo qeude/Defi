@@ -248,7 +248,7 @@ struct WindowBorderTests {
     let planned = Rect(x: 30, y: 40, width: 900, height: 700)
 
     #expect(resolvedWindowBorderRadius(nativeRadius: 14) == 14)
-    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == 9)
+    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == defaultWindowCornerRadius)
     #expect(
       resolvedWindowBorderFrame(
         nativeFrame: nil,

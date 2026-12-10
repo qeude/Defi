@@ -28,6 +28,10 @@ struct ResourceFluidityPolicyTests {
     #expect(overlay.orderingCount == 4)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 20, dy: 0) })
     now = 1
+    // At rest nothing restacked the windows: no reorder.
+    overlay.applyCompositorFallback()
+    #expect(overlay.orderingCount == 4)
+    overlay.noteStackingMayHaveChanged()
     overlay.applyCompositorFallback()
     #expect(overlay.orderingCount == 8)
     overlay.setPresentationHidden(true)
@@ -35,6 +39,7 @@ struct ResourceFluidityPolicyTests {
     move(160)
     #expect(overlay.orderingCount == 8)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 20, dy: 0) })
+    overlay.noteStackingMayHaveChanged()
     overlay.setPresentationHidden(false)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 60, dy: 0) })
     overlay.applyCompositorFallback()

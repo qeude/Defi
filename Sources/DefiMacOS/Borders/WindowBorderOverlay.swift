@@ -132,7 +132,11 @@ final class BorderOverlay {
     captureEnabled: Bool,
     placement: WindowBorderPlacement
   ) {
-    setRing(color != nil)
+    // The geometry below redraws a ring that comes back: setRing would draw it once more first.
+    if hasRing != (color != nil) {
+      hasRing = color != nil
+      geometryNeedsRefresh = true
+    }
     _ = syncGeometry(
       frame: frame,
       width: width,
@@ -312,6 +316,12 @@ final class BorderOverlay {
     for segment in surfaces { segment.close() }
   }
 
+  /// A click, an activation or a focus change may have raised the window over its ring:
+  /// the next fallback orders it again.
+  func noteStackingMayHaveChanged() {
+    for segment in surfaces { segment.stackingMayHaveChanged = true }
+  }
+
   func applyCompositorFallback() {
     guard visible else { return }
     for segment in surfaces where segment.frame != nil {
@@ -398,10 +408,12 @@ private final class BorderSegment {
   private var targetWindowNumber: Int
   private let panel: NSPanel
   private let rootView: NSView
-  private let shapeLayer = CAShapeLayer()
+  /// The ring: a layer border the GPU draws with continuous corners, sized to the whole ring
+  /// and clipped to this segment.
+  private let ringLayer = CALayer()
   /// The dim's solid fill: a plain layer the compositor draws without a backing bitmap.
   private let fillLayer: CALayer?
-  private var drawnLayer: CALayer { fillLayer ?? shapeLayer }
+  private var drawnLayer: CALayer { fillLayer ?? ringLayer }
   private(set) var frame: Rect?
   private var backingScale = 1.0
   private var orderedIn = false
@@ -426,6 +438,8 @@ private final class BorderSegment {
   private var pendingPanelFrame: CGRect?
   private var reorderPending = false
   private var lastOrderedAt = -TimeInterval.infinity
+  /// Set when the windows may have been restacked since this panel was last ordered.
+  var stackingMayHaveChanged = false
   private(set) var orderingCount = 0
   private(set) var upperBoundWindowNumber: Int?
 
@@ -475,11 +489,9 @@ private final class BorderSegment {
       rootView.layer?.addSublayer(fill)
     } else {
       fillLayer = nil
-      rootView.layer?.addSublayer(shapeLayer)
+      ringLayer.cornerCurve = .continuous
+      rootView.layer?.addSublayer(ringLayer)
     }
-    shapeLayer.fillColor = NSColor.clear.cgColor
-    shapeLayer.lineCap = .butt
-    shapeLayer.lineJoin = .round
     panel.contentView = rootView
   }
 
@@ -501,6 +513,7 @@ private final class BorderSegment {
   func retarget(to targetWindowNumber: Int) {
     self.targetWindowNumber = targetWindowNumber
     lastOrderedAt = -.infinity
+    stackingMayHaveChanged = true
   }
 
   func syncGeometry(
@@ -537,11 +550,9 @@ private final class BorderSegment {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       rootView.layer?.contentsScale = scale
-      shapeLayer.contentsScale = scale
       if previousFrame == nil || sizeChanged {
         rootView.frame = localBounds
         rootView.layer?.frame = localBounds
-        shapeLayer.frame = localBounds
         fillLayer?.frame = localBounds
       }
       if let fillLayer {
@@ -550,21 +561,11 @@ private final class BorderSegment {
         CATransaction.commit()
         return finishSync(geometry: geometry, captureEnabled: captureEnabled, scale: scale)
       }
-      let strokeInset = width / 2
-      let pathRect = CGRect(
-        x: strokeInset - geometry.pathOriginFromWindowBottom.x,
-        y: strokeInset - geometry.pathOriginFromWindowBottom.y,
-        width: max(windowFrame.width - width, 0),
-        height: max(windowFrame.height - width, 0)
-      )
-      let strokeRadius = max(radius - strokeInset, 0)
-      shapeLayer.path = CGPath(
-        roundedRect: pathRect,
-        cornerWidth: strokeRadius,
-        cornerHeight: strokeRadius,
-        transform: nil
-      )
-      shapeLayer.lineWidth = width
+      ringLayer.frame = CGRect(
+        x: -geometry.pathOriginFromWindowBottom.x, y: -geometry.pathOriginFromWindowBottom.y,
+        width: windowFrame.width, height: windowFrame.height)
+      ringLayer.borderWidth = width
+      ringLayer.cornerRadius = radius
       CATransaction.commit()
     }
     finishSync(geometry: geometry, captureEnabled: captureEnabled, scale: scale)
@@ -581,36 +582,37 @@ private final class BorderSegment {
   func setColor(_ value: UInt32) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    shapeLayer.strokeColor = opaqueColor(value)
+    ringLayer.borderColor = opaqueColor(value)
     CATransaction.commit()
   }
 
-  private var flashLayer: CAShapeLayer?
+  private var flashLayer: CALayer?
 
   /// Strokes the edge in `value` over the ring for `duration`, fading in, out, and toward
   /// both ends, so it never stops square against a corner.
   func flash(_ value: UInt32, duration: CFTimeInterval) {
-    guard fillLayer == nil, let path = shapeLayer.path else { return }
+    guard fillLayer == nil, frame != nil, let bounds = rootView.layer?.bounds else { return }
     let flash = flashLayer ?? makeFlashLayer()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    flash.frame = shapeLayer.frame
-    flash.contentsScale = shapeLayer.contentsScale
-    flash.path = path
-    flash.lineWidth = shapeLayer.lineWidth
-    flash.strokeColor = opaqueColor(value)
-    flash.mask?.frame = flash.bounds
+    flash.frame = ringLayer.frame
+    flash.borderWidth = ringLayer.borderWidth
+    flash.cornerRadius = ringLayer.cornerRadius
+    flash.borderColor = opaqueColor(value)
+    // The fade spans this segment, not the whole ring it is cut from.
+    flash.mask?.frame = bounds.offsetBy(dx: -ringLayer.frame.minX, dy: -ringLayer.frame.minY)
     CATransaction.commit()
     let animation = CAKeyframeAnimation(keyPath: "opacity")
     animation.values = [0, 1, 0]
     animation.keyTimes = [0, 0.2, 1]
     animation.duration = duration
+    animation.preferredFrameRateRange = borderFrameRateRange(for: rootView)
     flash.add(animation, forKey: "flash")
   }
 
-  private func makeFlashLayer() -> CAShapeLayer {
-    let flash = CAShapeLayer()
-    flash.fillColor = nil
+  private func makeFlashLayer() -> CALayer {
+    let flash = CALayer()
+    flash.cornerCurve = .continuous
     flash.opacity = 0
     let fade = CAGradientLayer()
     fade.colors = [0, 1, 1, 0].map { CGColor(gray: 0, alpha: $0) }
@@ -690,8 +692,11 @@ private final class BorderSegment {
     ensureOrderedIn()
     if panel.alphaValue != 1 { panel.alphaValue = 1 }
     // A hidden panel waits for its reveal: this reorder blocked the main thread 20-36 ms
-    // at the start of a workspace motion.
-    if wasOrderedIn, !rootView.isHidden, now() - lastOrderedAt >= 1 { orderForCurrentStacking() }
+    // at the start of a workspace motion. At rest nothing restacks the windows, and a
+    // reorder each second only kept the WindowServer busy.
+    if wasOrderedIn, stackingMayHaveChanged, !rootView.isHidden, now() - lastOrderedAt >= 1 {
+      orderForCurrentStacking()
+    }
   }
 
   func orderOut() {
@@ -724,9 +729,9 @@ private final class BorderSegment {
     drawnLayer.opacity = 0
     rootView.frame = compactBounds
     rootView.layer?.frame = compactBounds
-    shapeLayer.frame = compactBounds
+    ringLayer.frame = compactBounds
+    ringLayer.borderWidth = 0
     fillLayer?.frame = compactBounds
-    shapeLayer.path = nil
     CATransaction.commit()
     if rootView.isHidden {
       pendingPanelFrame = compactBounds
@@ -746,6 +751,7 @@ private final class BorderSegment {
       return
     }
     reorderPending = false
+    stackingMayHaveChanged = false
     lastOrderedAt = now()
     orderingCount += 1
     MotionSignpost.cause("border-order") {
@@ -758,7 +764,7 @@ private final class BorderSegment {
   }
 
   private func appKitRect(for frame: Rect) -> CGRect {
-    let mainTop = NSScreen.screens.first?.frame.maxY ?? 0
+    let mainTop = BorderScreens.current.mainTop
     return CGRect(
       x: frame.x,
       y: mainTop - frame.y - frame.height,
@@ -772,11 +778,26 @@ private final class BorderSegment {
       x: frame.x + frame.width / 2,
       y: frame.y + frame.height / 2
     )
-    let mainTop = NSScreen.screens.first?.frame.maxY ?? 0
-    let appKitCenter = CGPoint(x: center.x, y: mainTop - center.y)
-    return NSScreen.screens.first {
-      $0.frame.contains(appKitCenter)
-    }?.backingScaleFactor ?? 1
+    let screens = BorderScreens.current
+    let appKitCenter = CGPoint(x: center.x, y: screens.mainTop - center.y)
+    return screens.screens.first { $0.frame.contains(appKitCenter) }?.scale ?? 1
+  }
+}
+
+/// The screens as border frames need them, read once per main-queue turn: `NSScreen.screens`
+/// builds its list on every call, and each segment of each window asked twice per pass.
+@MainActor
+private enum BorderScreens {
+  private static var snapshot: (mainTop: CGFloat, screens: [(frame: CGRect, scale: CGFloat)])?
+
+  static var current: (mainTop: CGFloat, screens: [(frame: CGRect, scale: CGFloat)]) {
+    if let snapshot { return snapshot }
+    let screens = NSScreen.screens
+    let read = (mainTop: screens.first?.frame.maxY ?? 0, screens: screens.map { ($0.frame, $0.backingScaleFactor) })
+    snapshot = read
+    // Dropped once this pass ends, so a display change shows up at the next one.
+    DispatchQueue.main.async { MainActor.assumeIsolated { snapshot = nil } }
+    return read
   }
 }
 
@@ -785,35 +806,30 @@ let windowDimFadeDuration: CFTimeInterval = 0.15
 /// Steps an opacity once per refresh: on these panels a Core Animation fade first drew its
 /// end value, a dark flash.
 @MainActor
-private final class BorderOpacityFade: NSObject {
+private final class BorderOpacityFade {
   private let layer: CALayer
   private let from: Float
   private let to: Float
   private let start = CACurrentMediaTime()
   private let duration: CFTimeInterval
-  private var link: CADisplayLink?
+  private(set) var isRunning = true
 
   init(layer: CALayer, to: Float, duration: CFTimeInterval, view: NSView) {
     self.layer = layer
     from = layer.opacity
     self.to = to
     self.duration = max(duration, 0.001)
-    super.init()
-    let link = view.displayLink(target: self, selector: #selector(step))
-    link.add(to: .main, forMode: .common)
-    self.link = link
+    BorderOpacityFades.shared.add(self, view: view)
     // A panel off screen gets no refresh: the fade still ends.
     DispatchQueue.main.asyncAfter(deadline: .now() + self.duration + 0.1) { [weak self] in
-      guard let self, self.link != nil else { return }
-      self.apply(1)
+      guard let self, isRunning else { return }
+      apply(at: .infinity)
     }
   }
 
-  @objc private func step(_ link: CADisplayLink) {
-    apply(Float(min((CACurrentMediaTime() - start) / duration, 1)))
-  }
-
-  private func apply(_ t: Float) {
+  /// Draws the fade as it should look at `time`, the refresh it will show on.
+  func apply(at time: CFTimeInterval) {
+    let t = Float(min(max((time - start) / duration, 0), 1))
     let eased = t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) / 2
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -823,9 +839,42 @@ private final class BorderOpacityFade: NSObject {
   }
 
   func stop() {
-    link?.invalidate()
-    link = nil
+    isRunning = false
   }
+}
+
+/// Every running dim fade steps on one display link, which stops once none is left.
+@MainActor
+private final class BorderOpacityFades: NSObject {
+  static let shared = BorderOpacityFades()
+  private var fades: [BorderOpacityFade] = []
+  private var link: CADisplayLink?
+
+  func add(_ fade: BorderOpacityFade, view: NSView) {
+    fades.append(fade)
+    guard link == nil else { return }
+    let link = view.displayLink(target: self, selector: #selector(step))
+    link.preferredFrameRateRange = borderFrameRateRange(for: view)
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func step(_ link: CADisplayLink) {
+    let time = link.targetTimestamp
+    fades.removeAll { !$0.isRunning }
+    for fade in fades { fade.apply(at: time) }
+    fades.removeAll { !$0.isRunning }
+    if fades.isEmpty {
+      link.invalidate()
+      self.link = nil
+    }
+  }
+}
+
+/// The refresh of the display showing `view`: fades and flashes ask for all of it.
+@MainActor
+func borderFrameRateRange(for view: NSView) -> CAFrameRateRange {
+  ribbonProxyFrameRateRange(Double(view.window?.screen?.maximumFramesPerSecond ?? 60))
 }
 
 /// The system red.

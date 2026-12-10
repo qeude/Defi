@@ -176,6 +176,11 @@ final class WindowBorderManager {
     revealPendingOpacities(in: overlays.values.filter(\.isVisible))
   }
 
+  /// The windows may have been restacked: each visible ring is ordered again at its next fallback.
+  func noteStackingMayHaveChanged() {
+    for overlay in overlays.values where overlay.isVisible { overlay.noteStackingMayHaveChanged() }
+  }
+
   func updateActiveStacking(
     for expectedActiveWindowID: WindowID,
     stacking: WindowBorderStacking

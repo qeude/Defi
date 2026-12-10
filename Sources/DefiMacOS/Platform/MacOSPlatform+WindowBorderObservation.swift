@@ -390,6 +390,7 @@ extension MacOSPlatform {
   }
 
   func presentScheduleWindowBorderStackingRefresh(reusingSnapshot: Bool = false) {
+    borderManager.noteStackingMayHaveChanged()
     if !reusingSnapshot { invalidateWindowSnapshot() }
     let request = borderStackingRefreshState.request(
       for: borderManager.activeWindowID

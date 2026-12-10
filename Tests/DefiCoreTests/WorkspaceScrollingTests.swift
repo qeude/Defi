@@ -321,6 +321,21 @@ struct ScrollGestureSnapTests {
     #expect(abs(snap.offset - offset) < 1e-9)
   }
 
+  @Test(arguments: [CenterFocusedColumn.never, .always, .onOverflow], [0.0, 0.5])
+  func `A gesture's landing at each frame matches its release without momentum`(
+    center: CenterFocusedColumn, rest: Double
+  ) throws {
+    var settings = LayoutSettings()
+    settings.centerFocusedColumn = center
+    for focused in 0..<4 {
+      let rests = try #require(ScrollGestureSnapRests(
+        workspace: workspace(focusedColumn: focused), viewport: viewport, settings: settings, rest: rest))
+      for current in stride(from: -0.8, through: 2.2, by: 0.01) {
+        #expect(rests.landing(current: current) == rests.snap(current: current, projected: current)?.column)
+      }
+    }
+  }
+
   @Test(arguments: [
     // Two half-width columns both rest at 0 unless centred (-0.25 and 0.25): as in Niri, the
     // strip springs back and the column in the direction the fingers were moving takes focus.

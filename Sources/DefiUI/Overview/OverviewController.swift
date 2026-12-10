@@ -36,8 +36,10 @@ public final class OverviewController: NSObject {
   private let openStateHandler: OpenStateHandler
   private let scrollCommitHandler: ScrollCommitHandler
   private var panels: [MonitorID: OverviewPanel] = [:]
-  private var snapshot: OverviewSnapshot?
-  private var layout = LayoutSettings()
+  private var snapshot: OverviewSnapshot? { didSet { maximumOffsets.removeAll(keepingCapacity: true) } }
+  private var layout = LayoutSettings() { didSet { maximumOffsets.removeAll(keepingCapacity: true) } }
+  // Each strip's end, read for every workspace on every free-pan scroll event.
+  private var maximumOffsets: [WorkspaceID: Double?] = [:]
   private var borderStyle = OverviewStyle.standard.borderStyle
   private var viewports: [MonitorID: OverviewViewport] = [:]
   private var projections: [MonitorID: OverviewProjection] = [:]
@@ -435,11 +437,11 @@ public final class OverviewController: NSObject {
     openStateHandler(true)
     // Reduce Motion dissolves instead of zooming.
     let fadeDuration = !animationsEnabled ? 0
-      : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      : AccessibilityDisplayOptions.shared.reduceMotion
       ? OverviewPanel.wallpaperFadeDuration : overviewOpenFadeDuration
     var zooming: [MonitorID: OverviewPanel] = [:]
     for (monitorID, panel) in panels {
-      if animationsEnabled, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      if animationsEnabled, !AccessibilityDisplayOptions.shared.reduceMotion,
         let projection = projections[monitorID],
         let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
         let screen = screen(for: monitorID),
@@ -459,7 +461,7 @@ public final class OverviewController: NSObject {
         surfaceTransitionCount += 1
       } else {
         surfaceFallbackCount += 1
-        recordOpeningTransition("fallback(animation:\(animationsEnabled),parking:\(usesWorkspaceParking),reduceMotion:\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),previews:\(previews.count))", monitorID: monitorID)
+        recordOpeningTransition("fallback(animation:\(animationsEnabled),parking:\(usesWorkspaceParking),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion),previews:\(previews.count))", monitorID: monitorID)
         panel.show(fadeDuration: fadeDuration)
       }
     }
@@ -709,7 +711,7 @@ public final class OverviewController: NSObject {
   /// The windows can zoom back to the desktop they left: nothing scrolled or chose another place.
   private var canZoomBack: Bool {
     nativeExitCanZoom && animationsEnabled && pinchedZoom == nil
-      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && !AccessibilityDisplayOptions.shared.reduceMotion
       && snapshot?.monitors.allSatisfy({ monitor in
         let viewport = viewports[monitor.id] ?? OverviewViewport()
         return viewport.workspaceOffset == 0 && viewport.pan == 0 && monitor.workspaces.allSatisfy {
@@ -831,7 +833,7 @@ public final class OverviewController: NSObject {
       }
       // Why the windows could not zoom back on their own pictures.
       let zoomsBack = nativeExitCanZoom && animationsEnabled
-        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        && !AccessibilityDisplayOptions.shared.reduceMotion
       var surfaceRefusal = zoomsBack ? "changed" : "off"
       if canZoomBack { surfaceRefusal = hadSurfaceScene ? "moved" : "none" }
       let committedOffsets = commitScrollOffsets ? viewports[panel.monitorID]?.horizontalOffsets : nil
@@ -856,12 +858,12 @@ public final class OverviewController: NSObject {
         panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest)
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
-      } else if animationsEnabled, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      } else if animationsEnabled, AccessibilityDisplayOptions.shared.reduceMotion {
         panel.fadeOut()
         recordOpeningTransition("close(dissolve)", monitorID: panel.monitorID)
       } else {
         panel.hide()
-        recordOpeningTransition("close(cut,surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))", monitorID: panel.monitorID)
+        recordOpeningTransition("close(cut,surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)
       }
     }
   }
@@ -971,7 +973,7 @@ public final class OverviewController: NSObject {
 
   private func closeAfterSelectionAlignment() {
     guard animationsEnabled,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      !AccessibilityDisplayOptions.shared.reduceMotion
     else {
       selectionAlignmentFinished = true
       finishSelectionCloseIfReady()
@@ -1408,12 +1410,12 @@ public final class OverviewController: NSObject {
 
   private func updatePanels(
     scheduleCaptures: Bool = true,
-    only requestedMonitorID: MonitorID? = nil
+    only requestedMonitorID: MonitorID? = nil,
+    at now: TimeInterval = CACurrentMediaTime()
   ) {
     guard let snapshot else { return }
     var projections = self.projections.filter { panels[$0.key] != nil }
-    let now = CACurrentMediaTime()
-    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
     let previewOpacities = Dictionary(
       uniqueKeysWithValues: previews.keys.map { windowID in
         (
@@ -1602,7 +1604,7 @@ public final class OverviewController: NSObject {
     let removed = previews.keys.filter { latest[$0] == nil }
     for id in removed { previews[id] = nil }
     let now = CACurrentMediaTime()
-    let reduceMotion = !animationsEnabled || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceMotion = !animationsEnabled || AccessibilityDisplayOptions.shared.reduceMotion
     for (id, picture) in latest where previews[id] != picture {
       let elapsedMs = (now - openedAt) * 1_000
       firstPreviewMs = firstPreviewMs ?? elapsedMs
@@ -1637,34 +1639,47 @@ public final class OverviewController: NSObject {
     }
   }
 
-  /// One small blurred copy per shown picture, visible cards first, off the main thread.
+  /// One small blurred band per shown picture, visible cards first, off the main thread. It
+  /// waits for the zoom and any strip motion to settle, and shows finished bands in batches.
   private func deriveBlurs() {
     guard blurTask == nil else { return }
     blurTask = Task { @MainActor [weak self] in
-      while let self, let (id, picture, image) = self.nextBlur() {
+      var shown = 0
+      while true {
+        await RibbonProxyStore.shared.untilStill()
+        guard let self, !Task.isCancelled, let (id, picture, image, rows) = self.nextBlur() else { break }
         let blurred = await Task.detached(priority: .userInitiated) {
-          overviewBlurredPreview(image)
+          overviewBlurredPreview(image, rows: rows)
         }.value
         guard !Task.isCancelled else { break }
         self.blurredPreviews[id] = (ObjectIdentifier(picture.contents), blurred)
-        if self.previews[id] == picture { self.updatePanels(scheduleCaptures: false) }
+        if self.previews[id] == picture { shown += 1 }
+        if shown >= 8 || (shown > 0 && self.nextBlur() == nil) {
+          shown = 0
+          MotionSignpost.cause("blurs") { self.updatePanels(scheduleCaptures: false) }
+        }
       }
       self?.blurTask = nil
     }
   }
 
-  private func nextBlur() -> (WindowID, WindowPicture, CGImage)? {
+  private func nextBlur() -> (WindowID, WindowPicture, CGImage, ClosedRange<CGFloat>)? {
     let pending = previews.filter { id, picture in
       picture.image != nil && blurredPreviews[id]?.source != ObjectIdentifier(picture.contents)
     }
     guard let (id, picture) = pending.first(where: { previewMonitorIDs[$0.key] != nil }) ?? pending.first,
       let image = picture.image else { return nil }
-    return (id, picture, image)
+    let card = previewMonitorIDs[id].flatMap { projections[$0] }?.workspaces.lazy
+      .flatMap(\.windows).first { $0.windowID == id }
+    let rows = card.map {
+      overviewBlurRows(pictureSize: picture.size, cardSize: CGSize(width: $0.frame.width, height: $0.frame.height))
+    } ?? 0...0.25
+    return (id, picture, image, rows)
   }
 
   private func startPreviewFadeAnimation(on monitorID: MonitorID) {
     guard animationsEnabled,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      !AccessibilityDisplayOptions.shared.reduceMotion
     else {
       resetPreviewFadeAnimation()
       return
@@ -1694,10 +1709,10 @@ public final class OverviewController: NSObject {
 
   @discardableResult
   private func updatePreviewFade(on monitorID: MonitorID) -> Bool {
-    guard let projection = projections[monitorID] else { return false }
+    guard !previewRevealStartedAt.isEmpty, let projection = projections[monitorID] else { return false }
     let now = CACurrentMediaTime()
     let reduceMotion = !animationsEnabled
-      || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      || AccessibilityDisplayOptions.shared.reduceMotion
     var opacities: [WindowID: Double] = [:]
     var pending = false
     for card in projection.workspaces.flatMap(\.windows) {
@@ -1747,7 +1762,7 @@ public final class OverviewController: NSObject {
       return
     }
     guard animationsEnabled,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      !AccessibilityDisplayOptions.shared.reduceMotion,
       let link = displayLink(on: monitorID)
     else {
       cancelAnimations(on: monitorID)
@@ -1775,7 +1790,7 @@ public final class OverviewController: NSObject {
     guard projectionAnimations[monitorID]?.to != target else { return }
     guard source != target,
       animationsEnabled,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      !AccessibilityDisplayOptions.shared.reduceMotion,
       let link = displayLink(on: monitorID)
     else {
       projectionAnimations[monitorID] = nil
@@ -1834,9 +1849,11 @@ public final class OverviewController: NSObject {
       || pinched
       || viewportAnimations[monitorID] != nil
       || projectionAnimations[monitorID] != nil
-    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
+    // Poses for the refresh this frame lands on, not the moment the callback runs.
+    let frameTime = link.targetTimestamp
     if let animation = viewportAnimations[monitorID] {
-      let elapsed = CACurrentMediaTime() - animation.startedAt
+      let elapsed = frameTime - animation.startedAt
       if !animationsEnabled || reduceMotion || elapsed >= animation.duration {
         viewports[monitorID] = animation.to
         viewportAnimations[monitorID] = nil
@@ -1854,7 +1871,7 @@ public final class OverviewController: NSObject {
         )
       }
     }
-    if geometryChanged { updatePanels(scheduleCaptures: false, only: monitorID) }
+    if geometryChanged { updatePanels(scheduleCaptures: false, only: monitorID, at: frameTime) }
     updatePreviewFade(on: monitorID)
     view?.displayIfNeeded()
     if (view?.renderCount ?? 0) > rendersBefore {
@@ -1939,6 +1956,16 @@ public final class OverviewController: NSObject {
   }
 
   private func maximumHorizontalOffset(
+    for workspaceID: WorkspaceID,
+    on monitor: Monitor
+  ) -> Double? {
+    if let cached = maximumOffsets[workspaceID] { return cached }
+    let offset = computedMaximumHorizontalOffset(for: workspaceID, on: monitor)
+    maximumOffsets[workspaceID] = offset
+    return offset
+  }
+
+  private func computedMaximumHorizontalOffset(
     for workspaceID: WorkspaceID,
     on monitor: Monitor
   ) -> Double? {
@@ -2060,7 +2087,9 @@ extension OverviewController: OverviewViewDelegate {
     }) ?? 0
     let viewport: OverviewViewport
     if hasPreciseScrollingDeltas {
-      cancelAnimations(on: view.monitorID)
+      // The fingers take over a running animation; the link keeps its cadence for them.
+      viewportAnimations[view.monitorID] = nil
+      projectionAnimations[view.monitorID] = nil
       viewport = viewports[view.monitorID] ?? OverviewViewport()
     } else {
       viewport = viewportAnimations[view.monitorID]?.to

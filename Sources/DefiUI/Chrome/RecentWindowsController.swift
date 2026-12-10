@@ -22,41 +22,41 @@ public struct RecentWindowsEntry: Equatable, Sendable {
 public final class RecentWindowsController {
   static let panelTitle = "Defi recent windows"
 
+  // Kept ordered out between uses, so a switch shows without creating a window.
   private var panel: NSPanel?
   private var hosting: NSHostingView<RecentWindowsView>?
+  private let selection = RecentWindowsSelection()
+  private var generation = 0
   private var shown: (entries: [RecentWindowsEntry], monitorID: MonitorID?, previews: Bool)?
 
   public init() {}
 
-  public var isVisible: Bool { panel != nil }
+  public var isVisible: Bool { panel?.isVisible ?? false }
 
   public func show(
     _ entries: [RecentWindowsEntry], selection: Int, on monitorID: MonitorID?, previews: Bool
   ) {
     guard !entries.isEmpty else { return close() }
     let previews = previews && CGPreflightScreenCaptureAccess()
-    if let hosting, shown?.entries == entries, shown?.monitorID == monitorID, shown?.previews == previews {
-      hosting.rootView = RecentWindowsView(cards: hosting.rootView.cards, selection: selection)
+    self.selection.index = selection
+    if isVisible, shown?.entries == entries, shown?.monitorID == monitorID, shown?.previews == previews {
       return
     }
-    build(entries, selection: selection, on: monitorID, previews: previews)
+    build(entries, on: monitorID, previews: previews)
   }
 
   public func close() {
-    panel?.close()
-    panel = nil
-    hosting = nil
+    panel?.orderOut(nil)
+    // Drops the cards' pictures with the switcher.
+    hosting?.rootView = RecentWindowsView(cards: [], selection: selection)
     shown = nil
   }
 
-  private func build(
-    _ entries: [RecentWindowsEntry], selection: Int, on monitorID: MonitorID?, previews: Bool
-  ) {
+  private func build(_ entries: [RecentWindowsEntry], on monitorID: MonitorID?, previews: Bool) {
     guard let screen = NSScreen.screens.first(where: {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
         .uint64Value == monitorID?.rawValue
     }) ?? NSScreen.main else { return }
-    close()
     shown = (entries, monitorID, previews)
     let cards = entries.map { RecentWindowCard(entry: $0, previews: previews) }
     let bounds = screen.visibleFrame
@@ -66,28 +66,41 @@ public final class RecentWindowsController {
     let frame = CGRect(
       x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
       width: size.width, height: size.height)
-    // With a screen, the content rect is relative to that screen's origin.
+    let panel = panel ?? makePanel()
+    generation &+= 1
+    hosting?.rootView = RecentWindowsView(cards: cards, selection: selection, generation: generation)
+    panel.setFrame(frame, display: false)
+    panel.orderFrontRegardless()
+  }
+
+  private func makePanel() -> NSPanel {
     let panel = RecentWindowsPanel(
-      contentRect: frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY),
-      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false, screen: screen)
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.title = Self.panelTitle
     panel.setAccessibilityLabel("Recent windows")
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
+    // Liquid Glass draws its own shadow; a window shadow would double it.
+    if #available(macOS 26, *) { panel.hasShadow = false } else { panel.hasShadow = true }
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.isExcludedFromWindowsMenu = true
     panel.animationBehavior = .none
     panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    let hosting = NSHostingView(rootView: RecentWindowsView(cards: cards, selection: selection))
+    let hosting = NSHostingView(rootView: RecentWindowsView(cards: [], selection: selection))
     hosting.sizingOptions = []
     panel.contentView = hosting
     self.panel = panel
     self.hosting = hosting
-    panel.orderFrontRegardless()
+    return panel
   }
+}
+
+/// The selected card, observed on its own: moving it sets no new root view.
+@MainActor @Observable
+final class RecentWindowsSelection {
+  var index = 0
 }
 
 private final class RecentWindowsPanel: NSPanel {
@@ -97,6 +110,8 @@ private final class RecentWindowsPanel: NSPanel {
 
 struct RecentWindowCard {
   static let preview = CGSize(width: 176, height: 110)
+  // App icons by process: an icon resolves its representations once, not on every switch.
+  @MainActor private static var icons: [Int32: NSImage] = [:]
 
   let title: String
   let appName: String
@@ -104,11 +119,20 @@ struct RecentWindowCard {
   /// The capture's layer contents and its size in points, when previews are allowed.
   let picture: (contents: AnyObject, size: CGSize)?
 
+  @MainActor
   init(entry: RecentWindowsEntry, previews: Bool) {
     let application = entry.processID.flatMap { NSRunningApplication(processIdentifier: $0) }
     appName = application?.localizedName ?? ""
     title = entry.title.isEmpty ? appName : entry.title
-    icon = application?.icon
+    if let processID = entry.processID, let cached = Self.icons[processID] {
+      icon = cached
+    } else {
+      icon = application?.icon
+      if let processID = entry.processID, let icon {
+        if Self.icons.count > 64 { Self.icons.removeAll() }
+        Self.icons[processID] = icon
+      }
+    }
     picture = (previews ? WindowCaptureStore.shared.picture(entry.id) : nil)
       .flatMap { $0.size.width > 0 && $0.size.height > 0 ? ($0.contents, $0.size) : nil }
   }
@@ -134,15 +158,18 @@ struct RecentWindowsView: View {
   }
 
   let cards: [RecentWindowCard]
-  let selection: Int
+  let selection: RecentWindowsSelection
+  /// A new list of windows starts a new scroll view, centered on its selection.
+  var generation = 0
   @State private var hidden = [0, 0]
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView(.horizontal) {
         HStack(spacing: Self.spacing) {
           ForEach(cards.indices, id: \.self) { index in
-            card(cards[index], selected: index == selection).id(index)
+            card(cards[index], selected: index == selection.index).id(index)
           }
         }
         .padding(Self.padding)
@@ -160,10 +187,13 @@ struct RecentWindowsView: View {
       } action: { _, counts in hidden = counts }
       .overlay(alignment: .leading) { overflowBadge("\u{2190} \(hidden[0])", count: hidden[0]) }
       .overlay(alignment: .trailing) { overflowBadge("\(hidden[1]) \u{2192}", count: hidden[1]) }
-      .onAppear { proxy.scrollTo(selection, anchor: .center) }
+      .onAppear { proxy.scrollTo(selection.index, anchor: .center) }
       // Centered, so the selection never sits under an overflow badge.
-      .onChange(of: selection) { proxy.scrollTo(selection, anchor: .center) }
+      .onChange(of: selection.index) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(selection.index, anchor: .center) }
+      }
     }
+    .id(generation)
     // Concentric with the cards, like Command-Tab.
     .defiPanelSurface(cornerRadius: Self.cardRadius + Self.padding)
   }
@@ -222,6 +252,9 @@ private struct WindowPictureView: NSViewRepresentable {
     let view = NSView()
     view.wantsLayer = true
     view.layer?.contentsGravity = .resizeAspect
+    view.layer?.cornerRadius = 6
+    view.layer?.cornerCurve = .continuous
+    view.layer?.masksToBounds = true
     return view
   }
 
