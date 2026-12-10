@@ -390,6 +390,7 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewStripSwipe = OverviewStripSwipe()
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
+  private var overviewSlipWatchdog: DispatchWorkItem?
   private let overviewPinch: Bool
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
@@ -613,6 +614,13 @@ final class InputMonitor: @unchecked Sendable {
       if recentWindowsHoldBits != nil {
         recentWindowsHoldBits = nil
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
+      }
+      overviewSlipWatchdog?.cancel()
+      overviewSlipWatchdog = nil
+      if let ended = overviewSwipe?.cancelIfActive(
+        at: timestamp, overviewOpen: lock.withLock { overviewModeEnabled })
+      {
+        deliverOverviewSwipe(ended)
       }
       tapReenabled(timestamp)
       return Unmanaged.passUnretained(event)
@@ -906,9 +914,31 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)]) {
-    guard let fingers = overviewSwipe?.fingers, let swipe = overviewSwipe?.update(
-      touches, time: eventSeconds(event.timestamp), overviewOpen: lock.withLock { overviewModeEnabled })
-    else { return }
+    overviewSlipWatchdog?.cancel()
+    overviewSlipWatchdog = nil
+    guard let fingers = overviewSwipe?.fingers else { return }
+    let time = eventSeconds(event.timestamp)
+    let open = lock.withLock { overviewModeEnabled }
+    let swipe = overviewSwipe?.update(touches, time: time, overviewOpen: open)
+    if overviewSwipe?.isSlipping == true, let runLoop = CFRunLoopGetCurrent() {
+      let item = DispatchWorkItem { [weak self] in
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+          guard let self else { return }
+          self.overviewSlipWatchdog = nil
+          let now = ProcessInfo.processInfo.systemUptime
+          if let ended = self.overviewSwipe?.finishSlip(
+            at: now, overviewOpen: self.lock.withLock { self.overviewModeEnabled })
+          {
+            self.deliverOverviewSwipe(ended)
+          }
+        }
+        CFRunLoopWakeUp(runLoop)
+      }
+      overviewSlipWatchdog = item
+      DispatchQueue.global(qos: .userInteractive).asyncAfter(
+        deadline: .now() + FingerSwipe.slip + 0.02, execute: item)
+    }
+    guard let swipe else { return }
     // Mission Control already answers this swipe.
     if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
       overviewSwipe?.ignore()

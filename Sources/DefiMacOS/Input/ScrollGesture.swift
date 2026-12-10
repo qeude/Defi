@@ -200,6 +200,8 @@ struct FingerSwipe {
   /// The direction macOS scrolls in, read as a swipe begins: without natural scrolling the strip moves against the fingers.
   var natural = true
 
+  var isSlipping: Bool { slippedAt != nil }
+
   init(fingers: Int) { self.fingers = fingers }
 
   private var takesMomentum = false
@@ -320,6 +322,19 @@ struct OverviewSwipe {
   init(fingers: Int) { swipe = FingerSwipe(fingers: fingers) }
 
   var fingers: Int { swipe.fingers }
+  var isSlipping: Bool { swipe.isSlipping }
+
+  /// Ends a slipped swipe when no further trackpad event arrives after `FingerSwipe.slip`.
+  mutating func finishSlip(at time: TimeInterval, overviewOpen: Bool) -> OverviewSwipeEvent? {
+    guard swipe.isSlipping else { return nil }
+    return update([], time: time, overviewOpen: overviewOpen)
+  }
+
+  /// Finishes an active swipe when the event tap is temporarily disabled so the Overview never freezes mid-zoom.
+  mutating func cancelIfActive(at time: TimeInterval, overviewOpen: Bool) -> OverviewSwipeEvent? {
+    guard stage == .opening || stage == .closing else { return nil }
+    return update([], time: time, overviewOpen: overviewOpen)
+  }
 
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
     swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
