@@ -144,6 +144,7 @@ extension Daemon {
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.freeScroll = config.overview.freeScroll
       if request.isOpen {
         if controller.isOpen {
           controller.update(snapshot: snapshot, layout: layout,
@@ -172,6 +173,7 @@ extension Daemon {
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.freeScroll = config.overview.freeScroll
       if controller.isOpen {
         controller.update(snapshot: snapshot, layout: layout,
           borders: config.decorations.borders, animation: config.animation,
@@ -204,7 +206,10 @@ extension Daemon {
     overviewController = controller
     controller.handleSwipe(swipe)
     // A scroll changes nothing the presentation state reports.
-    if case .scrolled = swipe { return }
+    switch swipe {
+    case .scrolled, .magnified: return
+    default: break
+    }
     publishOverviewState()
   }
 

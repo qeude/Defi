@@ -239,6 +239,7 @@ extension Daemon {
       || previous.input.scrollGestureFingers != next.input.scrollGestureFingers
       || previous.input.overviewGestureActive != next.input.overviewGestureActive
       || previous.input.overviewGestureFingers != next.input.overviewGestureFingers
+      || previous.overview.pinchZoom != next.overview.pinchZoom
   }
 
   func installHotKeys() {

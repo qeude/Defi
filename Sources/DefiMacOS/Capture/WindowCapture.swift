@@ -515,7 +515,8 @@ final package class WindowCaptureCache {
   static package let shared = WindowCaptureCache()
   private var appearanceObserver: NSObjectProtocol?
   private(set) package var failureCount = 0
-  package var isCapturing: Bool { refreshing || slowCapturesRunning }
+  /// Includes a pass waiting out a motion: it still captures once the motion ends.
+  package var isCapturing: Bool { refresh != nil || slowCapturesRunning }
   private var refresh: Task<Void, Never>?
   private var warming: Task<Void, Never>?
   /// Aged pictures on screen that the next pass refreshes.

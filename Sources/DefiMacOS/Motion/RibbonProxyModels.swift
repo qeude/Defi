@@ -192,6 +192,7 @@ final package class RibbonProxyStore: @unchecked Sendable {
   }
   private var movingDisplays: Set<CGDirectDisplayID> = []
   private var zoomingOverviews: Set<MonitorID> = []
+  private var movingOverviews: Set<MonitorID> = []
   private var onScreenCache: [RibbonProxyOnScreenWindow] = []
   private var settles: [WindowID: RibbonProxySettle] = [:]
   var settled: [WindowID: RibbonProxySettle] { locked { settles } }
@@ -211,13 +212,16 @@ final package class RibbonProxyStore: @unchecked Sendable {
   }
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
-  var isMoving: Bool { locked { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty } }
+  var isMoving: Bool { locked { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty } }
   func setMoving(_ moving: Bool, _ display: CGDirectDisplayID) {
     locked { if moving { movingDisplays.insert(display) } else { movingDisplays.remove(display) } }
   }
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
     locked { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
+  }
+  package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
+    locked { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
   }
 
   private func locked<T>(_ body: () -> T) -> T {

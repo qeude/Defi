@@ -73,6 +73,9 @@ final class OverviewView: NSView {
   private var mouseDownOverflow: (workspaceID: WorkspaceID, direction: Int)?
   private var leftDragStarted = false
   private var rightDragPoint: NSPoint?
+  /// Command held as a scroll starts keeps it on the strip under the pointer, momentum included.
+  private var scrollsStrip = false
+  private var springsBack = false
   private var iconCache: [String: NSImage] = [:]
   private let titleScrimImage = overviewLabelBitmap(size: CGSize(width: 1, height: 128), scale: 1) {
       NSGradient(
@@ -469,9 +472,10 @@ final class OverviewView: NSView {
       for layer in [layers.preview, layers.outgoing, layers.blur, layers.scrim] { layer.isHidden = true }
     }
     let title = window.title.isEmpty ? window.appID : window.title
-    let fontSize = min(13, max(size.height * 0.09, 10))
+    // Half-point steps and one width for every card size: a pinch redraws no title on each frame.
+    let fontSize = (min(13, max(size.height * 0.09, 10)) * 2).rounded() / 2
     let label = titleCache.label(for: card.windowID, text: title, fontSize: fontSize,
-      maximumWidth: max(size.width - iconSize - 28, 1), scale: windowBackingScale)
+      maximumWidth: overviewTitleMaximumWidth, scale: windowBackingScale)
     let titleLayout = overviewWindowTitleLayout(
       cardFrame: bounds,
       iconSize: iconSize,
@@ -480,7 +484,10 @@ final class OverviewView: NSView {
     )
     show(layers.icon, icon(for: window), in: titleLayout.iconFrame)
     if let label {
-      show(layers.title, label.image, in: titleLayout.titleFrame)
+      // A card narrower than its title shows the title's start rather than squeezing it.
+      let drawnWidth = min(label.intrinsicSize.width, overviewTitleMaximumWidth)
+      show(layers.title, label.image, in: titleLayout.titleFrame, contentsRect: CGRect(
+        x: 0, y: 0, width: min(titleLayout.titleFrame.width / max(drawnWidth, 1), 1), height: 1))
     } else {
       layers.title.isHidden = true
     }
@@ -900,12 +907,24 @@ final class OverviewView: NSView {
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
+    if event.phase == .mayBegin || event.phase == .began || event.phase.isEmpty && event.momentumPhase.isEmpty {
+      scrollsStrip = event.modifierFlags.contains(.command)
+      springsBack = false
+    }
+    // A view springing back from past the windows drops the fling, as a bounce would.
+    if springsBack, !event.momentumPhase.isEmpty { return }
     delegate?.overviewView(
       self,
       scrolled: NSPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
       hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+      scrollsStrip: scrollsStrip,
       at: point
     )
+    if event.phase == .ended || event.phase == .cancelled {
+      springsBack = delegate?.overviewViewEndedScroll(self) ?? false
+    } else if event.momentumPhase == .ended {
+      _ = delegate?.overviewViewEndedScroll(self)
+    }
   }
 
   private func cgRect(_ rect: Rect) -> CGRect {
@@ -1020,6 +1039,9 @@ func overviewTitleScrimAlpha(progress: CGFloat, opacity: CGFloat) -> CGFloat {
   let remaining = 1 - min(max(progress, 0), 1)
   return 0.48 * opacity * remaining * remaining
 }
+
+/// Titles are drawn once at this width, then clipped to their card.
+let overviewTitleMaximumWidth: CGFloat = 1_200
 
 func overviewWindowTitleLayout(
   cardFrame: CGRect,

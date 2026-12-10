@@ -14,8 +14,11 @@ protocol OverviewViewDelegate: AnyObject {
     _ view: OverviewView,
     scrolled delta: NSPoint,
     hasPreciseScrollingDeltas: Bool,
+    scrollsStrip: Bool,
     at: NSPoint
   )
+  /// The fingers lifted or the fling stopped; true when the view springs back to the windows.
+  func overviewViewEndedScroll(_ view: OverviewView) -> Bool
   func overviewView(_ view: OverviewView, rightDraggedBy deltaX: Double, at: NSPoint)
   func overviewView(_ view: OverviewView, pageWorkspace: WorkspaceID, direction: Int)
 }
@@ -49,6 +52,7 @@ final class OverviewPanel {
     }
   }
   private var surfaceStartPending = false
+  private var closingHoldGeneration: UInt64 = 0
   /// The fingers hold the zoom: a newer layout waits for them to let go.
   var surfaceHeld = false
   /// While the zoom runs, the menu bar and Dock show through the panel as much as the desktop does.
@@ -110,19 +114,14 @@ final class OverviewPanel {
     view.frame = glassFrame
     view.wantsLayer = true
     view.autoresizingMask = [.width, .height]
-    if #available(macOS 26, *) {
-      let glass = NSGlassEffectView(frame: glassFrame)
-      glass.style = .regular
-      glass.contentView = view
-      glassView = glass
-    } else {
-      let material = NSVisualEffectView(frame: glassFrame)
-      material.material = .hudWindow
-      material.blendingMode = usesCapturedDesktop ? .withinWindow : .behindWindow
-      material.state = .active
-      material.addSubview(view)
-      glassView = material
-    }
+    // Not NSGlassEffectView: it looks the same here, and its full-screen fade held the
+    // compositor 100 to 170 ms at each opening and closing.
+    let material = NSVisualEffectView(frame: glassFrame)
+    material.material = .hudWindow
+    material.blendingMode = usesCapturedDesktop ? .withinWindow : .behindWindow
+    material.state = .active
+    material.addSubview(view)
+    glassView = material
     glassView.appearance = NSAppearance(named: .darkAqua)
     glassView.autoresizingMask = [.width, .height]
     rootView.addSubview(desktopView)
@@ -306,6 +305,17 @@ final class OverviewPanel {
     }
   }
 
+  /// Captures load the WindowServer that composites the closing zoom: none start until it lands.
+  private func holdCaptures(for seconds: TimeInterval) {
+    RibbonProxyStore.shared.setOverviewZooming(true, monitorID)
+    closingHoldGeneration &+= 1
+    let generation = closingHoldGeneration
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self, monitorID] in
+      if let self { guard closingHoldGeneration == generation, !openingTransitionInProgress else { return } }
+      RibbonProxyStore.shared.setOverviewZooming(false, monitorID)
+    }
+  }
+
   func hideSurfaceSceneIfUnchanged(duration: TimeInterval, focusedWindowID: WindowID?, fromRest: Bool) -> Bool {
     guard let surfaceScene, let screen = window.screen,
       surfaceScene.matchesNativeFrames(screen: screen) else { return false }
@@ -324,6 +334,7 @@ final class OverviewPanel {
     rootView.layer?.addSublayer(surfaceScene.layer)
     surfaceScene.animate(opening: false, duration: duration, lead: lead)
     MotionSignpost.span("overview-zoom", duration, after: lead)
+    holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
     if chromeMask != nil { coverChrome(0, duration: duration) }
     surfaceTask = Task { [weak self] in
@@ -344,6 +355,7 @@ final class OverviewPanel {
     rootView.layer?.addSublayer(scene.layer)
     scene.animate(duration: duration, lead: lead)
     MotionSignpost.span("overview-zoom", duration, after: lead)
+    holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }

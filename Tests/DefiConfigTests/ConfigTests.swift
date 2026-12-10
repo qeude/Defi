@@ -208,6 +208,8 @@ struct ConfigTests {
       window_previews = false
       window_corner_radius = 18
       search_bar = false
+      free_scroll = true
+      pinch_zoom = true
 
       [decorations.borders]
       enabled = true
@@ -283,6 +285,8 @@ struct ConfigTests {
     #expect(config.workspaces.showNameOnSwitch && !Config().workspaces.showNameOnSwitch)
     #expect(config.overview.windowCornerRadius == 18)
     #expect(!config.overview.searchBar)
+    #expect(config.overview.freeScroll && !Config().overview.freeScroll)
+    #expect(config.overview.pinchZoom && !Config().overview.pinchZoom)
     #expect(config.decorations.borders.width == 3.5)
     #expect(config.decorations.borders.inactiveEnabled)
     #expect(config.decorations.borders.inactiveDim == 0.25)

@@ -459,11 +459,17 @@ extension MacOSPlatform {
 
   public func overviewExitFramesReady(windowIDs: Set<WindowID>) -> Bool {
     let participants = windowIDs.subtracting(nativeFullscreenWindowIDs)
+    // WindowServer has the frame as soon as the app moves; a slow app confirms it up to 1 s later.
+    let observed = latestObservedFrames.merging(ribbonProxyNativeFrames(participants)) { $1 }
     return overviewExitFramesAreReady(windowIDs: participants,
       hiddenWindowIDs: lastHiddenWindowIDs,
       pendingWriteWindowIDs: frameCoordinator.pendingWindowIDs,
-      unresolvedWindowIDs: pendingFrameWindowIDs,
-      targets: targetFrames, observed: latestObservedFrames, monitorFrames: lastMonitorFrames)
+      unresolvedWindowIDs: unresolvedPositionDebtWindowIDs(
+        pendingWindowIDs: frameCoordinator.pendingWindowIDs,
+        debtWindowIDs: pendingFrameDebtWindowIDs,
+        targetFrames: targetFrames,
+        observedFrames: observed),
+      targets: targetFrames, observed: observed, monitorFrames: lastMonitorFrames)
   }
 
   public var hasPendingFocusWrite: Bool {

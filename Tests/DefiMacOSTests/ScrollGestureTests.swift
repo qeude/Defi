@@ -349,6 +349,7 @@ struct ScrollGestureTests {
         case .changed: "changed"
         case .ended(let commit): "ended(\(commit))"
         case .scrolled: "scrolled"
+        case .magnified: "magnified"
         }
         seen.withLock { $0.append(name) }
       },

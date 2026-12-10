@@ -256,6 +256,8 @@ public enum OverviewSwipeEvent: Equatable, Sendable {
   case ended(commit: Bool)
   /// The strip's swipe, while the Overview is open: travel in scroll points, on one axis.
   case scrolled(dx: Double, dy: Double)
+  /// A pinch while the Overview is open: the zoom's relative change, as `NSEvent.magnification`.
+  case magnified(Double)
 }
 
 /// Niri moves the view one working-area width per 1,200 touchpad units, and one workspace per
@@ -530,4 +532,11 @@ final class ScrollPanDetents: @unchecked Sendable {
 /// A light trackpad tap, as macOS gives when something snaps into place.
 @MainActor func playAlignmentHaptic() {
   NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+}
+
+/// How much a pinch zooms, or nil for any other gesture event.
+func overviewPinchMagnification(_ event: CGEvent) -> Double? {
+  precondition(Thread.isMainThread)
+  guard let event = NSEvent(cgEvent: event), event.type == .magnify, event.magnification != 0 else { return nil }
+  return event.magnification
 }
