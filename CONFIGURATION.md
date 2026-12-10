@@ -876,7 +876,8 @@ starts with the modifier held works on the display under the pointer:
   turns the taps off.
 - In the **Overview**, a three- or four-finger swipe scrolls the Overview,
   modifier or not: the same travel moves it as many columns and workspaces as
-  it moves the strip. Two-finger scrolling works there too.
+  it moves the strip. Two-finger scrolling works there too, or moves the
+  whole Overview with [`[overview].free_scroll`](#overview).
 - Every swipe follows the scroll direction set in System Settings > Trackpad:
   with **Natural scrolling** off, the strip and the workspaces move against
   your fingers, as two-finger scrolls do. The Overview gesture always opens
@@ -1045,6 +1046,8 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
+free_scroll = false
+pinch_zoom = false
 ```
 
 | Setting | Default | Values | Description |
@@ -1053,6 +1056,22 @@ search_bar = true
 | `window_previews` | `true` | boolean | Shows window pictures in cards. With `[animation].enabled = false` too, Defi takes no pictures at all. |
 | `window_corner_radius` | `12` | `0` to `64` | Corner radius of window cards and their borders. |
 | `search_bar` | `true` | boolean | Keeps a search field above the cards. When `false`, the cards take the whole height and a field appears only while you type. |
+| `free_scroll` | `false` | boolean | A two-finger scroll moves the whole Overview in any direction; see below. |
+| `pinch_zoom` | `false` | boolean | Pinching with two fingers zooms the open Overview around the pointer, from 10% to 75%. |
+
+Without `free_scroll`, a sideways scroll moves the strip under the pointer.
+With it, a two-finger scroll moves the whole Overview in any direction,
+diagonally too, and every strip keeps its place, so closing the Overview moves
+no window. Fingers move the view freely; if they lift with no window left on
+screen, it springs back to the nearest ones. A mouse wheel stops at their edge.
+The arrow on a strip with windows out of view counts them; while the view is
+moved, clicking it brings the view back. A scroll that starts with Command held
+moves only the strip under the pointer, momentum included. Moving the selection
+with the keyboard brings the view back to its windows. Three- and four-finger
+swipes scroll as before.
+
+With `pinch_zoom`, pinching with two fingers zooms the open Overview around the
+pointer, from 10% to 75%, on every display; the next one opens at `zoom` again.
 
 Opening the Overview zooms your windows out to their cards, and closing it zooms
 them back, with or without previews. Reduce Motion or
@@ -1442,6 +1461,8 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
+free_scroll = false
+pinch_zoom = false
 
 [decorations.borders]
 enabled = true

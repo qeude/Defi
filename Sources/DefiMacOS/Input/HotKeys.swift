@@ -58,6 +58,7 @@ public final class HotKeyManager {
   private let scrollGestureFingers: Int
   private let scrollGestureSpeed: Double
   private let overviewGestureFingers: Int?
+  private let overviewPinch: Bool
   private let userInputTracker: UserInputTracker
   private let displayPointerRouter: DisplayPointerRouter?
   private let pointerMotionTracker: PointerMotionTracker
@@ -128,6 +129,7 @@ public final class HotKeyManager {
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
     overviewGestureFingers = config.input.overviewGestureActive ? config.input.overviewGestureFingers : nil
+    overviewPinch = config.overview.pinchZoom
     let gestureModifierBits = config.scrollGestureModifier == "none" ? 0 : try? Key(
       accelerator: "\(config.scrollGestureModifier)-a",
       aliases: config.modifierAliases
@@ -170,7 +172,7 @@ public final class HotKeyManager {
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
     // Swipes with three or four fingers arrive only as gesture events, with their touches;
     // the passive tap reads them, so no touch on the trackpad waits for Defi.
-    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil {
+    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil || overviewPinch {
       mask |= CGEventMask(1 << gestureEventType)
     }
     let pointerMask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
@@ -209,6 +211,7 @@ public final class HotKeyManager {
       scrollGestureFingers: scrollGestureFingers,
       scrollGestureSpeed: scrollGestureSpeed,
       overviewGestureFingers: overviewGestureFingers,
+      overviewPinch: overviewPinch,
       // Off the navigation queue: the Overview follows the fingers while layout work waits.
       deliverOverviewSwipe: overviewSwipeHandler,
       deliverScrollGesture: { action in
@@ -385,6 +388,7 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewStripSwipe = OverviewStripSwipe()
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
+  private let overviewPinch: Bool
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
   /// Main-thread state for filtering single- and two-finger touches before waking this thread.
@@ -408,6 +412,7 @@ final class InputMonitor: @unchecked Sendable {
     scrollGestureFingers: Int = 2,
     scrollGestureSpeed: Double = 1,
     overviewGestureFingers: Int? = nil,
+    overviewPinch: Bool = false,
     deliverOverviewSwipe: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
     deliverScrollGesture: @escaping @Sendable (ScrollGestureAction) -> Void = { _ in },
     deliver: @escaping @Sendable (HotKeyInvocation) -> Void,
@@ -429,6 +434,7 @@ final class InputMonitor: @unchecked Sendable {
     self.scrollGestureSpeed = scrollGestureSpeed
     fingerSwipe = FingerSwipe(fingers: scrollGestureFingers)
     overviewSwipe = overviewGestureFingers.map(OverviewSwipe.init(fingers:))
+    self.overviewPinch = overviewPinch
     self.deliverOverviewSwipe = deliverOverviewSwipe
     scrollGestures = ScrollGestureRecognizer(
       modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0)
@@ -541,7 +547,10 @@ final class InputMonitor: @unchecked Sendable {
     event: CGEvent
   ) -> Unmanaged<CGEvent>? {
     let swipeBits = scrollGestureFingers >= 3 ? scrollGestureModifierBits : nil
-    if type.rawValue == gestureEventType, swipeBits != nil || overviewSwipe != nil {
+    let swipes = swipeBits != nil || overviewSwipe != nil
+    // Only an open Overview takes a pinch: a closed one wakes the main thread for no touch.
+    if type.rawValue == gestureEventType,
+      case let pinches = overviewPinch && lock.withLock({ self.overviewModeEnabled }), swipes || pinches {
       let announced = lock.withLock { announcedModifierBits }
       let minFingers = min(
         swipeBits != nil ? scrollGestureFingers : Int.max,
@@ -551,7 +560,11 @@ final class InputMonitor: @unchecked Sendable {
       if let event = event.copy() {
         let runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
         CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-          guard let (touches, aspect) = trackpadTouches(
+          if pinches, let magnification = overviewPinchMagnification(event) {
+            self.deliverOverviewSwipe(.magnified(magnification))
+            return
+          }
+          guard swipes, let (touches, aspect) = trackpadTouches(
             event,
             minFingers: minFingers,
             active: &self.multiFingerGestureActive,

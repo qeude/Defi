@@ -94,11 +94,20 @@ public final class OverviewController: NSObject {
   private var hasRequestedPreviewPermission = false
   private var alignSelectionOnNextUpdate = false
   private var animationsEnabled = true
-  private var overviewZoom = OverviewStyle.standard.zoom
+  private var configuredZoom = OverviewStyle.standard.zoom
+  /// A pinch's zoom, for this Overview session only.
+  private var pinchedZoom: Double?
+  private var overviewZoom: Double { pinchedZoom ?? configuredZoom }
+  /// Where the fingers want the zoom; frames ease toward it so a 60 Hz gesture draws every refresh.
+  private var pinchTarget: (monitorID: MonitorID, zoom: Double, anchor: NSPoint)?
+  private var motionGenerations: [MonitorID: UInt64] = [:]
+  private var motionCounter: UInt64 = 0
   /// `[overview].search_bar`; set before opening or updating.
   public var showsSearchBar = OverviewConfig().searchBar {
     didSet { for panel in panels.values { panel.view.showsSearchBar = showsSearchBar } }
   }
+  /// `[overview].free_scroll`; set before opening or updating.
+  public var freeScroll = OverviewConfig().freeScroll
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
   private var viewportAnimations: [MonitorID: OverviewViewportAnimation] = [:]
   private var projectionAnimations: [MonitorID: OverviewProjectionAnimation] = [:]
@@ -368,7 +377,9 @@ public final class OverviewController: NSObject {
     previewCacheExpiry?.cancel()
     previewCacheExpiry = nil
     animationsEnabled = animation.enabled
-    overviewZoom = zoom
+    configuredZoom = zoom
+    pinchedZoom = nil
+    pinchTarget = nil
     self.windowCornerRadius = windowCornerRadius
     self.windowPreviewsEnabled = windowPreviewsEnabled
     usesWorkspaceParking = overviewUsesWorkspaceParking(
@@ -520,7 +531,7 @@ public final class OverviewController: NSObject {
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     animationsEnabled = animation.enabled
-    overviewZoom = zoom
+    configuredZoom = zoom
     self.windowCornerRadius = windowCornerRadius
     var movedSelectionPositions: (
       previous: OverviewTiledPosition,
@@ -697,11 +708,11 @@ public final class OverviewController: NSObject {
 
   /// The windows can zoom back to the desktop they left: nothing scrolled or chose another place.
   private var canZoomBack: Bool {
-    nativeExitCanZoom && animationsEnabled
+    nativeExitCanZoom && animationsEnabled && pinchedZoom == nil
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       && snapshot?.monitors.allSatisfy({ monitor in
         let viewport = viewports[monitor.id] ?? OverviewViewport()
-        return viewport.workspaceOffset == 0 && monitor.workspaces.allSatisfy {
+        return viewport.workspaceOffset == 0 && viewport.pan == 0 && monitor.workspaces.allSatisfy {
           viewport.horizontalOffsets[$0.id, default: $0.scrollOffset] == $0.scrollOffset
         }
       }) == true
@@ -717,7 +728,12 @@ public final class OverviewController: NSObject {
       overviewView(view,
         scrolled: overviewScrollDelta(travelX: dx, travelY: dy, viewSize: view.projectionBounds.size, zoom: overviewZoom),
         hasPreciseScrollingDeltas: true,
+        scrollsStrip: true,
         at: view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
+    case .magnified(let magnification):
+      let mouse = NSEvent.mouseLocation
+      guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return }
+      pinch(panel.view, by: magnification, at: panel.view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
       swipe = OverviewSwipeState(opening: opening)
@@ -774,7 +790,6 @@ public final class OverviewController: NSObject {
     let fromRest = zoomBackFromRest && swipe?.interactive != true
     swipe = nil
     let closingPreviews = previews
-    let closingProjections = projections
     isOpen = false
     hasDeferredSelection = false
     selectionCommitPending = false
@@ -825,7 +840,8 @@ public final class OverviewController: NSObject {
       let floating = activeWorkspace?.floatingWindows.isEmpty == false
       if zoomsBack, let snapshot, let monitor, var workspace = activeWorkspace, !floating,
         let viewport = snapshot.monitorFrames[monitor.id], let screen = screen(for: monitor.id),
-        let projection = closingProjections[monitor.id],
+        // Cards a pan slid out of their strip still zoom back, from wherever they are.
+        case let projection = self.projection(for: panel, snapshot: snapshot, includeOffscreenContent: true),
         let scene = OverviewPreviewClosingScene(projection: projection,
           workspaceID: workspace.id, screen: screen, previews: closingPreviews,
           wallpaper: panel.view.desktopImage, cornerRadius: windowCornerRadius,
@@ -982,7 +998,7 @@ public final class OverviewController: NSObject {
       let workspace = monitor.workspaces.first(where: { $0.id == location.workspaceID }),
       let viewport = viewports[location.monitorID]
     else { return true }
-    return viewport.workspaceOffset != 0
+    return viewport.workspaceOffset != 0 || viewport.pan != 0
       || viewport.horizontalOffsets[workspace.id, default: workspace.scrollOffset] != workspace.targetScrollOffset
   }
 
@@ -1110,6 +1126,7 @@ public final class OverviewController: NSObject {
     else { return }
     var viewport = viewportAnimations[monitor.id]?.to ?? viewports[monitor.id] ?? OverviewViewport()
     viewport.workspaceOffset = Double(targetIndex - activeIndex)
+    viewport.pan = 0
     if let windowID = target.windowID, let frame = snapshot.monitorFrames[monitor.id] {
       var workspace = monitor.workspaces[targetIndex]
       if let column = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) }) {
@@ -1449,7 +1466,8 @@ public final class OverviewController: NSObject {
 
   private func projection(
     for panel: OverviewPanel,
-    snapshot: OverviewSnapshot
+    snapshot: OverviewSnapshot,
+    includeOffscreenContent: Bool = false
   ) -> OverviewProjection {
     let bounds = panel.view.projectionBounds
     return projectOverview(
@@ -1458,7 +1476,8 @@ public final class OverviewController: NSObject {
       bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
       viewport: viewports[panel.monitorID] ?? OverviewViewport(),
       layout: layout,
-      zoom: overviewZoom
+      zoom: overviewZoom,
+      includeOffscreenContent: includeOffscreenContent
     )
   }
 
@@ -1744,7 +1763,7 @@ public final class OverviewController: NSObject {
     )
     projectionAnimations[monitorID] = nil
     link.isPaused = false
-    MotionSignpost.begin("overview")
+    beginMotion(on: monitorID)
   }
 
   private func animateProjection(
@@ -1769,7 +1788,7 @@ public final class OverviewController: NSObject {
       duration: overviewTransitionDuration
     )
     link.isPaused = false
-    MotionSignpost.begin("overview")
+    beginMotion(on: monitorID)
   }
 
   private func displayLink(on monitorID: MonitorID) -> CADisplayLink? {
@@ -1797,7 +1816,7 @@ public final class OverviewController: NSObject {
     // once per refresh. The pending flag also submits the final momentum event.
     pendingViewportFrames.insert(monitorID)
     link.isPaused = false
-    MotionSignpost.begin("overview")
+    beginMotion(on: monitorID)
   }
 
   @objc private func viewportDisplayLinkDidFire(_ link: CADisplayLink) {
@@ -1809,8 +1828,10 @@ public final class OverviewController: NSObject {
     let view = panels[monitorID]?.view
     let rendersBefore = view?.renderCount ?? 0
     let edgeScrolled = advanceEdgeScroll(on: monitorID, now: started)
+    let pinched = advancePinch(on: monitorID, interval: link.targetTimestamp - link.timestamp)
     let geometryChanged = pendingViewportFrames.remove(monitorID) != nil
       || edgeScrolled
+      || pinched
       || viewportAnimations[monitorID] != nil
       || projectionAnimations[monitorID] != nil
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1849,11 +1870,12 @@ public final class OverviewController: NSObject {
       lastRenderedRefresh[monitorID] = started
     }
     if viewportAnimations[monitorID] == nil, projectionAnimations[monitorID] == nil,
-      !edgeScrolled
+      !edgeScrolled, pinchTarget?.monitorID != monitorID
     {
       link.isPaused = true
       lastRenderedRefresh[monitorID] = nil
       MotionSignpost.end("overview")
+      endMotion(on: monitorID)
       // Cards the motion brought into view: captures wait for the end, not per frame.
       schedulePreviewsIfNeeded()
       presentationChanged()
@@ -1861,6 +1883,7 @@ public final class OverviewController: NSObject {
   }
 
   private func cancelAnimations(on monitorID: MonitorID) {
+    endMotion(on: monitorID)
     viewportAnimations[monitorID] = nil
     projectionAnimations[monitorID] = nil
     updatePreviewFade(on: monitorID)
@@ -1868,7 +1891,27 @@ public final class OverviewController: NSObject {
     lastRenderedRefresh[monitorID] = nil
   }
 
+  /// Captures load the WindowServer that composites the motion: they wait until it rests a moment,
+  /// so the idle refreshes between two trackpad events let none slip in.
+  private func beginMotion(on monitorID: MonitorID) {
+    MotionSignpost.begin("overview")
+    motionCounter &+= 1
+    motionGenerations[monitorID] = motionCounter
+    RibbonProxyStore.shared.setOverviewMoving(true, monitorID)
+  }
+
+  private func endMotion(on monitorID: MonitorID) {
+    guard let generation = motionGenerations[monitorID] else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+      guard let self, motionGenerations[monitorID] == generation else { return }
+      motionGenerations[monitorID] = nil
+      RibbonProxyStore.shared.setOverviewMoving(false, monitorID)
+    }
+  }
+
   private func stopOverviewAnimations() {
+    for monitorID in motionGenerations.keys { RibbonProxyStore.shared.setOverviewMoving(false, monitorID) }
+    motionGenerations.removeAll()
     lastRenderedRefresh.removeAll(keepingCapacity: true)
     pendingViewportFrames.removeAll(keepingCapacity: true)
     viewportAnimations.removeAll(keepingCapacity: true)
@@ -1996,15 +2039,18 @@ extension OverviewController: OverviewViewDelegate {
     _ view: OverviewView,
     scrolled delta: NSPoint,
     hasPreciseScrollingDeltas: Bool,
+    scrollsStrip: Bool,
     at point: NSPoint
   ) {
-    guard isOpen, !selectionCommitPending else { return }
+    // Fingers landing send a still event: it must not freeze a motion before anything moves.
+    guard isOpen, !selectionCommitPending, delta != .zero else { return }
     guard let snapshot,
       let monitor = snapshot.monitors.first(where: { $0.id == view.monitorID })
     else { return }
+    let pansFreely = freeScroll && !scrollsStrip
     activateMonitorHandler(view.monitorID)
     let scrollAxis = overviewScrollAxis(for: delta)
-    let workspaceID = scrollAxis == .horizontal
+    let workspaceID = scrollAxis == .horizontal && !pansFreely
       ? projections[view.monitorID]?.hitTest(
         OverviewPoint(x: point.x, y: point.y)
       )?.workspaceID
@@ -2032,7 +2078,8 @@ extension OverviewController: OverviewViewDelegate {
       horizontalWorkspaceID: workspaceID,
       maximumHorizontalOffset: workspaceID.flatMap {
         maximumHorizontalOffset(for: $0, on: monitor)
-      }
+      },
+      panStrips: pansFreely ? panStrips(on: monitor, viewport: viewport) : nil
     )
     if hasPreciseScrollingDeltas {
       guard target != viewport else { return }
@@ -2041,6 +2088,81 @@ extension OverviewController: OverviewViewDelegate {
     } else {
       animateViewport(on: view.monitorID, to: target)
     }
+  }
+
+  func overviewViewEndedScroll(_ view: OverviewView) -> Bool {
+    guard freeScroll, isOpen, !selectionCommitPending, let snapshot,
+      let monitor = snapshot.monitors.first(where: { $0.id == view.monitorID }),
+      var viewport = viewports[view.monitorID]
+    else { return false }
+    let screen = view.projectionBounds
+    let showsWindow = projections[view.monitorID]?.workspaces.contains { workspace in
+      workspace.windows.contains {
+        screen.intersects(CGRect(x: $0.frame.x, y: $0.frame.y, width: $0.frame.width, height: $0.frame.height))
+      }
+    } ?? false
+    guard !showsWindow else { return false }
+    let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
+      workspaceOffset: viewport.workspaceOffset,
+      activeWorkspaceIndex: monitor.workspaces.firstIndex { $0.id == monitor.activeWorkspace } ?? 0,
+      viewSize: view.projectionBounds.size, zoom: overviewZoom)
+    let pan = min(max(viewport.pan, range.lowerBound), range.upperBound)
+    guard pan != viewport.pan else { return false }
+    viewport.pan = pan
+    animateViewport(on: view.monitorID, to: viewport)
+    return true
+  }
+
+  private func panStrips(on monitor: Monitor, viewport: OverviewViewport) -> [(offset: Double, maximum: Double)] {
+    monitor.workspaces.map { workspace in
+      let offset = viewport.horizontalOffsets[workspace.id] ?? workspace.scrollOffset
+      return (offset, maximumHorizontalOffset(for: workspace.id, on: monitor) ?? offset)
+    }
+  }
+
+  private func pinch(_ view: OverviewView, by magnification: Double, at point: NSPoint) {
+    guard isOpen, !selectionCommitPending, drag == nil else { return }
+    let from = pinchTarget?.zoom ?? overviewZoom
+    let target = min(max(from * (1 + magnification), overviewPinchZoomRange.lowerBound),
+      overviewPinchZoomRange.upperBound)
+    guard target != overviewZoom || pinchTarget != nil else { return }
+    activateMonitorHandler(view.monitorID)
+    if pinchTarget == nil { for monitorID in panels.keys { cancelAnimations(on: monitorID) } }
+    pinchTarget = (view.monitorID, target, point)
+    requestViewportFrame(on: view.monitorID)
+  }
+
+  /// Eases the zoom toward the fingers' target once per refresh.
+  private func advancePinch(on monitorID: MonitorID, interval: CFTimeInterval) -> Bool {
+    guard let target = pinchTarget, target.monitorID == monitorID else { return false }
+    guard isOpen, !selectionCommitPending, let snapshot, let view = panels[monitorID]?.view,
+      let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
+      let monitorFrame = snapshot.monitorFrames[monitorID]
+    else {
+      pinchTarget = nil
+      return false
+    }
+    let oldZoom = overviewZoom
+    let ratio = target.zoom / oldZoom
+    let newZoom = abs(ratio - 1) < 0.002
+      ? target.zoom : oldZoom * pow(ratio, 1 - exp(-max(interval, 0.004) / 0.03))
+    if newZoom == target.zoom { pinchTarget = nil }
+    let activeIndex = monitor.workspaces.firstIndex { $0.id == monitor.activeWorkspace } ?? 0
+    // One zoom for every display; only the one under the fingers keeps the pointer's spot.
+    var viewport = overviewViewportAfterZoom(viewports[monitorID] ?? OverviewViewport(),
+      from: oldZoom, to: newZoom, anchor: target.anchor, bounds: view.projectionBounds,
+      monitorSize: NSSize(width: monitorFrame.width, height: monitorFrame.height),
+      activeWorkspaceIndex: activeIndex,
+      workspaceCount: monitor.workspaces.count)
+    // Keep a window on screen, as the wheel does: nothing else springs back after a pinch.
+    let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
+      workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeIndex,
+      viewSize: view.projectionBounds.size, zoom: newZoom)
+    viewport.pan = min(max(viewport.pan, range.lowerBound), range.upperBound)
+    viewports[monitorID] = viewport
+    pinchedZoom = newZoom
+    for other in panels.keys where other != monitorID { requestViewportFrame(on: other) }
+    return true
   }
 
   func overviewView(
@@ -2090,6 +2212,12 @@ extension OverviewController: OverviewViewDelegate {
       ?? viewports[view.monitorID]
       ?? OverviewViewport()
     activateMonitorHandler(view.monitorID)
+    // Past a free scroll, the arrow first brings the view back to the windows.
+    if viewport.pan != 0 {
+      viewport.pan = 0
+      animateViewport(on: view.monitorID, to: viewport)
+      return
+    }
     let currentOffset = viewport.horizontalOffsets[workspaceID] ?? 0
     viewport.horizontalOffsets[workspaceID] = overviewHorizontalOffset(
       currentOffset + Double(direction), from: currentOffset, maximum: maximumOffset

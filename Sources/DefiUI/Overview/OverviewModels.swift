@@ -88,12 +88,15 @@ func overviewViewportAfterScroll(
   activeWorkspaceIndex: Int,
   workspaceCount: Int,
   horizontalWorkspaceID: WorkspaceID?,
-  maximumHorizontalOffset: Double?
+  maximumHorizontalOffset: Double?,
+  panStrips: [(offset: Double, maximum: Double)]? = nil
 ) -> OverviewViewport {
   var viewport = viewport
   let deltaScale = hasPreciseScrollingDeltas ? 1.0 : 16.0
-  switch overviewScrollAxis(for: delta) {
-  case .vertical:
+  let axis = overviewScrollAxis(for: delta)
+  // A pan over the whole Overview takes both axes of a trackpad scroll at once.
+  let pansFreely = panStrips != nil && hasPreciseScrollingDeltas
+  if axis == .vertical || pansFreely && delta.y != 0 {
     let stride = overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom)
     viewport.workspaceOffset = min(
       max(
@@ -102,20 +105,85 @@ func overviewViewportAfterScroll(
       ),
       Double(workspaceCount - activeWorkspaceIndex - 1)
     )
-  case .horizontal:
-    guard let horizontalWorkspaceID, let maximumHorizontalOffset else {
-      return viewport
-    }
-    let projectedPointsPerScrollUnit = overviewProjectedWidth(viewSize: viewSize, zoom: zoom)
+  }
+  let moves = axis == .horizontal || pansFreely && delta.x != 0
+  let travel = moves ? delta.x * deltaScale / max(overviewProjectedWidth(viewSize: viewSize, zoom: zoom), 1) : 0
+  if let panStrips {
+    let range = overviewPanRange(strips: panStrips, workspaceOffset: viewport.workspaceOffset,
+      activeWorkspaceIndex: activeWorkspaceIndex, viewSize: viewSize, zoom: zoom)
+    // Fingers move freely, and the view springs back if they lift over no window; a wheel has no lift.
+    viewport.pan = hasPreciseScrollingDeltas
+      ? viewport.pan - travel
+      : min(max(viewport.pan - travel, range.lowerBound), range.upperBound)
+  } else if moves, let horizontalWorkspaceID, let maximumHorizontalOffset {
     let start = viewport.horizontalOffsets[horizontalWorkspaceID, default: 0]
     viewport.horizontalOffsets[horizontalWorkspaceID] = overviewHorizontalOffset(
-      start - delta.x * deltaScale / max(projectedPointsPerScrollUnit, 1),
+      start - travel,
       from: start,
       maximum: maximumHorizontalOffset
     )
-  case nil:
-    break
   }
+  return viewport
+}
+
+/// The pans that keep a column on screen: a strip's last column may reach the screen's left edge, and its
+/// first column half a display width short of the right one. The strip's own frame is only the middle of the
+/// screen when zoomed out. Each strip, in workspace order, counts as much as its ribbon shows, so the range
+/// follows a vertical scroll without jumps. `maximum` puts a strip's last column at the left of its frame.
+func overviewPanRange(
+  strips: [(offset: Double, maximum: Double)],
+  workspaceOffset: Double,
+  activeWorkspaceIndex: Int,
+  viewSize: NSSize,
+  zoom: Double
+) -> ClosedRange<Double> {
+  let stride = overviewWorkspaceStride(boundsHeight: viewSize.height, zoom: zoom)
+  let ribbon = max(stride - overviewDefaultWorkspaceGap, 1)
+  // Display widths between a strip's frame and the screen's edge, on each side.
+  let margin = max(viewSize.width / max(overviewProjectedWidth(viewSize: viewSize, zoom: zoom), 1) - 1, 0) / 2
+  var lower = 0.0, upper = 0.0
+  for (index, strip) in strips.enumerated() {
+    let distance = abs(Double(index - activeWorkspaceIndex) - workspaceOffset) * stride
+    let shown = min(max((viewSize.height / 2 + ribbon / 2 - distance) / ribbon, 0), 1)
+    lower = min(lower, -(strip.offset + margin + 0.5) * shown)
+    upper = max(upper, (strip.maximum - strip.offset + margin) * shown)
+  }
+  return lower...upper
+}
+
+/// How far a pinch may zoom the Overview out and in: `overview.zoom`'s range, short of nothing.
+let overviewPinchZoomRange = 0.1...0.75
+
+/// The viewport that keeps the point under `anchor` in place while the zoom changes.
+/// `bounds` are the projection bounds, `monitorSize` the strip's display.
+func overviewViewportAfterZoom(
+  _ viewport: OverviewViewport,
+  from oldZoom: Double,
+  to newZoom: Double,
+  anchor: NSPoint,
+  bounds: NSRect,
+  monitorSize: NSSize,
+  activeWorkspaceIndex: Int,
+  workspaceCount: Int
+) -> OverviewViewport {
+  var viewport = viewport
+  let oldStride = overviewWorkspaceStride(boundsHeight: bounds.height, zoom: oldZoom)
+  let newStride = overviewWorkspaceStride(boundsHeight: bounds.height, zoom: newZoom)
+  let gap = overviewDefaultWorkspaceGap
+  let dy = anchor.y - bounds.midY
+  // The ribbon nearest the pointer and where in its height the pointer is: the gaps keep their size.
+  let position = dy / oldStride + viewport.workspaceOffset
+  let ribbon = position.rounded()
+  let withinRibbon = (position - ribbon) * oldStride / max(oldStride - gap, 1)
+  viewport.workspaceOffset = min(
+    max(ribbon - (dy - withinRibbon * (newStride - gap)) / newStride, Double(-activeWorkspaceIndex)),
+    Double(workspaceCount - activeWorkspaceIndex - 1)
+  )
+  // Display widths per point at each zoom: the cards scale with the ribbon's height.
+  let oldWidth = max(monitorSize.width * (oldStride - gap) / max(monitorSize.height, 1), 1)
+  let newWidth = max(monitorSize.width * (newStride - gap) / max(monitorSize.height, 1), 1)
+  let dx = anchor.x - bounds.midX
+  viewport.pan += dx / oldWidth - dx / newWidth
   return viewport
 }
 
@@ -150,6 +218,7 @@ func overviewViewportTransitionAfterSelectionAlignment(
 ) -> (current: OverviewViewport, target: OverviewViewport?) {
   var aligned = pendingTarget ?? animationTarget ?? current
   aligned.horizontalOffsets[workspaceID] = scrollOffset
+  aligned.pan = 0
   if let sourceWorkspaceID, let sourceMaximumHorizontalOffset {
     aligned.horizontalOffsets[sourceWorkspaceID] = min(
       aligned.horizontalOffsets[sourceWorkspaceID, default: 0],

@@ -100,6 +100,16 @@ struct AppearanceSettingsView: View {
           key: "search_bar", value: model.config.overview.searchBar
         )
           .settingsSearchTarget(.overviewSearchBar)
+        settingsToggle(
+          model, title: SettingsOption.overviewFreeScroll.title, table: "overview",
+          key: "free_scroll", value: model.config.overview.freeScroll
+        )
+          .settingsSearchTarget(.overviewFreeScroll)
+        settingsToggle(
+          model, title: SettingsOption.overviewPinchZoom.title, table: "overview",
+          key: "pinch_zoom", value: model.config.overview.pinchZoom
+        )
+          .settingsSearchTarget(.overviewPinchZoom)
         SettingsAdvancedButton(expanded: $advanced)
         if advanced || request.reveals(.overviewScale, .overviewCornerRadius) {
           SettingsNumberRow(

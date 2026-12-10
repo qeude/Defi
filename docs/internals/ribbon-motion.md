@@ -100,6 +100,12 @@ eight such holes in eight closings, none with the lead, so the motion is seen no
 later than before. Releasing the previews after the zoom instead of before it
 did not remove the hole.
 
+The panel's background is an `NSVisualEffectView`, not an `NSGlassEffectView`.
+On a 120 Hz built-in display, four openings and closings with the glass held
+the compositor 100 to 167 ms five times, long enough to hide half the zoom; the
+visual effect view held it twice, and a flat tint never. The two look alike
+behind the Overview.
+
 Measure with rest between actions (`DEFI_PROBE_REST=4` for the probe): one
 second apart, the compositor still holds what the previous action showed, and
 a start that is late in daily use reads as on time.

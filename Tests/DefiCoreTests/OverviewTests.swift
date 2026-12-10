@@ -266,6 +266,18 @@ struct OverviewTests {
 
     #expect(panned.visibleFrame == real.visibleFrame)
     #expect(panned.windows[0].frame.x < real.windows[0].frame.x)
+    // A free pan moves the desktop with its windows, as one surface.
+    let free = projectOverview(
+      snapshot: snapshot,
+      monitorID: monitorID,
+      bounds: monitorFrame,
+      viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.25], pan: 0.25),
+      layout: LayoutSettings()
+    ).workspaces[0]
+    let shift = real.visibleFrame.x - free.visibleFrame.x
+    #expect(abs(shift - 0.25 * real.visibleFrame.width) < 1e-9)
+    #expect(abs(real.windows[0].frame.x - free.windows[0].frame.x - shift) < 1e-9)
+    #expect(free.frame == real.frame)
   }
 
   @Test
@@ -440,6 +452,8 @@ struct OverviewTests {
     #expect(viewport.horizontalOffsets[first] == 1)
     #expect(viewport.horizontalOffsets[second] == 2)
     #expect(viewport.horizontalOffsets[third] == 3)
+    #expect(interpolateOverviewViewport(from: OverviewViewport(pan: 1), to: OverviewViewport(pan: -1),
+      progress: 0.25).pan == 0.5)
   }
 
   @Test
