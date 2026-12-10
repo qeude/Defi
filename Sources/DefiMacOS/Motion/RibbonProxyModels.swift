@@ -212,16 +212,40 @@ final package class RibbonProxyStore: @unchecked Sendable {
   }
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
-  var isMoving: Bool { locked { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty } }
+  var isMoving: Bool { locked { movingLocked } }
+  private var movingLocked: Bool { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty }
+  private var stillWaiters: [@Sendable () -> Void] = []
+  /// Returns once nothing moves, woken by the change itself rather than a poll.
+  func untilStill() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let still = locked {
+        guard movingLocked else { return true }
+        stillWaiters.append { continuation.resume() }
+        return false
+      }
+      if still { continuation.resume() }
+    }
+  }
+  private func wakeIfStill() {
+    let waiters: [@Sendable () -> Void] = locked {
+      guard !movingLocked else { return [] }
+      defer { stillWaiters.removeAll() }
+      return stillWaiters
+    }
+    for waiter in waiters { waiter() }
+  }
   func setMoving(_ moving: Bool, _ display: CGDirectDisplayID) {
     locked { if moving { movingDisplays.insert(display) } else { movingDisplays.remove(display) } }
+    wakeIfStill()
   }
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
     locked { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
+    wakeIfStill()
   }
   package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
     locked { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
+    wakeIfStill()
   }
 
   private func locked<T>(_ body: () -> T) -> T {

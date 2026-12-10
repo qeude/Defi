@@ -2,6 +2,7 @@ import CoreGraphics
 import DefiConfig
 import DefiCore
 import QuartzCore
+import Synchronization
 import DefiModel
 import Testing
 @testable import DefiMacOS
@@ -41,6 +42,21 @@ struct RibbonProxyTests {
     #expect(store.isMoving, "A ribbon landing must not release the Overview's zoom")
     store.setOverviewZooming(false, MonitorID(rawValue: 3))
     #expect(!store.isMoving)
+  }
+
+  @Test func untilStillWakesOnTheLandingNotBefore() async {
+    let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
+    await store.untilStill()
+    store.setMoving(true, display)
+    store.setOverviewZooming(true, MonitorID(rawValue: 3))
+    let woke = Mutex(false)
+    let waiter = Task { await store.untilStill(); woke.withLock { $0 = true } }
+    store.setMoving(false, display)
+    await Task.yield()
+    #expect(!woke.withLock { $0 }, "The Overview zoom still moves")
+    store.setOverviewZooming(false, MonitorID(rawValue: 3))
+    await waiter.value
+    #expect(woke.withLock { $0 })
   }
 
   @Test func landingWaitsForEveryVisibleTarget() {

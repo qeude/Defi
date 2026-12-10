@@ -64,44 +64,62 @@ final class AXFrameAccessibilityWriter {
     enhancedUIManagedByBatch: Bool = false,
     shouldApply: () -> Bool = { true }
   ) -> Bool {
-    guard shouldApply() else { return false }
+    applyPositionReadingBack(
+      write, point: point, forceOffscreenAccess: forceOffscreenAccess,
+      verifyParkedPosition: verifyParkedPosition, enhancedUIManagedByBatch: enhancedUIManagedByBatch,
+      shouldApply: shouldApply
+    ).applied
+  }
+
+  /// Also returns the position a verified parked write read back, so callers need not read it again.
+  func applyPositionReadingBack(
+    _ write: AsyncPositionWrite,
+    point: CGPoint,
+    forceOffscreenAccess: Bool = false,
+    verifyParkedPosition: Bool = true,
+    enhancedUIManagedByBatch: Bool = false,
+    shouldApply: () -> Bool = { true }
+  ) -> (applied: Bool, verifiedPosition: CGPoint?) {
+    guard shouldApply() else { return (false, nil) }
     if (write.isParked && verifyParkedPosition) || forceOffscreenAccess {
-      if !enhancedUIManagedByBatch {
+      // Only an app that had it on needs its own animation turned off.
+      let togglesEnhancedUI = !enhancedUIManagedByBatch && write.enhancedUIWasEnabled
+      if togglesEnhancedUI {
         setEnhancedUserInterface(false, application: write.application)
       }
       defer {
-        if !enhancedUIManagedByBatch, write.enhancedUIWasEnabled {
+        if togglesEnhancedUI {
           setEnhancedUserInterface(true, application: write.application)
         }
       }
       for _ in 0..<2 {
-        guard shouldApply() else { return false }
+        guard shouldApply() else { return (false, nil) }
         guard apply(write, point: point) == .success else { continue }
-        guard let actual = readPosition(write.element) else { return true }
+        guard let actual = readPosition(write.element) else { return (true, nil) }
         if parkedPositionHolds(actual, target: point) {
-          return true
+          return (true, actual)
         }
       }
-      return false
+      return (false, nil)
     }
     let initialResult = apply(write, point: point)
     if initialResult == .success {
-      return true
+      return (true, nil)
     }
     guard initialResult != .cannotComplete,
       write.enhancedUIWasEnabled
     else {
-      return false
+      return (false, nil)
     }
     if enhancedUIManagedByBatch {
-      return shouldApply() && apply(write, point: point) == .success
+      return (shouldApply() && apply(write, point: point) == .success, nil)
     }
-    guard shouldApply() else { return false }
+    guard shouldApply() else { return (false, nil) }
     setEnhancedUserInterface(false, application: write.application)
     defer {
       setEnhancedUserInterface(true, application: write.application)
     }
-    return shouldApply() && apply(write, point: point) == .success
+    return (shouldApply() && apply(write, point: point) == .success, nil)
   }
 
   func readPosition(_ element: AXUIElement) -> CGPoint? {

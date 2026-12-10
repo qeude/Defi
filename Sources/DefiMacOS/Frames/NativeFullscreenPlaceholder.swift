@@ -1,6 +1,7 @@
 import AppKit
 import DefiModel
 import QuartzCore
+import Synchronization
 
 public struct NativeFullscreenPlaceholder: Equatable, Sendable {
   public let windowID: WindowID
@@ -65,7 +66,7 @@ final class NativeFullscreenPlaceholderManager {
     keyPendingPanel()
   }
 
-  private func keyPendingPanel() {
+  private func keyPendingPanel(showing knownShowing: Set<MonitorID>? = nil) {
     guard let pending = pendingKey,
       ProcessInfo.processInfo.systemUptime - pending.requestedAt < 2
     else {
@@ -77,10 +78,10 @@ final class NativeFullscreenPlaceholderManager {
       AXUIElementSetAttributeValue(
         AXUIElementCreateApplication(getpid()), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
-    let away = monitorsAwayFromDesktop(Set(anchors.keys).union(panels.values.map(\.monitorID)))
     // Only a fullscreen window really on screen sends Defi back through the anchor; a mismatch
     // alone is a switch in progress, or an anchor left on a fullscreen Space.
-    let showing = monitorsShowingFullscreenSpace(fullscreenWindows)
+    let showing = knownShowing ?? monitorsShowingFullscreenSpace(fullscreenWindows)
+    let away = monitorsAwayFromDesktop(Set(anchors.keys).union(panels.values.map(\.monitorID)), showing: showing)
     let panel = panels[pending.windowID]
     if let panel, !away.contains(panel.monitorID) {
       // Back from a fullscreen Space, the desktop is active from the start of the slide:
@@ -114,8 +115,7 @@ final class NativeFullscreenPlaceholderManager {
   /// Monitors that may be showing a fullscreen Space now. Mid-switch, the desktop anchor still
   /// reads as on the active Space while the fullscreen window is already on screen, and the
   /// reverse on the way back: either one means a panel ordered now could land there.
-  private func monitorsAwayFromDesktop(_ monitorIDs: Set<MonitorID>) -> Set<MonitorID> {
-    let showing = monitorsShowingFullscreenSpace(fullscreenWindows)
+  private func monitorsAwayFromDesktop(_ monitorIDs: Set<MonitorID>, showing: Set<MonitorID>) -> Set<MonitorID> {
     let now = ProcessInfo.processInfo.systemUptime
     for (monitorID, anchor) in anchors {
       guard !showing.contains(monitorID), !anchor.isOnActiveSpace else {
@@ -160,7 +160,8 @@ final class NativeFullscreenPlaceholderManager {
         guard let self else { return }
         self.panelRepairScheduled = false
         let monitorIDs = Set(self.panels.values.map(\.monitorID))
-        self.repairPanelsOnWrongSpace(away: self.monitorsAwayFromDesktop(monitorIDs)
+        self.repairPanelsOnWrongSpace(away: self.monitorsAwayFromDesktop(monitorIDs,
+          showing: monitorsShowingFullscreenSpace(self.fullscreenWindows))
           .union(self.suppressedMonitorIDs.filter { self.anchors[$0] == nil }))
       }
     }
@@ -229,7 +230,9 @@ final class NativeFullscreenPlaceholderManager {
     let screenIDs = Set(NSScreen.screens.compactMap {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { MonitorID(rawValue: $0.uint64Value) }
     })
-    let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs))
+    // One WindowServer list per sync: the keyboard hand-off below reads the same one.
+    let showing = monitorsShowingFullscreenSpace(fullscreenWindows)
+    let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs), showing: showing)
     let anchorless = suppressedMonitorIDs.filter { anchors[$0] == nil }
     // Every display showing its desktop gets an anchor, so a first fullscreen Space has a way back.
     for monitorID in screenIDs.subtracting(away).subtracting(anchorless) { ensureAnchor(on: monitorID) }
@@ -270,7 +273,7 @@ final class NativeFullscreenPlaceholderManager {
     WindowCaptureCache.shared.setFullscreenDisplays(
       Set(suppressedMonitorIDs.compactMap { CGDirectDisplayID(exactly: $0.rawValue) }))
     if pendingKey != nil, pendingKey?.windowID != selectedWindowID { pendingKey = nil }
-    if pendingKey != nil { keyPendingPanel() }
+    if pendingKey != nil { keyPendingPanel(showing: showing) }
     return surfacesChanged
   }
 
@@ -533,11 +536,27 @@ private final class NativeFullscreenPlaceholderView: NSView {
   }
 }
 
+private struct PlaceholderAppIdentity: @unchecked Sendable {
+  let name: String
+  let icon: NSImage?
+}
+
+private let placeholderAppIdentities = Mutex<[String: PlaceholderAppIdentity]>([:])
+
+// LaunchServices lookups cost milliseconds; a placeholder redraws on every selection change.
+private func placeholderAppIdentity(_ appID: String) -> PlaceholderAppIdentity {
+  if let cached = placeholderAppIdentities.withLock({ $0[appID] }) { return cached }
+  let application = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first
+  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID)
+  let identity = PlaceholderAppIdentity(
+    name: application?.localizedName ?? url?.deletingPathExtension().lastPathComponent ?? appID,
+    icon: application?.icon ?? url.map { NSWorkspace.shared.icon(forFile: $0.path) })
+  placeholderAppIdentities.withLock { $0[appID] = identity }
+  return identity
+}
+
 private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
-  NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.localizedName
-    ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID)?
-      .deletingPathExtension().lastPathComponent
-    ?? appID
+  placeholderAppIdentity(appID).name
 }
 
 /// The placeholder card: drawn by Defi, so the overlay never needs to capture it.
@@ -567,16 +586,13 @@ func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize
     : NSColor.white.withAlphaComponent(0.14)).setStroke()
   border.stroke()
 
-  let application = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first
-  let icon = application?.icon
-    ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID).map {
-      NSWorkspace.shared.icon(forFile: $0.path)
-    }
+  let identity = placeholderAppIdentity(appID)
+  let icon = identity.icon
     ?? NSImage(named: NSImage.applicationIconName)
   let paragraph = NSMutableParagraphStyle()
   paragraph.alignment = .center
   paragraph.lineBreakMode = .byTruncatingTail
-  let name = NSAttributedString(string: title.isEmpty ? nativeFullscreenPlaceholderAppName(appID) : title,
+  let name = NSAttributedString(string: title.isEmpty ? identity.name : title,
     attributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: NSColor.white,
       .paragraphStyle: paragraph])
   let status = NSAttributedString(string: "macOS Full Screen",

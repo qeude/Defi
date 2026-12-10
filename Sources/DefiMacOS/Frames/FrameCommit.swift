@@ -389,7 +389,8 @@ final class FrameResultAccumulator: @unchecked Sendable {
     self.applied += applied
     self.stale += stale
     if attempted {
-      processLatencySamplesMS[processID] = processLatencyMS
+      // Phases of one frame each sample the app; the slower one counts.
+      processLatencySamplesMS[processID] = max(processLatencySamplesMS[processID] ?? 0, processLatencyMS)
     }
     lock.unlock()
   }

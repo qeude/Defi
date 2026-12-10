@@ -204,6 +204,26 @@ struct PlatformEventTests {
   }
 
   @Test
+  func commandTabBackAfterCompletedInternalFocusTakesTheFastPath() throws {
+    let window = WindowID(rawValue: 2)
+    let completed = try #require(internalFocusSuppressionAfterCompletion(
+      InternalFocusSuppression(requestID: 1, deadline: 30, maximumInputTimestamp: 10),
+      requestID: 1, result: .completed, at: 11))
+    let echoes = { (suppression: InternalFocusSuppression, intent: UserInputTracker.FocusIntent?) in
+      activationEchoesInternalFocus(processID: 20, suppressions: [window: suppression], owners: [window: 20],
+        latestFocusIntent: intent, now: 12)
+    }
+    let tracker = UserInputTracker()
+    #expect(echoes(completed, nil), "Without newer input the activation is Defi's own echo")
+    tracker.record(timestamp: 11.5, focusIntent: .keyboard)
+    #expect(!echoes(completed, tracker.snapshot.latestFocusIntent), "Command-Tab after the focus completed")
+    #expect(echoes(InternalFocusSuppression(requestID: 1, deadline: 30, maximumInputTimestamp: 10),
+      tracker.snapshot.latestFocusIntent), "A write still in flight cannot tell its echo apart")
+    #expect(!activationEchoesInternalFocus(processID: 21, suppressions: [window: completed], owners: [window: 20],
+      latestFocusIntent: nil, now: 12))
+  }
+
+  @Test
   func applicationActivationResolutionIsBoundedAndLatestWins() {
     let tracker = UserInputTracker()
     tracker.recordApplicationActivation(processID: 20, at: 10)

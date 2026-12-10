@@ -322,6 +322,48 @@ extension MacOSPlatform {
     } else {
       cursorWarpAfterWindowCommit = nil
     }
+    // Focus follows its own window's write, not the whole frame; whichever path runs first claims it.
+    let focusClaim = OSAllocatedUnfairLock(initialState: false)
+    let claimFocus: @Sendable () -> Bool = { focusClaim.withLock { claimed in defer { claimed = true }; return !claimed } }
+    let focusIsClaimed: @Sendable () -> Bool = { focusClaim.withLock { $0 } }
+    let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Void = { platform, targetWindowID in
+      let requestID = platform.focus(
+        targetWindowID,
+        unlessUserInputAfter: focusInputTimestampAfterCommit,
+        cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
+        cursorWarpPrefersTargetFrame: true,
+        cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
+        completion: focusCompletionAfterCommit
+      )
+      focusRequestIDAfterCommit?(requestID)
+    }
+    let focusTargetIsReady: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
+      deferredFocusFrameIsReady(targetWindowID: targetWindowID, pendingFrameWindowIDs: platform.pendingFrameWindowIDs)
+        && deferredFocusInputIsCurrent(
+          requestedTimestamp: focusInputTimestampAfterCommit,
+          latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp)
+        && shouldApplyDeferredFocus(targetWindowID: targetWindowID, selectedWindowID: platform.desiredSelectedWindowID)
+    }
+    let focusAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)?
+    if let focusWindowIDAfterCommit, asynchronousWrites[focusWindowIDAfterCommit] != nil {
+      focusAfterWindowCommit = { [weak self] committedWindowID, generation in
+        guard committedWindowID == focusWindowIDAfterCommit else { return }
+        NavigationActor.enqueue {
+          guard let self, self.frameCoordinator.isCurrent(generation: generation),
+            self.frameSubmissionGeneration == submissionGeneration,
+            focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
+          else { return }
+          focusTargetNow(self, focusWindowIDAfterCommit)
+        }
+      }
+    } else {
+      focusAfterWindowCommit = nil
+    }
+    let windowCommitted: (@Sendable (WindowID, UInt64) -> Void)?
+    switch (cursorWarpAfterWindowCommit, focusAfterWindowCommit) {
+    case let (warp?, focus?): windowCommitted = { warp($0, $1); focus($0, $1) }
+    case let (warp, focus): windowCommitted = warp ?? focus
+    }
     let frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
     if !readsAcceptedFrames,
       focusWindowIDAfterCommit == nil,
@@ -336,6 +378,8 @@ extension MacOSPlatform {
             return
           }
           guard result.completedLatest, self.frameSubmissionGeneration == submissionGeneration else {
+            // A focus its window's own write already sent reports through that request.
+            guard !focusIsClaimed() else { return }
             if let focusWindowIDAfterCommit {
               self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
             }
@@ -370,7 +414,7 @@ extension MacOSPlatform {
               preferringTargetFrame: true
             )
           }
-          if let focusWindowIDAfterCommit {
+          if let focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
               targetWindowID: focusWindowIDAfterCommit,
               pendingFrameWindowIDs: self.pendingFrameWindowIDs,
@@ -439,9 +483,16 @@ extension MacOSPlatform {
       // A slide the overlay refused lands for real: arrivals go before departures, as without one.
       stagesVisibleBeforeParking: stagesVisibleBeforeParking || (requestsSlide && !slid),
       successfulWrite: commandSuccessfulWrite,
-      cursorWarpAfterWindowCommit: cursorWarpAfterWindowCommit,
+      cursorWarpAfterWindowCommit: windowCommitted,
       completion: frameCompletion
     )
+    // A target this frame does not move is ready now; the other windows' writes need not hold it.
+    if !asynchronousWrites.isEmpty, let focusWindowIDAfterCommit,
+      asynchronousWrites[focusWindowIDAfterCommit] == nil,
+      focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
+    {
+      focusTargetNow(self, focusWindowIDAfterCommit)
+    }
     if tracesInitialFrame {
       let elapsedMS =
         (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
@@ -870,26 +921,44 @@ extension MacOSPlatform {
   /// its content as it was before full screen.
   func noteNativeFullscreenReturn() {
     guard !activeNativeFullscreenWindowIDs.isEmpty else { return }
-    let fullscreen = activeNativeFullscreenWindowIDs.map { id -> Bool? in
-      guard let element = elements[id] else { return false }
-      var value: CFTypeRef?
-      // A busy full-screen app must not hold command intake.
-      let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
-        AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
-      }
-      guard read == .success else { return nil }
-      return value as? Bool == true
-    }
-    // An unanswered read proves nothing: the snapshots report a return all the same.
-    guard !fullscreen.contains(nil) else { return }
-    guard !fullscreen.contains(true) else {
-      // Back in full screen before a snapshot saw it leave: its display hides borders again.
-      returnedNativeFullscreenWindowIDs = []
+    // One probe at a time; a request during it probes again with the newer state.
+    guard !nativeFullscreenReturnProbe.inFlight else {
+      nativeFullscreenReturnProbe.again = true
       return
     }
-    guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
-    returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
-    enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+    nativeFullscreenReturnProbe = (true, false)
+    let probed = activeNativeFullscreenWindowIDs
+    let probedElements = AssumedThreadSafe(probed.map { elements[$0] })
+    // A busy full-screen app must not hold command intake: the reads run off the navigation actor.
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let fullscreen = probedElements.value.map { element -> Bool? in
+        guard let element else { return false }
+        var value: CFTypeRef?
+        let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
+          AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
+        }
+        guard read == .success else { return nil }
+        return value as? Bool == true
+      }
+      NavigationActor.enqueue { [weak self] in
+        guard let self else { return }
+        let again = nativeFullscreenReturnProbe.again
+        nativeFullscreenReturnProbe = (false, false)
+        defer { if again { noteNativeFullscreenReturn() } }
+        guard probed == activeNativeFullscreenWindowIDs,
+          // An unanswered read proves nothing: the snapshots report a return all the same.
+          !fullscreen.contains(nil)
+        else { return }
+        guard !fullscreen.contains(true) else {
+          // Back in full screen before a snapshot saw it leave: its display hides borders again.
+          returnedNativeFullscreenWindowIDs = []
+          return
+        }
+        guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
+        returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
+        enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+      }
+    }
   }
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show

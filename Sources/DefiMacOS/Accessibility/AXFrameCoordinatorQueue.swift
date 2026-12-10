@@ -49,6 +49,7 @@ extension AXFrameCoordinator {
           forKey: frame.generation
         ) ?? []
       reportedSuccessfulWriteWindowIDsByGeneration[frame.generation] = nil
+      let readbacks = writeReadbacksByGeneration.removeValue(forKey: frame.generation) ?? [:]
       if !aborted {
         for windowID in frame.writes.keys {
           latestWriteSucceededByWindowID[windowID] =
@@ -60,10 +61,9 @@ extension AXFrameCoordinator {
       activeFrameStagesVisibleBeforeParking = false
       retireIdleProcessWriteQueuesLocked()
       lock.unlock()
-      let acceptedObservations = readAcceptedFrames(
-        for: frame,
-        successfulWindowIDs: successfulWindowIDs
-      )
+      // Nobody consumes readbacks of a superseded frame or one without a completion.
+      let acceptedObservations = aborted || frame.completion == nil
+        ? [] : readAcceptedFrames(for: frame, successfulWindowIDs: successfulWindowIDs, readbacks: readbacks)
       let completedLatest = !aborted && isCurrent(generation: frame.generation)
       frame.completion?(
         FrameWriteCompletion(

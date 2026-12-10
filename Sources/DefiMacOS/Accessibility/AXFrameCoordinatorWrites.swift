@@ -74,7 +74,8 @@ extension AXFrameCoordinator {
       let group = DispatchGroup()
       for batch in batches {
         group.enter()
-        enqueueProcessWrite(for: batch.processID) { [self] in
+        // drain() waits on these from a user-interactive queue; a lower QoS would invert priority.
+        enqueueProcessWrite(for: batch.processID, qos: .userInteractive, flags: .enforceQoS) { [self] in
           defer { group.leave() }
           let batchStartedAt = ProcessInfo.processInfo.systemUptime
           let result = applyBatch(batch, frame: frame)
@@ -82,8 +83,10 @@ extension AXFrameCoordinator {
             applied: result.applied,
             stale: result.stale,
             processID: batch.processID,
-            processLatencyMS: (ProcessInfo.processInfo.systemUptime - batchStartedAt) * 1_000,
-            attempted: result.attempted
+            // Per write, so an app with many windows is not mistaken for a slow one.
+            processLatencyMS: (ProcessInfo.processInfo.systemUptime - batchStartedAt) * 1_000
+              / Double(max(result.attempted, 1)),
+            attempted: result.attempted > 0
           )
         }
       }
@@ -269,7 +272,7 @@ extension AXFrameCoordinator {
     applicationTimeoutManagedByBatch: Bool = false
   ) -> BatchResult {
     guard isCurrent(generation: frame.generation) else {
-      return (0, batch.writes.count, false)
+      return (0, batch.writes.count, 0)
     }
     if !applicationTimeoutManagedByBatch, batch.writes.count > 1,
       let first = batch.writes.first?.value,
@@ -289,7 +292,7 @@ extension AXFrameCoordinator {
     }
     var applied = 0
     var stale = 0
-    var attempted = false
+    var attempted = 0
     let batchApplication = batch.writes.first?.value.application
     let enhancedUIWasEnabled = batch.writes.contains {
       $0.value.enhancedUIWasEnabled
@@ -375,7 +378,7 @@ extension AXFrameCoordinator {
         && !item.value.isParked
         && !item.value.requiresVerifiedOffscreenWrite && !readsImmediatePosition
         && accessibilityWriter.independentBorderObservationAvailable()
-      attempted = true
+      attempted += 1
       var timeoutWaitMS = 0.0
       let writeResult = messagingTimeoutAccess.withTimeout(
         timeout,
@@ -512,6 +515,7 @@ extension AXFrameCoordinator {
         // Keep borders on observed geometry without another message to the app's AX
         // handler. Mandatory AX readback and unavailable WindowServer metadata keep
         // their existing fallback.
+        let acceptedPositionAt = ProcessInfo.processInfo.systemUptime
         let acceptedPosition = positionApplied
           && ((readsLiveBorderPosition && !defersBorderReadback) || readsImmediatePosition)
           ? accessibilityWriter.readPosition(item.value.element) : nil
@@ -522,13 +526,17 @@ extension AXFrameCoordinator {
           acceptedPosition: acceptedPosition,
           timeoutConfiguredAt: timeoutConfiguredAt,
           positionAppliedAt: ProcessInfo.processInfo.systemUptime,
-          positionDurationMS: positionDurationMS
+          positionDurationMS: positionDurationMS,
+          acceptedPositionAt: acceptedPositionAt
         )
       }
       let sizeApplied = writeResult.sizeApplied
       let acceptedSize = writeResult.acceptedSize
       let positionApplied = writeResult.positionApplied
       let acceptedPosition = writeResult.acceptedPosition
+      recordWriteReadback(
+        frame: frame, windowID: item.key, write: item.value, defersBorderReadback: defersBorderReadback,
+        acceptedPosition: acceptedPosition, acceptedSize: acceptedSize, sampledAt: writeResult.acceptedPositionAt)
       let appliedWrite = sizeApplied && positionApplied
       let successfulWrite = successfulFrameWriteIntent(
         positionChanged: positionWriteRequired,
@@ -598,6 +606,7 @@ extension AXFrameCoordinator {
       if requiresReadback {
         scheduleParkingVerification(
           windowID: item.key,
+          processID: item.value.processID,
           expectedPoint: item.value.point,
           monitorFrames: frame.monitorFrames
         )
@@ -660,6 +669,8 @@ extension AXFrameCoordinator {
   ) {
     enqueueProcessWrite(
       for: processID,
+      qos: .utility,
+      flags: .enforceQoS,
       after: .now() + enhancedUIRestoreDelay
     ) { [weak self] in
       guard let self else { return }
@@ -739,9 +750,31 @@ extension AXFrameCoordinator {
     }
   }
 
+  /// Remembers what a write already read back, so the accepted-frame pass does not ask again.
+  func recordWriteReadback(
+    frame: QueuedPositionFrame, windowID: WindowID, write: AsyncPositionWrite, defersBorderReadback: Bool,
+    acceptedPosition: CGPoint?, acceptedSize: CGSize?, sampledAt: TimeInterval
+  ) {
+    let readback: WriteReadback
+    if defersBorderReadback, !write.sizeChanged {
+      readback = .deferred
+    } else if write.sizeChanged, let acceptedPosition, let acceptedSize,
+      let accepted = validatedWindowFrame(Rect(x: acceptedPosition.x, y: acceptedPosition.y,
+        width: acceptedSize.width, height: acceptedSize.height))
+    {
+      readback = .accepted(accepted, sampledAt: sampledAt)
+    } else { return }
+    lock.lock()
+    if latestGeneration == frame.generation {
+      writeReadbacksByGeneration[frame.generation, default: [:]][windowID] = readback
+    }
+    lock.unlock()
+  }
+
   func readAcceptedFrames(
     for frame: QueuedPositionFrame,
-    successfulWindowIDs: Set<WindowID>
+    successfulWindowIDs: Set<WindowID>,
+    readbacks: [WindowID: WriteReadback] = [:]
   ) -> [BorderGeometryObservation] {
     guard let snapshotEngine else { return [] }
     let liveBorderWindowID = currentLiveBorderWindowID()
@@ -750,14 +783,27 @@ extension AXFrameCoordinator {
         windowID: windowID, sizeChanged: write.sizeChanged, liveBorderWindowID: liveBorderWindowID
       )
     }
-    let batches = Dictionary(grouping: eligible, by: { $0.value.processID })
+    var reused: [BorderGeometryObservation] = []
+    var unread: [WindowID: AsyncPositionWrite] = [:]
+    for (windowID, write) in eligible {
+      switch readbacks[windowID] {
+      case .deferred: continue
+      case let .accepted(accepted, sampledAt):
+        guard let target = write.binding, snapshotEngine.borderBindingIsCurrent(target) else { continue }
+        reused.append(BorderGeometryObservation(
+          ticket: BorderGeometryReadTicket(target: target, generation: frame.generation),
+          sampledAt: sampledAt, frame: accepted))
+      case nil: unread[windowID] = write
+      }
+    }
+    let batches = Dictionary(grouping: unread, by: { $0.value.processID })
     let reservations = batches.mapValues { reserveProcessWriteQueue(for: $0[0].value.processID) }
-    let results = Mutex<[BorderGeometryObservation]>([])
+    let results = Mutex<[BorderGeometryObservation]>(reused)
     let group = DispatchGroup()
     for (processID, writes) in batches {
       guard let reservation = reservations[processID] else { continue }
       group.enter()
-      reservation.queue.async { [self, reservation] in
+      reservation.queue.async(qos: .userInteractive, flags: .enforceQoS) { [self, reservation] in
         defer { reservation.release(); group.leave() }
         var observed: [BorderGeometryObservation] = []
         for (_, write) in writes.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
@@ -765,7 +811,7 @@ extension AXFrameCoordinator {
           guard let target = write.binding, snapshotEngine.borderBindingIsCurrent(target) else { continue }
           let sampledAt = ProcessInfo.processInfo.systemUptime
           let accepted = messagingTimeoutAccess.withTimeout(
-            max(write.timeoutSeconds, minimumFrameReadbackTimeout), elements: [target.application, target.element]
+            max(write.timeoutSeconds, minimumFrameReadbackTimeout), elements: [target.element]
           ) { accessibilityWriter.readFrame(target.element) }
           if let accepted, snapshotEngine.borderBindingIsCurrent(target) {
             observed.append(BorderGeometryObservation(

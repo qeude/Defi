@@ -238,7 +238,8 @@ extension MacOSPlatform {
             maximumTimestamp: $0
           )
         },
-        recoveryRequest: focusRecoveryRequest
+        recoveryRequest: focusRecoveryRequest,
+        targetDisplay: focusDisplay(for: windowID)
       )
     ) { [weak self] nativeCompletion in
       NavigationActor.enqueue { [weak self] in
@@ -270,8 +271,10 @@ extension MacOSPlatform {
           self?.verifiedNativeFocusedWindowID = windowID
           // Native full-screen detection falls back on this before AX reports the new frame.
           self?.snapshotEngine.withLockedStorage { $0.lastFocusedWindowByProcess[processID] = windowID }
-          self?.enqueuePresentation { $0.presentScheduleWindowBorderStackingRefresh() }
-          self?.enqueuePresentation { $0.presentRevealWindowBordersIfReady() }
+          self?.enqueuePresentation {
+            $0.presentScheduleWindowBorderStackingRefresh()
+            $0.presentRevealWindowBordersIfReady()
+          }
           if let cursorWarpInputTimestamp = cursorWarpTimestampAfterNativeFocus(
             result: result,
             requestedTimestamp: cursorWarpInputTimestamp
@@ -450,23 +453,28 @@ extension MacOSPlatform {
     submittedFocusRecoveryGeneration = recoveryGeneration
   }
 
+  /// Where a window is headed: a window moving to another display is raised on that one.
+  private func focusFrame(_ windowID: WindowID) -> Rect? {
+    targetFrames[windowID] ?? latestObservedFrames[windowID]
+      ?? lastSnapshotWindows.first(where: { $0.id == windowID })?.frame
+  }
+
+  private func focusDisplay(for windowID: WindowID) -> Rect? {
+    focusFrame(windowID).flatMap { frame in lastMonitorFrames.first { targetIntersects(frame, monitor: $0) } }
+  }
+
   private func foregroundFloatingWindowElements(
     above targetWindowID: WindowID
   ) -> [AXUIElement] {
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
     guard !floatingWindowIDs.contains(targetWindowID),
-      let targetFrame = lastSnapshotWindows.first(where: {
-        $0.id == targetWindowID
-      })?.frame,
-      let targetMonitor = lastMonitorFrames.first(where: {
-        targetIntersects(targetFrame, monitor: $0)
-      })
+      let targetMonitor = focusDisplay(for: targetWindowID)
     else { return [] }
 
     var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
       windowID in
-      lastSnapshotWindows.first(where: { $0.id == windowID }).map {
-        targetIntersects($0.frame, monitor: targetMonitor)
+      focusFrame(windowID).map {
+        targetIntersects($0, monitor: targetMonitor)
       } == true
     }
     var ordered = (snapshotEngine.lastCGWindowInventory ?? []).reversed()

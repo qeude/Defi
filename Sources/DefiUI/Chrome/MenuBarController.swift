@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import DefiMacOS
 
@@ -11,11 +12,13 @@ public final class MenuBarController: NSObject {
   private let columnsItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private var columnsLayout: MenuBarColumnsLayout?
   private var shownColumns: MenuBarColumnsLayout?
-  private var columnsAnimation: (from: MenuBarColumnsLayout, start: TimeInterval, timer: Timer)?
+  private var columnsAnimation: (from: MenuBarColumnsLayout, start: CFTimeInterval)?
   private lazy var menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: commandHandler))
   private var target: MenuBarLayout?
   private var shown: MenuBarLayout?
-  private var animation: (from: MenuBarLayout, start: TimeInterval, timer: Timer)?
+  private var animation: (from: MenuBarLayout, start: CFTimeInterval)?
+  /// One link drives both morphs and stops once neither runs.
+  private var displayLink: CADisplayLink?
 
   public init(state: MenuBarState, commandHandler: @escaping (String) -> Void) {
     self.state = state
@@ -53,23 +56,18 @@ public final class MenuBarController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
     target = next
-    animation?.timer.invalidate()
     animation = nil
     guard let shown, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       shown.marks.contains(where: { mark in next.marks.contains { $0.workspaceID == mark.workspaceID } })
     else { return show(next) }
-    let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.step() }
-    }
-    RunLoop.main.add(timer, forMode: .common)
-    animation = (shown, ProcessInfo.processInfo.systemUptime, timer)
+    guard startDisplayLink() else { return show(next) }
+    animation = (shown, CACurrentMediaTime())
   }
 
-  private func step() {
+  private func step(at time: CFTimeInterval) {
     guard let animation, let target else { return }
-    let t = min((ProcessInfo.processInfo.systemUptime - animation.start) / 0.2, 1)
+    let t = min((time - animation.start) / 0.2, 1)
     if t >= 1 {
-      animation.timer.invalidate()
       self.animation = nil
       return show(target)
     }
@@ -78,7 +76,7 @@ public final class MenuBarController: NSObject {
 
   private func show(_ layout: MenuBarLayout) {
     shown = layout
-    item.button?.image = menuBarImage(layout)
+    MotionSignpost.cause("menubar") { item.button?.image = menuBarImage(layout) }
   }
 
   private func renderColumns() {
@@ -88,23 +86,18 @@ public final class MenuBarController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
-    columnsAnimation?.timer.invalidate()
     columnsAnimation = nil
     guard let shownColumns, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       shownColumns.bars.contains(where: { bar in next.bars.contains { $0.windowID == bar.windowID } })
     else { return showColumns(next) }
-    let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.stepColumns() }
-    }
-    RunLoop.main.add(timer, forMode: .common)
-    columnsAnimation = (shownColumns, ProcessInfo.processInfo.systemUptime, timer)
+    guard startDisplayLink() else { return showColumns(next) }
+    columnsAnimation = (shownColumns, CACurrentMediaTime())
   }
 
-  private func stepColumns() {
+  private func stepColumns(at time: CFTimeInterval) {
     guard let columnsAnimation, let columnsLayout else { return }
-    let t = min((ProcessInfo.processInfo.systemUptime - columnsAnimation.start) / 0.2, 1)
+    let t = min((time - columnsAnimation.start) / 0.2, 1)
     if t >= 1 {
-      columnsAnimation.timer.invalidate()
       self.columnsAnimation = nil
       return showColumns(columnsLayout)
     }
@@ -113,7 +106,27 @@ public final class MenuBarController: NSObject {
 
   private func showColumns(_ layout: MenuBarColumnsLayout) {
     shownColumns = layout
-    columnsItem.button?.image = menuBarColumnsImage(layout)
+    MotionSignpost.cause("menubar") { columnsItem.button?.image = menuBarColumnsImage(layout) }
+  }
+
+  /// Ticks at the refresh of the menu bar's display; false without a display to animate on.
+  private func startDisplayLink() -> Bool {
+    if displayLink != nil { return true }
+    guard let screen = item.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return false }
+    let link = screen.displayLink(target: self, selector: #selector(tick))
+    let rate = Float(max(screen.maximumFramesPerSecond, 60))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: rate, preferred: rate)
+    link.add(to: .main, forMode: .common)
+    displayLink = link
+    return true
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    step(at: link.targetTimestamp)
+    stepColumns(at: link.targetTimestamp)
+    guard animation == nil, columnsAnimation == nil else { return }
+    link.invalidate()
+    displayLink = nil
   }
 
   @objc private func accessibilityDisplayOptionsChanged() { render() }

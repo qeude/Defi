@@ -676,7 +676,7 @@ struct DaemonDesktopSynchronizationTests {
     platform.focusWriter.operations = AXFocusOperations(
       targetIsFocused: { element, _ in CFEqual(element, answeringElement) },
       setMain: { _ in .cannotComplete }, raise: { _ in .cannotComplete }, applicationIsActive: { _ in true },
-      awaitFrontmostProcess: { _, _ in }, prepareActivation: { { _ in .success } }, activateApplication: { _ in true },
+      awaitFrontmostProcess: { _, _, _ in }, prepareActivation: { { _ in .success } }, activateApplication: { _ in true },
       withTimeout: { _, _, perform in perform() })
   }
 

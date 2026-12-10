@@ -21,6 +21,8 @@ struct AsyncFocusRequest: @unchecked Sendable {
   let foregroundWindowElements: [AXUIElement]
   let inputGuard: FocusInputGuard?
   let recoveryRequest: NativeFocusRecoveryRequest?
+  /// The display the target lands on, which bounds the wait for the app's windows to come forward.
+  var targetDisplay: Rect? = nil
 }
 
 public struct NativeFocusRequestID: Equatable, Sendable {

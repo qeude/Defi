@@ -293,8 +293,11 @@ extension MacOSPlatform {
       notificationCenterProcessIDs: snapshot.notificationCenterProcessIDs,
       monitorFrames: lastMonitorFrames
     )
-    let pointerIsOverNotificationCenterContent = !notificationCenterOverlayWindowIDs.isEmpty
-      && notificationCenterContentIsUnder(location, processIDs: snapshot.notificationCenterProcessIDs)
+    // The Accessibility probe blocks the main actor; only a point inside an overlay needs it.
+    let pointerIsOverNotificationCenterContent = snapshot.records.contains {
+      notificationCenterOverlayWindowIDs.contains($0.id)
+        && $0.frame.contains(centerOf: Rect(x: location.x, y: location.y, width: 0, height: 0))
+    } && notificationCenterContentIsUnder(location, processIDs: snapshot.notificationCenterProcessIDs)
     let nonblockingWindowIDs = transparentDockOverlayWindowIDs(
       records: snapshot.records,
       dockProcessIDs: snapshot.dockProcessIDs,
@@ -361,9 +364,15 @@ extension MacOSPlatform {
     unlessUserInputAfter maximumInputTimestamp: TimeInterval,
     preferringTargetFrame: Bool = false
   ) {
+    let submission = frameSubmissionGeneration
+    if let requested = requestedCursorWarp, requested.generation == submission, requested.windowID == windowID {
+      cursorWarpSkippedCount += 1
+      return
+    }
+    requestedCursorWarp = (submission, windowID)
     let generation = cursorWarpGeneration.withLock { $0 }
     DispatchQueue.main.async { [self] in
-      let result: CGError? = cursorWarpGeneration.withLock { currentGeneration in
+      let destination: CGPoint? = cursorWarpGeneration.withLock { currentGeneration in
         guard currentGeneration == generation,
           cursorWarpIsCurrent(
             latestPointerMotionTimestamp: pointerMotionTracker.latestTimestamp,
@@ -377,12 +386,20 @@ extension MacOSPlatform {
           let currentLocation = CGEvent(source: nil)?.location,
           let destination = cursorWarpDestination(frame: frame, currentLocation: currentLocation)
         else { return nil }
-        return CGWarpMouseCursorPosition(destination)
+        return destination
       }
+      // Warped outside the lock: the WindowServer call must not hold off a newer intent.
+      let result = destination.map { warpMouseCursor(to: $0) }
       NavigationActor.enqueue { [self] in
         if result == nil { cursorWarpSkippedCount += 1 }
         else if result == .success { cursorWarpAppliedCount += 1 }
         else { cursorWarpFailedCount += 1 }
+        // A skipped or failed warp may be asked again in the same submission.
+        if result != .success, let requested = requestedCursorWarp,
+          requested.generation == submission, requested.windowID == windowID
+        {
+          requestedCursorWarp = nil
+        }
       }
     }
   }
@@ -411,4 +428,13 @@ extension MacOSPlatform {
       }?.frame
     )
   }
+}
+
+/// Warps without the quarter second macOS otherwise ignores local mouse input after a warp,
+/// and keeps the pointer following the mouse.
+private func warpMouseCursor(to destination: CGPoint) -> CGError {
+  CGEventSource(stateID: .combinedSessionState)?.localEventsSuppressionInterval = 0
+  let result = CGWarpMouseCursorPosition(destination)
+  CGAssociateMouseAndMouseCursorPosition(1)
+  return result
 }

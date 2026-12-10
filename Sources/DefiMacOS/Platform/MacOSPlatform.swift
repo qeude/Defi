@@ -682,8 +682,10 @@ public final class MacOSPlatform {
   /// Defi focused one of this app's windows lately: its activation may be that focus's
   /// echo, not the user's.
   public nonisolated func internalFocusIsRecent(processID: pid_t) -> Bool {
-    let now = ProcessInfo.processInfo.systemUptime, owners = processIDs
-    return internalFocusSuppressions.contains { $0.value.deadline >= now && owners[$0.key] == processID }
+    activationEchoesInternalFocus(
+      processID: processID, suppressions: internalFocusSuppressions, owners: processIDs,
+      latestFocusIntent: userInputTracker.snapshot.latestFocusIntent,
+      now: ProcessInfo.processInfo.systemUptime)
   }
   nonisolated var internalFocusSuppressions: [WindowID: InternalFocusSuppression] {
     get { snapshotEngine.internalFocusSuppressions }
@@ -750,6 +752,7 @@ public final class MacOSPlatform {
   public private(set) var activeNativeFullscreenWindowIDs = Set<WindowID>()
   /// Full-screen windows already back on the desktop Space, before the snapshots report it.
   public internal(set) var returnedNativeFullscreenWindowIDs = Set<WindowID>()
+  var nativeFullscreenReturnProbe = (inFlight: false, again: false)
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
@@ -780,6 +783,8 @@ public final class MacOSPlatform {
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
+  /// The warp asked for in this frame submission: the window commit, the frame and the focus each ask once.
+  var requestedCursorWarp: (generation: UInt64, windowID: WindowID)?
 
   public nonisolated let userInputTracker = UserInputTracker()
   public nonisolated let pointerMotionTracker = PointerMotionTracker()

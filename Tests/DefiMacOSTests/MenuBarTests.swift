@@ -132,6 +132,12 @@ struct MenuBarTests {
     #expect(interpolate(from, to, 1) == to)
     let middle = interpolate(from, to, 0.5)
     #expect(middle.marks[1].rect.width > to.marks[0].rect.width && middle.marks[1].rect.width < to.marks[1].rect.width)
+    let grown = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
+      workspaces: workspaces + [MenuWorkspace(id: "3", label: "3")])], config: config)
+    let growing = interpolate(from, grown, 0.5)
+    #expect(growing.size.width == grown.size.width)
+    #expect(abs((growing.size.width - growing.marks[0].rect.minX)
+      - ((from.size.width - from.marks[0].rect.minX) + (grown.size.width - grown.marks[0].rect.minX)) / 2) < 0.01)
 
     // A renamed workspace fades its old label out before the new one fades in, never both at full strength.
     let renamed = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
@@ -192,7 +198,10 @@ struct MenuBarTests {
       focusedColumn: 2, stripWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
     let halfway = interpolate(layout, scrolled, 0.5)
-    #expect(abs(halfway.frame.minX - (layout.frame.minX + scrolled.frame.minX) / 2) < 0.01)
+    // The image keeps its widest size and right-aligns its content, so the item lays out once.
+    #expect(halfway.size.width == max(layout.size.width, scrolled.size.width))
+    #expect(abs((halfway.size.width - halfway.frame.minX)
+      - ((layout.size.width - layout.frame.minX) + (scrolled.size.width - scrolled.frame.minX)) / 2) < 0.01)
     #expect(halfway.bars[4].alpha == scrolled.bars[4].alpha / 2)
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
