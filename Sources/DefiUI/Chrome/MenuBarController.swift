@@ -126,8 +126,9 @@ public final class MenuBarController: NSObject {
     guard motionWait == nil else { return }
     motionWait = Task { [weak self] in
       await RibbonProxyStore.shared.untilStill()
-      // The spring stops before the landing's 60 ms cross-fade: a morph started then shared its frames.
-      try? await Task.sleep(for: .milliseconds(80))
+      // The spring stops before the landing's 60 ms cross-fade and the workspace border reveal:
+      // a morph started then shared their frames.
+      try? await Task.sleep(for: .milliseconds(140))
       guard let self, !Task.isCancelled else { return }
       self.motionWait = nil
       self.resumeDeferredMorphs()

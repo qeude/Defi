@@ -292,14 +292,14 @@ final class AXWindowIDProvider {
     @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
 
   nonisolated(unsafe) private let libraryHandle: UnsafeMutableRawPointer?
-  private let getWindow: GetWindowFunc?
-  private var probeCompleted = false
-  private var probeSucceeded = false
+  nonisolated private let getWindow: GetWindowFunc?
+  /// Nil until the probe settles. Snapshot passes read it off the main thread.
+  nonisolated private let probeOutcome = Mutex<Bool?>(nil)
   private var probeAttempts = 0
   private var probePanel: NSPanel?
   private var probeScheduled = false
 
-  init() {
+  nonisolated init() {
     let handle = dlopen(
       "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
       RTLD_LAZY | RTLD_LOCAL
@@ -318,14 +318,18 @@ final class AXWindowIDProvider {
     }
   }
 
-  var probeResult: Bool? {
-    guard probeCompleted else { return nil }
-    return getWindow != nil && probeSucceeded
+  nonisolated var probeResult: Bool? {
+    probeOutcome.withLock { $0 }.map { $0 && getWindow != nil }
   }
 
   func windowID(for element: AXUIElement) -> CGWindowID? {
     ensureProbe()
-    guard probeSucceeded, let getWindow else { return nil }
+    return probedWindowID(for: element)
+  }
+
+  /// Never probes: nil until `windowID(for:)` on the main thread has settled the probe.
+  nonisolated func probedWindowID(for element: AXUIElement) -> CGWindowID? {
+    guard probeResult == true, let getWindow else { return nil }
     // A window closing mid-read fails alone: disabling the lookup for the session
     // left same-app windows told apart by frame and swapped.
     var windowID: CGWindowID = 0
@@ -334,9 +338,9 @@ final class AXWindowIDProvider {
   }
 
   private func ensureProbe() {
-    guard !probeCompleted else { return }
+    guard probeResult == nil else { return }
     guard getWindow != nil else {
-      probeCompleted = true
+      probeOutcome.withLock { $0 = false }
       return
     }
     guard NSApp != nil else { return }
@@ -368,7 +372,7 @@ final class AXWindowIDProvider {
 
   private func runProbe() {
     probeScheduled = false
-    guard !probeCompleted, let getWindow, let panel = probePanel else { return }
+    guard probeResult == nil, let getWindow, let panel = probePanel else { return }
     probeAttempts += 1
 
     var value: CFTypeRef?
@@ -393,9 +397,9 @@ final class AXWindowIDProvider {
       else {
         continue
       }
-      probeCompleted = true
       var windowID: CGWindowID = 0
-      probeSucceeded = getWindow(window, &windowID) == .success && windowID != 0
+      let succeeded = getWindow(window, &windowID) == .success && windowID != 0
+      probeOutcome.withLock { $0 = succeeded }
       panel.close()
       probePanel = nil
       return
@@ -405,7 +409,7 @@ final class AXWindowIDProvider {
 
   private func finishInconclusiveProbe(_ panel: NSPanel) {
     if probeAttempts == 3 {
-      probeCompleted = true
+      probeOutcome.withLock { $0 = false }
       panel.close()
       probePanel = nil
     } else {

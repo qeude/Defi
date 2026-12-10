@@ -886,6 +886,22 @@ struct WindowBorderTests {
     #expect(provider.successfulLookupCount == 40)
   }
 
+  /// Snapshot passes read constraints per window off the main thread once the probe settled.
+  @Test @MainActor
+  func constraintReadsSettleOnceAndRunOffTheMainThread() async {
+    let provider = WindowServerBoundsProvider(boundsReader: { _ in nil }, windowExists: { _ in true })
+    #expect(!provider.constraintProbeSettled)
+    provider.probe(ownedWindowID: WindowID(rawValue: UInt64(UInt32.max)))
+    #expect(provider.constraintProbeSettled)
+    let fallbacks = provider.constraintFallbackCount
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<40 {
+        group.addTask { #expect(provider.sizeConstraints(for: WindowID(rawValue: 2)) == nil) }
+      }
+    }
+    #expect(provider.constraintFallbackCount == fallbacks + 40)
+  }
+
   @Test @MainActor
   func ownedSurfaceWindowIDRemainsReadableAfterRapidOverlayChanges() throws {
     let manager = WindowBorderManager()

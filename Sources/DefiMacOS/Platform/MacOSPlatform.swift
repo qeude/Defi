@@ -479,7 +479,7 @@ public final class MacOSPlatform {
   nonisolated let statusAccessibilityTrust = Atomic<Bool>(AXIsProcessTrusted())
   nonisolated let focusWriter = AXFocusWriter()
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
-  @MainActor lazy var windowIDProvider = AXWindowIDProvider()
+  nonisolated let windowIDProvider = AXWindowIDProvider()
 
 
   @MainActor lazy var borderManager = WindowBorderManager()

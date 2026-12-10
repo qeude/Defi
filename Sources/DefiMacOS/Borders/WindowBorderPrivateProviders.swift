@@ -61,7 +61,7 @@ func windowBorderFrameSnapshot(
 }
 
 // Bounds reads share a locked state across frame lanes and presentation.
-// Constraints remain main-actor isolated; library handles/symbols are immutable.
+// Constraint reads share another; library handles/symbols are immutable.
 final class WindowServerBoundsProvider: @unchecked Sendable {
   private typealias MainConnectionIDFunc = @convention(c) () -> Int32
   private typealias GetWindowBoundsFunc =
@@ -101,17 +101,23 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
   private let windowExists: @Sendable (UInt32) -> Bool
   var successfulLookupCount: Int { boundsState.withLock { $0.successfulLookupCount } }
   var failureCount: Int { boundsState.withLock { $0.failureCount } }
-  @MainActor private(set) var successfulConstraintLookupCount = 0
-  @MainActor private(set) var constraintFallbackCount = 0
-  @MainActor private var constraintProbeSucceeded = false
-  @MainActor private var constraintsDisabled = false
+  private struct ConstraintState {
+    var successfulLookupCount = 0
+    var fallbackCount = 0
+    var probeSucceeded = false
+    var disabled = false
+  }
+  // Snapshot passes read constraints per window off the main thread.
+  private let constraintState = Mutex(ConstraintState())
+  var successfulConstraintLookupCount: Int { constraintState.withLock { $0.successfulLookupCount } }
+  var constraintFallbackCount: Int { constraintState.withLock { $0.fallbackCount } }
+  var constraintProbeSettled: Bool { constraintState.withLock { $0.probeSucceeded || $0.disabled } }
 
   @MainActor
   func probe(ownedWindowID: WindowID) {
     guard let rawWindowID = UInt32(exactly: ownedWindowID.rawValue) else {
       boundsState.withLock { $0.disabled = true; $0.failureCount += 1 }
-      constraintsDisabled = true
-      constraintFallbackCount += 1
+      constraintState.withLock { $0.disabled = true; $0.fallbackCount += 1 }
       return
     }
     boundsState.withLock { state in
@@ -129,12 +135,15 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
         state.failureCount += 1
       }
     }
-    if !constraintProbeSucceeded, !constraintsDisabled {
-      if rawConstraints(for: rawWindowID) != nil {
-        constraintProbeSucceeded = true
+    guard !constraintProbeSettled else { return }
+    let probed = rawConstraints(for: rawWindowID) != nil
+    constraintState.withLock { state in
+      guard !state.probeSucceeded, !state.disabled else { return }
+      if probed {
+        state.probeSucceeded = true
       } else {
-        constraintsDisabled = true
-        constraintFallbackCount += 1
+        state.disabled = true
+        state.fallbackCount += 1
       }
     }
   }
@@ -209,31 +218,31 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
     return getWindowBounds(mainConnectionID(), windowID, &bounds) == 0 ? bounds : nil
   }
 
-  @MainActor
   func sizeConstraints(for windowID: WindowID) -> WindowSizeConstraints? {
-    guard !constraintsDisabled, constraintProbeSucceeded else {
-      constraintFallbackCount += 1
+    guard constraintsAreAvailable else {
+      constraintState.withLock { $0.fallbackCount += 1 }
       return nil
     }
     guard let rawWindowID = UInt32(exactly: windowID.rawValue),
       let (minimum, maximum, _) = rawConstraints(for: rawWindowID)
     else {
       // A window that closed between its event and this read is not a backend failure.
-      if let rawWindowID = UInt32(exactly: windowID.rawValue), windowExists(rawWindowID) {
-        constraintsDisabled = true
+      let disables = UInt32(exactly: windowID.rawValue).map(windowExists) ?? false
+      constraintState.withLock { state in
+        if disables { state.disabled = true }
+        state.fallbackCount += 1
       }
-      constraintFallbackCount += 1
       return nil
     }
     let constraints = normalizedWindowSizeConstraints(
       minimum: minimum,
       maximum: maximum
     )
-    successfulConstraintLookupCount += 1
+    constraintState.withLock { $0.successfulLookupCount += 1 }
     return constraints
   }
 
-  @MainActor private func rawConstraints(
+  private func rawConstraints(
     for rawWindowID: UInt32
   ) -> (CGSize, CGSize, CGSize)? {
     guard let mainConnectionID,
@@ -269,9 +278,8 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
     boundsState.withLock { !$0.disabled && $0.probeSucceeded }
   }
 
-  @MainActor
   var constraintsAreAvailable: Bool {
-    !constraintsDisabled && constraintProbeSucceeded
+    constraintState.withLock { !$0.disabled && $0.probeSucceeded }
   }
 }
 
@@ -293,7 +301,7 @@ final class WindowCornerRadiusProvider {
   private let iteratorCount: IteratorCountFunc?
   private let iteratorAdvance: IteratorAdvanceFunc?
   private let iteratorCornerRadii: IteratorCornerRadiiFunc?
-  private var cache: [WindowID: Double] = [:]
+  private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
 
   init() {
     let handle = dlopen(
@@ -330,16 +338,19 @@ final class WindowCornerRadiusProvider {
     }
   }
 
+  /// Windows of another workspace come back: their radius outlives tracking for a while.
   func retain(windowIDs: Set<WindowID>) {
-    cache = cache.filter { windowIDs.contains($0.key) }
+    let now = ProcessInfo.processInfo.systemUptime
+    cache = cache.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
+    for windowID in windowIDs { cache[windowID]?.retainedAt = now }
   }
 
   func radius(for windowID: WindowID) -> Double {
-    if let cached = cache[windowID] { return cached }
+    if let cached = cache[windowID] { return cached.radius }
     let radius = resolvedWindowBorderRadius(
       nativeRadius: readRadius(for: windowID)
     )
-    cache[windowID] = radius
+    cache[windowID] = (radius, ProcessInfo.processInfo.systemUptime)
     return radius
   }
 

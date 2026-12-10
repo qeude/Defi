@@ -89,6 +89,7 @@ final class BorderOverlay {
 
   private(set) var isPresentationHidden = false
   func setPresentationHidden(_ hidden: Bool) {
+    guard isPresentationHidden != hidden else { return }
     isPresentationHidden = hidden
     for segment in surfaces { segment.setPresentationHidden(hidden) }
   }

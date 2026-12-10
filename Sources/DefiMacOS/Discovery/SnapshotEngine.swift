@@ -104,6 +104,17 @@ final class SnapshotEngine: @unchecked Sendable {
     return box.value
   }
 
+  /// Like `onMain` without waiting; inline on the main thread (synchronous test path).
+  func onMainAsync(_ work: @escaping @MainActor @Sendable (MacOSPlatform) -> Void) {
+    guard let host else { preconditionFailure("SnapshotEngine.host must be assigned before snapshotting") }
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { work(host) }
+      return
+    }
+    let platform = AssumedThreadSafe(host)
+    DispatchQueue.main.async { MainActor.assumeIsolated { work(platform.value) } }
+  }
+
   func invalidateWindowSnapshot() {
     withLockedStorage {
       $0.windowSnapshotObservationGeneration &+= 1
@@ -1094,6 +1105,8 @@ extension SnapshotEngine {
         ))
     {
       let axWindowID = {
+        let provider = host!.windowIDProvider
+        guard provider.probeResult == nil else { return provider.probedWindowID(for: element) }
         let assumedElement = AssumedThreadSafe(element)
         return onMain { $0.windowIDProvider.windowID(for: assumedElement.value) }
       }()
@@ -1127,12 +1140,15 @@ extension SnapshotEngine {
     let sizeConstraints = windowSizeConstraintsForSnapshot(
       previousWindow: previousWindow, overviewActive: overviewPresentationActive
     ) {
-      onMain { platform in
-        if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
-          platform.borderBoundsProvider.probe(ownedWindowID: ownedWindowID)
+      let provider = host!.borderBoundsProvider
+      if !provider.constraintProbeSettled {
+        onMain { platform in
+          if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
+            provider.probe(ownedWindowID: ownedWindowID)
+          }
         }
-        return platform.borderBoundsProvider.sizeConstraints(for: windowID)
       }
+      return provider.sizeConstraints(for: windowID)
     }
     let monitorID = monitor(containing: frame, monitors: monitors)?.id
     return .discovered(

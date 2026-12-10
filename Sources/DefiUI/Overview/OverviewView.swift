@@ -782,32 +782,21 @@ final class OverviewView: NSView {
 
   private func icon(for window: Window) -> NSImage {
     if let cached = iconCache[window.appID] { return cached }
-    let icon = NSImage(systemSymbolName: "app", accessibilityDescription: window.appID)
-      ?? NSImage(size: NSSize(width: 24, height: 24))
-    iconCache[window.appID] = rasterizedIcon(icon)
+    iconCache[window.appID] = overviewPlaceholderIcon
     if let processID = window.processID {
       Task { @MainActor [weak self] in
         let loaded = await Task.detached(priority: .utility) {
-          NSRunningApplication(processIdentifier: processID)?.icon
+          NSRunningApplication(processIdentifier: processID)?.icon.map(overviewRasterizedIcon)
         }.value
         guard let self, let loaded else { return }
-        self.iconCache[window.appID] = self.rasterizedIcon(loaded)
+        self.iconCache[window.appID] = loaded
         self.needsDisplay = true
       }
     }
-    return iconCache[window.appID] ?? icon
+    return overviewPlaceholderIcon
   }
 
   private var windowBackingScale: CGFloat { window?.backingScaleFactor ?? 2 }
-
-  private func rasterizedIcon(_ image: NSImage) -> NSImage {
-    let size = CGSize(width: 24, height: 24)
-    return overviewLabelBitmap(size: size, scale: 2) {
-      image.draw(in: CGRect(origin: .zero, size: size), from: .zero,
-        operation: .sourceOver, fraction: 1, respectFlipped: true,
-        hints: [.interpolation: NSImageInterpolation.high])
-    } ?? image
-  }
 
   private func fadeIn(_ layer: CALayer, from opacity: Double) {
     let fade = CABasicAnimation(keyPath: "opacity")

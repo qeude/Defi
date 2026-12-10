@@ -4,7 +4,6 @@ import DefiMacOS
 
 // Rasterize small, unchanged labels once; moving a card must not invoke the
 // typesetter or resolve application icon representations on every refresh.
-@MainActor
 func overviewLabelBitmap(size: CGSize, scale: CGFloat, draw: () -> Void) -> NSImage? {
   guard size.width.isFinite, size.height.isFinite, scale.isFinite,
     size.width > 0, size.height > 0, scale > 0 else { return nil }
@@ -85,3 +84,16 @@ final class OverviewTitleCache {
     return label.scaled(factor)
   }
 }
+
+func overviewRasterizedIcon(_ image: NSImage) -> NSImage {
+  let size = CGSize(width: 24, height: 24)
+  return overviewLabelBitmap(size: size, scale: 2) {
+    image.draw(in: CGRect(origin: .zero, size: size), from: .zero,
+      operation: .sourceOver, fraction: 1, respectFlipped: true,
+      hints: [.interpolation: NSImageInterpolation.high])
+  } ?? image
+}
+
+@MainActor let overviewPlaceholderIcon = overviewRasterizedIcon(
+  NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 24, height: 24))
+)
