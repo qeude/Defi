@@ -550,7 +550,7 @@ final class InputMonitor: @unchecked Sendable {
     let swipes = swipeBits != nil || overviewSwipe != nil
     // Only an open Overview takes a pinch: a closed one wakes the main thread for no touch.
     if type.rawValue == gestureEventType,
-      case let pinches = overviewPinch && lock.withLock({ overviewModeEnabled }), swipes || pinches {
+      case let pinches = overviewPinch && lock.withLock({ self.overviewModeEnabled }), swipes || pinches {
       let announced = lock.withLock { announcedModifierBits }
       let minFingers = min(
         swipeBits != nil ? scrollGestureFingers : Int.max,
