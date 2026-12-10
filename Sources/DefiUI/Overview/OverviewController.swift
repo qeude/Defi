@@ -142,6 +142,7 @@ public final class OverviewController: NSObject {
   private var swipe: OverviewSwipeState?
   private var skipsOpeningUntil: CFTimeInterval = 0
   private var zoomBackDuration: TimeInterval = 0.22
+  private var zoomBackSpring: OverviewSpring?
   /// False for a zoom the fingers already moved, which must not pause before it goes on.
   private var zoomBackFromRest = true
   public private(set) var isOpen = false
@@ -457,7 +458,7 @@ public final class OverviewController: NSObject {
         surfaceWindowIDs.formUnion(capturedIDs)
         attemptedPreviewWindowIDs.formUnion(capturedIDs)
         zoomedWindowIDs.formUnion(ids)
-        panel.presentSurfaceScene(scene, windowIDs: ids, fadesChrome: swipe?.opening == true)
+        panel.presentSurfaceScene(scene, windowIDs: ids)
         zooming[monitorID] = panel
         surfaceTransitionCount += 1
       } else {
@@ -747,7 +748,7 @@ public final class OverviewController: NSObject {
       swipe?.progress = progress
       guard let swipe, swipe.interactive else { return }
       for panel in panels.values { panel.setSurfaceProgress(swipe.opening ? progress : 1 - progress) }
-    case .ended(let commit):
+    case .ended(let commit, let velocity):
       guard let swipe else { return }
       self.swipe = nil
       for monitorID in panels.keys {
@@ -755,8 +756,10 @@ public final class OverviewController: NSObject {
       }
       // Layouts that arrived while the fingers held the zoom apply once it lets go.
       for panel in panels.values { panel.surfaceHeld = false }
-      // The rest of the zoom takes the time the whole one would take for that distance.
-      let remaining = max(0.22 * (commit ? 1 - swipe.progress : swipe.progress), 0.08)
+      // The rest of the zoom springs on from the fingers' speed.
+      let spring = swipe.interactive ? OverviewSpring(velocity: commit ? velocity : -velocity,
+        remaining: commit ? 1 - swipe.progress : swipe.progress) : nil
+      let remaining = spring?.duration ?? max(0.22 * (commit ? 1 - swipe.progress : swipe.progress), 0.08)
       let generation = sessionGeneration
       DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
         guard let self, isOpen, sessionGeneration == generation else { return }
@@ -764,26 +767,27 @@ public final class OverviewController: NSObject {
       }
       switch (swipe.opening, commit) {
       case (true, true):
-        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining, fromRest: false) }
+        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining, fromRest: false, spring: spring) }
       case (true, false):
         guard isOpen else {
           // The opening it asked for is still on its way.
           skipsOpeningUntil = CACurrentMediaTime() + 0.5
           return
         }
-        close(duration: remaining)
+        close(duration: remaining, spring: spring)
       case (false, true):
-        close(duration: swipe.interactive ? remaining : 0.22)
+        close(duration: swipe.interactive ? remaining : 0.22, spring: spring)
       case (false, false):
-        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining) }
+        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining, spring: spring) }
       }
     }
   }
 
-  private func close(duration: TimeInterval) {
+  private func close(duration: TimeInterval, spring: OverviewSpring?) {
     zoomBackDuration = duration
+    zoomBackSpring = spring
     zoomBackFromRest = false
-    defer { zoomBackDuration = 0.22; zoomBackFromRest = true }
+    defer { zoomBackDuration = 0.22; zoomBackSpring = nil; zoomBackFromRest = true }
     close()
   }
 
@@ -828,7 +832,7 @@ public final class OverviewController: NSObject {
     for panel in closingPanels {
       let hadSurfaceScene = panel.hasSurfaceScene
       if canZoomBack && panel.hideSurfaceSceneIfUnchanged(duration: zoomBackDuration,
-        focusedWindowID: selection?.windowID, fromRest: fromRest) {
+        focusedWindowID: selection?.windowID, fromRest: fromRest, spring: zoomBackSpring) {
         recordOpeningTransition("close(surface)", monitorID: panel.monitorID)
         continue
       }

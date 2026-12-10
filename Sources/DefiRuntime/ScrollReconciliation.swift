@@ -94,7 +94,8 @@ public func learnTiledWindowWidth(
     windowID,
     actualFrame: actualFrame,
     state: state,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: true
   ) else { return false }
   // The real frame proves the window accepts this width; drop only contradicted bounds,
   // even when the column already has this width.
@@ -118,11 +119,15 @@ public func learnTiledWindowWidth(
     windowID,
     actualFrame: actualFrame,
     state: unbounded,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: true
   ) else { return false }
   state.windows[windowID]?.tiledSizeAcceptance = nil
   state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
     .columns[learned.columnIndex].width = .pixels(learned.width)
+  // A dragged edge ends the maximize: the user chose this width.
+  state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
+    .columns[learned.columnIndex].preMaximizedWidth = nil
   // A dragged left edge keeps the window where it was released: the ribbon before it
   // scrolls by the same amount, as the overlay showed during the drag.
   // A pinned column stays at its edge, so its resize moves no strip.
@@ -204,7 +209,8 @@ public func learnTiledWindowWidthConstraint(
     windowID,
     actualFrame: actualFrame,
     state: state,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: false
   ) else { return false }
   // Bounds are the window's own width; the layout adds its column's gaps.
   let width = actualFrame.width
@@ -237,7 +243,8 @@ private func tiledWindowWidthLearning(
   _ windowID: WindowID,
   actualFrame: Rect,
   state: RuntimeState,
-  viewports: [MonitorID: Rect]
+  viewports: [MonitorID: Rect],
+  allowsMaximized: Bool
 ) -> (
   monitorIndex: Int,
   workspaceIndex: Int,
@@ -260,7 +267,7 @@ private func tiledWindowWidthLearning(
         continue
       }
       guard workspace.id == state.monitors[monitorIndex].activeWorkspace,
-        workspace.columns[columnIndex].preMaximizedWidth == nil
+        allowsMaximized || workspace.columns[columnIndex].preMaximizedWidth == nil
       else {
         return nil
       }

@@ -138,6 +138,10 @@ struct RibbonProxyStretch {
   let widths: ClosedRange<Double>
   let ribbon: [(CALayer, Rect)]
   let borderStyle: WindowBorderStyle?
+  /// The captured picture's size and edge colour, read once: a frame pulled wider than the
+  /// picture shows the edge colour beyond it, never the wallpaper.
+  let pictureSize: CGSize
+  let edgeColor: CGColor?
   /// A trackpad tap marks the width limit; `input.haptics` and a trackpad drag only.
   var haptics = false
   /// Whether the pointer pulls past a width limit, so only reaching it gives feedback.
@@ -295,6 +299,10 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
         for (sublayer, subframe) in ribbonProxySublayerFrames(stretch.layer, size: frame.size,
           borderStyle: stretch.borderStyle) {
           sublayer.removeAllAnimations(); sublayer.frame = subframe
+          if sublayer.name == "content" {
+            let fills = frame.width > stretch.pictureSize.width + 0.5 || frame.height > stretch.pictureSize.height + 0.5
+            sublayer.backgroundColor = fills ? stretch.edgeColor : nil
+          }
         }
         let left = held.x - stretch.base.x
         let right = held.x + held.width - stretch.base.x - stretch.base.width

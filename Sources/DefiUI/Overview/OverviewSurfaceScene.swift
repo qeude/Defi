@@ -224,13 +224,13 @@ final class OverviewSurfaceScene {
 
   /// Sets each card's dim to `share` of the desktop's: 1 at the desktop pose, 0 in the Overview.
   private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunctionName,
-    lead: CFTimeInterval = 0) {
+    lead: CFTimeInterval = 0, spring: OverviewSpring? = nil) {
     for (windowID, shade) in dims {
-      let fade = CABasicAnimation(keyPath: "opacity")
+      let fade = spring?.animation("opacity") ?? CABasicAnimation(keyPath: "opacity")
       fade.fromValue = (shade.presentation() ?? shade).opacity
       shade.opacity = lit(windowID) ? 0 : dim * Float(min(max(share, 0), 1))
       fade.duration = duration
-      fade.timingFunction = CAMediaTimingFunction(name: timing)
+      if spring == nil { fade.timingFunction = CAMediaTimingFunction(name: timing) }
       fade.preferredFrameRateRange = overviewAnimationFrameRate
       fade.beginTime = shade.convertTime(CACurrentMediaTime() + lead, from: nil)
       fade.fillMode = .backwards
@@ -241,8 +241,11 @@ final class OverviewSurfaceScene {
   /// `lead` starts a zoom from rest that much later: its first frames reach the compositor
   /// before its clock runs, as the ribbon's do. A zoom the fingers let go of (`fromRest` false)
   /// eases out only: easing in from a standstill braked the motion the fingers had under way.
-  func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
+  /// A `spring` replaces the curve: it carries the fingers' speed into the rest of the zoom.
+  func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true,
+    spring: OverviewSpring? = nil) {
     let timing: CAMediaTimingFunctionName = fromRest ? .easeInEaseOut : .easeOut
+    let motion = { (keyPath: String) -> CABasicAnimation in spring?.animation(keyPath) ?? CABasicAnimation(keyPath: keyPath) }
     if !opening { syncRing(opacity: 0) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -262,27 +265,27 @@ final class OverviewSurfaceScene {
       item.transform = CATransform3DMakeScale(
         end.width / source.width, end.height / source.height, 1
       )
-      let radius = CABasicAnimation(keyPath: "cornerRadius")
+      let radius = motion("cornerRadius")
       radius.fromValue = presented?.cornerRadius ?? cornerRadius * source.width / start.width
       item.cornerRadius = cornerRadius * source.width / end.width
       radius.toValue = item.cornerRadius
       // A card shaped unlike its window, such as a full-screen one, crops like the card
       // instead of stretching.
-      let crop = CABasicAnimation(keyPath: "contentsRect")
+      let crop = motion("contentsRect")
       crop.fromValue = NSValue(rect: presented?.contentsRect
         ?? overviewAspectFillContentsRect(for: source.size, in: start.size))
       item.contentsRect = overviewAspectFillContentsRect(for: source.size, in: end.size)
       crop.toValue = NSValue(rect: item.contentsRect)
-      let position = CABasicAnimation(keyPath: "position")
+      let position = motion("position")
       position.fromValue = NSValue(point: startPosition)
       position.toValue = NSValue(point: end.origin)
-      let transform = CABasicAnimation(keyPath: "transform")
+      let transform = motion("transform")
       transform.fromValue = NSValue(caTransform3D: startTransform)
       transform.toValue = NSValue(caTransform3D: item.transform)
       let group = CAAnimationGroup()
       group.animations = [position, transform, radius, crop]
       group.duration = duration
-      group.timingFunction = CAMediaTimingFunction(name: timing)
+      group.timingFunction = spring == nil ? CAMediaTimingFunction(name: timing) : nil
       group.preferredFrameRateRange = overviewAnimationFrameRate
       // A frame composited before the commit lands draws the start, not the end.
       group.beginTime = item.convertTime(CACurrentMediaTime() + lead, from: nil)
@@ -290,7 +293,7 @@ final class OverviewSurfaceScene {
       item.add(group, forKey: "overview-surface")
       if let ring, ring.id == id {
         // The ring rides its card and fades toward the desktop's own, which takes over at the end.
-        let fade = CABasicAnimation(keyPath: "opacity")
+        let fade = motion("opacity")
         fade.fromValue = (ring.layer.presentation() ?? ring.layer).opacity
         ring.layer.opacity = opening ? 0 : 1
         let rides = CAAnimationGroup()
@@ -305,7 +308,7 @@ final class OverviewSurfaceScene {
         ring.layer.add(rides, forKey: "overview-surface")
       }
     }
-    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead)
+    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead, spring: spring)
     CATransaction.commit()
   }
 

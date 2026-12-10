@@ -258,7 +258,8 @@ public enum OverviewSwipeEvent: Equatable, Sendable {
   case began(opening: Bool)
   /// How far the fingers took the transition, from 0 to 1.
   case changed(progress: Double)
-  case ended(commit: Bool)
+  /// `velocity` is the progress per second toward finishing the swipe, 0 when the fingers rested first.
+  case ended(commit: Bool, velocity: Double = 0)
   /// The strip's swipe, while the Overview is open: travel in scroll points, on one axis.
   case scrolled(dx: Double, dy: Double)
   /// A pinch while the Overview is open: the zoom's relative change, as `NSEvent.magnification`.
@@ -337,7 +338,8 @@ struct OverviewSwipe {
       // Fingers that rested before lifting have no speed left.
       let speed = time - lastMove > 0.05 ? 0 : (stage == .opening ? -velocity : velocity)
       let flicked = abs(speed) >= Self.flickSpeed
-      return .ended(commit: flicked ? speed > 0 && progress >= Self.flickProgress : progress >= 0.5)
+      return .ended(commit: flicked ? speed > 0 && progress >= Self.flickProgress : progress >= 0.5,
+        velocity: speed / Self.travel)
     }
     x += step.dx
     y += step.dy

@@ -1217,13 +1217,16 @@ final class RibbonProxyPresenter {
       layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
       ribbonProxyCommit(#line)
       if let held = windows.first(where: { $0.id == id }) {
+        let picture = WindowCaptureStore.shared.picture(id)
+        // Without a picture, the grey card `style` draws.
         RibbonProxyPointerTrack.shared.set(.stretch(RibbonProxyStretch(
           // Its ribbon place: a fast drag has resized the native window before the overlay starts.
           id: id, layer: layer, area: layers.area, base: slot ?? held.to, widths: widths,
           ribbon: windows.compactMap { window in
             window.id == id ? nil : windowLayers[window.id].map { ($0, window.to) }
           },
-          borderStyle: borderStyle, haptics: haptics)), display: display)
+          borderStyle: borderStyle, pictureSize: picture?.size ?? .zero,
+          edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1), haptics: haptics)), display: display)
       }
       ribbonProxyLogger.notice("stretch id=\(id.rawValue)")
       return
