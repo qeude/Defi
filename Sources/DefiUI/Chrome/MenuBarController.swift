@@ -19,6 +19,9 @@ public final class MenuBarController: NSObject {
   private var animation: (from: MenuBarLayout, start: CFTimeInterval)?
   /// One link drives both morphs and stops once neither runs.
   private var displayLink: CADisplayLink?
+  /// Defers menu-bar morphs while a full-screen ribbon or Overview motion is running,
+  /// so status-item redraws never compete with WindowServer's 120 Hz compositing.
+  private var motionWait: Task<Void, Never>?
 
   public init(state: MenuBarState, commandHandler: @escaping (String) -> Void) {
     self.state = state
@@ -60,6 +63,10 @@ public final class MenuBarController: NSObject {
     guard let shown, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       shown.marks.contains(where: { mark in next.marks.contains { $0.workspaceID == mark.workspaceID } })
     else { return show(next) }
+    if RibbonProxyStore.shared.isMoving {
+      deferUntilMotionStops()
+      return
+    }
     guard startDisplayLink() else { return show(next) }
     animation = (shown, CACurrentMediaTime())
   }
@@ -90,6 +97,10 @@ public final class MenuBarController: NSObject {
     guard let shownColumns, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       shownColumns.bars.contains(where: { bar in next.bars.contains { $0.windowID == bar.windowID } })
     else { return showColumns(next) }
+    if RibbonProxyStore.shared.isMoving {
+      deferUntilMotionStops()
+      return
+    }
     guard startDisplayLink() else { return showColumns(next) }
     columnsAnimation = (shownColumns, CACurrentMediaTime())
   }
@@ -109,6 +120,37 @@ public final class MenuBarController: NSObject {
     MotionSignpost.cause("menubar") { columnsItem.button?.image = menuBarColumnsImage(layout) }
   }
 
+  private func deferUntilMotionStops() {
+    displayLink?.invalidate()
+    displayLink = nil
+    guard motionWait == nil else { return }
+    motionWait = Task { [weak self] in
+      await RibbonProxyStore.shared.untilStill()
+      guard let self, !Task.isCancelled else { return }
+      self.motionWait = nil
+      self.resumeDeferredMorphs()
+    }
+  }
+
+  private func resumeDeferredMorphs() {
+    let now = CACurrentMediaTime()
+    let needsWorkspace = target != nil && shown != nil && target != shown
+    let needsColumns = columnsItem.isVisible && columnsLayout != nil && shownColumns != nil
+      && columnsLayout != shownColumns
+    guard needsWorkspace || needsColumns else { return }
+    if RibbonProxyStore.shared.isMoving {
+      deferUntilMotionStops()
+      return
+    }
+    guard startDisplayLink() else {
+      if let target, needsWorkspace { show(target) }
+      if let columnsLayout, needsColumns { showColumns(columnsLayout) }
+      return
+    }
+    if let shown, needsWorkspace { animation = (shown, now) }
+    if let shownColumns, needsColumns { columnsAnimation = (shownColumns, now) }
+  }
+
   /// Ticks at the refresh of the menu bar's display; false without a display to animate on.
   private func startDisplayLink() -> Bool {
     if displayLink != nil { return true }
@@ -122,6 +164,10 @@ public final class MenuBarController: NSObject {
   }
 
   @objc private func tick(_ link: CADisplayLink) {
+    if RibbonProxyStore.shared.isMoving {
+      deferUntilMotionStops()
+      return
+    }
     step(at: link.targetTimestamp)
     stepColumns(at: link.targetTimestamp)
     guard animation == nil, columnsAnimation == nil else { return }
