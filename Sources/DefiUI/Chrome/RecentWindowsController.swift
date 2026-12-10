@@ -37,7 +37,7 @@ public final class RecentWindowsController {
     _ entries: [RecentWindowsEntry], selection: Int, on monitorID: MonitorID?, previews: Bool
   ) {
     guard !entries.isEmpty else { return close() }
-    let previews = previews && CGPreflightScreenCaptureAccess()
+    let previews = previews && ScreenCaptureAccess.shared.isGranted()
     self.selection.index = selection
     if isVisible, shown?.entries == entries, shown?.monitorID == monitorID, shown?.previews == previews {
       return

@@ -271,7 +271,7 @@ public final class OverviewController: NSObject {
       // Ask before presenting: the overview panel would cover the system prompt.
       // A refusal is remembered for the session; the overview then opens with cards.
       if windowPreviewsEnabled, overviewShouldRequestCapturePermission(
-        screenCaptureAccessGranted: CGPreflightScreenCaptureAccess(),
+        screenCaptureAccessGranted: ScreenCaptureAccess.shared.isGranted(),
         hasRequestedPermission: hasRequestedPreviewPermission
       ) {
         hasRequestedPreviewPermission = true
@@ -313,7 +313,7 @@ public final class OverviewController: NSObject {
     idlePreparationRetry?.cancel(); idlePreparationRetry = nil
     usesWorkspaceParking = overviewUsesWorkspaceParking(
       windowPreviewsEnabled: windowPreviewsEnabled,
-      screenCaptureAccessGranted: windowPreviewsEnabled && CGPreflightScreenCaptureAccess()
+      screenCaptureAccessGranted: windowPreviewsEnabled && ScreenCaptureAccess.shared.isGranted()
     )
     self.windowPreviewsEnabled = windowPreviewsEnabled
     let monitorIDs = Set(NSScreen.screens.compactMap { screen in
@@ -387,7 +387,7 @@ public final class OverviewController: NSObject {
     self.windowPreviewsEnabled = windowPreviewsEnabled
     usesWorkspaceParking = overviewUsesWorkspaceParking(
       windowPreviewsEnabled: windowPreviewsEnabled,
-      screenCaptureAccessGranted: CGPreflightScreenCaptureAccess()
+      screenCaptureAccessGranted: ScreenCaptureAccess.shared.isGranted()
     )
     preparePanels(monitorIDs: Set(snapshot.monitors.map(\.id)))
     for panel in panels.values { panel.window.title = "Defi Overview" }
@@ -1549,7 +1549,7 @@ public final class OverviewController: NSObject {
     }
     guard windowPreviewsEnabled, isOpen, generation == sessionGeneration, !Task.isCancelled
     else { return }
-    if !CGPreflightScreenCaptureAccess() {
+    if !ScreenCaptureAccess.shared.isGranted() {
       guard overviewShouldRequestCapturePermission(
         screenCaptureAccessGranted: false,
         hasRequestedPermission: hasRequestedPreviewPermission
@@ -1594,7 +1594,7 @@ public final class OverviewController: NSObject {
   /// The shared pictures of this snapshot's windows, owner-checked.
   private func sharedPreviews(for snapshot: OverviewSnapshot) -> [WindowID: WindowPicture] {
     // Permission, not the parking mode chosen at opening: previews enabled mid-session show.
-    guard windowPreviewsEnabled, CGPreflightScreenCaptureAccess() else { return [:] }
+    guard windowPreviewsEnabled, ScreenCaptureAccess.shared.isGranted() else { return [:] }
     let store = WindowCaptureStore.shared
     return Dictionary(uniqueKeysWithValues: snapshot.windows.compactMap { id, window in
       store.picture(id).flatMap {

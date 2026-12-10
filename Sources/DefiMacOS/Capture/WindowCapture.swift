@@ -765,6 +765,13 @@ final package class WindowCaptureCache {
     refreshAfterLanding = refreshAfterLanding || afterLanding
   }
 
+  /// A motion started mid-pass: the captures left wait for it to end, and what the pass
+  /// already took is still announced, since the motion may be waiting for it.
+  private func requeueForMotion(afterLanding: Bool) {
+    refreshQueued = true; refreshQueuedSoon = true
+    refreshAfterLanding = refreshAfterLanding || afterLanding
+  }
+
   private func refreshPictures(afterLanding: Bool) async {
     let store = WindowCaptureStore.shared, ribbon = RibbonProxyStore.shared
     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
@@ -810,7 +817,7 @@ final package class WindowCaptureCache {
         && (forcedBackgrounds.contains(display.displayID) || agedBackgrounds.contains(display.displayID)
           || store.background(display.displayID)?.width != Int(display.frame.width * display.scale))
     }
-    let aged = agedBackgrounds.subtracting(forcedBackgrounds)
+    let forced = forcedBackgrounds, aged = agedBackgrounds.subtracting(forcedBackgrounds)
     forcedBackgrounds.subtract(displays.map(\.displayID))
     agedBackgrounds.subtract(displays.map(\.displayID))
     // ScreenCaptureKit lights the recording indicator and pays a privacy check (tccd,
@@ -818,6 +825,15 @@ final package class WindowCaptureCache {
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
     if let capture = ribbonProxyWindowServerCapture {
       for shown in displays {
+        if ribbon.isMoving {
+          // Kept for the next pass, never handed to ScreenCaptureKit.
+          let left = Set(displays.map(\.displayID))
+          forcedBackgrounds.formUnion(left.intersection(forced))
+          agedBackgrounds.formUnion(left.intersection(aged))
+          displays = []
+          requeueForMotion(afterLanding: afterLanding)
+          break
+        }
         guard let image = await Task.detached(priority: .userInitiated, operation: {
           ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
             width: shown.frame.width, height: shown.frame.height), capture)
@@ -884,7 +900,8 @@ final package class WindowCaptureCache {
         }
       }
       let pressed = Set(pressing.map(\.id))
-      for request in visible where !ribbon.isMoving && !pressed.contains(request.id) {
+      for request in visible where !pressed.contains(request.id) {
+        guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
         let started = CACurrentMediaTime()
         let picture = await Task.detached(priority: .utility) {
@@ -899,6 +916,7 @@ final package class WindowCaptureCache {
       for still in pendingStills {
         if let picture = store.picture(still.id), !afterLanding || now - picture.capturedAt < 2,
           ribbonProxyPictureMatches(captured: picture.size, native: still.frame) { continue }
+        guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: still.id.rawValue) else { continue }
         let picture = await Task.detached(priority: .utility) {
           windowPicture(capture([id]), native: still.frame)

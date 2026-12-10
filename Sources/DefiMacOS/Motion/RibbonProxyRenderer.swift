@@ -48,7 +48,7 @@ final class RibbonProxyRenderer {
 
   /// Publishes screen geometry and permission for the navigation presenter.
   func refreshEnvironment() {
-    let authorized = CGPreflightScreenCaptureAccess()
+    let authorized = ScreenCaptureAccess.shared.isGranted()
     let rateCap = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : Int.max
     RibbonProxyStore.shared.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     RibbonProxyStore.shared.update(screens: NSScreen.screens.compactMap { screen in
