@@ -84,7 +84,7 @@ extension AXFrameCoordinator {
         let frame = borderNativeFrameReader(ticket.target.windowID).flatMap(validatedWindowFrame)
           ?? AXMessagingTimeoutAccess.shared.withTimeout(
             minimumFrameReadbackTimeout,
-            elements: [ticket.target.application, ticket.target.element]
+            elements: [ticket.target.element]
           ) { accessibilityWriter.readFrame(ticket.target.element) }
         if let frame, borderBindingIsCurrent(ticket.target) {
           observation = BorderGeometryObservation(ticket: ticket, sampledAt: sampledAt, frame: frame)

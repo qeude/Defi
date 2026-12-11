@@ -187,9 +187,12 @@ func borderCornerRadius(windowRadius: Double) -> Double {
   max(windowRadius, 0)
 }
 
+/// A window's corner radius when macOS does not say: borders and the ribbon's cards agree on it.
+package let defaultWindowCornerRadius = 12.0
+
 func resolvedWindowBorderRadius(nativeRadius: Double?) -> Double {
   guard let nativeRadius, nativeRadius.isFinite, nativeRadius > 0 else {
-    return 9
+    return defaultWindowCornerRadius
   }
   return nativeRadius
 }

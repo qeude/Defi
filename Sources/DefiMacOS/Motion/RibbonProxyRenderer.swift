@@ -17,10 +17,18 @@ let ribbonProxyLogger = Logger(subsystem: "com.qeude.defi", category: "ribbon-pr
 final class RibbonProxyRenderer {
   package static let shared = RibbonProxyRenderer()
 
+  /// Low Power Mode trades smoothness for battery: animations then ask for 60 Hz at most.
+  private var powerObserver: NSObjectProtocol?
+
   var enabled = false {
     didSet {
       guard !enabled else {
         refreshEnvironment()
+        if powerObserver == nil {
+          powerObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+          ) { _ in MainActor.assumeIsolated { RibbonProxyRenderer.shared.refreshEnvironment() } }
+        }
         // At rest, pictures refresh only on events (a landing, a layout, a resize) or user activity.
         return
       }
@@ -40,14 +48,15 @@ final class RibbonProxyRenderer {
 
   /// Publishes screen geometry and permission for the navigation presenter.
   func refreshEnvironment() {
-    let authorized = CGPreflightScreenCaptureAccess()
+    let authorized = ScreenCaptureAccess.shared.isGranted()
+    let rateCap = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : Int.max
     RibbonProxyStore.shared.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     RibbonProxyStore.shared.update(screens: NSScreen.screens.compactMap { screen in
       guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
         as? NSNumber)?.uint32Value else { return nil }
       return RibbonProxyScreen(displayID: id, frame: cgRect(screen.frame),
         visibleFrame: cgRect(screen.visibleFrame), scale: screen.backingScaleFactor,
-        refreshRate: Double(max(screen.maximumFramesPerSecond, 1)))
+        refreshRate: Double(max(min(screen.maximumFramesPerSecond, rateCap), 1)))
     }, authorized: authorized)
     guard enabled else { return }
     let screens = RibbonProxyStore.shared.allScreens
@@ -88,15 +97,19 @@ final class RibbonProxyRenderer {
   func prepareSurface(area: Rect, display: CGDirectDisplayID) -> RibbonProxyLayers? {
     guard enabled else { return nil }
     let appKitFrame = appKitFrame(area)
+    let created = panels[display] == nil
     let panel = panels[display] ?? Self.overlayPanel(frame: appKitFrame)
     panels[display] = panel
-    if panel.frame != appKitFrame { panel.setFrame(appKitFrame, display: false) }
+    let reframed = panel.frame != appKitFrame
+    if reframed { panel.setFrame(appKitFrame, display: false) }
     guard let root = panel.contentView?.layer, let backdrop = root.sublayers?.first else { return nil }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     root.frame = CGRect(origin: .zero, size: appKitFrame.size)
     root.isHidden = true
     CATransaction.commit()
-    if !panel.isVisible { panel.orderFrontRegardless() }
+    let ordered = !panel.isVisible
+    if ordered { panel.orderFrontRegardless() }
+    if created || reframed || ordered { ribbonProxyClearEventShape?(panel.windowNumber) }
     return RibbonProxyLayers(root: root, backdrop: backdrop, area: area)
   }
 
@@ -122,6 +135,8 @@ final class RibbonProxyRenderer {
     let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
     view.wantsLayer = true
     let root = CALayer(); root.frame = view.bounds
+    // Until its first motion reads the display's own rate.
+    root.setValue(120.0, forKey: ribbonProxyRefreshRateKey)
     root.masksToBounds = true; root.isHidden = true
     let backdrop = CALayer(); backdrop.contentsGravity = .resize
     // Every presentation waits for the wallpaper, so the backdrop always covers the
@@ -276,13 +291,24 @@ final class RibbonProxyPresenter {
   private var generation: UInt64 = 0
   private var landedRefresh: [RibbonProxyRefresh] = []
   private var stills: [RibbonProxyRefresh] = []
+  /// Pictures of windows just closed, fading out behind the reflow.
+  private var closingCards: [CALayer] = []
+
+  private func removeClosingCard(_ card: CALayer) {
+    guard let index = closingCards.firstIndex(where: { $0 === card }) else { return }
+    closingCards.remove(at: index)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    card.removeFromSuperlayer()
+    CATransaction.commit()
+  }
 
   // Returns false when windows must move at once instead.
   func begin(windows: [RibbonProxyWindow], viewport nextViewport: Rect, generation submission: UInt64,
     nativeTargets: [WindowID: Rect], requestedTargets requested: [WindowID: Rect] = [:],
     duration: TimeInterval, selectedWindowID: WindowID?,
     keepsOffscreen: Bool = false, holds: Bool = false,
-    managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil) -> Bool {
+    managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil,
+    held: Bool = false) -> Bool {
     let began = CACurrentMediaTime()
     // Any layout landing mid-drag leaves the carried proxy to the pointer.
     let draggedWindowID = drag.heldWindowID
@@ -320,9 +346,13 @@ final class RibbonProxyPresenter {
     let drawnOnScreen = panRelease == nil ? [] : Set(windowLayers.compactMap { id, layer in
       ribbonProxyShows((layer.presentation() ?? layer).frame, in: layers.root.bounds) ? id : nil
     })
+    // The swapped neighbour passes beneath the column on the overlay, though it never shows at either end.
+    let swap = held || holds || panRelease != nil ? nil
+      : ribbonColumnSwap(selected: selectedWindowID, windows: windows, area: area)
     var shown = windows.filter {
       $0.id != draggedWindowID
-        && (keepsOffscreen || drawnOnScreen.contains($0.id) || $0.from.ribbonIntersects(area) || $0.to.ribbonIntersects(area))
+        && (keepsOffscreen || drawnOnScreen.contains($0.id) || $0.from.ribbonIntersects(area) || $0.to.ribbonIntersects(area)
+          || $0.id == swap?.neighbor)
         && !(panRelease != nil && ribbonProxySettlesWithStack(local($0.from, area), local($0.to, area),
           in: layers.root.bounds))
     }
@@ -382,6 +412,9 @@ final class RibbonProxyPresenter {
     selectedID = selectedWindowID
     borderRestore?.cancel(); borderRestore = nil
     CATransaction.begin(); CATransaction.setDisableActions(true)
+    if layers.root.value(forKey: ribbonProxyRefreshRateKey) as? Double != screen.refreshRate {
+      layers.root.setValue(screen.refreshRate, forKey: ribbonProxyRefreshRateKey)
+    }
     layers.backdrop.frame = layers.root.bounds
     // Same surface every time: reassigning or cropping would re-upload a 5K
     // texture to the compositor right when the motion starts.
@@ -517,6 +550,46 @@ final class RibbonProxyPresenter {
         ribbonProxyMove(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end, at: start)
       }
     }
+    // Otherwise nothing on screen would say the column moved: it dips and leans its way and back.
+    if let swap, let selectedWindowID, let layer = windowLayers[selectedWindowID] {
+      let leaned = CATransform3DScale(CATransform3DMakeTranslation(40 * swap.direction, 0, 0), 0.96, 0.96, 1)
+      let nudge = CAKeyframeAnimation(keyPath: "transform")
+      nudge.values = [CATransform3DIdentity, leaned, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
+      nudge.keyTimes = [0, 0.4, 1]
+      nudge.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+      nudge.duration = ribbonColumnNudgeDuration
+      ribbonProxyStartNow(nudge, on: layer, key: "nudge", at: motionStart)
+      stop = max(stop, motionStart - now + ribbonColumnNudgeDuration)
+    }
+    // A closed window macOS takes away under the overlay shrinks and fades behind the reflow, as in Niri.
+    for id in closed where windowLayers[id] == nil {
+      guard let window = onScreen.first(where: { $0.id == id }), let picture = pictures.picture(id),
+        ribbonProxyPictureMatches(captured: picture.size, native: window.frame) else { continue }
+      let frame = local(window.frame, area)
+      guard ribbonProxyShows(frame, in: layers.root.bounds) else { continue }
+      let card = CALayer()
+      card.contents = picture.contents
+      card.contentsGravity = .resize
+      card.frame = frame
+      card.zPosition = -10
+      card.opacity = 0
+      card.transform = CATransform3DMakeScale(0.92, 0.92, 1)
+      let shrink = CABasicAnimation(keyPath: "transform.scale")
+      shrink.fromValue = 1; shrink.toValue = 0.92
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 1; fade.toValue = 0
+      let close = CAAnimationGroup()
+      close.animations = [shrink, fade]
+      close.duration = ribbonWindowCloseDuration
+      close.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layers.root.addSublayer(card)
+      ribbonProxyStartNow(close, on: card, key: "close", at: now)
+      closingCards.append(card)
+      Task { [weak self] in
+        try? await Task.sleep(for: .seconds(ribbonWindowCloseDuration + 0.02))
+        self?.removeClosingCard(card)
+      }
+    }
     if let releasedPan {
       // Nothing shown moves (an empty workspace, or only stills): the stack returns by itself.
       if hypot(rigid.x, rigid.y) < 1 { rigid = panReturn }
@@ -537,8 +610,11 @@ final class RibbonProxyPresenter {
     layers.root.isHidden = false
     layers.root.mask = nil
     let committing = CACurrentMediaTime()
-    // Commit now, from this thread: the overlay is on screen before any native write.
-    ribbonProxyCommit(#line)
+    // Commit now, from this thread: the overlay is on screen before any native write. A drag
+    // taking the overlay (`held`) adds its own changes and commits them in this transaction.
+    if !held { ribbonProxyCommit(#line) }
+    // A layout landing mid-drag moved layers the pointer or the fingers hold: the next frame places them.
+    if drag != .idle { RibbonProxyPointerTrack.shared.redraw() }
     let flushMS = Int((CACurrentMediaTime() - committing) * 1_000)
     presenting = true
     holdUntil = holds ? CACurrentMediaTime() + 0.5 : 0
@@ -620,6 +696,9 @@ final class RibbonProxyPresenter {
         letWindowsDraw(false)
       }
     }
+    // The pointer or the fingers hold the overlay until the drag ends: nothing lands meanwhile,
+    // and a landing without a drop layout must not glide to frames read before the drag.
+    if held { landedNative = [:]; return true }
     Task.detached(priority: .userInitiated) {
       // The spring decides how long the motion lasts; the overlay stays until it settles.
       do { try await Task.sleep(for: .seconds(stop)) } catch { return }
@@ -633,6 +712,7 @@ final class RibbonProxyPresenter {
         native[id].map { windowProxyVisibleOverlap($0, area) <= 2 } ?? true
       }
       let polled = Set(expected.keys).union(leaving)
+      var pollInterval = 8
       while CACurrentMediaTime() < deadline {
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         // On the main thread: off it, SkyLight waits for the main thread's pending commit
@@ -641,7 +721,9 @@ final class RibbonProxyPresenter {
         if ribbonProxyLanded(native: native, targets: expected), leaving.allSatisfy(cleared) {
           landed = true; break
         }
-        try? await Task.sleep(for: .milliseconds(8))
+        // One quick recheck, then a frame apart: a slow app must not cost the main thread a read every 8 ms.
+        try? await Task.sleep(for: .milliseconds(pollInterval))
+        pollInterval = 16
       }
       var finished = landed
       if landed { RibbonProxyStore.shared.learnSettles(targets: requested, native: native) }
@@ -919,14 +1001,22 @@ final class RibbonProxyPresenter {
         let focused = Self.dimFocus.current, inactiveDim = self.borderStyle?.inactiveDim ?? 0
         for (id, layer) in self.windowLayers {
           guard let dim = layer.sublayers?.first(where: { $0.name == "dim" }) else { continue }
+          let shown = (dim.presentation() ?? dim).opacity
+          let target = id == focused || Self.floatingWindowIDs.contains(id) ? 0 : inactiveDim
           dim.removeAllAnimations()
-          dim.opacity = id == focused || Self.floatingWindowIDs.contains(id) ? 0 : inactiveDim
+          dim.opacity = target
+          // Glides with the dissolve: a snap right before it showed as a flash.
+          guard abs(shown - target) > 0.001 else { continue }
+          let glide = CABasicAnimation(keyPath: "opacity")
+          glide.fromValue = shown; glide.toValue = target; glide.duration = duration
+          glide.timingFunction = CAMediaTimingFunction(name: easing)
+          ribbonProxyStartNow(glide, on: dim, key: "dim")
         }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1; fade.toValue = 0; fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: easing)
         layers.root.opacity = 0
-        fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        fade.preferredFrameRateRange = ribbonProxyFrameRateRange(for: layers.root)
         fade.beginTime = layers.root.convertTime(CACurrentMediaTime(), from: nil)
         layers.root.add(fade, forKey: "fade")
         ribbonProxyCommit(#line)
@@ -1054,7 +1144,7 @@ final class RibbonProxyPresenter {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (layers.root.presentation() ?? layers.root).opacity
     fade.duration = ribbonProxyClickFadeDuration
-    fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    fade.preferredFrameRateRange = ribbonProxyFrameRateRange(for: layers.root)
     layers.root.opacity = 0
     // Under begin()'s key: a motion starting during this fade removes it.
     layers.root.add(fade, forKey: "fade")
@@ -1087,6 +1177,8 @@ final class RibbonProxyPresenter {
     // The next motion styles fresh layers: kept ones pinned pictures the store had let go.
     for layer in windowLayers.values { layer.removeFromSuperlayer() }
     windowLayers = [:]
+    closingCards.forEach { $0.removeFromSuperlayer() }
+    closingCards = []
     ribbonProxyCommit(#line)
     // Rapid navigation keeps borders hidden instead of toggling them per step.
     // A click ended the motion: its window's ring shows at once.
@@ -1110,33 +1202,37 @@ final class RibbonProxyPresenter {
 
   /// A tiled window started moving under the pointer: from here its proxy follows the
   /// pointer on the overlay, lifted, while the native window moves unseen below.
-  func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity,
+  func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity, haptics: Bool = false,
     windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true),
-      let layer = windowLayers[id], let layers
+      keepsOffscreen: true, held: true)
     else { return }
+    // Still in the motion's transaction, with actions off: the lift lands in its one commit.
+    guard let layer = windowLayers[id], let layers else { return ribbonProxyCommit(#line) }
     if stretches {
       drag = .stretching(id)
+      layer.zPosition = 200_000
+      // The picture keeps its start width: narrowed, it spilled into the gap.
+      layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
+      ribbonProxyCommit(#line)
       if let held = windows.first(where: { $0.id == id }) {
+        let picture = WindowCaptureStore.shared.picture(id)
+        // Without a picture, the grey card `style` draws.
         RibbonProxyPointerTrack.shared.set(.stretch(RibbonProxyStretch(
           // Its ribbon place: a fast drag has resized the native window before the overlay starts.
           id: id, layer: layer, area: layers.area, base: slot ?? held.to, widths: widths,
           ribbon: windows.compactMap { window in
             window.id == id ? nil : windowLayers[window.id].map { ($0, window.to) }
           },
-          borderStyle: borderStyle)), display: display)
+          borderStyle: borderStyle, pictureSize: picture?.size ?? .zero,
+          edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1), haptics: haptics)), display: display)
       }
-      layer.zPosition = 200_000
-      // The picture keeps its start width: narrowed, it spilled into the gap.
-      layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
       ribbonProxyLogger.notice("stretch id=\(id.rawValue)")
       return
     }
     drag = .carrying(id)
     ribbonProxyLogger.notice("carry id=\(id.rawValue)")
-    CATransaction.begin(); CATransaction.setDisableActions(true)
     layer.zPosition = 200_000
     // Lifted by its shadow only: scaling the picture made the edges jump on grab.
     if let shadow = layer.sublayers?.first(where: { $0.name == "shadow" }) {
@@ -1161,9 +1257,9 @@ final class RibbonProxyPresenter {
     guard case .idle = drag else { return nil }
     let drawn = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
     guard begin(windows: windows, viewport: viewport, generation: submission, nativeTargets: [:],
-      duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, keepsOffscreen: true),
-      let layers
+      duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, keepsOffscreen: true, held: true)
     else { return nil }
+    guard let layers else { ribbonProxyCommit(#line); return nil }
     drag = .panning
     // A gesture lasts: opaque at once, or the compositor redraws every window below the
     // overlay at each frame of it (measured: about one hitch in three frames until then).
@@ -1184,8 +1280,10 @@ final class RibbonProxyPresenter {
     RibbonProxyPointerTrack.shared.set(.pan(RibbonProxyPan(id: id, area: layers.area, ribbon: rests,
       vertical: vertical, start: shift, scale: scale, bounds: ribbonPanBounds(bounds, start: shift),
       dimension: dimension, stiffness: stiffness)), display: display)
-    // Placed now: the first display refresh may come after the spring began() started.
+    // Placed now, in the motion's own commit: the first display refresh may come after the
+    // spring begin() started.
     RibbonProxyPointerTrack.shared.move(to: .zero)
+    ribbonProxyCommit(#line)
     ribbonProxyLogger.notice("pan id=\(id) shift=\(Int(shift))")
     return shift
   }
@@ -1217,13 +1315,12 @@ final class RibbonProxyPresenter {
     generation submission: UInt64) -> Bool {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true),
-      let layer = windowLayers[id], let layers
+      keepsOffscreen: true, held: true)
     else { return false }
+    guard let layer = windowLayers[id], let layers else { ribbonProxyCommit(#line); return false }
     drag = .hosting(id)
     ownSlot = nil; previewSlot = nil; previewHint = nil
     ribbonProxyLogger.notice("host id=\(id.rawValue)")
-    CATransaction.begin(); CATransaction.setDisableActions(true)
     layer.zPosition = 200_000
     layer.sublayers?.first { $0.name == "shadow" }?.opacity = 1
     ribbonProxyCommit(#line)
@@ -1289,7 +1386,8 @@ final class RibbonProxyPresenter {
     }
     let marker = rejectionMarker ?? CALayer()
     if rejectionMarker == nil {
-      marker.cornerRadius = 12
+      marker.cornerRadius = defaultWindowCornerRadius
+      marker.cornerCurve = .continuous
       marker.borderWidth = 4
       marker.borderColor = NSColor.systemRed.cgColor
       marker.backgroundColor = NSColor.systemRed.cgColor.copy(alpha: 0.15)
@@ -1317,24 +1415,31 @@ final class RibbonProxyPresenter {
     ribbonProxyLogger.notice("drop id=\(id.rawValue) slot=\(self.placeholder.map { Int($0.frame.minX) } ?? -1)")
     // The mark becomes the landing slot under the window gliding into it.
     let landing = previewSlot.flatMap { slot in layers.map { local(slot, $0.area) } } ?? placeholder?.frame
-    if let placeholder, let landing, placeholder.frame != landing {
+    // The zone and the window gliding into it change in one commit.
+    if let landing {
       CATransaction.begin(); CATransaction.setDisableActions(true)
-      placeholder.zPosition = -1
-      placeholder.borderWidth = 4
-      placeholder.cornerRadius = 12
-      ribbonProxyRetarget(placeholder, to: landing, following: 0)
-      ribbonProxyCommit(#line)
-    }
-    if carried, let layer = windowLayers[id], let slot = landing {
-      let current = layer.presentation() ?? layer
-      let from = CGRect(x: current.position.x - layer.bounds.width / 2,
-        y: current.position.y - layer.bounds.height / 2, width: layer.bounds.width, height: layer.bounds.height)
-      CATransaction.begin(); CATransaction.setDisableActions(true)
+      if let placeholder, placeholder.frame != landing {
+        placeholder.borderWidth = 4
+        placeholder.cornerRadius = defaultWindowCornerRadius
+        ribbonProxyRetarget(placeholder, to: landing, following: 0)
+      }
       // The window lands into the zone: it goes back under it.
       placeholder?.zPosition = -1
-      layer.removeAllAnimations()
-      ribbonProxyMove(layer, from: from, to: slot)
-      layer.sublayers?.first { $0.name == "shadow" }?.opacity = ribbonProxyRestingShadowOpacity
+      if carried, let layer = windowLayers[id] {
+        let current = layer.presentation() ?? layer
+        let from = CGRect(x: current.position.x - layer.bounds.width / 2,
+          y: current.position.y - layer.bounds.height / 2, width: layer.bounds.width, height: layer.bounds.height)
+        layer.removeAllAnimations()
+        ribbonProxyMove(layer, from: from, to: landing)
+        // It sets down as it was lifted.
+        if let shadow = layer.sublayers?.first(where: { $0.name == "shadow" }) {
+          let lifted = (shadow.presentation() ?? shadow).opacity
+          shadow.opacity = ribbonProxyRestingShadowOpacity
+          let settle = CABasicAnimation(keyPath: "opacity")
+          settle.fromValue = lifted; settle.toValue = ribbonProxyRestingShadowOpacity; settle.duration = 0.18
+          ribbonProxyStartNow(settle, on: shadow)
+        }
+      }
       ribbonProxyCommit(#line)
     }
     let token = generation
@@ -1394,7 +1499,8 @@ final class RibbonProxyPresenter {
       if layer.frame != slot { ribbonProxyRetarget(layer, to: slot, following: shift) }
     } else {
       layer = CALayer()
-      layer.cornerRadius = 12
+      layer.cornerCurve = .continuous
+      layer.cornerRadius = defaultWindowCornerRadius
       layer.borderWidth = 3
       layer.zPosition = -1
       layers.root.addSublayer(layer)
@@ -1407,24 +1513,26 @@ final class RibbonProxyPresenter {
       reveal.fromValue = 0; reveal.toValue = 1; reveal.duration = 0.15
       ribbonProxyStartNow(reveal, on: layer)
     }
-    // The landing zone glows in the border colour, or the system accent.
-    let accent = borderStyle.flatMap { overviewWindowBorderAppearance(isSelected: true, style: $0, scale: 1) }
-      .map { CGColor(srgbRed: CGFloat(($0.color >> 16) & 255) / 255,
-        green: CGFloat(($0.color >> 8) & 255) / 255, blue: CGFloat($0.color & 255) / 255, alpha: 1) }
-      ?? NSColor.controlAccentColor.cgColor
-    layer.borderColor = accent.copy(alpha: 1)
-    // While held, the mark is a plain translucent band over every window, the carried one
-    // included, which hangs from its title bar over the very place it would land.
+    let accent = ribbonProxyAccentColor(borderStyle)
+    layer.borderColor = accent
     switch drag {
-    case .carrying, .hosting:
+    // A narrow stack-insertion hint is a pill over every window, the carried one included.
+    case .carrying where previewHint != nil, .hosting where previewHint != nil:
       layer.zPosition = 300_000
       layer.borderWidth = 0
-      layer.cornerRadius = 6
+      layer.cornerRadius = min(slot.width, slot.height) / 2
       layer.backgroundColor = accent.copy(alpha: 0.5)
+    // The whole slot sits just beneath the carried window, which hangs over where it lands.
+    case .carrying, .hosting:
+      layer.zPosition = 190_000
+      layer.borderWidth = 2.5
+      layer.borderColor = accent.copy(alpha: 0.85)
+      layer.cornerRadius = 12
+      layer.backgroundColor = accent.copy(alpha: 0.2)
     default:
       layer.zPosition = -1
       layer.borderWidth = 4
-      layer.cornerRadius = 12
+      layer.cornerRadius = defaultWindowCornerRadius
       layer.backgroundColor = accent.copy(alpha: 0.4)
     }
   }
@@ -1472,7 +1580,7 @@ final class RibbonProxyPresenter {
     content.name = "content"; content.contentsGravity = .topLeft
     // Captures already carry the window's transparent rounded corners: the content is
     // only clipped while a larger picture is cropped by a smaller frame.
-    content.cornerRadius = 12
+    content.cornerRadius = defaultWindowCornerRadius; content.cornerCurve = .continuous
     let icon = CALayer()
     icon.name = "icon"; icon.contentsGravity = .resizeAspect
     icon.shadowColor = CGColor(gray: 0, alpha: 1); icon.shadowOpacity = 0.4
@@ -1480,8 +1588,9 @@ final class RibbonProxyPresenter {
     // The native inactive dim, drawn on the card while the overlay stands in for the window.
     let dim = CALayer()
     dim.name = "dim"; dim.backgroundColor = CGColor(gray: 0, alpha: 1); dim.opacity = 0
+    dim.cornerCurve = .continuous
     let border = CALayer()
-    border.name = "border"
+    border.name = "border"; border.cornerCurve = .continuous
     for sublayer in [shadow, content, icon, dim, border] { layer.addSublayer(sublayer) }
     return layer
   }
@@ -1509,7 +1618,7 @@ final class RibbonProxyPresenter {
     // Any picture reads as the window: an icon popped over an old or reduced one at every
     // workspace switch, then faded. Only a window without a picture gets its icon.
     let badged = window.appID != "" && picture == nil
-    let radius = cornerRadii[window.id] ?? 12
+    let radius = cornerRadii[window.id] ?? defaultWindowCornerRadius
     layer.setValue(radius, forKey: ribbonProxyRadiusKey)
     sublayers["content"]?.cornerRadius = radius
     setContents(sublayers["content"], picture?.contents)
@@ -1624,6 +1733,36 @@ func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
     NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
   }
 }
+
+// Private and optional, on Defi's own panels only (the overlay, borders, dims): an empty event
+// shape leaves WindowServer no part of the panel to route the pointer to. Missing symbols keep the panel as is.
+let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
+  typealias Connection = @convention(c) () -> Int32
+  typealias NewRegion = @convention(c) (UnsafeMutablePointer<OpaquePointer?>) -> Int32
+  typealias SetShape = @convention(c) (Int32, UInt32, OpaquePointer) -> Int32
+  typealias ReleaseRegion = @convention(c) (OpaquePointer) -> Int32
+  let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+  func symbol(_ names: String...) -> UnsafeMutableRawPointer? {
+    names.lazy.compactMap { dlsym(skyLight, $0) }.first
+  }
+  guard skyLight != nil,
+    let connection = symbol("SLSMainConnectionID", "CGSMainConnectionID"),
+    let setShape = symbol("SLSSetWindowEventShape", "CGSSetWindowEventShape"),
+    let newRegion = symbol("CGSNewEmptyRegion", "SLSNewEmptyRegion"),
+    let releaseRegion = symbol("CGSReleaseRegion", "SLSReleaseRegion")
+  else { return nil }
+  let connectionID = unsafeBitCast(connection, to: Connection.self)
+  let setEventShape = unsafeBitCast(setShape, to: SetShape.self)
+  let newEmptyRegion = unsafeBitCast(newRegion, to: NewRegion.self)
+  let release = unsafeBitCast(releaseRegion, to: ReleaseRegion.self)
+  return { windowNumber in
+    guard let windowID = UInt32(exactly: windowNumber), windowID > 0 else { return }
+    var region: OpaquePointer?
+    guard newEmptyRegion(&region) == 0, let region else { return }
+    defer { _ = release(region) }
+    _ = setEventShape(connectionID(), windowID, region)
+  }
+}()
 
 // Private, read-only and optional: SkyLight's window capture reads the window's
 // own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs
@@ -1844,11 +1983,39 @@ private func ribbonProxySpring(_ layer: CALayer, _ key: String, _ from: Any, _ t
 /// first frame, making windows jump back mid-motion.
 func ribbonProxyStartNow(_ animation: CAAnimation, on layer: CALayer, key: String? = nil,
   at start: CFTimeInterval? = nil) {
-  // ProMotion: without a preference the compositor may settle for 60 Hz.
-  animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+  animation.preferredFrameRateRange = ribbonProxyFrameRateRange(for: layer)
   animation.beginTime = layer.convertTime(start ?? CACurrentMediaTime(), from: nil)
   animation.fillMode = .backwards
   layer.add(animation, forKey: key ?? (animation as? CAPropertyAnimation)?.keyPath)
+}
+
+/// The border colour, opaque, or the system accent: drop zones and limit pulses glow in it.
+func ribbonProxyAccentColor(_ style: WindowBorderStyle?) -> CGColor {
+  style.flatMap { overviewWindowBorderAppearance(isSelected: true, style: $0, scale: 1) }
+    .map { CGColor(srgbRed: CGFloat(($0.color >> 16) & 255) / 255,
+      green: CGFloat(($0.color >> 8) & 255) / 255, blue: CGFloat($0.color & 255) / 255, alpha: 1) }
+    ?? NSColor.controlAccentColor.cgColor
+}
+
+let ribbonColumnNudgeDuration: CFTimeInterval = 0.22
+let ribbonWindowCloseDuration: CFTimeInterval = 0.16
+
+/// A full-width column moved along the strip stays where it is, and only the neighbour it
+/// swapped with crosses beneath it. Returns that neighbour and the column's move, -1 left or 1 right.
+func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: Rect)
+  -> (neighbor: WindowID, direction: CGFloat)? {
+  guard let column = windows.first(where: { $0.id == selected }), !column.floats, !column.pinned,
+    abs(column.to.x - column.from.x) < 1, abs(column.to.y - column.from.y) < 1,
+    abs(column.to.width - column.from.width) < 1, column.to.width >= area.width * 0.9 else { return nil }
+  let left = column.to.x + 1, right = column.to.x + column.to.width - 1
+  for window in windows where window.id != column.id && !window.floats && !window.pinned
+    && abs(window.to.y - window.from.y) < 1 {
+    let fromLeft = window.from.x + window.from.width <= left, fromRight = window.from.x >= right
+    let toLeft = window.to.x + window.to.width <= left, toRight = window.to.x >= right
+    if fromLeft && toRight { return (window.id, -1) }
+    if fromRight && toLeft { return (window.id, 1) }
+  }
+  return nil
 }
 
 /// The window the desktop showed lit as a motion starts: the focus the motion leaves, or
@@ -1907,10 +2074,10 @@ func ribbonProxyMove(_ layer: CALayer, from: CGRect, to: CGRect, velocity: CGPoi
   let squared = distance.x * distance.x + distance.y * distance.y
   // CASpringAnimation takes velocity as a fraction of the travel per second.
   if squared > 1 {
-    // Beyond the spring's own rate the motion overshoots further and springs back:
-    // a short landing would bounce.
-    position.initialVelocity = min((velocity.x * distance.x + velocity.y * distance.y) / squared,
-      RibbonProxyStore.shared.spring.omega)
+    // Beyond the spring's own rate either way the motion overshoots further and springs back:
+    // a short landing would bounce, and a short reverse flick would whip backward.
+    let omega = RibbonProxyStore.shared.spring.omega
+    position.initialVelocity = min(max((velocity.x * distance.x + velocity.y * distance.y) / squared, -omega), omega)
     position.duration = position.settlingDuration
   }
   ribbonProxyStartNow(position, on: layer, at: begin)

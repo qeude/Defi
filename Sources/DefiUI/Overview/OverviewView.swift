@@ -39,7 +39,7 @@ final class OverviewView: NSView {
       guard oldValue != filter else { return }
       needsDisplay = true
       filterField.update(query: filter.query, matchCount: filter.matchCount)
-      showFilterField(animated: animatesSelection && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      showFilterField(animated: animatesSelection && !AccessibilityDisplayOptions.shared.reduceMotion)
     }
   }
   /// `[overview].search_bar`: a band above the cards keeps the field; otherwise it shows only with a query.
@@ -292,7 +292,7 @@ final class OverviewView: NSView {
     }
     setFrame(canvas, bounds)
     let shadeOpacity: CGFloat = !showsSearchBar ? 0
-      : NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0.85 : 0.55
+      : AccessibilityDisplayOptions.shared.reduceTransparency ? 0.85 : 0.55
     if shadeOpacity != bandShadeOpacity {
       bandShadeOpacity = shadeOpacity
       bandShade.isHidden = shadeOpacity == 0
@@ -451,28 +451,32 @@ final class OverviewView: NSView {
       layers.preview.opacity = 1
       let fadeHeight = overviewPreviewBlurFadeHeight(
         titleBandHeight: titleBandHeight, imageScale: 1, imageHeight: size.height)
-      // The blurred copy lines up with the picture; its mask keeps only the title band.
+      // The blurred band holds the picture's top rows with its fade and scrim baked in.
+      let band = CGRect(x: 0, y: 0, width: size.width, height: fadeHeight)
       let blurred = blurredPreviews[card.windowID]
       if blurred != nil, layers.blur.contents == nil, opacity >= 1 {
-        let reveal = CABasicAnimation(keyPath: "opacity")
-        reveal.fromValue = 0
-        reveal.duration = 0.2
-        reveal.preferredFrameRateRange = overviewAnimationFrameRate
-        layers.blur.add(reveal, forKey: "reveal")
+        for (layer, from, to) in [(layers.blur, 0.0, 1.0), (layers.scrim, 1.0, 0.0)] {
+          let reveal = CABasicAnimation(keyPath: "opacity")
+          reveal.fromValue = from
+          reveal.toValue = to
+          reveal.duration = 0.2
+          reveal.preferredFrameRateRange = overviewAnimationFrameRate
+          layer.add(reveal, forKey: "reveal")
+        }
       }
-      show(layers.blur, blurred, in: bounds, contentsRect: contentsRect)
-      setFrame(layers.blurMask, CGRect(x: 0, y: 0, width: size.width, height: fadeHeight))
-      show(layers.scrim, titleScrimImage,
-        in: CGRect(x: 0, y: 0, width: size.width, height: fadeHeight))
+      show(layers.blur, blurred, in: band,
+        contentsRect: CGRect(x: contentsRect.minX, y: 0, width: contentsRect.width, height: 1))
+      // The plain scrim keeps the title readable until the band is ready.
+      show(layers.scrim, titleScrimImage, in: band)
       // Cross-fades keep the scrim steady; only a first reveal fades it in.
-      if fades, outgoing == nil { fadeIn(layers.blur, from: opacity); fadeIn(layers.scrim, from: opacity) }
+      if fades, outgoing == nil { fadeIn(blurred == nil ? layers.scrim : layers.blur, from: opacity) }
       layers.blur.opacity = 1
-      layers.scrim.opacity = 1
+      layers.scrim.opacity = blurred == nil ? 1 : 0
     } else {
       for layer in [layers.preview, layers.outgoing, layers.blur, layers.scrim] { layer.isHidden = true }
     }
     let title = window.title.isEmpty ? window.appID : window.title
-    // Half-point steps and one width for every card size: a pinch redraws no title on each frame.
+    // One drawing per title, scaled to each card size: a pinch redraws no title on each frame.
     let fontSize = (min(13, max(size.height * 0.09, 10)) * 2).rounded() / 2
     let label = titleCache.label(for: card.windowID, text: title, fontSize: fontSize,
       maximumWidth: overviewTitleMaximumWidth, scale: windowBackingScale)
@@ -485,9 +489,8 @@ final class OverviewView: NSView {
     show(layers.icon, icon(for: window), in: titleLayout.iconFrame)
     if let label {
       // A card narrower than its title shows the title's start rather than squeezing it.
-      let drawnWidth = min(label.intrinsicSize.width, overviewTitleMaximumWidth)
       show(layers.title, label.image, in: titleLayout.titleFrame, contentsRect: CGRect(
-        x: 0, y: 0, width: min(titleLayout.titleFrame.width / max(drawnWidth, 1), 1), height: 1))
+        x: 0, y: 0, width: min(titleLayout.titleFrame.width / max(label.drawnWidth, 1), 1), height: 1))
     } else {
       layers.title.isHidden = true
     }
@@ -511,7 +514,7 @@ final class OverviewView: NSView {
     let selected = selection?.windowID == card.windowID && selection?.location.monitorID == monitorID
     // The ring moves between cards at a key press: it dissolves over the card's motion.
     if let wasSelected = layer.value(forKey: "selected") as? Bool, wasSelected != selected,
-      animatesSelection, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      animatesSelection, !AccessibilityDisplayOptions.shared.reduceMotion {
       let transition = CATransition()
       transition.type = .fade
       transition.duration = overviewSelectionFadeDuration
@@ -564,7 +567,7 @@ final class OverviewView: NSView {
   private func setFilterOpacity(_ layer: CALayer, dimmed: Bool) {
     let opacity = dimmed ? overviewFilterDimmedOpacity : 1
     guard layer.opacity != opacity else { return }
-    if animatesSelection, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    if animatesSelection, !AccessibilityDisplayOptions.shared.reduceMotion {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
       fade.duration = overviewTransitionDuration
@@ -779,32 +782,21 @@ final class OverviewView: NSView {
 
   private func icon(for window: Window) -> NSImage {
     if let cached = iconCache[window.appID] { return cached }
-    let icon = NSImage(systemSymbolName: "app", accessibilityDescription: window.appID)
-      ?? NSImage(size: NSSize(width: 24, height: 24))
-    iconCache[window.appID] = rasterizedIcon(icon)
+    iconCache[window.appID] = overviewPlaceholderIcon
     if let processID = window.processID {
       Task { @MainActor [weak self] in
         let loaded = await Task.detached(priority: .utility) {
-          NSRunningApplication(processIdentifier: processID)?.icon
+          NSRunningApplication(processIdentifier: processID)?.icon.map(overviewRasterizedIcon)
         }.value
         guard let self, let loaded else { return }
-        self.iconCache[window.appID] = self.rasterizedIcon(loaded)
+        self.iconCache[window.appID] = loaded
         self.needsDisplay = true
       }
     }
-    return iconCache[window.appID] ?? icon
+    return overviewPlaceholderIcon
   }
 
   private var windowBackingScale: CGFloat { window?.backingScaleFactor ?? 2 }
-
-  private func rasterizedIcon(_ image: NSImage) -> NSImage {
-    let size = CGSize(width: 24, height: 24)
-    return overviewLabelBitmap(size: size, scale: 2) {
-      image.draw(in: CGRect(origin: .zero, size: size), from: .zero,
-        operation: .sourceOver, fraction: 1, respectFlipped: true,
-        hints: [.interpolation: NSImageInterpolation.high])
-    } ?? image
-  }
 
   private func fadeIn(_ layer: CALayer, from opacity: Double) {
     let fade = CABasicAnimation(keyPath: "opacity")
@@ -1006,23 +998,13 @@ private final class OverviewCardLayers {
   let outgoing = CALayer()
   let preview = CALayer()
   let blur = CALayer()
-  let blurMask = CALayer()
   let scrim = CALayer()
   let icon = CALayer()
   let title = CALayer()
   let fullScreen = CALayer()
-  // Opaque at the top edge, clear at the band's end: the blur fades into the picture.
-  static let blurMaskImage = overviewLabelBitmap(size: CGSize(width: 1, height: 128), scale: 1) {
-    NSGradient(colorsAndLocations: (.black, 0), (.black, 0.35), (NSColor.black.withAlphaComponent(0.5), 0.7),
-      (.clear, 1))?.draw(
-      from: NSPoint(x: 0.5, y: 0), to: NSPoint(x: 0.5, y: 128), options: [])
-  }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-
   init() {
     root.masksToBounds = true
-    for layer in [outgoing, preview, blur, blurMask, scrim] { layer.contentsGravity = .resize }
-    blurMask.contents = Self.blurMaskImage
-    blur.mask = blurMask
+    for layer in [outgoing, preview, blur, scrim] { layer.contentsGravity = .resize }
     root.sublayers = [outgoing, preview, blur, scrim, icon, title, fullScreen]
   }
 }
@@ -1093,4 +1075,13 @@ func overviewAspectFillContentsRect(for imageSize: CGSize, in size: CGSize) -> C
   }
   let height = imageRatio / frameRatio
   return CGRect(x: 0, y: (1 - height) / 2, width: 1, height: height)
+}
+
+/// The rows of a picture, as shares of its height from the top, under a card's blurred title band.
+func overviewBlurRows(pictureSize: CGSize, cardSize: CGSize) -> ClosedRange<CGFloat> {
+  let shown = overviewAspectFillContentsRect(for: pictureSize, in: cardSize)
+  let band = overviewPreviewBlurFadeHeight(
+    titleBandHeight: overviewWindowTitleBandHeight(iconSize: overviewWindowTitleIconSize(cardHeight: cardSize.height)),
+    imageScale: 1, imageHeight: cardSize.height)
+  return shown.minY...min(shown.minY + shown.height * band / max(cardSize.height, 1), 1)
 }

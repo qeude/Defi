@@ -75,6 +75,7 @@ struct FrameCommitTests {
         return attempts.withLock { $0 += 1; return $0 > 1 }
       }
     ))
+    coordinator.processIsAlive = { _ in true }
     _ = coordinator.beginDeferredEnhancedUIRestore(
       processID: -1, application: AXUIElementCreateApplication(-1)
     )
@@ -88,6 +89,28 @@ struct FrameCommitTests {
   }
 
   @Test
+  func terminatedApplicationIsNeverRestoredOrKept() {
+    let enables = Mutex(0)
+    let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
+      enhancedUIWriter: { _, enabled in
+        if enabled { enables.withLock { $0 += 1 } }
+        return !enabled
+      }
+    ))
+    coordinator.processIsAlive = { _ in false }
+    _ = coordinator.beginDeferredEnhancedUIRestore(
+      processID: -1, application: AXUIElementCreateApplication(-1)
+    )
+    coordinator.pruneProcessLatencyState(liveProcessIDs: [])
+    coordinator.enhancedUIRestoreGroup.wait()
+    #expect(enables.withLock { $0 } == 0)
+    #expect(!coordinator.hasDeferredEnhancedUIRestore(processID: -1))
+    coordinator.pruneProcessLatencyState(liveProcessIDs: [])
+    #expect(coordinator.enhancedUIRestoreGroup.wait(timeout: .now()) == .success)
+    #expect(enables.withLock { $0 } == 0)
+  }
+
+  @Test
   func transientDiscoveryLossKeepsTheSameSerializedAXLane() {
     let enables = Mutex(0)
     let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
@@ -96,6 +119,7 @@ struct FrameCommitTests {
         return true
       }
     ))
+    coordinator.processIsAlive = { _ in true }
     _ = coordinator.beginDeferredEnhancedUIRestore(
       processID: 42, application: AXUIElementCreateApplication(-1)
     )
@@ -226,6 +250,7 @@ struct FrameCommitTests {
       return true
     })
     coordinator = AXFrameCoordinator(accessibilityWriter: writer)
+    coordinator.processIsAlive = { _ in true }
     _ = coordinator.beginDeferredEnhancedUIRestore(processID: -1, application: application)
     coordinator.pruneProcessLatencyState(liveProcessIDs: [])
     coordinator.processWriteQueue(for: -1).sync { }
@@ -329,7 +354,7 @@ struct FrameCommitTests {
     )
     let batch = coordinator.applyBatch(
       ProcessWriteBatch(processID: -1, writes: [(windowID, write)]), frame: frame)
-    #expect(batch.applied == 0 && batch.stale == 1 && !batch.attempted)
+    #expect(batch.applied == 0 && batch.stale == 1 && batch.attempted == 0)
     #expect(coordinator.deferredEnhancedUIRestores.isEmpty)
     let result = coordinator.applyFrame(frame, skippedProcesses: [])
     #expect(result.applied == 0 && result.stale == 1)
@@ -594,6 +619,18 @@ struct FrameCommitTests {
       == destination, "A column leaving its parked corner must reach the ribbon's height")
     #expect(frameWriteIntent(reference: Rect(x: 2_559, y: 1_439, width: 1506, height: 902),
       target: target, positionsOnly: true, horizontalOnly: true).position)
+  }
+
+  /// With two displays, a column moving within one keeps its clamped y; one crossing to the
+  /// other (offset by the staircase) or leaving a parked spot takes the ribbon's.
+  @Test
+  func horizontalNavigationKeepsNativeYOnlyWithinOneDisplay() {
+    let displays = [Rect(x: 0, y: 0, width: 1_000, height: 800), Rect(x: 1_000, y: 300, width: 1_000, height: 800)]
+    let left = Rect(x: 100, y: 37, width: 400, height: 700)
+    #expect(framesShareDisplay(left, Rect(x: 500, y: 41, width: 400, height: 700), displays: displays))
+    #expect(!framesShareDisplay(left, Rect(x: 1_200, y: 341, width: 400, height: 700), displays: displays))
+    #expect(!framesShareDisplay(Rect(x: -399, y: 37, width: 400, height: 700), left, displays: displays))
+    #expect(framesShareDisplay(Rect(x: -399, y: 37, width: 400, height: 700), left, displays: [displays[0]]))
   }
 
   private func makeMotionWrite(

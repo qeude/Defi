@@ -1,6 +1,7 @@
 import Darwin
 import DefiModel
 import Foundation
+import Synchronization
 
 /// One managed window as `list-windows --json` and the event stream report it.
 /// Titles leave the daemon only over the local socket, never into diagnostics.
@@ -200,6 +201,15 @@ public final class EventStreamHub: @unchecked Sendable {
   private var sent: EventStreamState?
   private var flushScheduled = false
   private var clients: [Int32: Client] = [:]
+  private let clientCount = Atomic<Int>(0)
+  private let encoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return encoder
+  }()
+
+  /// Read on any thread: with no subscriber, the daemon builds no state for the stream.
+  public var hasSubscribers: Bool { clientCount.load(ordering: .relaxed) > 0 }
 
   public init(
     coalescingInterval: DispatchTimeInterval = .milliseconds(30),
@@ -224,6 +234,16 @@ public final class EventStreamHub: @unchecked Sendable {
     }
   }
 
+  /// The daemon stopped publishing while nobody listened: the next subscriber waits for a
+  /// fresh state instead of a stale snapshot. A subscriber that already joined keeps its diffs.
+  public func forget() {
+    queue.async { [self] in
+      guard clients.isEmpty else { return }
+      latest = nil
+      sent = nil
+    }
+  }
+
   /// Takes ownership of a connected socket; its first line is a snapshot.
   public func subscribe(_ descriptor: Int32) {
     queue.async { [self] in
@@ -244,6 +264,7 @@ public final class EventStreamHub: @unchecked Sendable {
       flush()
       let client = Client(descriptor: descriptor)
       clients[descriptor] = client
+      clientCount.add(1, ordering: .relaxed)
       let readSource = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
       readSource.setEventHandler { [weak self, weak client] in
         guard let client else { return }
@@ -272,7 +293,8 @@ public final class EventStreamHub: @unchecked Sendable {
     }
     let events = sent.map { latest == $0 ? [] : streamEvents(from: $0, to: latest) } ?? []
     sent = latest
-    let snapshot = encodedLines([.snapshot(latest)])
+    // Encoded only for a client that joined before any state.
+    lazy var snapshot = encodedLines([.snapshot(latest)])
     let lines = encodedLines(events)
     for client in Array(clients.values) {
       if client.needsSnapshot {
@@ -285,8 +307,6 @@ public final class EventStreamHub: @unchecked Sendable {
   }
 
   private func encodedLines(_ events: [StreamEvent]) -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
     var data = Data()
     for event in events {
       guard let line = try? encoder.encode(event) else { continue }
@@ -336,6 +356,7 @@ public final class EventStreamHub: @unchecked Sendable {
 
   private func disconnect(_ client: Client) {
     guard clients.removeValue(forKey: client.descriptor) != nil else { return }
+    clientCount.subtract(1, ordering: .relaxed)
     // The read source closes the descriptor, so it is cancelled after the write source.
     if let writeSource = client.writeSource, let readSource = client.readSource {
       writeSource.setCancelHandler { readSource.cancel() }

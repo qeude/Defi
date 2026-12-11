@@ -176,7 +176,7 @@ extension AXFocusWriter {
         inputGuardIsCurrent(request)
       {
         if activationAttempted, !request.foregroundWindowElements.isEmpty {
-          operations.awaitFrontmostProcess(request.processID) {
+          operations.awaitFrontmostProcess(request.processID, request.targetDisplay) {
             isCurrent(queued) && inputGuardIsCurrent(request)
           }
         }

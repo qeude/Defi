@@ -33,9 +33,9 @@ package func ribbonProxyPictureMatches(captured: CGSize, native: Rect) -> Bool {
 }
 
 /// Beyond this age the app may have redrawn: the picture no longer shows its window.
-let ribbonProxyPictureFreshness: TimeInterval = 1.5
+let ribbonProxyPictureFreshness: TimeInterval = 3.0
 /// A display's wallpaper capture older than this is retaken while the user is active.
-let ribbonProxyBackgroundMaxAge: TimeInterval = 15
+let ribbonProxyBackgroundMaxAge: TimeInterval = 60
 
 /// A held screen shows pictures in place of live windows that do not move: only a
 /// sharp picture at the window's size looks the same. An old one is recaptured at once.
@@ -133,6 +133,7 @@ package struct RibbonProxyScreen: Sendable {
   package let refreshRate: Double
 
   package var frameInterval: CFTimeInterval { 1 / max(refreshRate, 1) }
+  package var frameRateRange: CAFrameRateRange { ribbonProxyFrameRateRange(refreshRate) }
 
   /// The overlay's surface: the whole screen below the menu bar. No window goes under the
   /// menu bar, and a surface there turned the transparent menu bar opaque.
@@ -149,6 +150,35 @@ package struct RibbonProxyScreen: Sendable {
     self.scale = scale
     self.refreshRate = refreshRate
   }
+}
+
+/// Asks for the display's own refresh, with ProMotion's 80 Hz floor where the display goes that
+/// high: without a preference the compositor may settle for 60 Hz.
+package func ribbonProxyFrameRateRange(_ refreshRate: Double) -> CAFrameRateRange {
+  let rate = Float(max(refreshRate, 1))
+  return CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
+}
+
+/// The frame rate for a panel animation on `screen`; Low Power Mode holds displays at 60 Hz.
+@MainActor
+package func displayFrameRateRange(_ screen: NSScreen?) -> CAFrameRateRange {
+  let rate = Double(screen?.maximumFramesPerSecond ?? 120)
+  return ribbonProxyFrameRateRange(ProcessInfo.processInfo.isLowPowerModeEnabled ? min(rate, 60) : rate)
+}
+
+/// The key on each overlay root holding its display's refresh rate, which every animation under
+/// it asks for.
+let ribbonProxyRefreshRateKey = "defiRefreshRate"
+
+/// The frame rate for an animation on `layer`, from the display its overlay is on.
+func ribbonProxyFrameRateRange(for layer: CALayer) -> CAFrameRateRange {
+  // Stops at the overlay root: the layers above it are AppKit's, off this thread.
+  var current: CALayer? = layer
+  while let next = current {
+    if let rate = next.value(forKey: ribbonProxyRefreshRateKey) as? Double { return ribbonProxyFrameRateRange(rate) }
+    current = next.superlayer
+  }
+  return ribbonProxyFrameRateRange(120)
 }
 
 package struct RibbonProxyRefresh: Sendable {
@@ -212,16 +242,40 @@ final package class RibbonProxyStore: @unchecked Sendable {
   }
   /// Captures load the WindowServer, which also composites the motion: none run while
   /// any display moves.
-  var isMoving: Bool { locked { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty } }
+  package var isMoving: Bool { locked { movingLocked } }
+  private var movingLocked: Bool { !movingDisplays.isEmpty || !zoomingOverviews.isEmpty || !movingOverviews.isEmpty }
+  private var stillWaiters: [@Sendable () -> Void] = []
+  /// Returns once nothing moves, woken by the change itself rather than a poll.
+  package func untilStill() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let still = locked {
+        guard movingLocked else { return true }
+        stillWaiters.append { continuation.resume() }
+        return false
+      }
+      if still { continuation.resume() }
+    }
+  }
+  private func wakeIfStill() {
+    let waiters: [@Sendable () -> Void] = locked {
+      guard !movingLocked else { return [] }
+      defer { stillWaiters.removeAll() }
+      return stillWaiters
+    }
+    for waiter in waiters { waiter() }
+  }
   func setMoving(_ moving: Bool, _ display: CGDirectDisplayID) {
     locked { if moving { movingDisplays.insert(display) } else { movingDisplays.remove(display) } }
+    wakeIfStill()
   }
   /// The Overview's opening zoom is a motion too, kept apart so neither clears the other.
   package func setOverviewZooming(_ zooming: Bool, _ monitorID: MonitorID) {
     locked { if zooming { zoomingOverviews.insert(monitorID) } else { zoomingOverviews.remove(monitorID) } }
+    wakeIfStill()
   }
   package func setOverviewMoving(_ moving: Bool, _ monitorID: MonitorID) {
     locked { if moving { movingOverviews.insert(monitorID) } else { movingOverviews.remove(monitorID) } }
+    wakeIfStill()
   }
 
   private func locked<T>(_ body: () -> T) -> T {

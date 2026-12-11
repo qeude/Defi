@@ -94,7 +94,9 @@ struct InputModelTests {
         out.capturedAt = timestamp
         return out
       }
-      out.cheatsheet = [.keyDown(modifiersHeld: hotKeyModifierBits(flags) != 0)]
+      // A plain key leaves an idle cheatsheet alone: it is not delivered.
+      let modifiersHeld = hotKeyModifierBits(flags) != 0
+      out.cheatsheet = modifiersHeld || state.cheatsheet ? [.keyDown(modifiersHeld: modifiersHeld)] : []
       if state.overview, flags.contains(.maskCommand), code == 48 {
         out.overview = [.cancel]
         return out
@@ -108,7 +110,7 @@ struct InputModelTests {
       out.cheatsheet = [.modifiersChanged(
         matches: bits != 0 && bits == cheatsheetBits && !state.captured, released: bits == 0)]
     case .click:
-      out.cheatsheet = [.dismiss]
+      out.cheatsheet = state.cheatsheet ? [.dismiss] : []
     case .setOverview, .setCheatsheet, .setCaptured, .setTextFocused:
       break
     }

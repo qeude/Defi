@@ -252,8 +252,13 @@ func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> Me
   }
   let dividers = from.dividers.count == to.dividers.count
     ? zip(from.dividers, to.dividers).map { mix($0, $1) } : to.dividers
-  return MenuBarLayout(size: CGSize(width: mix(from.size.width, to.size.width), height: menuBarHeight),
-    marks: marks, dividers: dividers)
+  // The item keeps its widest size through a morph, so the menu bar lays out once, not every frame.
+  // Content stays right-aligned, where a status item that grows or shrinks keeps its edge.
+  let width = max(from.size.width, to.size.width)
+  let dx = width - mix(from.size.width, to.size.width)
+  return MenuBarLayout(size: CGSize(width: width, height: menuBarHeight),
+    marks: marks.map { var mark = $0; mark.rect.origin.x += dx; return mark },
+    dividers: dividers.map { $0 + dx })
 }
 
 @MainActor

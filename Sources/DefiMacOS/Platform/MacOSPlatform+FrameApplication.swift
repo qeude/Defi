@@ -72,8 +72,9 @@ extension MacOSPlatform {
     deferredRibbonMoves.subtract(resumed)
     frameSubmissionGeneration &+= 1
     let submissionGeneration = frameSubmissionGeneration
-    let horizontalRibbonNavigation = source == "command-animation" && positionsOnly
-      && lastMonitorFrames.count == 1 && !ribbonFrames.isEmpty
+    let horizontalRibbonNavigation = source == "command-animation" && positionsOnly && !ribbonFrames.isEmpty
+    let displayFrames = lastMonitorFrames
+    var horizontalOnlyWindowIDs = Set<WindowID>()
     let slidingMonitors = windowProxyMonitors.filter { $0.workspaceShift != nil }
     let requestsSlide = !slidingMonitors.isEmpty
     // A drawn slide moves only its own monitor's windows; a refused one moves nothing, so sizes land now.
@@ -118,22 +119,30 @@ extension MacOSPlatform {
     var positionOnlyWrites = Set<WindowID>()
     var referenceFrames: [WindowID: Rect] = [:]
     let now = snapshotEngine.discoveryNow
+    // Read once: each accessor below takes a lock and copies its whole table.
+    let writeHistory = frameCoordinator.writeHistory()
+    let (corrections, observedFrames, snapshotFrames, commitExpectations, enhancedUI) =
+      snapshotEngine.withLockedStorage { storage in
+        (storage.pendingFrameCorrections, storage.latestObservedFrames,
+          Dictionary(storage.lastSnapshotWindows.lazy.map { ($0.id, $0.frame) }) { first, _ in first },
+          storage.frameCommitExpectations, storage.enhancedUIByProcess)
+      }
     for assignment in assignments where !skippedWindowIDs.contains(assignment.windowID) {
+      let horizontalOnly = horizontalRibbonNavigation && framesShareDisplay(
+        previousTargetFrames[assignment.windowID] ?? assignment.frame, assignment.frame, displays: displayFrames)
+      if horizontalOnly { horizontalOnlyWindowIDs.insert(assignment.windowID) }
       let reference = frameApplicationReference(
-        pendingCorrection: pendingFrameCorrections[assignment.windowID],
-        completedPosition: frameCoordinator.completedPosition(
-          for: assignment.windowID
-        ),
+        pendingCorrection: corrections[assignment.windowID],
+        completedPosition: writeHistory.completedPositions[assignment.windowID],
         previousTarget: previousTargetFrames[assignment.windowID],
         // A slow app can apply a write after it timed out: its completed position is then stale.
-        prefersCompletedPosition: horizontalRibbonNavigation
-          && frameCoordinator.latestWriteSucceeded(for: assignment.windowID) != false,
+        prefersCompletedPosition: horizontalOnly
+          && writeHistory.latestWriteSucceeded[assignment.windowID] != false,
         // Only a kept target: a new target already differs from the previous one.
         previousTargetUnwritten: unwrittenWindowIDs.contains(assignment.windowID)
           && previousTargetFrames[assignment.windowID] == assignment.frame,
-        unconfirmedPosition: frameCoordinator.unconfirmedPosition(for: assignment.windowID),
-        nativeReference: latestObservedFrames[assignment.windowID]
-          ?? lastSnapshotWindows.first(where: { $0.id == assignment.windowID })?.frame
+        unconfirmedPosition: writeHistory.unconfirmedPositions[assignment.windowID],
+        nativeReference: observedFrames[assignment.windowID] ?? snapshotFrames[assignment.windowID]
       )
       guard let reference else { continue }
       let writesPositionOnly = positionsOnly
@@ -143,7 +152,7 @@ extension MacOSPlatform {
         reference: reference,
         target: assignment.frame,
         positionsOnly: writesPositionOnly,
-        horizontalOnly: horizontalRibbonNavigation
+        horizontalOnly: horizontalOnly
       )
       if intent.position || intent.size {
         writeIntents[assignment.windowID] = (intent.position, intent.size)
@@ -177,10 +186,12 @@ extension MacOSPlatform {
     var writePerformanceByWindowID: [WindowID: CommandPerformanceContext] = [:]
     var startFrames = referenceFrames
     if coordinatorWasBusy {
+      // Fresh: the busy coordinator may have completed writes since the read above.
+      let landed = frameCoordinator.writeHistory()
       for windowID in Array(startFrames.keys) {
         guard let reference = startFrames[windowID] else { continue }
-        let position = frameCoordinator.completedPosition(for: windowID)
-        let size = frameCoordinator.completedSize(for: windowID)
+        let position = landed.completedPositions[windowID]
+        let size = landed.completedSizes[windowID]
         startFrames[windowID] = Rect(
           x: position.map { Double($0.x) } ?? reference.x,
           y: position.map { Double($0.y) } ?? reference.y,
@@ -202,18 +213,19 @@ extension MacOSPlatform {
         $0.initialFrameSettlementDeadlines[assignment.windowID] = now + initialSettlementHorizon
       }
     }
+    let settlementDeadlines = initialFrameSettlementDeadlines
     for assignment in assignments
     where !hiddenWindowIDs.contains(assignment.windowID)
       && writeIntents[assignment.windowID] != nil
     {
       guard let start = startFrames[assignment.windowID] else { continue }
       let initialFrameSettlement =
-        initialFrameSettlementDeadlines[assignment.windowID].map { $0 > now }
+        settlementDeadlines[assignment.windowID].map { $0 > now }
         ?? false
       let commitDeadline = now + frameCommitQuarantineDuration(
         initialFrameSettlement: initialFrameSettlement
       )
-      let continuedCommand = frameCommitExpectations[assignment.windowID]
+      let continuedCommand = commitExpectations[assignment.windowID]
         .flatMap { expectation in
           expectation.deadline > now
             && approximatelyEqual(expectation.target, assignment.frame)
@@ -238,6 +250,7 @@ extension MacOSPlatform {
     var asynchronousWrites: [WindowID: AsyncPositionWrite] = [:]
     var parkingTargets: [WindowID: AsyncPositionWrite] = [:]
     var initialSettlementTargets: [WindowID: AsyncPositionWrite] = [:]
+    var clearedCorrections: [WindowID] = []
     let bindings = Dictionary(uniqueKeysWithValues: snapshotEngine.borderGeometryTargets(
       for: Set(assignments.map(\.windowID))).map { ($0.windowID, $0) })
     for assignment in assignments {
@@ -261,13 +274,14 @@ extension MacOSPlatform {
         fromPoint: startPoint,
         // Preserve the native vertical clamp through the final commit and parking repair.
         point: frameWritePosition(
-          target: logicalPosition, from: startPoint, horizontalOnly: horizontalRibbonNavigation),
+          target: logicalPosition, from: startPoint,
+          horizontalOnly: horizontalOnlyWindowIDs.contains(assignment.windowID)),
         fromSize: CGSize(width: start.width, height: start.height),
         size: size,
         positionChanged: intent?.position == true,
         sizeChanged: intent?.size == true,
         synchronousSizeWriteSucceeded: intent?.size != true,
-        enhancedUIWasEnabled: enhancedUIByProcess[processID] == true,
+        enhancedUIWasEnabled: enhancedUI[processID] == true,
         timeoutSeconds: asynchronousPositionTimeoutSeconds,
         isParked: isParked,
         requiresVerifiedOffscreenWrite: needsVerifiedOffscreenWrite,
@@ -276,9 +290,7 @@ extension MacOSPlatform {
       if isParked || needsVerifiedOffscreenWrite {
         parkingTargets[assignment.windowID] = write
       }
-      if initialFrameSettlementDeadlines[assignment.windowID].map({ $0 > now })
-        == true
-      {
+      if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
         initialSettlementTargets[assignment.windowID] = write
       }
       if intent?.position == true || asynchronousSizeWriteIsRequired(
@@ -287,12 +299,15 @@ extension MacOSPlatform {
       ) {
         asynchronousWrites[assignment.windowID] = write
       }
-      snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[assignment.windowID] = nil }
+      clearedCorrections.append(assignment.windowID)
+    }
+    snapshotEngine.withLockedStorage { storage in
+      for windowID in clearedCorrections { storage.pendingFrameCorrections[windowID] = nil }
     }
     frameCoordinator.updateParkingTargets(parkingTargets)
     frameCoordinator.updateInitialSettlementTargets(
       initialSettlementTargets,
-      deadlines: initialFrameSettlementDeadlines,
+      deadlines: settlementDeadlines,
       repairsSuspended: isLeftMouseButtonDown
     )
     let readsAcceptedFrames = writeIntents.values.contains { $0.size }
@@ -322,6 +337,48 @@ extension MacOSPlatform {
     } else {
       cursorWarpAfterWindowCommit = nil
     }
+    // Focus follows its own window's write, not the whole frame; whichever path runs first claims it.
+    let focusClaim = OSAllocatedUnfairLock(initialState: false)
+    let claimFocus: @Sendable () -> Bool = { focusClaim.withLock { claimed in defer { claimed = true }; return !claimed } }
+    let focusIsClaimed: @Sendable () -> Bool = { focusClaim.withLock { $0 } }
+    let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Void = { platform, targetWindowID in
+      let requestID = platform.focus(
+        targetWindowID,
+        unlessUserInputAfter: focusInputTimestampAfterCommit,
+        cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
+        cursorWarpPrefersTargetFrame: true,
+        cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
+        completion: focusCompletionAfterCommit
+      )
+      focusRequestIDAfterCommit?(requestID)
+    }
+    let focusTargetIsReady: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
+      deferredFocusFrameIsReady(targetWindowID: targetWindowID, pendingFrameWindowIDs: platform.pendingFrameWindowIDs)
+        && deferredFocusInputIsCurrent(
+          requestedTimestamp: focusInputTimestampAfterCommit,
+          latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp)
+        && shouldApplyDeferredFocus(targetWindowID: targetWindowID, selectedWindowID: platform.desiredSelectedWindowID)
+    }
+    let focusAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)?
+    if let focusWindowIDAfterCommit, asynchronousWrites[focusWindowIDAfterCommit] != nil {
+      focusAfterWindowCommit = { [weak self] committedWindowID, generation in
+        guard committedWindowID == focusWindowIDAfterCommit else { return }
+        NavigationActor.enqueue {
+          guard let self, self.frameCoordinator.isCurrent(generation: generation),
+            self.frameSubmissionGeneration == submissionGeneration,
+            focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
+          else { return }
+          focusTargetNow(self, focusWindowIDAfterCommit)
+        }
+      }
+    } else {
+      focusAfterWindowCommit = nil
+    }
+    let windowCommitted: (@Sendable (WindowID, UInt64) -> Void)?
+    switch (cursorWarpAfterWindowCommit, focusAfterWindowCommit) {
+    case let (warp?, focus?): windowCommitted = { warp($0, $1); focus($0, $1) }
+    case let (warp, focus): windowCommitted = warp ?? focus
+    }
     let frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
     if !readsAcceptedFrames,
       focusWindowIDAfterCommit == nil,
@@ -336,6 +393,8 @@ extension MacOSPlatform {
             return
           }
           guard result.completedLatest, self.frameSubmissionGeneration == submissionGeneration else {
+            // A focus its window's own write already sent reports through that request.
+            guard !focusIsClaimed() else { return }
             if let focusWindowIDAfterCommit {
               self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
             }
@@ -370,7 +429,7 @@ extension MacOSPlatform {
               preferringTargetFrame: true
             )
           }
-          if let focusWindowIDAfterCommit {
+          if let focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
               targetWindowID: focusWindowIDAfterCommit,
               pendingFrameWindowIDs: self.pendingFrameWindowIDs,
@@ -439,9 +498,16 @@ extension MacOSPlatform {
       // A slide the overlay refused lands for real: arrivals go before departures, as without one.
       stagesVisibleBeforeParking: stagesVisibleBeforeParking || (requestsSlide && !slid),
       successfulWrite: commandSuccessfulWrite,
-      cursorWarpAfterWindowCommit: cursorWarpAfterWindowCommit,
+      cursorWarpAfterWindowCommit: windowCommitted,
       completion: frameCompletion
     )
+    // A target this frame does not move is ready now; the other windows' writes need not hold it.
+    if !asynchronousWrites.isEmpty, let focusWindowIDAfterCommit,
+      asynchronousWrites[focusWindowIDAfterCommit] == nil,
+      focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
+    {
+      focusTargetNow(self, focusWindowIDAfterCommit)
+    }
     if tracesInitialFrame {
       let elapsedMS =
         (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
@@ -870,26 +936,44 @@ extension MacOSPlatform {
   /// its content as it was before full screen.
   func noteNativeFullscreenReturn() {
     guard !activeNativeFullscreenWindowIDs.isEmpty else { return }
-    let fullscreen = activeNativeFullscreenWindowIDs.map { id -> Bool? in
-      guard let element = elements[id] else { return false }
-      var value: CFTypeRef?
-      // A busy full-screen app must not hold command intake.
-      let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
-        AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
-      }
-      guard read == .success else { return nil }
-      return value as? Bool == true
-    }
-    // An unanswered read proves nothing: the snapshots report a return all the same.
-    guard !fullscreen.contains(nil) else { return }
-    guard !fullscreen.contains(true) else {
-      // Back in full screen before a snapshot saw it leave: its display hides borders again.
-      returnedNativeFullscreenWindowIDs = []
+    // One probe at a time; a request during it probes again with the newer state.
+    guard !nativeFullscreenReturnProbe.inFlight else {
+      nativeFullscreenReturnProbe.again = true
       return
     }
-    guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
-    returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
-    enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+    nativeFullscreenReturnProbe = (true, false)
+    let probed = activeNativeFullscreenWindowIDs
+    let probedElements = AssumedThreadSafe(probed.map { elements[$0] })
+    // A busy full-screen app must not hold command intake: the reads run off the navigation actor.
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let fullscreen = probedElements.value.map { element -> Bool? in
+        guard let element else { return false }
+        var value: CFTypeRef?
+        let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
+          AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
+        }
+        guard read == .success else { return nil }
+        return value as? Bool == true
+      }
+      NavigationActor.enqueue { [weak self] in
+        guard let self else { return }
+        let again = nativeFullscreenReturnProbe.again
+        nativeFullscreenReturnProbe = (false, false)
+        defer { if again { noteNativeFullscreenReturn() } }
+        guard probed == activeNativeFullscreenWindowIDs,
+          // An unanswered read proves nothing: the snapshots report a return all the same.
+          !fullscreen.contains(nil)
+        else { return }
+        guard !fullscreen.contains(true) else {
+          // Back in full screen before a snapshot saw it leave: its display hides borders again.
+          returnedNativeFullscreenWindowIDs = []
+          return
+        }
+        guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
+        returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
+        enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+      }
+    }
   }
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show

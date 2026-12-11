@@ -248,7 +248,7 @@ struct WindowBorderTests {
     let planned = Rect(x: 30, y: 40, width: 900, height: 700)
 
     #expect(resolvedWindowBorderRadius(nativeRadius: 14) == 14)
-    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == 9)
+    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == defaultWindowCornerRadius)
     #expect(
       resolvedWindowBorderFrame(
         nativeFrame: nil,
@@ -787,13 +787,16 @@ struct WindowBorderTests {
     let panels = NSApp.windows.filter {
       manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber))
     }
-    let paths = panels.map { $0.contentView?.layer?.sublayers?.first as? CAShapeLayer }
-      .compactMap { $0?.path }
-    #expect(paths.count == 4)
+    let layers = panels.compactMap { $0.contentView?.layer?.sublayers?.first }
+    let initialFrames = layers.map(\.frame)
+    #expect(layers.count == 4)
+    #expect(layers.allSatisfy { $0.cornerCurve == .continuous && $0.borderWidth == style.width })
     let translated = Rect(x: 180, y: 130, width: 800, height: 600)
     manager.updateGeometry(frames: [first: translated], style: style)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let pixels = manager.performance.estimatedSurfacePixels
     manager.prepareForSelection(second, displayedFrame: translated)
@@ -801,13 +804,15 @@ struct WindowBorderTests {
     #expect(manager.activeWindowID == second)
     #expect(manager.performance.allocated == 1)
     #expect(manager.performance.estimatedSurfacePixels == pixels)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let resized = Rect(x: 180, y: 130, width: 900, height: 650)
     #expect(manager.updateGeometry(frames: [second: resized], style: style))
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path !== path)
+    for (panel, initialFrame) in zip(panels, initialFrames) {
+      #expect(panel.contentView?.layer?.sublayers?.first?.frame != initialFrame)
     }
     #expect(!manager.updateGeometry(frames: [second: resized], style: style))
     // Reassert native geometry if AppKit moved one of our panels independently.
@@ -849,6 +854,15 @@ struct WindowBorderTests {
     #expect(provider.failureCount == 1)
   }
 
+  /// Boxed numbers in the array match no window: every lookup failure then read as a close.
+  @Test
+  func publicWindowExistenceFindsAListedWindow() throws {
+    let listed = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+    let number = try #require(listed.lazy.compactMap { $0[kCGWindowNumber as String] as? NSNumber }.first)
+    #expect(publicWindowExists(number.uint32Value))
+    #expect(!publicWindowExists(UInt32.max))
+  }
+
   @Test(arguments: [UInt64.max, 2]) @MainActor
   func aFailedLookupForAnotherWindowKeepsTheOptionalBoundsBackend(lookup: UInt64) {
     let provider = WindowServerBoundsProvider(
@@ -875,6 +889,22 @@ struct WindowBorderTests {
       for await frame in group { #expect(frame == expected) }
     }
     #expect(provider.successfulLookupCount == 40)
+  }
+
+  /// Snapshot passes read constraints per window off the main thread once the probe settled.
+  @Test @MainActor
+  func constraintReadsSettleOnceAndRunOffTheMainThread() async {
+    let provider = WindowServerBoundsProvider(boundsReader: { _ in nil }, windowExists: { _ in true })
+    #expect(!provider.constraintProbeSettled)
+    provider.probe(ownedWindowID: WindowID(rawValue: UInt64(UInt32.max)))
+    #expect(provider.constraintProbeSettled)
+    let fallbacks = provider.constraintFallbackCount
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<40 {
+        group.addTask { #expect(provider.sizeConstraints(for: WindowID(rawValue: 2)) == nil) }
+      }
+    }
+    #expect(provider.constraintFallbackCount == fallbacks + 40)
   }
 
   @Test @MainActor

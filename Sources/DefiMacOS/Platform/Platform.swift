@@ -502,14 +502,11 @@ func topologyWindowsRequiringCoverage(
   observed: [AXUIElement],
   applicationWindows: [AXUIElement]
 ) -> [AXUIElement] {
-  var required = requested.filter { candidate in
-    applicationWindows.contains(where: { CFEqual($0, candidate) })
-  }
+  let windows = Set(applicationWindows), observed = Set(observed)
+  var required = requested.filter { windows.contains($0) }
+  var requiredSet = Set(required)
   for candidate in previouslyRequired
-  where applicationWindows.contains(where: { CFEqual($0, candidate) })
-    && !observed.contains(where: { CFEqual($0, candidate) })
-    && !required.contains(where: { CFEqual($0, candidate) })
-  {
+  where windows.contains(candidate) && !observed.contains(candidate) && requiredSet.insert(candidate).inserted {
     required.append(candidate)
   }
   return required
@@ -520,13 +517,10 @@ func frameWindowsRequiringCoverage(
   transientGeometry: [AXUIElement],
   applicationWindows: [AXUIElement]
 ) -> [AXUIElement] {
-  var required = requested.filter { candidate in
-    applicationWindows.contains(where: { CFEqual($0, candidate) })
-  }
-  for candidate in transientGeometry
-  where applicationWindows.contains(where: { CFEqual($0, candidate) })
-    && !required.contains(where: { CFEqual($0, candidate) })
-  {
+  let windows = Set(applicationWindows)
+  var required = requested.filter { windows.contains($0) }
+  var requiredSet = Set(required)
+  for candidate in transientGeometry where windows.contains(candidate) && requiredSet.insert(candidate).inserted {
     required.append(candidate)
   }
   return required

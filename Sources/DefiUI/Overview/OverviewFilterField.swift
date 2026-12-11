@@ -77,7 +77,7 @@ final class OverviewFilterField: NSView {
     super.layout()
     glass?.frame = bounds
     if glass == nil {
-      let alpha = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.6
+      let alpha = AccessibilityDisplayOptions.shared.reduceTransparency ? 1 : 0.6
       layer?.backgroundColor = NSColor(white: 0.08, alpha: alpha).cgColor
     }
     content.frame = bounds
@@ -107,15 +107,25 @@ final class OverviewFilterField: NSView {
       return
     }
     isHidden = false
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = show ? overviewTransitionDuration : overviewSelectionFadeDuration
-      context.timingFunction = overviewEaseOut
-      animator().alphaValue = show ? 1 : 0
-    } completionHandler: { [weak self] in
+    guard let layer else { alphaValue = show ? 1 : 0; isHidden = !show; return }
+    // A Core Animation fade, so it runs at the Overview's rate rather than AppKit's default.
+    let duration = show ? overviewTransitionDuration : overviewSelectionFadeDuration
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = (layer.presentation() ?? layer).opacity
+    fade.duration = duration
+    fade.timingFunction = overviewEaseOut
+    fade.preferredFrameRateRange = overviewAnimationFrameRate
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    CATransaction.setCompletionBlock { [weak self] in
       MainActor.assumeIsolated {
         guard let self, !self.shown else { return }
         self.isHidden = true
       }
     }
+    alphaValue = show ? 1 : 0
+    layer.add(fade, forKey: "shown")
+    CATransaction.commit()
+    MotionSignpost.span("overview-filter", duration)
   }
 }

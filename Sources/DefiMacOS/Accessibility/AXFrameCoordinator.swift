@@ -17,6 +17,13 @@ let borderWriteFreshnessWindow: TimeInterval = 0.2
 /// The shortest readback Defi waits for before judging a frame.
 let minimumFrameReadbackTimeout: Float = 0.025
 
+/// What a frame write already learned about a window's accepted frame.
+enum WriteReadback: Sendable {
+  /// WindowServer observes the border independently; no Accessibility readback.
+  case deferred
+  case accepted(Rect, sampledAt: TimeInterval)
+}
+
 func completeSupersededFrame(_ frame: QueuedPositionFrame?) {
   guard let frame else { return }
   frame.completion?(
@@ -29,7 +36,8 @@ func completeSupersededFrame(_ frame: QueuedPositionFrame?) {
 }
 
 final class AXFrameCoordinator: @unchecked Sendable {
-  typealias BatchResult = (applied: Int, stale: Int, attempted: Bool)
+  /// `attempted` counts the writes the batch sent.
+  typealias BatchResult = (applied: Int, stale: Int, attempted: Int)
   weak var snapshotEngine: SnapshotEngine?
 
   init(
@@ -89,6 +97,9 @@ final class AXFrameCoordinator: @unchecked Sendable {
     [UInt64: Set<WindowID>] = [:]
   var latestWriteSucceededByWindowID: [WindowID: Bool] = [:]
   var traceEntries: [String] = []
+  /// The oldest entry once `traceEntries` holds `traceCapacity`.
+  var traceStart = 0
+  let traceCapacity = 512
   var lastFrameDurationMS = 0.0
   var maximumFrameDurationMS = 0.0
   var slowFrameCount = 0
@@ -116,6 +127,11 @@ final class AXFrameCoordinator: @unchecked Sendable {
     [pid_t: (token: UInt64, application: AXUIElement, disabled: Bool)] = [:]
   var immediateReadbackProcessDeadlines: [pid_t: TimeInterval] = [:]
   var liveBorderWindowID: WindowID?
+  var writeReadbacksByGeneration: [UInt64: [WindowID: WriteReadback]] = [:]
+  /// A terminated app has no interface left to restore.
+  var processIsAlive: @Sendable (pid_t) -> Bool = { processID in
+    processID > 0 && (kill(processID, 0) == 0 || errno == EPERM)
+  }
 
   func updateLiveBorderWindowID(_ windowID: WindowID?) {
     lock.lock()
@@ -207,6 +223,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
     for (windowID, target) in changedTargets {
       scheduleInitialSettlementVerification(
         windowID: windowID,
+        processID: target.write.processID,
         generation: target.generation,
         deadline: target.deadline
       )
@@ -222,14 +239,14 @@ final class AXFrameCoordinator: @unchecked Sendable {
   func requestInitialSettlementVerification(windowID: WindowID) {
     lock.lock()
     guard !initialSettlementRepairsSuspended,
-      initialSettlementTargets[windowID] != nil,
+      let processID = initialSettlementTargets[windowID]?.write.processID,
       pendingInitialSettlementEventChecks.insert(windowID).inserted
     else {
       lock.unlock()
       return
     }
     lock.unlock()
-    queue.async { [weak self] in
+    enqueueVerification(for: processID) { [weak self] in
       guard let self else { return }
       self.lock.lock()
       self.pendingInitialSettlementEventChecks.remove(windowID)
@@ -257,6 +274,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
     borderGeometries.removeAll(keepingCapacity: true)
     borderGeometryWrittenAt.removeAll(keepingCapacity: true)
     completedSizes.removeAll(keepingCapacity: true)
+    writeReadbacksByGeneration.removeAll(keepingCapacity: true)
     successfulFinalWritesByGeneration.removeAll(keepingCapacity: true)
     reportedSuccessfulWriteWindowIDsByGeneration.removeAll(
       keepingCapacity: true
@@ -470,6 +488,14 @@ final class AXFrameCoordinator: @unchecked Sendable {
     lock.unlock()
   }
 
+  /// Every window's write history under one lock, for a layout that reads it per window.
+  func writeHistory() -> (completedPositions: [WindowID: CGPoint], completedSizes: [WindowID: CGSize],
+    unconfirmedPositions: [WindowID: CGPoint], latestWriteSucceeded: [WindowID: Bool]) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (completedPositions, completedSizes, unconfirmedPositions, latestWriteSucceededByWindowID)
+  }
+
   func completedPosition(for windowID: WindowID) -> CGPoint? {
     lock.lock()
     defer { lock.unlock() }
@@ -540,7 +566,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var trace: String {
     lock.lock()
     defer { lock.unlock() }
-    return traceEntries.joined(separator: "\n")
+    return (traceEntries[traceStart...] + traceEntries[..<traceStart]).joined(separator: "\n")
   }
 
   func recordTrace(_ event: String) {
@@ -648,7 +674,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
     for (processID, restore) in retiredEnhancedUIRestores {
       guard let reservation = restoreReservations[processID] else { continue }
       let token = restore.token
-      reservation.queue.async { [self, reservation] in
+      reservation.queue.async(qos: .utility, flags: .enforceQoS) { [self, reservation] in
         defer {
           reservation.release()
           enhancedUIRestoreGroup.leave()
@@ -656,7 +682,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
         lock.lock()
         let superseded = deferredEnhancedUIRestores[processID] != nil
         lock.unlock()
-        guard !superseded else { return }
+        guard !superseded, processIsAlive(processID) else { return }
         // AXUIElement isn't Sendable; an application element is fully identified by its pid.
         let application = AXUIElementCreateApplication(processID)
         let restored = AXMessagingTimeoutAccess.shared.withTimeout(frameRefreshInterval, elements: [application]) {
@@ -665,8 +691,8 @@ final class AXFrameCoordinator: @unchecked Sendable {
         lock.lock()
         deferredEnhancedUIRestores[processID]?.disabled = false
         if !restored {
-          // Keep a failed retirement recoverable by rediscovery or shutdown.
-          if deferredEnhancedUIRestores[processID] == nil {
+          // Keep a failed retirement recoverable by rediscovery or shutdown, unless the app is gone.
+          if deferredEnhancedUIRestores[processID] == nil, processIsAlive(processID) {
             deferredEnhancedUIRestores[processID] = (token, application, false)
           }
           appendTraceLocked("enhanced-ui-restore-failed pid=\(processID) token=\(token) retired=1")

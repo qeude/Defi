@@ -15,6 +15,11 @@ let leftDragFromTrackpad = Atomic<Bool>(false)
 let leftPressPointerTravelled = Atomic<Bool>(false)
 /// Farther than a click's jitter.
 let leftPressDragThreshold = 6.0
+/// The last left press grabbed a window edge, or the overlay carries the pressed window:
+/// only then do drag events read native frames at their own rate.
+let leftPressMovesWindowFlag = Atomic<Bool>(false)
+/// A drag that moves no window (a selection, a scroll bar) still notices one starting.
+let idleDragFrameReadInterval = 0.05
 
 func delayedApplicationActivationIsCurrent(
   startedAt: TimeInterval,
@@ -41,6 +46,7 @@ final class PlatformEventMonitor {
     (_ pressedWindowID: WindowID?, _ type: NSEvent.EventType, _ pointer: CGPoint?) -> Void
   private var pressedWindowID: WindowID?
   private var leftPressLocation: CGPoint?
+  private var lastIdleDragFrameRead: TimeInterval = 0
   private let borderStackingHandler: () -> Void
   /// A left press: with the window a plain click pressed, nil under a modifier.
   private let mouseGestureStartedHandler: (_ clickedWindowID: WindowID?) -> Void
@@ -58,6 +64,7 @@ final class PlatformEventMonitor {
   private var activationGeneration: UInt64 = 0
   private var observers: [pid_t: AXObserver] = [:]
   private var topologyObservedProcessIDs = Set<pid_t>()
+  private var lastFullyCoveredRefresh: ObservationRefreshInputs?
   private var notificationFailures: [NotificationObservationKind: [AXUIElement: NotificationObservationFailure]] = [:]
   private var observedWindows: [pid_t: [AXUIElement]] = [:]
   private var topologyRequiredWindows: [pid_t: [AXUIElement]] = [:]
@@ -235,10 +242,13 @@ final class PlatformEventMonitor {
       workspaceTokens.append(
         center.addObserver(forName: name, object: nil, queue: .main) {
           [weak self] notification in
-          let processID = (notification.userInfo?[NSWorkspace.applicationUserInfoKey]
-            as? NSRunningApplication)?.processIdentifier
+          let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+          let processID = application?.processIdentifier
           let kind: PlatformEventKind = name == NSWorkspace.didLaunchApplicationNotification
             ? .application : .applicationVisibility
+          // Helpers and XPC services launch by the dozen and never show a managed window;
+          // one turning regular later is read when it activates.
+          if kind == .application, application?.activationPolicy != .regular { return }
           MainActor.assumeIsolated {
             self?.handler(kind, processID)
           }
@@ -308,6 +318,7 @@ final class PlatformEventMonitor {
         leftDragFromTrackpad.store(event.subtype == .touch, ordering: .relaxed)
         leftPressLocation = event.cgEvent?.location
         leftPressPointerTravelled.store(false, ordering: .relaxed)
+        leftPressMovesWindowFlag.store(false, ordering: .relaxed)
         pressedWindowID = mouseFocusIntentWindowID(rawWindowID: rawWindowID)
         liveFrameHandler(pressedWindowID, event.type, event.cgEvent?.location)
       }
@@ -325,7 +336,12 @@ final class PlatformEventMonitor {
     {
       leftPressPointerTravelled.store(true, ordering: .relaxed)
     }
-    if event.type == .leftMouseDragged || event.type == .leftMouseUp {
+    if event.type == .leftMouseUp
+      || event.type == .leftMouseDragged
+        && (leftPressMovesWindowFlag.load(ordering: .relaxed)
+          || event.timestamp - lastIdleDragFrameRead >= idleDragFrameReadInterval)
+    {
+      if event.type == .leftMouseDragged { lastIdleDragFrameRead = event.timestamp }
       liveFrameHandler(pressedWindowID, event.type, event.cgEvent?.location)
     }
     if event.type == .leftMouseUp {
@@ -362,6 +378,12 @@ final class PlatformEventMonitor {
     transientGeometryWindows: [pid_t: [AXUIElement]] = [:]
   ) {
     guard desktopSessionActive else { return }
+    let inputs = ObservationRefreshInputs(applications: applications, topology: requiredTopologyWindows,
+      frames: requiredFrameWindows, transient: transientGeometryWindows, frameNotifications: frameNotificationsEnabled)
+    // A cached or frame-only snapshot hands back the same windows: all observed, nothing to do.
+    if inputs == lastFullyCoveredRefresh { return }
+    var fullyCovered = true
+    defer { lastFullyCoveredRefresh = fullyCovered ? inputs : nil }
     let activeProcessIDs = Set(applications.keys)
     let liveElements = Set(applications.values.flatMap { $0 })
     for kind in NotificationObservationKind.allCases {
@@ -381,7 +403,7 @@ final class PlatformEventMonitor {
     }
 
     for (processID, windows) in applications {
-      guard let observer = observer(for: processID) else { continue }
+      guard let observer = observer(for: processID) else { fullyCovered = false; continue }
       prepareForWindowDiscovery(
         processID: processID,
         application: AXUIElementCreateApplication(processID),
@@ -402,13 +424,19 @@ final class PlatformEventMonitor {
         transientGeometry: transientGeometryWindows[processID] ?? [],
         applicationWindows: windows
       )
+      // Hashed by CFHash and compared with CFEqual: one lookup per window, not a scan.
+      let windowSet = Set(windows)
+      let requiredFrameSet = Set(requiredFrames)
+      var knownSet = Set(known)
+      var topologyObservedSet = Set(topologyObserved)
+      var frameObservedSet = Set(frameObserved)
       for window in requiredTopology
       where !notificationObservationIsDeferred(
         .windowTopology,
         processID: processID,
         element: window
       ) {
-        if !topologyObserved.contains(where: { CFEqual($0, window) }),
+        if !topologyObservedSet.contains(window),
           subscribe(
             observer,
             processID: processID,
@@ -422,6 +450,7 @@ final class PlatformEventMonitor {
           )
         {
           topologyObserved.append(window)
+          topologyObservedSet.insert(window)
         }
       }
       for window in windows {
@@ -431,8 +460,8 @@ final class PlatformEventMonitor {
           element: window
         ),
           frameNotificationsEnabled,
-          requiredFrames.contains(where: { CFEqual($0, window) }),
-          !frameObserved.contains(where: { CFEqual($0, window) }),
+          requiredFrameSet.contains(window),
+          !frameObservedSet.contains(window),
           subscribe(
             observer,
             processID: processID,
@@ -442,14 +471,13 @@ final class PlatformEventMonitor {
           )
         {
           frameObserved.append(window)
+          frameObservedSet.insert(window)
         }
-        if !known.contains(where: { CFEqual($0, window) }) {
+        if knownSet.insert(window).inserted {
           known.append(window)
         }
       }
-      let obsoleteFrameWindows = frameObserved.filter { candidate in
-        !requiredFrames.contains(where: { CFEqual($0, candidate) })
-      }
+      let obsoleteFrameWindows = frameObserved.filter { !requiredFrameSet.contains($0) }
       for window in obsoleteFrameWindows {
         messagingTimeoutAccess.withTimeout(observerSubscriptionTimeoutSeconds, elements: [window]) {
           for notification in [kAXMovedNotification, kAXResizedNotification] {
@@ -457,17 +485,14 @@ final class PlatformEventMonitor {
           }
         }
       }
-      observedWindows[processID] = known.filter { candidate in
-        windows.contains(where: { CFEqual($0, candidate) })
-      }
+      observedWindows[processID] = known.filter { windowSet.contains($0) }
+      fullyCovered = fullyCovered && topologyObservedProcessIDs.contains(processID)
+        && requiredTopology.allSatisfy(topologyObservedSet.contains)
+        && (!frameNotificationsEnabled || requiredFrames.allSatisfy(frameObservedSet.contains))
       topologyRequiredWindows[processID] = requiredTopology
       frameRequiredWindows[processID] = requiredFrames
-      topologyObservedWindows[processID] = topologyObserved.filter { candidate in
-        windows.contains(where: { CFEqual($0, candidate) })
-      }
-      frameObservedWindows[processID] = frameObserved.filter { candidate in
-        requiredFrames.contains(where: { CFEqual($0, candidate) })
-      }
+      topologyObservedWindows[processID] = topologyObserved.filter { windowSet.contains($0) }
+      frameObservedWindows[processID] = frameObserved.filter { requiredFrameSet.contains($0) }
     }
   }
 
@@ -644,6 +669,7 @@ final class PlatformEventMonitor {
   }
 
   func resetAccessibilityObservers() {
+    lastFullyCoveredRefresh = nil
     notificationFailures.removeAll(keepingCapacity: true)
     for observer in observers.values {
       CFRunLoopRemoveSource(
@@ -809,4 +835,13 @@ final class PlatformEventMonitor {
     }
     resetAccessibilityObservers()
   }
+}
+
+/// The windows one observer refresh was asked to cover.
+struct ObservationRefreshInputs: Equatable {
+  let applications: [pid_t: [AXUIElement]]
+  let topology: [pid_t: [AXUIElement]]?
+  let frames: [pid_t: [AXUIElement]]?
+  let transient: [pid_t: [AXUIElement]]
+  let frameNotifications: Bool
 }

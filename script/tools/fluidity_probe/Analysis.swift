@@ -3,8 +3,8 @@ import Foundation
 
 let systemSpikeMS = 30.0
 let smoothMS = 10.0
-// shortcut: two refresh intervals at 120 Hz; derive it from the display once other rates are probed.
-let lateMS = 2 * 1000 / 120.0
+/// One refresh interval when the renders do not show the display's rate.
+let defaultFrameMS = 1000 / 120.0
 let nativeSpanS = 1.5
 let nativeQuietS = 0.1
 
@@ -147,6 +147,14 @@ func renderGaps(_ windows: [Span], _ renders: [Double]) -> [(start: Double, gaps
   }
 }
 
+/// The median render gap, when it reads as a refresh rate between 60 and 240 Hz.
+func frameInterval(_ gaps: [Double]) -> Double {
+  guard gaps.count >= 8 else { return defaultFrameMS }
+  let sorted = gaps.sorted()
+  let median = sorted[sorted.count / 2]
+  return (1000 / 240.0 ... 1000 / 60.0).contains(median) ? median : defaultFrameMS
+}
+
 /// Per native action mark, its animation: from the first render within NATIVE_SPAN_S to the last
 /// render before NATIVE_QUIET_S without one.
 func nativeWindows(_ marks: [Mark], _ renders: [Double]) -> [Span] {
@@ -205,7 +213,7 @@ func attribute(_ marks: [Mark], _ windows: [Span], _ renders: [Double], _ hitche
   for (_, action) in marks {
     guard let action else { continue }
     result[action] = .object(Object([("events", 0), ("gaps", 0), ("smooth", 0), ("spikes", 0), ("worst_ms", 0.0),
-                                     ("hitches", 0), ("animations", 0)]))
+                                     ("hitches", 0), ("animations", 0), ("severe_gaps", 0), ("hitch_time_ms", 0.0)]))
   }
   for (_, action) in marks {
     guard let action else { continue }
@@ -213,7 +221,11 @@ func attribute(_ marks: [Mark], _ windows: [Span], _ renders: [Double], _ hitche
     increment(&entry, "events")
     result[action] = .object(entry)
   }
-  for (start, gaps, first) in renderGaps(windows, renders) {
+  let cadence = renderGaps(windows, renders)
+  let frameMS = frameInterval(cadence.flatMap { $0.gaps.map(\.gap) })
+  // Two refresh intervals: one dropped frame.
+  let lateMS = 2 * frameMS
+  for (start, gaps, first) in cadence {
     guard let action = owner(marks, start) else { continue }
     var entry = result[action]!.object!
     increment(&entry, "animations")
@@ -226,10 +238,15 @@ func attribute(_ marks: [Mark], _ windows: [Span], _ renders: [Double], _ hitche
       append(&entry, "timelines", .array(gaps.map { .double(pyRound($0.offset, 1)) }))
     }
     for (gap, offset) in gaps {
+      if gap > lateMS {
+        entry["hitch_time_ms"] = .double(pyRound(entry["hitch_time_ms"]!.number! + gap - frameMS, 2))
+      }
       if let causes, gap > lateMS {
         var late = entry["late_causes"]?.object ?? Object()
         let at = start + offset / 1e3
         let names = overlapping(causes, at - gap / 1e3, at)
+        // A spike under Defi's own work is a stall Defi caused, not the system noise `spikes` counts.
+        if gap > systemSpikeMS, !names.isEmpty { increment(&entry, "severe_gaps") }
         for name in names.isEmpty ? ["no Defi event"] : names { increment(&late, name) }
         entry["late_causes"] = .object(late)
         increment(&entry, "late_gaps")

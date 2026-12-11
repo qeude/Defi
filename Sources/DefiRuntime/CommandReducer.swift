@@ -242,6 +242,7 @@ public func reduce(
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let columnIndex = state.monitors[monitorIndex].workspaces[index].focusedColumn
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex) {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let column = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         let stripWidth = viewports[state.monitors[monitorIndex].id].map {
@@ -271,10 +272,10 @@ public func reduce(
           maximumFraction: maximumFraction,
           viewportWidth: stripWidth
         )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+        let windows = state.windows
+        scrollToResizedColumn(
+          from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewports[state.monitors[monitorIndex].id], windows: windows, settings: layout)
       }
     case .maximizeColumn:
       let index = try workspaceIndex(state.monitors[monitorIndex])
@@ -283,15 +284,16 @@ public func reduce(
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex),
         state.monitors[monitorIndex].workspaces[index].columns[columnIndex].pin == nil
       {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         maximizeColumn(
           &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
           defaultWidth: layout.defaultColumnWidth
         )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+        let windows = state.windows
+        scrollToResizedColumn(
+          from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewports[state.monitors[monitorIndex].id], windows: windows, settings: layout)
       }
     case .setColumnWidth(let change):
       let index = try workspaceIndex(state.monitors[monitorIndex])
@@ -299,6 +301,7 @@ public func reduce(
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex),
         let viewport = viewports[state.monitors[monitorIndex].id]
       {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let stripWidth = stripViewport(viewport, settings: layout).width
         let (minimumFraction, maximumFraction) = columnWidthBounds(
@@ -312,10 +315,10 @@ public func reduce(
           minimumFraction: minimumFraction,
           maximumFraction: maximumFraction
         )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+        let windows = state.windows
+        scrollToResizedColumn(
+          from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewports[state.monitors[monitorIndex].id], windows: windows, settings: layout)
       }
     case .expandColumnToAvailableWidth:
       let index = try workspaceIndex(state.monitors[monitorIndex])
@@ -362,7 +365,9 @@ public func reduce(
     case .centerColumn:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let workspace = state.monitors[monitorIndex].workspaces[index]
-      if workspace.columns.indices.contains(workspace.focusedColumn) {
+      if workspace.columns.indices.contains(workspace.focusedColumn),
+        // A pinned column always shows: the strip has no place to centre it in.
+        workspace.columns[workspace.focusedColumn].pin == nil {
         let column = workspace.columns[workspace.focusedColumn]
         if column.windows.indices.contains(column.focusedWindow) {
           let windowID = column.windows[column.focusedWindow]
@@ -568,6 +573,17 @@ public func reduce(
   default: break
   }
   normalizeNativeFullscreenColumns(state: &state)
+}
+
+/// A refused width change leaves the strip where it is, so the command reads as a no-op.
+private func scrollToResizedColumn(
+  from before: Column, in workspace: inout Workspace, viewport: Rect?,
+  windows: [WindowID: Window], settings: LayoutSettings
+) {
+  guard workspace.columns[workspace.focusedColumn] != before else { return }
+  workspace.targetScrollOffset = focusedColumnLeftScrollOffset(
+    workspace: workspace, viewport: viewport ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
+    windows: workspace.columns.flatMap(\.windows).compactMap { windows[$0] }, settings: settings)
 }
 
 /// Why a width command left the focused column unchanged.

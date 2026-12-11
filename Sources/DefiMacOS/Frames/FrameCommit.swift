@@ -16,6 +16,14 @@ func keepsNativeY(from startY: Double, to targetY: Double, horizontalOnly: Bool)
   horizontalOnly && abs(targetY - startY) < 40
 }
 
+/// A move within one display may keep the window's native y; across displays (the staircase
+/// offsets them vertically) or from a parked spot it may not.
+func framesShareDisplay(_ start: Rect, _ target: Rect, displays: [Rect]) -> Bool {
+  guard displays.count > 1 else { return true }
+  guard let display = displays.firstIndex(where: { $0.contains(centerOf: start) }) else { return false }
+  return displays[display].contains(centerOf: target)
+}
+
 func frameWritePosition(target: CGPoint, from start: CGPoint, horizontalOnly: Bool) -> CGPoint {
   CGPoint(x: target.x,
     y: keepsNativeY(from: start.y, to: target.y, horizontalOnly: horizontalOnly) ? start.y : target.y)
@@ -389,7 +397,8 @@ final class FrameResultAccumulator: @unchecked Sendable {
     self.applied += applied
     self.stale += stale
     if attempted {
-      processLatencySamplesMS[processID] = processLatencyMS
+      // Phases of one frame each sample the app; the slower one counts.
+      processLatencySamplesMS[processID] = max(processLatencySamplesMS[processID] ?? 0, processLatencyMS)
     }
     lock.unlock()
   }

@@ -90,6 +90,16 @@ struct CenterColumnTests {
   }
 
   @Test
+  func `Center column leaves a pinned column alone`() throws {
+    var state = makeState()
+    state.monitors[0].workspaces[0].columns[0].pin = .left
+    state.maintainWorkspaceLifecycle()
+    synchronizeScrollOffsets(state: &state, viewports: [monitorID: viewport])
+
+    #expect(try changedState(after: .centerColumn, on: monitorID, from: state) == nil)
+  }
+
+  @Test
   func `Center column leaves a native fullscreen selection alone`() throws {
     var state = makeState()
     state.nativeFullscreenWindowIDs = [WindowID(rawValue: 1)]

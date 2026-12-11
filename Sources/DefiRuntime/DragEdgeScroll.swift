@@ -30,6 +30,9 @@ public struct DragEdgeScroll: Equatable, Sendable {
   public let screen: Rect
   public private(set) var offset: Double
   public private(set) var phase: EdgeScrollPhase = .idle
+  /// Read once as the drag starts: the strip a drag scrolls keeps its columns until the drop.
+  private let bounds: ClosedRange<Double>
+  private let strip: Double
 
   public init?(
     windowID: WindowID, state: RuntimeState, viewports: [MonitorID: Rect], monitorFrames: [MonitorID: Rect]
@@ -42,6 +45,12 @@ public struct DragEdgeScroll: Equatable, Sendable {
     self.viewport = viewport
     self.screen = monitorFrames[anchor.monitorID] ?? viewport
     self.offset = anchor.scrollOffset
+    let workspace = state.monitors.first { $0.id == anchor.monitorID }?.workspaces
+      .first { $0.id == anchor.workspaceID }
+    bounds = Self.scrollBounds(workspace, start: anchor.scrollOffset, viewport: viewport, state: state)
+    strip = workspace.map {
+      scrollingStripWidth($0.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
+    } ?? stripViewport(viewport, settings: state.layout).width
     guard isCurrent(state: state, viewports: viewports, monitorFrames: monitorFrames) else { return nil }
   }
 
@@ -92,12 +101,6 @@ public struct DragEdgeScroll: Equatable, Sendable {
       if now - since >= Self.dwell { phase = .scrolling(direction, lastTick: now) }
     case (.scrolling(let direction, let lastTick), let edge?) where edge == direction:
       let elapsed = min(max(now - lastTick, 0), 2 / max(refreshRate, 30))
-      let bounds = scrollBounds(state)
-      let strip = state.monitors.first { $0.id == anchor.monitorID }?.workspaces
-        .first { $0.id == anchor.workspaceID }
-        .map { scrollingStripWidth($0.columns, viewport: viewport, windowsByID: state.windows,
-          settings: state.layout) }
-        ?? stripViewport(viewport, settings: state.layout).width
       let step = speed(pointer, direction) * viewport.width * elapsed / strip
       let clamped = min(max(offset, bounds.lowerBound), bounds.upperBound)
       offset = direction == .right
@@ -145,11 +148,10 @@ public struct DragEdgeScroll: Equatable, Sendable {
 
   /// The offsets that keep the strip on screen, and never past where the drag started. The
   /// dragged window counts: a drop at either end makes room for it there.
-  private func scrollBounds(_ state: RuntimeState) -> ClosedRange<Double> {
-    let start = anchor.scrollOffset
-    guard let monitor = state.monitors.first(where: { $0.id == anchor.monitorID }),
-      let workspace = monitor.workspaces.first(where: { $0.id == anchor.workspaceID })
-    else { return start...start }
+  private static func scrollBounds(
+    _ workspace: Workspace?, start: Double, viewport: Rect, state: RuntimeState
+  ) -> ClosedRange<Double> {
+    guard let workspace else { return start...start }
     let extents = scrollGestureExtents(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },

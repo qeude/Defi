@@ -672,7 +672,8 @@ extension SnapshotEngine {
         frames: requiredFrameWindows,
         transient: transientGeometryWindows
       ))
-    onMain {
+    // Nothing waits on the subscriptions; the next pass's coverage read queues behind them.
+    onMainAsync {
       $0.eventMonitor?.refresh(
         applications: observationInputs.value.apps,
         requiredTopologyWindows: observationInputs.value.topo,

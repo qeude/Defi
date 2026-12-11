@@ -161,6 +161,8 @@ public final class HotKeyManager {
 
   public func start() throws {
     guard context == nil else { return }
+    // Read here, on the main thread, so the tap thread never synchronizes preferences.
+    _ = SystemTrackpadSettings.shared
     bindingError = configurationError
     var mask = CGEventMask(
       (1 << CGEventType.keyDown.rawValue)
@@ -388,6 +390,7 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewStripSwipe = OverviewStripSwipe()
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
+  private var overviewSlipWatchdog: DispatchWorkItem?
   private let overviewPinch: Bool
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
@@ -612,6 +615,13 @@ final class InputMonitor: @unchecked Sendable {
         recentWindowsHoldBits = nil
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
       }
+      overviewSlipWatchdog?.cancel()
+      overviewSlipWatchdog = nil
+      if let ended = overviewSwipe?.cancelIfActive(
+        at: timestamp, overviewOpen: lock.withLock { self.overviewModeEnabled })
+      {
+        deliverOverviewSwipe(ended)
+      }
       tapReenabled(timestamp)
       return Unmanaged.passUnretained(event)
     }
@@ -684,10 +694,13 @@ final class InputMonitor: @unchecked Sendable {
         matches: hasRegisteredHotKeys && bits != 0 && bits == cheatsheetModifierBits && !keyboardCaptured(),
         released: bits == 0
       ))
-    } else if type == .keyDown {
-      deliverCheatsheet(.keyDown(modifiersHeld: hotKeyModifierBits(event.flags) != 0))
-    } else if eventIsMouseButtonDown(type) {
-      deliverCheatsheet(.dismiss)
+    } else if type == .keyDown || eventIsMouseButtonDown(type) {
+      // Without a modifier held or the sheet shown, a key or a click changes nothing in its
+      // state (flag changes already cleared it): plain typing and clicks stay on this thread.
+      let modifiersHeld = hotKeyModifierBits(event.flags) != 0
+      if modifiersHeld || lock.withLock({ self.cheatsheetVisible }) {
+        deliverCheatsheet(type == .keyDown ? .keyDown(modifiersHeld: modifiersHeld) : .dismiss)
+      }
     }
     guard isKeyDown else {
       return Unmanaged.passUnretained(event)
@@ -882,17 +895,17 @@ final class InputMonitor: @unchecked Sendable {
   private func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
-      natural: systemNaturalScrolling(), modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
+      natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
     else { return }
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: systemTrackpadSwipes(fingers: scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = systemTrackpadSwipes(fingers: scrollGestureFingers)
+      let system = SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)
       scrollGestures.horizontal = !system.horizontal
       scrollGestures.vertical = !system.vertical
     }
@@ -901,11 +914,33 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)]) {
-    guard let fingers = overviewSwipe?.fingers, let swipe = overviewSwipe?.update(
-      touches, time: eventSeconds(event.timestamp), overviewOpen: lock.withLock { overviewModeEnabled })
-    else { return }
+    overviewSlipWatchdog?.cancel()
+    overviewSlipWatchdog = nil
+    guard let fingers = overviewSwipe?.fingers else { return }
+    let time = eventSeconds(event.timestamp)
+    let open = lock.withLock { overviewModeEnabled }
+    let swipe = overviewSwipe?.update(touches, time: time, overviewOpen: open)
+    if overviewSwipe?.isSlipping == true, let runLoop = CFRunLoopGetCurrent() {
+      let item = DispatchWorkItem { [weak self] in
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+          guard let self else { return }
+          self.overviewSlipWatchdog = nil
+          let now = ProcessInfo.processInfo.systemUptime
+          if let ended = self.overviewSwipe?.finishSlip(
+            at: now, overviewOpen: self.lock.withLock { self.overviewModeEnabled })
+          {
+            self.deliverOverviewSwipe(ended)
+          }
+        }
+        CFRunLoopWakeUp(runLoop)
+      }
+      overviewSlipWatchdog = item
+      DispatchQueue.global(qos: .userInteractive).asyncAfter(
+        deadline: .now() + FingerSwipe.slip + 0.02, execute: item)
+    }
+    guard let swipe else { return }
     // Mission Control already answers this swipe.
-    if case .began = swipe, systemTrackpadSwipes(fingers: fingers).vertical {
+    if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
       overviewSwipe?.ignore()
       return
     }

@@ -85,6 +85,8 @@ struct Storage {
   var lastSnapshotWindows: [Window] = []
   var lastSnapshotWindowIDs = Set<WindowID>()
   var lastSnapshotProcessIDs = Set<pid_t>()
+  /// Processes reported quit, until a launch reuses the identifier.
+  var terminatedProcessIDs = Set<pid_t>()
   var lastResolvedFrontmostProcessID: pid_t?
   var lastApplicationWindowElements: [pid_t: [AXUIElement]] = [:]
   var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]

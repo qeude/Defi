@@ -36,6 +36,8 @@ public final class MacOSPlatform {
   public var windowProxySpring = AnimationConfig() {
     didSet { if oldValue != windowProxySpring { RibbonProxyStore.shared.spring = windowProxySpring } }
   }
+  /// `input.haptics`: a mouse resize taps the trackpad as the window meets its width limit.
+  public var windowProxyHaptics = false
   public var windowProxyMonitors: [WindowProxyMonitor] = []
   /// Windows the layout floats, including those floated by command, which the snapshot cannot see.
   public var layoutFloatingWindowIDs: Set<WindowID> = [] {
@@ -60,6 +62,11 @@ public final class MacOSPlatform {
   /// The overlay holds the pointer's window (a carry or a stretch).
   public var windowProxyCarrying: Bool { RibbonProxyPresenter.isCarrying }
   public var windowProxyStretching: Bool { RibbonProxyPointerTrack.shared.isStretching }
+  /// The pointer the held window last followed (global top-left coordinates), with the time of
+  /// the refresh that showed it; nil while no window is held.
+  public var windowProxyPointer: (x: Double, y: Double, time: Double)? {
+    RibbonProxyPointerTrack.shared.latestPointer.map { (Double($0.point.x), Double($0.point.y), $0.time) }
+  }
   /// The window's frame now, from the WindowServer: desktop reads wait while the
   /// overlay draws, so a snapshot can still hold an older frame.
   public func windowServerFrame(_ windowID: WindowID) -> Rect? {
@@ -83,6 +90,7 @@ public final class MacOSPlatform {
   public func endWindowProxyPreview() { windowProxyPreview = nil }
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
+  public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
   /// A light trackpad tap as a dragged window's drop slot moves, for a trackpad drag
   /// only: macOS plays it on a Force Touch trackpad even while a mouse drags.
   public func playDropSlotHaptic() {
@@ -138,6 +146,7 @@ public final class MacOSPlatform {
   /// Hands a tiled window dragged by the pointer to the overlay: its proxy follows the
   /// pointer over every window drawn where it is now.
   public func carryWindowProxy(_ windowID: WindowID, stretches: Bool) {
+    leftPressMovesWindowFlag.store(true, ordering: .relaxed)
     if RibbonProxyPresenter.isCarrying {
       if hostWindowProxyPreview() { presentPendingWindowProxyPreview() }
       return
@@ -155,6 +164,7 @@ public final class MacOSPlatform {
     let maximumWidth = window?.maximumTiledWidth ?? .infinity
     let minimumWidth = min(max(window?.minimumTiledWidth ?? 0, 240), maximumWidth)
     presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth,
+      haptics: windowProxyHaptics && leftDragFromTrackpad.load(ordering: .relaxed),
       windows: windowProxyCarryWindows(monitor), viewport: monitor.viewport,
       slot: previousLogicalRibbonFrames[windowID], generation: frameSubmissionGeneration)
     // A drag event arrives every frame: a refused carry waits instead of re-reading the
@@ -226,6 +236,7 @@ public final class MacOSPlatform {
         && ((frame.x - 8)...(frame.x + 3) ~= Double(pointer.x)
           || (frame.x + frame.width - 3)...(frame.x + frame.width + 8) ~= Double(pointer.x))
       pressedWindow = (windowID, frame, onSideEdge ? Double(pointer.x) : nil)
+      if onSideEdge { leftPressMovesWindowFlag.store(true, ordering: .relaxed) }
       return
     }
     guard let (pressedID, start, edgePointerX) = pressedWindow, pressedID == windowID else { return }
@@ -323,6 +334,14 @@ public final class MacOSPlatform {
 
   nonisolated public func accessibilityTrusted(prompt: Bool) -> Bool {
     return snapshotEngine.accessibilityTrusted(prompt: prompt)
+  }
+
+  /// For `status`: the last answer, asked again off the navigation actor for the next call.
+  nonisolated public var accessibilityTrustedForStatus: Bool {
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      self?.statusAccessibilityTrust.store(AXIsProcessTrusted(), ordering: .relaxed)
+    }
+    return statusAccessibilityTrust.load(ordering: .relaxed)
   }
 
   @MainActor public func snapshot(config: Config) -> DesktopSnapshot {
@@ -457,9 +476,10 @@ public final class MacOSPlatform {
   }
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
+  nonisolated let statusAccessibilityTrust = Atomic<Bool>(AXIsProcessTrusted())
   nonisolated let focusWriter = AXFocusWriter()
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
-  @MainActor lazy var windowIDProvider = AXWindowIDProvider()
+  nonisolated let windowIDProvider = AXWindowIDProvider()
 
 
   @MainActor lazy var borderManager = WindowBorderManager()
@@ -682,8 +702,10 @@ public final class MacOSPlatform {
   /// Defi focused one of this app's windows lately: its activation may be that focus's
   /// echo, not the user's.
   public nonisolated func internalFocusIsRecent(processID: pid_t) -> Bool {
-    let now = ProcessInfo.processInfo.systemUptime, owners = processIDs
-    return internalFocusSuppressions.contains { $0.value.deadline >= now && owners[$0.key] == processID }
+    activationEchoesInternalFocus(
+      processID: processID, suppressions: internalFocusSuppressions, owners: processIDs,
+      latestFocusIntent: userInputTracker.snapshot.latestFocusIntent,
+      now: ProcessInfo.processInfo.systemUptime)
   }
   nonisolated var internalFocusSuppressions: [WindowID: InternalFocusSuppression] {
     get { snapshotEngine.internalFocusSuppressions }
@@ -750,6 +772,7 @@ public final class MacOSPlatform {
   public private(set) var activeNativeFullscreenWindowIDs = Set<WindowID>()
   /// Full-screen windows already back on the desktop Space, before the snapshots report it.
   public internal(set) var returnedNativeFullscreenWindowIDs = Set<WindowID>()
+  var nativeFullscreenReturnProbe = (inFlight: false, again: false)
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
@@ -780,6 +803,8 @@ public final class MacOSPlatform {
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
+  /// The warp asked for in this frame submission: the window commit, the frame and the focus each ask once.
+  var requestedCursorWarp: (generation: UInt64, windowID: WindowID)?
 
   public nonisolated let userInputTracker = UserInputTracker()
   public nonisolated let pointerMotionTracker = PointerMotionTracker()

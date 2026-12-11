@@ -99,7 +99,7 @@ struct FocusMutationTests {
         return mutate(element, !CFEqual(element, oldElement) && !failTarget)
       },
       applicationIsActive: { _ in true },
-      awaitFrontmostProcess: { _, _ in },
+      awaitFrontmostProcess: { _, _, _ in },
       prepareActivation: {
         if gap == .activationPreparation { pause() }
         return { element in mutate(element, CFEqual(element, oldElement) || !failTarget) }
@@ -216,4 +216,18 @@ struct FocusMutationTests {
     #expect(proof.old == [NativeFocusCompletion(result: .cancelled, recoveryRequest: nil)])
     #expect(proof.carriedRecovery == nil)
   }
+}
+
+@Test func activationWaitsOnlyForTheTargetDisplaysFrontWindow() {
+  let left = Rect(x: 0, y: 0, width: 1_000, height: 800)
+  let right = Rect(x: 1_000, y: 0, width: 1_000, height: 800)
+  let windows = [
+    CGWindowRecord(id: 1, processID: 9, layer: 0, title: "Defi panel", frame: left),
+    CGWindowRecord(id: 2, processID: 20, layer: 0, title: "Other display", frame: right),
+    CGWindowRecord(id: 3, processID: 30, layer: 3, title: "Floating panel", frame: left),
+    CGWindowRecord(id: 4, processID: 40, layer: 0, title: "Target", frame: left),
+  ]
+  #expect(frontmostWindowProcessID(windows, on: left, excluding: 9) == 40)
+  #expect(frontmostWindowProcessID(windows, on: right, excluding: 9) == 20)
+  #expect(frontmostWindowProcessID(windows, on: nil, excluding: 9) == 20)
 }

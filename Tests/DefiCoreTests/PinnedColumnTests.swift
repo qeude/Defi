@@ -210,6 +210,27 @@ struct PinnedColumnTests {
     #expect(workspace.focusedColumn == 2)
   }
 
+  @Test
+  func `Joining and swapping refuse the pinned column, and unjoining leaves it on the strip side`() throws {
+    var workspace = Workspace(
+      id: WorkspaceID(rawValue: "1"),
+      columns: [column(1, 0.25, pin: .left), column(2, 0.5), column(3, 0.5, pin: .right)],
+      focusedColumn: 1)
+    let before = workspace.columns
+    for direction in [Direction.left, .right] {
+      try joinFocusedWindow(direction, in: &workspace, settings: settings)
+      try swapFocusedWindow(direction, in: &workspace, settings: settings)
+    }
+    #expect(workspace.columns == before)
+    workspace.columns[0].windows.append(WindowID(rawValue: 4))
+    workspace.columns[2].windows.append(WindowID(rawValue: 5))
+    workspace.focusedColumn = 0
+    try unjoinFocusedWindow(toward: .left, in: &workspace, settings: settings)
+    workspace.focusedColumn = 3
+    try unjoinFocusedWindow(toward: .right, in: &workspace, settings: settings)
+    #expect(workspace.columns.map(\.pin) == [.left, nil, nil, nil, .right])
+  }
+
   @Test(arguments: [true, false])
   func `A new window joins the strip before the right pinned column`(focuses: Bool) {
     var workspace = Workspace(
@@ -249,6 +270,22 @@ struct PinnedColumnTests {
     #expect(workspace.focusedColumn == 3)
   }
 
+  @Test
+  func `Closing a column before the selected one keeps the strip columns where they show`() {
+    var workspace = Workspace(
+      id: WorkspaceID(rawValue: "1"),
+      columns: [column(1, 0.25, pin: .left), column(2, 0.5), column(3, 0.5), column(4, 0.5)],
+      focusedColumn: 3)
+    workspace.scrollOffset = 0.8
+    let before = frames(workspace)
+    var closedStripColumn = workspace
+    removeWindow(WindowID(rawValue: 2), from: &closedStripColumn, settings: settings, viewport: viewport)
+    #expect(abs(frames(closedStripColumn)[4]!.x - before[4]!.x) < 0.001)
+    // The pinned column has no place in the strip: closing it moves no offset.
+    removeWindow(WindowID(rawValue: 1), from: &workspace, settings: settings, viewport: viewport)
+    #expect(workspace.scrollOffset == 0.8)
+  }
+
   @Test(arguments: [0.5, 0.25])
   func `A strip column reaching under a pinned column parks and the pinned one stays`(
     offset: Double
@@ -265,5 +302,12 @@ struct PinnedColumnTests {
       park: { _ in Rect(x: -999, y: 0, width: 1, height: 1) })
     #expect(plan.parkedWindowIDs.contains(WindowID(rawValue: 2)))
     #expect(plan.parkedWindowIDs.isDisjoint(with: [WindowID(rawValue: 1), WindowID(rawValue: 3)]))
+    // The focused column stays on screen, even under the pin.
+    let focusedPlan = continuousStripFramesForActiveWorkspace(
+      computeLayout(workspace: workspace, viewport: viewport, settings: settings),
+      viewport: scrollingViewport(workspace.columns, viewport: viewport, settings: settings),
+      pinned: pinnedWindowIDs(workspace.columns), focused: [WindowID(rawValue: 2)],
+      park: { _ in Rect(x: -999, y: 0, width: 1, height: 1) })
+    #expect(!focusedPlan.parkedWindowIDs.contains(WindowID(rawValue: 2)))
   }
 }

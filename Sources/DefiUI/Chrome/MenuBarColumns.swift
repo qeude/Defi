@@ -89,8 +89,12 @@ func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: 
     return .init(windowID: target.windowID, rect: mix(source.rect, target.rect),
       windows: t < 0.5 ? source.windows : target.windows, alpha: mix(source.alpha, target.alpha))
   }
-  return MenuBarColumnsLayout(size: CGSize(width: mix(from.size.width, to.size.width), height: to.size.height),
-    bars: bars, frame: mix(from.frame, to.frame))
+  // Fixed widest width, content right-aligned: see the workspace marks.
+  let width = max(from.size.width, to.size.width)
+  let dx = width - mix(from.size.width, to.size.width)
+  return MenuBarColumnsLayout(size: CGSize(width: width, height: to.size.height),
+    bars: bars.map { var bar = $0; bar.rect.origin.x += dx; return bar },
+    frame: mix(from.frame, to.frame).offsetBy(dx: dx, dy: 0))
 }
 
 func menuBarColumnsImage(_ layout: MenuBarColumnsLayout) -> NSImage {

@@ -72,9 +72,15 @@ final class WindowBorderManager {
     motionHiddenWindowIDs = presentationHiddenByDisplay.values.reduce(into: []) { $0.formUnion($1) }
     let hidden = motionHiddenWindowIDs.union(departedFrames.keys)
     guard hidden != presentationHiddenWindowIDs else { return }
+    let changed = hidden.symmetricDifference(presentationHiddenWindowIDs)
     presentationHiddenWindowIDs = hidden
-    for (windowID, overlay) in overlays { overlay.setPresentationHidden(hidden.contains(windowID)) }
-    CATransaction.flush()
+    var shownChange = false
+    for windowID in changed {
+      guard let overlay = overlays[windowID] else { continue }
+      overlay.setPresentationHidden(hidden.contains(windowID))
+      shownChange = shownChange || overlay.isVisible
+    }
+    if shownChange { CATransaction.flush() }
   }
   /// Corner radii last sent to the ribbon overlay, which draws the same rings.
   private var reportedRadii: [WindowID: Double] = [:]
@@ -174,6 +180,11 @@ final class WindowBorderManager {
     compositorCommitPending = true
     commitVisibleOverlays()
     revealPendingOpacities(in: overlays.values.filter(\.isVisible))
+  }
+
+  /// The windows may have been restacked: each visible ring is ordered again at its next fallback.
+  func noteStackingMayHaveChanged() {
+    for overlay in overlays.values where overlay.isVisible { overlay.noteStackingMayHaveChanged() }
   }
 
   func updateActiveStacking(

@@ -54,9 +54,14 @@ final class OverviewPanel {
   private var surfaceStartPending = false
   private var closingHoldGeneration: UInt64 = 0
   /// The fingers hold the zoom: a newer layout waits for them to let go.
-  var surfaceHeld = false
-  /// While the zoom runs, the menu bar and Dock show through the panel as much as the desktop does.
-  private var chromeMask: (mask: CALayer, strips: [CALayer])?
+  var surfaceHeld = false { didSet { if !surfaceHeld { progressChase.stop() } } }
+  /// Draws the fingers' progress at every refresh: the trackpad reports at 60 Hz.
+  private lazy var progressChase = OverviewProgressChase { [weak self] progress in
+    self?.surfaceScene?.setProgress(progress)
+    self?.fadeGlass(to: progress, duration: 0)
+  }
+  /// The windows matched the scene when the fingers began zooming it back.
+  private var closingVerified = false
   private lazy var presentationProbe = OverviewPresentationProbe(host: rootView.layer)
   // The captured desktop shown, forgotten with the images so a reopen shows it again.
   var capturedDesktop: CGImage?
@@ -182,19 +187,19 @@ final class OverviewPanel {
   }
 
   /// Shows the zoom's first pose, which matches the desktop; `startSurfaceSceneWhenPresented` moves it.
-  /// Only a swipe cross-fades the menu bar and Dock: the mask and a non-opaque panel cost the
-  /// first moving frame of a keyboard zoom 33-58 ms, so it covers and uncovers them at once.
-  func presentSurfaceScene(_ scene: OverviewSurfaceScene, windowIDs: Set<WindowID>, fadesChrome: Bool) {
+  /// The panel covers the menu bar and Dock at once, also for a swipe: masking it to fade them
+  /// made the compositor render the whole screen offscreen at every frame, 33-58 ms on the first.
+  func presentSurfaceScene(_ scene: OverviewSurfaceScene, windowIDs: Set<WindowID>) {
     cancelSurfaceTransition()
     restoreWallpaperFade()
     surfaceScene = scene
+    progressChase.reset(to: 0)
     openingTransitionInProgress = true
     openingTransitionChanged?("started(\(scene.openingContentDescription))")
     view.suppressedSurfaceWindowIDs = windowIDs
     // Not 0: the glass and its cards render once during the still first pose, so the first
     // moving frame of the zoom does not pay for them. The tint is invisible at this alpha.
     glassView.alphaValue = 0.002
-    if fadesChrome { coverChrome(0, duration: 0) }
     rootView.layer?.addSublayer(scene.layer)
     window.alphaValue = 1
     window.orderFrontRegardless()
@@ -238,40 +243,41 @@ final class OverviewPanel {
 
   /// Holds the zoom where the fingers put it, `progress` of the way into the Overview.
   func setSurfaceProgress(_ progress: Double) {
-    guard let scene = surfaceScene else { return }
+    guard surfaceScene != nil else { return }
     surfaceHeld = true
     surfaceStartPending = false
     surfaceTask?.cancel()
     surfaceTask = nil
-    // About two trackpad samples: smooth at 120 Hz without trailing the fingers.
-    let glide = 0.05
-    scene.setProgress(progress, glide: glide)
-    fadeGlass(to: progress, duration: glide)
-    coverChrome(progress, duration: glide)
+    progressChase.chase(progress, on: window.screen)
   }
 
-  /// Plays the rest of the opening from the pose on screen.
-  func finishSurfaceOpening(duration: TimeInterval, lead: CFTimeInterval = 0) {
+  /// Plays the rest of the opening from the pose on screen; `spring` carries the fingers' speed.
+  func finishSurfaceOpening(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true,
+    spring: OverviewSpring? = nil) {
     guard openingTransitionInProgress, let scene = surfaceScene else { return }
     let generation = surfaceGeneration
     surfaceStartPending = false
     surfaceTask?.cancel()
-    scene.animate(opening: true, duration: duration, lead: lead)
+    progressChase.stop()
+    scene.animate(opening: true, duration: duration, lead: lead, fromRest: fromRest, spring: spring)
     MotionSignpost.span("overview-zoom", duration, after: lead)
-    fadeGlass(to: 1, duration: duration, lead: lead)
-    if chromeMask != nil { coverChrome(1, duration: duration) }
+    fadeGlass(to: 1, duration: duration, lead: lead, spring: spring)
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      uncoverChrome()
+      // One commit: released cards draw in the frame their zoom layers leave, never a frame apart.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       openingTransitionInProgress = false
       openingTransitionChanged?("completed")
       glassView.alphaValue = 1
       view.suppressedSurfaceWindowIDs.subtract(scene.finishOpening())
+      view.displayIfNeeded()
       if scene.nativeFrames.isEmpty {
         scene.layer.removeFromSuperlayer()
         surfaceScene = nil
       }
+      CATransaction.commit()
       surfaceTask = nil
     }
   }
@@ -282,27 +288,25 @@ final class OverviewPanel {
 
   /// Lifts the open Overview's windows above its cards, so the fingers can zoom them back.
   func beginSurfaceClosing() -> Bool {
+    closingVerified = false
     guard !openingTransitionInProgress, let surfaceScene, let screen = window.screen,
       surfaceScene.matchesNativeFrames(screen: screen) else { return false }
     view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
     rootView.layer?.addSublayer(surfaceScene.layer)
-    coverChrome(1, duration: 0)
+    progressChase.reset(to: 1)
+    closingVerified = true
     return true
   }
 
   /// Returns a zoom the fingers took back toward the desktop to the open Overview.
-  func restoreSurfaceScene(duration: TimeInterval) {
+  func restoreSurfaceScene(duration: TimeInterval, spring: OverviewSpring? = nil) {
     guard !openingTransitionInProgress, let surfaceScene else { return }
-    surfaceScene.animate(opening: true, duration: duration)
+    // Back open, the windows may move again before a later close.
+    closingVerified = false
+    progressChase.stop()
+    surfaceScene.animate(opening: true, duration: duration, fromRest: false, spring: spring)
     MotionSignpost.span("overview-zoom", duration)
-    fadeGlass(to: 1, duration: duration)
-    coverChrome(1, duration: duration)
-    let generation = surfaceGeneration
-    surfaceTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(duration)) } catch { return }
-      guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      uncoverChrome()
-    }
+    fadeGlass(to: 1, duration: duration, spring: spring)
   }
 
   /// Captures load the WindowServer that composites the closing zoom: none start until it lands.
@@ -316,9 +320,12 @@ final class OverviewPanel {
     }
   }
 
-  func hideSurfaceSceneIfUnchanged(duration: TimeInterval, focusedWindowID: WindowID?, fromRest: Bool) -> Bool {
+  func hideSurfaceSceneIfUnchanged(duration: TimeInterval, focusedWindowID: WindowID?, fromRest: Bool,
+    spring: OverviewSpring? = nil) -> Bool {
+    // The fingers zooming it back just checked the windows: no second WindowServer read at release.
     guard let surfaceScene, let screen = window.screen,
-      surfaceScene.matchesNativeFrames(screen: screen) else { return false }
+      (!fromRest && closingVerified) || surfaceScene.matchesNativeFrames(screen: screen) else { return false }
+    closingVerified = false
     surfaceScene.focusedWindowID = focusedWindowID
     // After a few seconds open, the compositor held a zoom started at once on its first frame
     // for 40 to 70 ms: it starts after that instead, unless the scene is already moving.
@@ -328,15 +335,15 @@ final class OverviewPanel {
       openingTransitionChanged?("interrupted(exit)")
     }
     surfaceTask?.cancel()
+    progressChase.stop()
     surfaceGeneration &+= 1
     let generation = surfaceGeneration
     view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
     rootView.layer?.addSublayer(surfaceScene.layer)
-    surfaceScene.animate(opening: false, duration: duration, lead: lead)
+    surfaceScene.animate(opening: false, duration: duration, lead: lead, fromRest: fromRest, spring: spring)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
-    fadeGlass(to: 0, duration: duration, lead: lead)
-    if chromeMask != nil { coverChrome(0, duration: duration) }
+    fadeGlass(to: 0, duration: duration, lead: lead, spring: spring)
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
@@ -353,7 +360,7 @@ final class OverviewPanel {
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
     rootView.layer?.addSublayer(scene.layer)
-    scene.animate(duration: duration, lead: lead)
+    scene.animate(duration: duration, lead: lead, fromRest: fromRest)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
@@ -413,9 +420,18 @@ final class OverviewPanel {
 
   /// Compositor-driven with a 120 Hz preference: an AppKit animator stays on the main
   /// thread's clock and never asks ProMotion for more than 60 Hz.
-  private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0) {
-    guard let layer = glassView.layer else { glassView.alphaValue = alpha; return }
-    let fade = CABasicAnimation(keyPath: "opacity")
+  private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0,
+    spring: OverviewSpring? = nil) {
+    guard let layer = glassView.layer, duration > 0 else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      glassView.layer?.removeAnimation(forKey: "overview-glass-fade")
+      glassView.alphaValue = alpha
+      CATransaction.commit()
+      return
+    }
+    // On the cards' spring, so the glass settles with them.
+    let fade = spring?.animation("opacity") ?? CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (layer.presentation() ?? layer).opacity
     fade.duration = duration
     fade.preferredFrameRateRange = overviewAnimationFrameRate
@@ -430,68 +446,9 @@ final class OverviewPanel {
     CATransaction.commit()
   }
 
-  /// Covers the menu bar and Dock `coverage` of the way, from 0 where they show as on the desktop.
-  private func coverChrome(_ coverage: Double, duration: TimeInterval) {
-    guard let rootLayer = rootView.layer, let screen = window.screen else { return }
-    // A shown opaque panel, after a keyboard zoom: turning it non-opaque would flash the windows beneath.
-    if chromeMask == nil, window.isVisible, window.isOpaque { return }
-    let chrome = chromeMask ?? {
-      let frame = screen.frame, visible = screen.visibleFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
-      let bounds = CGRect(origin: .zero, size: frame.size)
-      let strips = [
-        CGRect(x: 0, y: visible.maxY, width: bounds.width, height: bounds.maxY - visible.maxY),
-        CGRect(x: 0, y: 0, width: bounds.width, height: visible.minY),
-        CGRect(x: 0, y: visible.minY, width: visible.minX, height: visible.height),
-        CGRect(x: visible.maxX, y: visible.minY, width: bounds.maxX - visible.maxX, height: visible.height),
-      ].filter { $0.width > 0 && $0.height > 0 }.map { rect in
-        let strip = CALayer()
-        strip.frame = rect
-        strip.backgroundColor = NSColor.black.cgColor
-        return strip
-      }
-      let mask = CALayer()
-      mask.frame = bounds
-      let body = CALayer()
-      body.frame = visible
-      body.backgroundColor = NSColor.black.cgColor
-      mask.addSublayer(body)
-      strips.forEach(mask.addSublayer)
-      return (mask, strips)
-    }()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    if chromeMask == nil {
-      chromeMask = chrome
-      // The menu bar and Dock show only through a window that is not opaque.
-      window.isOpaque = false
-      window.backgroundColor = .clear
-      rootLayer.mask = chrome.mask
-    }
-    for strip in chrome.strips {
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = (strip.presentation() ?? strip).opacity
-      fade.duration = duration
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      strip.opacity = Float(coverage)
-      if duration > 0 { strip.add(fade, forKey: "overview-chrome") } else { strip.removeAllAnimations() }
-    }
-    CATransaction.commit()
-  }
-
-  /// Drops the mask once the panel covers the menu bar and Dock again, or before it shows.
-  private func uncoverChrome() {
-    guard let chromeMask else { return }
-    self.chromeMask = nil
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    if rootView.layer?.mask === chromeMask.mask { rootView.layer?.mask = nil }
-    // The window stays non-opaque: turning it opaque and back while shown lets one frame
-    // show the windows beneath, seen at closing over a full-screen window.
-    CATransaction.commit()
-  }
-
   private func cancelSurfaceTransition(reason: String = "replaced") {
     surfaceHeld = false
+    closingVerified = false
     if openingTransitionInProgress {
       openingTransitionInProgress = false
       openingTransitionChanged?("interrupted(\(reason))")
@@ -511,7 +468,6 @@ final class OverviewPanel {
 
   // Reset only before ordering front; resetting while visible would flash the panel.
   private func restoreWallpaperFade() {
-    uncoverChrome()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     rootView.layer?.removeAnimation(forKey: "overview-wallpaper-fade")
@@ -611,5 +567,85 @@ final class OverviewPresentationProbe {
     buffer.present(drawable)
     buffer.commit()
     return true
+  }
+}
+
+/// A swipe's release, as Mission Control's: a critically damped spring that starts at the
+/// fingers' speed. Its start speed stays under the spring's own rate, so it never overshoots.
+struct OverviewSpring {
+  static let stiffness = 560.0
+  static let omega = stiffness.squareRoot()
+  /// Toward the end, in remaining distances per second, as `CASpringAnimation` reads it.
+  let velocity: Double
+  /// Until the zoom is a thousandth of the whole transition from its end.
+  let duration: TimeInterval
+
+  /// `velocity` is the transition's progress per second toward its end; `remaining` the share left.
+  init(velocity: Double, remaining: Double) {
+    let remaining = min(max(remaining, 0.001), 1), omega = Self.omega
+    self.velocity = min(max(velocity / remaining, -omega), omega)
+    var time = 0.0
+    while time < 1, (1 + (omega - self.velocity) * time) * exp(-omega * time) > 0.001 / remaining {
+      time += 1.0 / 240
+    }
+    duration = max(time, 1.0 / 60)
+  }
+
+  func animation(_ keyPath: String) -> CASpringAnimation {
+    let spring = CASpringAnimation(keyPath: keyPath)
+    spring.mass = 1
+    spring.stiffness = Self.stiffness
+    spring.damping = 2 * Self.omega
+    spring.initialVelocity = velocity
+    spring.duration = duration
+    spring.preferredFrameRateRange = overviewAnimationFrameRate
+    return spring
+  }
+}
+
+/// Moves the zoom toward the fingers at every refresh of its display. Trackpad events come at
+/// 60 Hz: drawn as they came, a 120 Hz display showed every pose for two refreshes.
+@MainActor
+final class OverviewProgressChase: NSObject {
+  /// About one 120 Hz refresh: two events blend into the refreshes between them.
+  private static let smoothing: CFTimeInterval = 0.014
+  private var shown = 0.0, target = 0.0
+  private var link: CADisplayLink?
+  private var lastFrame: CFTimeInterval?
+  private let draw: (Double) -> Void
+
+  init(draw: @escaping (Double) -> Void) { self.draw = draw }
+
+  /// The pose on screen, which the fingers move from.
+  func reset(to progress: Double) {
+    stop()
+    (shown, target) = (progress, progress)
+  }
+
+  func chase(_ progress: Double, on screen: NSScreen?) {
+    target = progress
+    guard link == nil, let screen else { return }
+    let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
+    let rate = Float(max(screen.maximumFramesPerSecond, 1))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, rate), maximum: rate, preferred: rate)
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  func stop() {
+    link?.invalidate()
+    link = nil
+    lastFrame = nil
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    let frame = link.targetTimestamp
+    let interval = frame - (lastFrame ?? link.timestamp)
+    lastFrame = frame
+    guard shown != target else { return }
+    let next = target + (shown - target) * exp(-max(interval, 0) / Self.smoothing)
+    shown = abs(next - target) < 0.0005 ? target : next
+    draw(shown)
+    CATransaction.flush()
   }
 }

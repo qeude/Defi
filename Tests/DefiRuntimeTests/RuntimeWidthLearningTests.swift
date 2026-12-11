@@ -452,7 +452,7 @@ struct RuntimeWidthLearningTests {
   }
 
   @Test
-  func `Maximized width cannot be learned from AX drift`() throws {
+  func `Mouse resize ends a maximize; app clamps do not`() throws {
     let config = Config()
     var state = RuntimeState(config: config)
     state.attachMonitor(monitorID)
@@ -466,15 +466,15 @@ struct RuntimeWidthLearningTests {
     try discoverWindow(window, decision: RuleDecision(), state: &state)
     try reduce(.maximizeColumn, on: monitorID, state: &state)
 
-    #expect(
-      learnTiledWindowWidth(
-        window.id,
-        actualFrame: Rect(x: 8, y: 8, width: 784, height: 684),
-        state: &state,
-        viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-      ) == false)
-    #expect(state.monitors[0].workspaces[0].columns[0].width == .fraction(1))
+    let dragged = Rect(x: 8, y: 8, width: 600, height: 684)
+    let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
+    #expect(!learnTiledWindowWidthConstraint(window.id, actualFrame: dragged, state: &state, viewports: viewports))
+    #expect(state.windows[window.id]?.maximumTiledWidth == nil)
     #expect(state.monitors[0].workspaces[0].columns[0].preMaximizedWidth == .fraction(0.8))
+
+    #expect(learnTiledWindowWidth(window.id, actualFrame: dragged, state: &state, viewports: viewports))
+    #expect(state.monitors[0].workspaces[0].columns[0].width == .pixels(616))
+    #expect(state.monitors[0].workspaces[0].columns[0].preMaximizedWidth == nil)
   }
 
   private let viewport = Rect(x: 0, y: 0, width: 1_000, height: 700)
@@ -698,5 +698,22 @@ struct RuntimeWidthLearningTests {
 
     #expect(try changedState(after: command, on: monitorID, from: state, viewports: viewports) == nil)
     #expect(resizeRefusal(command, on: monitorID, state: state, viewports: viewports) == expected)
+  }
+
+  @Test
+  func `A refused resize leaves the strip where it is on any monitor width`() throws {
+    var (state, _) = try singleWindowState(width: .pixels(300))
+    try discoverWindow(
+      Window(id: WindowID(rawValue: 2), appID: "terminal", title: "Terminal",
+        frame: Rect(x: 512, y: 12, width: 476, height: 676), monitorID: monitorID),
+      decision: RuleDecision(), state: &state)
+    state.monitors[0].workspaces[0].columns[1].width = .fraction(1)
+    state.monitors[0].workspaces[0].focusedColumn = 1
+    let wide = Rect(x: 0, y: 0, width: 2_000, height: 700)
+    state.monitors[0].workspaces[0].targetScrollOffset = focusedColumnLeftScrollOffset(
+      workspace: state.monitors[0].workspaces[0], viewport: wide,
+      windows: Array(state.windows.values), settings: state.layout)
+    let command = Command.setColumnWidth(.adjust(.fraction(0.1)))
+    #expect(try changedState(after: command, on: monitorID, from: state, viewports: [monitorID: wide]) == nil)
   }
 }

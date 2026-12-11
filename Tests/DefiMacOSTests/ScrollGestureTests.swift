@@ -44,6 +44,18 @@ struct ScrollGestureTests {
   }
 
   @Test
+  func `Fingers that rest before lifting release without momentum`() {
+    var recognizer = ScrollGestureRecognizer()
+    _ = recognizer.handle(touch(1, at: 0), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.01), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.02), enabled: true)
+    _ = recognizer.handle(touch(2, dx: -20, at: 0.03), enabled: true)
+    // 60 ms of rest: a 150 ms window still read a drift of several hundred points per second.
+    let end = recognizer.handle(touch(4, at: 0.09), enabled: true)
+    #expect(end.actions == [.panEnded(id: 1, travel: -40, velocity: 0, timestamp: 0.09)])
+  }
+
+  @Test
   func `Three fingers swipe by how far they moved, through a finger slipping, until they lift`() {
     var swipe = FingerSwipe(fingers: 3)
     let at = { (x: Double, ids: [Int]) in ids.map { (id: $0, position: CGPoint(x: x, y: 0.5)) } }
@@ -94,6 +106,9 @@ struct ScrollGestureTests {
     func progress(_ event: OverviewSwipeEvent?) -> Double? {
       if case .changed(let progress) = event { progress } else { nil }
     }
+    func ended(_ event: OverviewSwipeEvent?) -> (commit: Bool, velocity: Double)? {
+      if case .ended(let commit, let velocity) = event { (commit, velocity) } else { nil }
+    }
     func lift(open: Bool = false, after: Double = 0.01) -> OverviewSwipeEvent? {
       time += after
       return swipe.update([], time: time, overviewOpen: open)
@@ -106,17 +121,24 @@ struct ScrollGestureTests {
     #expect(move(0.53) == .began(opening: true))
     #expect(progress(move(0.55)).map { abs($0 - along(150)) < 1e-9 } == true)
     #expect(move(0.9) == .changed(progress: 1))
-    // Still moving up: a flick finishes it.
-    #expect(lift() == .ended(commit: true))
+    // Still moving up: a flick finishes it, and hands its speed to the rest of the zoom.
+    let flick = ended(lift())
+    #expect(flick?.commit == true)
+    #expect((flick?.velocity ?? 0) > 1)
     // A short swipe up that stops before halfway goes back.
     _ = move(0.5); _ = move(0.53); _ = move(0.55)
     #expect(lift(after: 0.2) == .ended(commit: false))
+    // Fingers that rested over 50 ms before lifting hand over no speed.
+    _ = move(0.5); _ = move(0.53); _ = move(0.7)
+    #expect(lift(after: 0.06) == .ended(commit: true, velocity: 0))
     // A twitch flicked up goes back too: too little of the swipe to finish.
     _ = move(0.5); _ = move(0.53); _ = move(0.535)
-    #expect(lift() == .ended(commit: false))
+    #expect(ended(lift())?.commit == false)
     // Even past the end, fingers flicked back down go back.
     for y in [0.5, 0.53, 0.75, 0.73, 0.71, 0.69, 0.67] { _ = move(y) }
-    #expect(lift() == .ended(commit: false))
+    let back = ended(lift())
+    #expect(back?.commit == false)
+    #expect((back?.velocity ?? 0) < 0)
     // A finger slipping off for a moment keeps the swipe following; one gone for longer ends it.
     _ = move(0.5); _ = move(0.53); _ = move(0.6)
     #expect(progress(move(0.62, count: 2)).map { abs($0 - along(360)) < 1e-9 } == true)
@@ -134,7 +156,7 @@ struct ScrollGestureTests {
     _ = move(0.5, open: true)
     #expect(move(0.47, open: true) == .began(opening: false))
     #expect(progress(move(0.4, open: true)).map { abs($0 - along(300)) < 1e-9 } == true)
-    #expect(lift(open: true) == .ended(commit: true))
+    #expect(ended(lift(open: true))?.commit == true)
     _ = move(0.5)
     #expect(move(0.48) == nil)
     #expect(lift() == nil)
@@ -347,7 +369,7 @@ struct ScrollGestureTests {
         let name = switch swipe {
         case .began(let opening): "began(\(opening))"
         case .changed: "changed"
-        case .ended(let commit): "ended(\(commit))"
+        case .ended(let commit, _): "ended(\(commit))"
         case .scrolled: "scrolled"
         case .magnified: "magnified"
         }

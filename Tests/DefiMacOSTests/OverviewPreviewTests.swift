@@ -147,6 +147,10 @@ struct OverviewPreviewTests {
         maximumWidth: 200, scale: 2))
       #expect(repeated.image === label.image)
     }
+    let smaller = try #require(cache.label(for: id, text: "Finder", fontSize: 10,
+      maximumWidth: 200, scale: 2))
+    #expect(smaller.image === label.image)
+    #expect(abs(smaller.intrinsicSize.width - label.intrinsicSize.width * 10 / 13) < 0.001)
     #expect(cache.rasterizationCount == 1)
     let changed = try #require(cache.label(for: id, text: "Downloads", fontSize: 13,
       maximumWidth: 200, scale: 2))

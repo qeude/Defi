@@ -28,6 +28,8 @@ let metrics: [(String, String, @Sendable (Object) -> Double?)] = [
   ("smooth_pct", "higher", { a in (a["gaps"]?.truthy ?? false) ? 100 * a["smooth"]!.number! / a["gaps"]!.number! : nil }),
   ("worst_ms", "lower", { a in (a["gaps"]?.truthy ?? false) ? a["worst_ms"]?.number : nil }),
   ("spikes", "lower", { a in a["spikes"]?.number }),
+  ("severe_gaps", "lower", { a in a["severe_gaps"]?.number }),
+  ("hitch_time_ms", "lower", { a in a["hitch_time_ms"]?.number }),
   ("hitches", "lower", { a in (a["events"]?.truthy ?? false) && a["hitches"] != nil ? a["hitches"]!.number! / a["events"]!.number! : nil }),
   ("cpu_ms", "lower", perEvent("cpu_ms")),
   ("wakeups", "lower", perEvent("wakeups")),

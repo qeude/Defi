@@ -134,7 +134,10 @@ private func ipcEventHandler(
               daemon.shutdown()
             }
           },
-          subscriber: { eventStreamHub.subscribe($0) }
+          subscriber: { [weak daemon] descriptor in
+            eventStreamHub.subscribe(descriptor)
+            NavigationActor.enqueue { daemon?.publishEventStream() }
+          }
         )
         if !handled { break }
       }

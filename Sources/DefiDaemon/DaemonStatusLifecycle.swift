@@ -209,7 +209,7 @@ extension Daemon {
       + " inputFocusN/P50/P95/P99=\(latencyStatus(commandLatency.focus))"
       + " windowDiscovery{\(platform.windowDiscoveryStatus)}"
       + " version=\(bundle.version)+\(bundle.build)"
-      + " accessibility=\(platform.accessibilityTrusted(prompt: false) ? "granted" : "denied")"
+      + " accessibility=\(platform.accessibilityTrustedForStatus ? "granted" : "denied")"
   }
 
   private func columnWidthStatus(_ width: ColumnWidth) -> String {
@@ -239,8 +239,12 @@ extension Daemon {
           columns: strip?.columns ?? [], focusedColumn: strip?.focused, stripWidth: strip?.width ?? 0)
       }
     let menuBarConfig = config.menuBar
-    DispatchQueue.main.async { [menuBar] in
-      menuBar.update(monitors: monitors, config: menuBarConfig)
+    // Most commands leave the menu bar as it was: no main-thread hop for them.
+    if lastMenuBarUpdate?.monitors != monitors || lastMenuBarUpdate?.config != menuBarConfig {
+      lastMenuBarUpdate = (monitors, menuBarConfig)
+      DispatchQueue.main.async { [menuBar] in
+        menuBar.update(monitors: monitors, config: menuBarConfig)
+      }
     }
     announceWorkspaceSwitch()
     publishWorkspaceStateIfNeeded()
@@ -318,9 +322,10 @@ extension Daemon {
     let leewayNanoseconds = frequencyHz <= 10
       ? intervalNanoseconds / 10
       : max(intervalNanoseconds / 20_000, 250_000)
+    // The first tick waits one interval: callers that need one now call scheduleTick().
     if let timer {
       timer.schedule(
-        deadline: .now(),
+        deadline: .now() + .nanoseconds(intervalNanoseconds),
         repeating: .nanoseconds(intervalNanoseconds),
         leeway: .nanoseconds(leewayNanoseconds)
       )
@@ -329,7 +334,7 @@ extension Daemon {
     }
     let timer = DispatchSource.makeTimerSource(queue: NavigationActor.shared.queue)
     timer.schedule(
-      deadline: .now(),
+      deadline: .now() + .nanoseconds(intervalNanoseconds),
       repeating: .nanoseconds(intervalNanoseconds),
       leeway: .nanoseconds(leewayNanoseconds)
     )

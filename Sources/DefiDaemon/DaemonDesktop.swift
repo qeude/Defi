@@ -114,7 +114,10 @@ extension Daemon {
             viewport: scrollingViewport(
               workspace.columns, viewport: viewport, windowsByID: state.windows,
               settings: state.layout),
-            pinned: pinnedWindowIDs(workspace.columns), park: park
+            pinned: pinnedWindowIDs(workspace.columns),
+            focused: Set(workspace.columns.indices.contains(workspace.focusedColumn)
+              ? workspace.columns[workspace.focusedColumn].windows : []),
+            park: park
           )
           monitorAssignments.append(contentsOf: strip.frames)
           monitorBorderAssignments.append(contentsOf: strip.frames)
@@ -222,6 +225,7 @@ extension Daemon {
     // Without animations (or with Reduce Motion), the overlay and its pictures are not needed.
     platform.windowProxiesEnabled = animationsEnabled
     platform.windowProxySpring = config.animation
+    platform.windowProxyHaptics = config.input.haptics
     platform.windowProxyDroppedWindowID =
       source == "mouse-drop-animation" ? proxyDroppedWindowID : nil
     proxyDroppedWindowID = nil

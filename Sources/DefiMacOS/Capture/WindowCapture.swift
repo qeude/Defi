@@ -371,12 +371,15 @@ final package class WindowCaptureStore: @unchecked Sendable {
     repeat { pixelQueue.sync {} } while !locked({ reducing.isEmpty && restoring.isEmpty })
   }
 
-  package func setPicture(_ picture: WindowPicture, for window: RibbonProxyRefresh) {
+  /// A capture pass stores its pictures with `enforcingBudget: false` and calls `enforceBudgetOnce()` at its end.
+  package func setPicture(_ picture: WindowPicture, for window: RibbonProxyRefresh, enforcingBudget: Bool = true) {
     var picture = picture
     picture.appID = window.appID; picture.processID = window.processID
     locked { pictures[window.id] = picture }
-    enforceBudget()
+    if enforcingBudget { enforceBudget() }
   }
+
+  package func enforceBudgetOnce() { enforceBudget() }
 
   /// A consumer displayed these windows: they keep full resolution longest.
   package func markShown(_ ids: [WindowID], at time: TimeInterval = CACurrentMediaTime()) {
@@ -479,7 +482,13 @@ final package class WindowCaptureStore: @unchecked Sendable {
     // shortcut: a one-time downscale and compression per demoted picture; the GPU draws every consumer.
     pixelQueue.async { [self] in
       var replaced = false
-      for (id, picture) in work {
+      for (index, (id, picture)) in work.enumerated() {
+        // A motion started mid-batch: the rest waits until the screen is still again.
+        if RibbonProxyStore.shared.isMoving {
+          locked { for (id, _) in work[index...] { reducing.remove(id) } }
+          replaced = true
+          break
+        }
         let reduced = autoreleasepool { picture.reduced() }
         replaced = locked {
           reducing.remove(id)
@@ -603,16 +612,16 @@ final package class WindowCaptureCache {
     scheduleRefresh(after: afterLanding ? 0.05 : 0.5, afterLanding: afterLanding)
   }
 
-  /// While someone uses the Mac, every window showing on a display is recaptured once its
-  /// picture is a second old, so the next motion departs with what the user just saw and a
-  /// window opening can hold the screen (it needs pictures under 1.5 s). An idle desktop
-  /// parks the loop until the next input event; fresh pictures or a running motion capture
-  /// nothing, and ScreenCaptureKit never refreshes a picture that is merely old.
+  /// While someone uses the Mac, visible windows are recaptured on a gentle cadence so
+  /// the next motion departs with a recent picture and a window opening can hold the screen
+  /// (pictures under `ribbonProxyPictureFreshness`). An idle desktop parks the loop until
+  /// the next input event; fresh pictures or a running motion capture nothing, and
+  /// ScreenCaptureKit never refreshes a picture that is merely old.
   fileprivate func keepWarm() {
     guard warming == nil else { return }
     warming = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1.2))
+        try? await Task.sleep(for: .seconds(2.5))
         guard let self else { return }
         guard RibbonProxyRenderer.shared.enabled else { warming = nil; return }
         guard CGEventSource.secondsSinceLastEventType(.combinedSessionState,
@@ -639,8 +648,11 @@ final package class WindowCaptureCache {
           backgroundCapturedAt[screen.displayID] = now
         }
         let shown = Set(RibbonProxyStore.shared.onScreen.filter { ribbonProxyVisibleOnScreen($0.frame) }.map(\.id))
+        // The app worked in keeps fresh pictures; static windows beside it age longer.
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let due = pendingRefresh.filter { window in
-          shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > 1 } == true
+          let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
+          return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
         }.map(\.id)
         guard !due.isEmpty || !staleScreens.isEmpty else { continue }
         warmIDs = Set(due)
@@ -753,6 +765,13 @@ final package class WindowCaptureCache {
     refreshAfterLanding = refreshAfterLanding || afterLanding
   }
 
+  /// A motion started mid-pass: the captures left wait for it to end, and what the pass
+  /// already took is still announced, since the motion may be waiting for it.
+  private func requeueForMotion(afterLanding: Bool) {
+    refreshQueued = true; refreshQueuedSoon = true
+    refreshAfterLanding = refreshAfterLanding || afterLanding
+  }
+
   private func refreshPictures(afterLanding: Bool) async {
     let store = WindowCaptureStore.shared, ribbon = RibbonProxyStore.shared
     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
@@ -786,7 +805,7 @@ final package class WindowCaptureCache {
       // Aged pictures refresh only with a landing, or on screen while the user is active.
       // Outstanding Overview refreshes stay selected across passes until attempted.
       return overviewRefreshes.contains(window.id)
-        || (afterLanding && now - picture.capturedAt > (window.distance == 0 ? 0.45 : 60))
+        || (afterLanding && now - picture.capturedAt > (window.distance == 0 ? ribbonProxyPictureFreshness : 60))
         || warm.contains(window.id)
     }.sorted { $0.distance < $1.distance }
     // The wallpaper gates every presentation, so it is captured first, once per
@@ -798,7 +817,7 @@ final package class WindowCaptureCache {
         && (forcedBackgrounds.contains(display.displayID) || agedBackgrounds.contains(display.displayID)
           || store.background(display.displayID)?.width != Int(display.frame.width * display.scale))
     }
-    let aged = agedBackgrounds.subtracting(forcedBackgrounds)
+    let forced = forcedBackgrounds, aged = agedBackgrounds.subtracting(forcedBackgrounds)
     forcedBackgrounds.subtract(displays.map(\.displayID))
     agedBackgrounds.subtract(displays.map(\.displayID))
     // ScreenCaptureKit lights the recording indicator and pays a privacy check (tccd,
@@ -806,6 +825,15 @@ final package class WindowCaptureCache {
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
     if let capture = ribbonProxyWindowServerCapture {
       for shown in displays {
+        if ribbon.isMoving {
+          // Kept for the next pass, never handed to ScreenCaptureKit.
+          let left = Set(displays.map(\.displayID))
+          forcedBackgrounds.formUnion(left.intersection(forced))
+          agedBackgrounds.formUnion(left.intersection(aged))
+          displays = []
+          requeueForMotion(afterLanding: afterLanding)
+          break
+        }
         guard let image = await Task.detached(priority: .userInitiated, operation: {
           ribbonProxyDesktopImage(CGRect(x: shown.frame.x, y: shown.frame.y,
             width: shown.frame.width, height: shown.frame.height), capture)
@@ -866,20 +894,21 @@ final package class WindowCaptureCache {
         }
         for await (request, picture) in group {
           urgent.remove(request.id)
-          if let picture { store.setPicture(picture, for: request) }
+          if let picture { store.setPicture(picture, for: request, enforcingBudget: false) }
           // Reported even when the app had not redrawn yet: the presenter asks again.
           announceWindowCaptures()
         }
       }
       let pressed = Set(pressing.map(\.id))
-      for request in visible where !ribbon.isMoving && !pressed.contains(request.id) {
+      for request in visible where !pressed.contains(request.id) {
+        guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
         let started = CACurrentMediaTime()
         let picture = await Task.detached(priority: .utility) {
           windowPicture(capture([id]), native: request.frame)
         }.value
         ribbonProxyLogger.debug("capture-fast id=\(id) ok=\(picture != nil) expected=\(Int(request.frame.width))x\(Int(request.frame.height)) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
-        if let picture { store.setPicture(picture, for: request) } else { failureCount += 1 }
+        if let picture { store.setPicture(picture, for: request, enforcingBudget: false) } else { failureCount += 1 }
       }
     }
     // Unmanaged windows may overlap managed ones, so each gets its own call.
@@ -887,19 +916,21 @@ final package class WindowCaptureCache {
       for still in pendingStills {
         if let picture = store.picture(still.id), !afterLanding || now - picture.capturedAt < 2,
           ribbonProxyPictureMatches(captured: picture.size, native: still.frame) { continue }
+        guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: still.id.rawValue) else { continue }
         let picture = await Task.detached(priority: .utility) {
           windowPicture(capture([id]), native: still.frame)
         }.value
         ribbonProxyLogger.notice("capture-still id=\(still.id.rawValue) ok=\(picture != nil) expected=\(Int(still.frame.width))x\(Int(still.frame.height))")
         if let picture {
-          store.setPicture(picture, for: still)
+          store.setPicture(picture, for: still, enforcingBudget: false)
         } else {
           // Gone or no longer capturable: the next presentation reports it again if still visible.
           pendingStills.removeAll { $0.id == still.id }
         }
       }
     }
+    store.enforceBudgetOnce()
     // ScreenCaptureKit (wallpaper, never-seen windows) can stall for seconds, e.g.
     // while macOS asks for permission: it runs apart, so visible windows above keep
     // refreshing every pass and a landing never waits behind it.

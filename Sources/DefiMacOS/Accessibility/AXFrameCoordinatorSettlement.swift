@@ -6,10 +6,22 @@ import DefiCore
 import DefiModel
 import OSLog
 
+/// Waits before each repeat of a parking check that failed its final read; then it gives up.
+let parkingVerificationRetryDelays: [TimeInterval] = [0.4, 1.4, 4.0]
 
 extension AXFrameCoordinator {
+  /// Verification is background work: it runs on the app's own lane, never ahead of frame writes.
+  func enqueueVerification(
+    for processID: pid_t, after delay: TimeInterval = 0, _ operation: @escaping @Sendable () -> Void
+  ) {
+    enqueueProcessWrite(
+      for: processID, qos: .utility, flags: .enforceQoS,
+      after: delay > 0 ? .now() + delay : nil, operation: operation)
+  }
+
   func scheduleParkingVerification(
     windowID: WindowID,
+    processID: pid_t,
     expectedPoint: CGPoint,
     monitorFrames: [Rect]
   ) {
@@ -31,7 +43,7 @@ extension AXFrameCoordinator {
     parkingVerificationSchedules[windowID] = schedule
     lock.unlock()
     for (index, delay) in [0.4, 1.4].enumerated() {
-      queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      enqueueVerification(for: processID, after: delay) { [weak self] in
         self?.verifyParkingTarget(
           windowID: windowID,
           expectedPoint: expectedPoint,
@@ -44,11 +56,12 @@ extension AXFrameCoordinator {
 
   func scheduleInitialSettlementVerification(
     windowID: WindowID,
+    processID: pid_t,
     generation: UInt64,
     deadline: TimeInterval
   ) {
     for delay in [0.12, 0.25, 0.45, 0.75, 1.1, 1.5, 2.1] {
-      queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      enqueueVerification(for: processID, after: delay) { [weak self] in
         self?.verifyInitialSettlementTarget(windowID: windowID)
       }
     }
@@ -85,32 +98,28 @@ extension AXFrameCoordinator {
     let write = settlementTarget.write
     lock.unlock()
 
-    let observedFrame = AXMessagingTimeoutAccess.shared.withTimeout(
-      minimumFrameReadbackTimeout,
-      elements: [write.application, write.element]
-    ) {
-      guard let actualPosition = accessibilityWriter.readPosition(write.element),
-        let actualSize = accessibilityWriter.readSize(write.element)
-      else {
-        return nil as Rect?
-      }
-      return Rect(
-        x: actualPosition.x,
-        y: actualPosition.y,
-        width: actualSize.width,
-        height: actualSize.height
-      )
-    }
-    guard let actual = observedFrame
-    else {
-      return
-    }
     let target = Rect(
       x: write.point.x,
       y: write.point.y,
       width: write.size.width,
       height: write.size.height
     )
+    // WindowServer already showing the target settles it without a message to the app.
+    let observedFrame: Rect?
+    if let native = borderNativeFrameReader(windowID).flatMap(validatedWindowFrame),
+      initialSettlementObservation(actual: native, target: target,
+        now: ProcessInfo.processInfo.systemUptime, deadline: settlementTarget.deadline) == .stable
+    {
+      observedFrame = native
+    } else {
+      observedFrame = AXMessagingTimeoutAccess.shared.withTimeout(
+        minimumFrameReadbackTimeout, elements: [write.element]
+      ) { accessibilityWriter.readFrame(write.element) }
+    }
+    guard let actual = observedFrame
+    else {
+      return
+    }
     lock.lock()
     completedInitialSettlementChecks += 1
     lock.unlock()
@@ -155,7 +164,7 @@ extension AXFrameCoordinator {
         now: observationTime,
         deadline: settlementTarget.deadline
       ) {
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+        enqueueVerification(for: write.processID, after: delay) { [weak self] in
           self?.verifyInitialSettlementTarget(windowID: windowID)
         }
       }
@@ -270,7 +279,8 @@ extension AXFrameCoordinator {
     windowID: WindowID,
     expectedPoint: CGPoint,
     schedule: ParkingVerificationSchedule,
-    isFinalCheck: Bool
+    isFinalCheck: Bool,
+    retry: Int = 0
   ) {
     lock.lock()
     guard parkingVerificationSchedules[windowID] == schedule,
@@ -281,28 +291,46 @@ extension AXFrameCoordinator {
       return
     }
     lock.unlock()
-    AXMessagingTimeoutAccess.shared.withTimeout(max(write.timeoutSeconds, minimumFrameReadbackTimeout), elements: [write.application, write.element]) {
-      var verified = false
-      defer {
-        if isFinalCheck {
-          lock.lock()
-          if parkingVerificationSchedules[windowID] == schedule {
-            if verified {
-              parkingVerificationSchedules[windowID] = nil
-            } else {
-              queue.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-                self?.verifyParkingTarget(
-                  windowID: windowID,
-                  expectedPoint: expectedPoint,
-                  schedule: schedule,
-                  isFinalCheck: true
-                )
-              }
-            }
+    var verified = false
+    defer {
+      if isFinalCheck {
+        lock.lock()
+        var retries = false
+        if parkingVerificationSchedules[windowID] == schedule {
+          if verified {
+            parkingVerificationSchedules[windowID] = nil
+          } else if retry < parkingVerificationRetryDelays.count {
+            retries = true
+          } else {
+            // An app that never answers or keeps pulling the window back is not retried forever.
+            parkingVerificationSchedules[windowID] = nil
+            appendTraceLocked("parking-unverified wid=\(windowID.rawValue)")
           }
-          lock.unlock()
+        }
+        lock.unlock()
+        if retries {
+          enqueueVerification(for: write.processID, after: parkingVerificationRetryDelays[retry]) { [weak self] in
+            self?.verifyParkingTarget(
+              windowID: windowID, expectedPoint: expectedPoint, schedule: schedule,
+              isFinalCheck: true, retry: retry + 1)
+          }
         }
       }
+    }
+    // WindowServer already showing the window parked settles it without a message to the app.
+    if let native = borderNativeFrameReader(windowID).flatMap(validatedWindowFrame),
+      parkedPositionHolds(CGPoint(x: native.x, y: native.y), target: parkedPointKeepingSliver(
+        expectedPoint, spotSize: write.size, actualSize: CGSize(width: native.width, height: native.height),
+        monitorFrames: schedule.monitorFrames)),
+      parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
+    {
+      lock.lock()
+      completedParkingChecks += 1
+      lock.unlock()
+      verified = true
+      return
+    }
+    AXMessagingTimeoutAccess.shared.withTimeout(max(write.timeoutSeconds, minimumFrameReadbackTimeout), elements: [write.application, write.element]) {
       guard let actual = accessibilityWriter.readPosition(write.element) else { return }
       // The spot assumed the window's last known size; an app that sized it otherwise shows more.
       let target = parkedPointKeepingSliver(
@@ -327,19 +355,16 @@ extension AXFrameCoordinator {
         schedule: schedule
       ) else { return }
       markProcessNeedsImmediateReadback(write.processID)
-      guard
-        accessibilityWriter.applyPosition(
-          write,
-          point: target,
-          forceOffscreenAccess: write.requiresVerifiedOffscreenWrite,
-          shouldApply: {
-            self.parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
-          }
-        )
-      else {
-        return
-      }
-      guard let repaired = accessibilityWriter.readPosition(write.element),
+      let repair = accessibilityWriter.applyPositionReadingBack(
+        write,
+        point: target,
+        forceOffscreenAccess: write.requiresVerifiedOffscreenWrite,
+        shouldApply: {
+          self.parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
+        }
+      )
+      guard repair.applied,
+        let repaired = repair.verifiedPosition ?? accessibilityWriter.readPosition(write.element),
         parkedPositionHolds(repaired, target: target)
       else { return }
       guard parkingVerificationIsCurrent(
@@ -398,12 +423,17 @@ extension AXFrameCoordinator {
 
   func appendTraceLocked(_ event: String) {
     let uptime = ProcessInfo.processInfo.systemUptime
-    traceEntries.append(String(format: "%.6f %@", uptime, event))
-    if traceEntries.count > 512 {
-      traceEntries.removeFirst(traceEntries.count - 512)
+    let entry = String(format: "%.6f %@", uptime, event)
+    // A ring: once full, the oldest entry is overwritten in place.
+    if traceEntries.count < traceCapacity {
+      traceEntries.append(entry)
+    } else {
+      traceEntries[traceStart] = entry
+      traceStart = (traceStart + 1) % traceCapacity
     }
-    if traceEventIsDiagnosticAnomaly(event) {
-      diagnosticAnomalyHandler?(uptime, event)
+    // Delivered outside the coordinator's lock, which every caller here holds.
+    if traceEventIsDiagnosticAnomaly(event), let handler = diagnosticAnomalyHandler {
+      DispatchQueue.global(qos: .utility).async { handler(uptime, event) }
     }
   }
 }
