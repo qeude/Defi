@@ -288,6 +288,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
   public var presetWindowHeights: [Double]
   public var centerFocusedColumn: CenterFocusedColumn
   public var alwaysCenterSingleColumn: Bool
+  public var defaultColumnDisplay: ColumnDisplay
   public var gaps: Double
   public var outerTopGap: Double?
   public var outerRightGap: Double?
@@ -304,6 +305,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     presetWindowHeights: [Double] = LayoutSettings().presetWindowHeights,
     centerFocusedColumn: CenterFocusedColumn = LayoutSettings().centerFocusedColumn,
     alwaysCenterSingleColumn: Bool = LayoutSettings().alwaysCenterSingleColumn,
+    defaultColumnDisplay: ColumnDisplay = LayoutSettings().defaultColumnDisplay,
     gaps: Double = 8,
     outerTopGap: Double? = nil,
     outerRightGap: Double? = nil,
@@ -318,6 +320,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     self.presetWindowHeights = presetWindowHeights
     self.centerFocusedColumn = centerFocusedColumn
     self.alwaysCenterSingleColumn = alwaysCenterSingleColumn
+    self.defaultColumnDisplay = defaultColumnDisplay
     self.gaps = gaps
     self.outerTopGap = outerTopGap
     self.outerRightGap = outerRightGap
@@ -334,6 +337,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     case presetWindowHeights = "preset_window_heights"
     case centerFocusedColumn = "center_focused_column"
     case alwaysCenterSingleColumn = "always_center_single_column"
+    case defaultColumnDisplay = "default_column_display"
     case gaps
     case outerTopGap = "outer_top_gap"
     case outerRightGap = "outer_right_gap"
@@ -363,6 +367,14 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     alwaysCenterSingleColumn =
       try values.decodeIfPresent(Bool.self, forKey: .alwaysCenterSingleColumn)
       ?? defaults.alwaysCenterSingleColumn
+    if values.contains(.defaultColumnDisplay) {
+      guard let display = try? values.decode(ColumnDisplay.self, forKey: .defaultColumnDisplay) else {
+        throw ConfigError.invalidValue("layout.default_column_display")
+      }
+      defaultColumnDisplay = display
+    } else {
+      defaultColumnDisplay = defaults.defaultColumnDisplay
+    }
     gaps = try values.decodeIfPresent(Double.self, forKey: .gaps) ?? defaults.gaps
     outerTopGap = try values.decodeIfPresent(Double.self, forKey: .outerTopGap)
     outerRightGap = try values.decodeIfPresent(Double.self, forKey: .outerRightGap)

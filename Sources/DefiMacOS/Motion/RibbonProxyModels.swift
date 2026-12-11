@@ -25,6 +25,8 @@ struct RibbonProxyWindow {
   var pinned = false
   /// A scratchpad sliding in or out: above the strip, as its native windows are.
   var floats = false
+  /// A tab sent behind the shown one: under every other window until the overlay lifts.
+  var tucked = false
 }
 
 /// Pictures stay valid only for the native size they were captured at.

@@ -1983,6 +1983,7 @@ struct PlatformEventTests {
     var known: Set<WindowID> = []
     let frontmost: Bool
     var upperBound: UInt64? = nil
+    var hidden: Set<WindowID> = []
 
     var testDescription: String { name }
   }
@@ -2028,13 +2029,17 @@ struct PlatformEventTests {
       above: [entry(1, 7, normal, Rect(x: 2_600, y: 40, width: 1_800, height: 1_000))],
       monitors: [Rect(x: 0, y: 0, width: 2_560, height: 1_440), Rect(x: 2_560, y: 0, width: 1_920, height: 1_080)],
       frontmost: true),
+    BorderOccluderCase(name: "an outgoing hidden tab above the incoming tab cannot demote the border",
+      above: [entry(1, 8, normal, Rect(x: 514, y: 34, width: 900, height: 1_354))],
+      focused: entry(9, 8, normal, Rect(x: 514, y: 34, width: 900, height: 1_354)),
+      known: [WindowID(rawValue: 1), WindowID(rawValue: 9)], frontmost: true, hidden: [WindowID(rawValue: 1)]),
   ]
 
   @Test(arguments: borderOccluderCases)
   func borderStackingFindsTheOccludersThatMatter(_ scenario: BorderOccluderCase) {
     let result = windowBorderStacking(targetWindowID: scenario.focused.windowID, ownProcessID: 99,
       floatingLevel: Self.floating, entries: scenario.above + [scenario.focused], monitorFrames: scenario.monitors,
-      knownWindowIDs: scenario.known)
+      knownWindowIDs: scenario.known, hiddenWindowIDs: scenario.hidden)
     #expect(result.activeWindowIsFrontmost == scenario.frontmost)
     #expect(result.upperBoundWindowID == scenario.upperBound.map(WindowID.init(rawValue:)))
     #expect(result.upperBoundLevel == (scenario.upperBound == nil ? nil : Self.floating))

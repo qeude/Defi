@@ -79,14 +79,17 @@ extension Daemon {
       let otherDisplays = latestMonitors.filter { $0.id != monitor.id }.map(\.physicalFrame)
       // Parking moves a window without resizing it, so its spot follows its real size;
       // the layout size would leave a lasting size mismatch, learnt as width rounding.
+      let parkAtLayoutSize = { (assignment: FrameAssignment) -> Rect in
+        parkedFrame(assignment.frame, display: monitorSnapshot.physicalFrame,
+          visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
+      }
       let park = { [windows = state.windows] (assignment: FrameAssignment) -> Rect in
         var frame = assignment.frame
         if let size = windows[assignment.windowID]?.frame {
           frame.width = size.width
           frame.height = size.height
         }
-        return parkedFrame(frame, display: monitorSnapshot.physicalFrame,
-          visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
+        return parkAtLayoutSize(FrameAssignment(windowID: assignment.windowID, frame: frame))
       }
       var monitorAssignments: [FrameAssignment] = []
       var monitorBorderAssignments: [FrameAssignment] = []
@@ -108,7 +111,8 @@ extension Daemon {
         let layout = fullLayout.filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) }
         let sizedFrames = layout.map(preserveIntrinsicSize)
         if workspace.id == monitor.activeWorkspace && !overviewParksWindows {
-          ribbonFrames.append(contentsOf: sizedFrames)
+          let inactiveTabs = inactiveTabWindowIDs(workspace.columns)
+          ribbonFrames.append(contentsOf: sizedFrames.filter { !inactiveTabs.contains($0.windowID) })
           let strip = continuousStripFramesForActiveWorkspace(
             sizedFrames,
             viewport: scrollingViewport(
@@ -117,10 +121,13 @@ extension Daemon {
             pinned: pinnedWindowIDs(workspace.columns),
             focused: Set(workspace.columns.indices.contains(workspace.focusedColumn)
               ? workspace.columns[workspace.focusedColumn].windows : []),
-            park: park
+            hidden: inactiveTabs,
+            // A hidden tab waits at its column's size: shown, it only moves, with nothing to redraw.
+            park: { inactiveTabs.contains($0.windowID) ? parkAtLayoutSize($0) : park($0) }
           )
           monitorAssignments.append(contentsOf: strip.frames)
           monitorBorderAssignments.append(contentsOf: strip.frames)
+          monitorHiddenWindowIDs.formUnion(inactiveTabs)
           if workspaceTransition?.monitorID != monitor.id {
             monitorHiddenWindowIDs.formUnion(strip.parkedWindowIDs)
           } else {
@@ -196,6 +203,12 @@ extension Daemon {
     let skipped = additionalSkippedWindowIDs.union(outOfScopeWindowIDs)
       .union(state.nativeFullscreenWindowIDs)
       .union(activelyResizedWindowID.map { Set([$0]) } ?? [])
+    // A tab switch, from a command or from Command-Tab: the new tab lands before the old one parks.
+    // Only what this layout writes counts: a tab skipped here, as on another monitor, waits for its own.
+    let tabs = Set(state.monitors.flatMap(\.workspaces).flatMap { $0.columns.filter(\.isTabbed).flatMap(\.windows) })
+    let shownTabs = shownTabWindowIDs(state.monitors).subtracting(skipped)
+    let switchesTab = !shownTabs.isSubset(of: laidOutShownTabs)
+    laidOutShownTabs = laidOutShownTabs.intersection(tabs.intersection(skipped)).union(shownTabs)
     let platformAssignments =
       asynchronousPositions
       ? assignments.map(roundAnimatedPosition)
@@ -255,6 +268,14 @@ extension Daemon {
           appID: window.appID, title: window.title, frame: assignment.frame))
       }
     ) { first, _ in first }
+    platform.tabIndicators = state.monitors.reduce(into: [:]) { indicators, monitor in
+      for workspace in monitor.workspaces where workspace.id == monitor.activeWorkspace {
+        indicators.merge(tabIndicators(workspace.columns)) { first, _ in first }
+      }
+    }
+    platform.tabProcessIDs = platform.tabIndicators.values.flatMap(\.tabs).reduce(into: [:]) { processIDs, id in
+      processIDs[id] = state.windows[id]?.processID
+    }
     platform.pinnedWindowIDs = Set(state.monitors.flatMap { monitor in
       monitor.workspaces.filter { $0.id == monitor.activeWorkspace }.flatMap { pinnedWindowIDs($0.columns) }
     })
@@ -268,7 +289,7 @@ extension Daemon {
       animated: animated,
       positionsOnly: positionsOnly,
       updateVisibility: updateVisibility ?? !asynchronousPositions,
-      stagesVisibleBeforeParking: stagesVisibleBeforeParking,
+      stagesVisibleBeforeParking: stagesVisibleBeforeParking || switchesTab,
       focusWindowIDAfterCommit: postCommitFocus.windowID,
       focusInputTimestampAfterCommit: postCommitFocus.inputTimestamp,
       cursorWarpWindowIDAfterCommit: postCommitFocus.cursorWarpWindowID,
@@ -294,19 +315,17 @@ extension Daemon {
     if timerFrequencyHz == 0 { scheduleIdleTick() }
     let liveWindowID = activelyResizedWindowID
     let borderConfig = config.decorations.borders
-    // Borders and dims of a display showing a fullscreen Space wait on the desktop Space.
+    // Borders, dims and tab rails of a display showing a fullscreen Space wait on the desktop Space.
+    let fullscreenWindowIDs = platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs)
     let fullscreenSuspendedWindowIDs = Set(borderAssignments.map(\.windowID)).subtracting(
       borderAssignmentsOutsideFullscreen(
-        borderAssignments,
-        fullscreenWindowIDs: platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs),
-        monitorOf: state.monitorID(containing:)
+        borderAssignments, fullscreenWindowIDs: fullscreenWindowIDs, monitorOf: state.monitorID(containing:)
       ).map(\.windowID))
     let floatingWindowIDs = platform.layoutFloatingWindowIDs
     platform.enqueuePresentation {
       $0.borderFloatingWindowIDs = floatingWindowIDs
       // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
-      $0.presentStageWindowBorderSelection(selectedWindowID)
       $0.presentUpdateWindowBorders(
         frames: borderAssignments,
         selectedWindowID: selectedWindowID,
@@ -314,6 +333,13 @@ extension Daemon {
         config: borderConfig
       )
     }
+    let tabPlacements = overviewState.isOpen ? [] : tabIndicatorPlacements(
+      borderAssignmentsOutsideFullscreen(assignments, fullscreenWindowIDs: fullscreenWindowIDs,
+        monitorOf: state.monitorID(containing:)), hidden: hiddenWindowIDs.union(slideHiddenWindowIDs), selectedWindowID: selectedWindowID)
+    let selectTab: @MainActor @Sendable (WindowID) -> Void = { [weak self] windowID in
+      NavigationActor.enqueue { _ = self?.handle("focus-window-id \(windowID.rawValue)") }
+    }
+    platform.enqueuePresentation { $0.presentUpdateTabIndicators(tabPlacements, onSelect: selectTab) }
     platform.updateNativeFullscreenPlaceholders(
       nativeFullscreenPlaceholderAssignments.compactMap { assignment in
         guard let window = state.windows[assignment.windowID],
@@ -396,4 +422,33 @@ func scratchpadRaise(shown: [WindowID], selected: WindowID?, raised: Set<WindowI
   guard let selected, shown.contains(selected) else { return ([], []) }
   let focused = Set(shown)
   return (focused.isSubset(of: raised) ? [] : shown.filter { $0 != selected } + [selected], focused)
+}
+
+extension Daemon {
+  /// An indicator beside each tabbed column whose selected tab shows on an active workspace.
+  func tabIndicatorPlacements(
+    _ assignments: [FrameAssignment], hidden: Set<WindowID>, selectedWindowID: WindowID?
+  ) -> [TabIndicatorPlacement] {
+    let frames = Dictionary(assignments.map { ($0.windowID, $0.frame) }) { first, _ in first }
+    return state.monitors.flatMap { monitor in
+      monitor.workspaces.filter { $0.id == monitor.activeWorkspace }.flatMap { workspace in
+        tabIndicators(workspace.columns).values.compactMap { indicator in
+          let windowID = indicator.selectedWindowID
+          guard !hidden.contains(windowID), !state.nativeFullscreenWindowIDs.contains(windowID),
+            let frame = frames[windowID]
+          else { return nil }
+          let labels = indicator.tabs.map { id in
+            TabIndicatorLabel(title: state.windows[id]?.title ?? "", processID: state.windows[id]?.processID)
+          }
+          return TabIndicatorPlacement(
+            frame: frame, indicator: indicator, focused: windowID == selectedWindowID, labels: labels)
+        }
+      }
+    }.sorted { $0.frame.x < $1.frame.x }
+  }
+}
+
+/// The tab each tabbed column of these monitors shows, on every workspace.
+func shownTabWindowIDs(_ monitors: [Monitor]) -> Set<WindowID> {
+  Set(monitors.flatMap(\.workspaces).flatMap { tabIndicators($0.columns).keys })
 }

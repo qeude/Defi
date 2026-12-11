@@ -180,7 +180,8 @@ private func resumeNativeFullscreenWindow(
     var column = Column(
       window: windowID,
       width: placement.column.width,
-      preMaximizedWidth: placement.column.preMaximizedWidth
+      preMaximizedWidth: placement.column.preMaximizedWidth,
+      display: placement.column.display
     )
     // A pinned window leaving fullscreen pins again unless another column was pinned since.
     if let pin = placement.column.pin, pinnedColumnIndices(workspace.columns).isEmpty {

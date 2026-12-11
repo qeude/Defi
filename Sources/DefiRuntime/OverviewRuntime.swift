@@ -223,7 +223,8 @@ public func applyOverviewDrop(
     var column = Column(
       window: intent.windowID,
       width: sourceColumn?.width ?? .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
-      preMaximizedWidth: sourceColumn?.preMaximizedWidth
+      preMaximizedWidth: sourceColumn?.preMaximizedWidth,
+      display: sourceColumnWasRemoved ? sourceColumn?.display : next.layout(on: destination.monitorID).newColumnDisplay
     )
     scalePixelWidths(in: &column, by: widthScale)
     next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
@@ -251,9 +252,15 @@ public func applyOverviewDrop(
     var windowIndex = requestedWindowIndex
     if sameWorkspace, sourceColumnWasRemoved == false,
       sourceColumnIndex == requestedColumnIndex,
-      let sourceWindowIndex, sourceWindowIndex < windowIndex
+      let sourceWindowIndex
     {
-      windowIndex -= 1
+      if next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
+        .columns[columnIndex].isTabbed
+      {
+        windowIndex = sourceWindowIndex
+      } else if sourceWindowIndex < windowIndex {
+        windowIndex -= 1
+      }
     }
     guard (0...next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
       .columns[columnIndex].windows.count).contains(windowIndex)
@@ -315,7 +322,9 @@ public func applyOverviewDrop(
     } else if !movedTiledColumns.windowIDs.contains(windowID) {
       next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .columns.insert(
-          Column(window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth)),
+          Column(
+            window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
+            display: next.layout(on: destination.monitorID).newColumnDisplay),
           at: auxiliaryColumnInsertionIndex
         )
       auxiliaryColumnInsertionIndex += 1

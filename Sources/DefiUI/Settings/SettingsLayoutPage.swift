@@ -36,6 +36,15 @@ struct LayoutSettingsView: View {
           key: "always_center_single_column", value: model.config.layout.alwaysCenterSingleColumn
         )
           .settingsSearchTarget(.centerLoneColumn)
+        Picker(
+          SettingsOption.newColumns.title,
+          selection: stringBinding(
+            "layout", "default_column_display", model.config.layout.defaultColumnDisplay.rawValue)
+        ) {
+          Text("Stack windows").tag(ColumnDisplay.normal.rawValue)
+          Text("Show as tabs").tag(ColumnDisplay.tabbed.rawValue)
+        }
+        .settingsSearchTarget(.newColumns)
       }
       PresetsSettings(
         title: "Width presets", footer: "Cycle Width switches between these sizes in list order.",

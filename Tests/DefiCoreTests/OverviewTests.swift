@@ -594,6 +594,45 @@ struct OverviewTests {
   }
 
   @Test
+  func `A tabbed column shows its selected tab, and a drop on it adds a tab`() {
+    let ids = (1...3).map { WindowID(rawValue: $0) }
+    let workspace = Workspace(
+      id: WorkspaceID(rawValue: "1"),
+      columns: [
+        Column(windows: [ids[0], ids[1]], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+        Column(window: ids[2], width: .fraction(0.5)),
+      ]
+    )
+    let snapshot = OverviewSnapshot(
+      monitors: [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspace.id)],
+      monitorFrames: [monitorID: monitorFrame],
+      windows: Dictionary(uniqueKeysWithValues: ids.map {
+        ($0, Window(id: $0, appID: "app", title: "window", frame: monitorFrame))
+      })
+    )
+    let projection = projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
+      viewport: OverviewViewport(), layout: LayoutSettings())
+    let cards = projection.workspaces[0].windows
+    #expect(cards.map(\.windowID) == [ids[1], ids[2]])
+    #expect(cards.map(\.tabs) == [[ids[0], ids[1]], []])
+    // The opening and closing animation keeps the tabs on the card.
+    let animated = interpolateOverviewProjection(from: projection, to: projection, progress: 0.5)
+    #expect(animated.workspaces[0].windows.map(\.tabs) == cards.map(\.tabs))
+    let tab = cards[0].frame
+    #expect(
+      overviewDropTarget(
+        at: OverviewPoint(x: tab.x + tab.width / 2, y: tab.y + 1),
+        sourceWindowID: ids[2], projection: projection, snapshot: snapshot
+      ) == .stack(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0, windowIndex: 2)
+    )
+    let selected = projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
+      viewport: OverviewViewport(), layout: LayoutSettings(), shownTab: ids[0])
+    #expect(selected.workspaces[0].windows.map(\.windowID) == [ids[0], ids[2]])
+  }
+
+  @Test
   func `Drop target distinguishes stacks and new columns`() {
     let first = WindowID(rawValue: 1)
     let second = WindowID(rawValue: 2)

@@ -452,7 +452,8 @@ extension MacOSPlatform {
           targetWindowID: request.windowID,
           ownProcessID: ProcessInfo.processInfo.processIdentifier,
           floatingLevel: NSWindow.Level.floating.rawValue, entries: entries,
-          monitorFrames: monitorFrames, knownWindowIDs: knownWindowIDs
+          monitorFrames: monitorFrames, knownWindowIDs: knownWindowIDs,
+          hiddenWindowIDs: borderHiddenWindowIDs.union(lastHiddenWindowIDs)
         )
         refreshWindowBorderStacking(request, stacking: stacking)
         refreshWindowDimElevations(inventory.filter(\.isOnscreen).map {
@@ -471,6 +472,7 @@ extension MacOSPlatform {
         targetFrame: targetFrame,
         monitorFrames: monitorFrames,
         knownWindowIDs: knownWindowIDs,
+        hiddenWindowIDs: borderHiddenWindowIDs.union(lastHiddenWindowIDs),
         onScreen: onScreen
       )
       refreshWindowBorderStacking(request, stacking: stacking)
@@ -529,6 +531,7 @@ extension MacOSPlatform {
     }
     watchBorderAccessibility()
     guard !bordersLackAccessibility else { return }
+    presentStageWindowBorderSelection(selectedWindowID)
     presentRefreshWindowBorders()
     if let ownedWindowID = borderManager.ownedSurfaceWindowID {
       borderBoundsProvider.probe(ownedWindowID: ownedWindowID)
@@ -553,10 +556,29 @@ extension MacOSPlatform {
     let selectedFrame = selectedWindowID.flatMap { windowID in
       resolvedBorderFrame(for: windowID)
     }
-    borderManager.prepareForSelection(
+    let plannedFrame = selectedWindowID.flatMap { windowID in
+      borderFrames.first(where: { $0.windowID == windowID })?.frame
+    }
+    let previousActiveWindowID = borderManager.activeWindowID
+    let previousActiveIsHidden = previousActiveWindowID.map {
+      lastHiddenWindowIDs.contains($0) || borderHiddenWindowIDs.contains($0)
+    } ?? false
+    let keptVisible = borderManager.prepareForSelection(
       selectedWindowID,
-      displayedFrame: selectedFrame
+      displayedFrame: selectedFrame,
+      plannedFrame: plannedFrame,
+      previousActiveIsHidden: previousActiveIsHidden
     )
+    if keptVisible, let selectedWindowID,
+      windowBorderStacking.targetWindowID == previousActiveWindowID
+    {
+      windowBorderStacking = WindowBorderStacking(
+        targetWindowID: selectedWindowID,
+        activeWindowIsFrontmost: windowBorderStacking.activeWindowIsFrontmost,
+        upperBoundWindowID: windowBorderStacking.upperBoundWindowID,
+        upperBoundLevel: windowBorderStacking.upperBoundLevel
+      )
+    }
   }
 
   public func presentCommitWindowBorderSelection(_ selectedWindowID: WindowID?) {
@@ -634,7 +656,7 @@ extension MacOSPlatform {
       !borderFrames.contains(where: { $0.windowID == active })
         || activeIsMinimizedOrHidden(active)
     {
-      presentHideWindowBorders()
+      borderManager.hide()
       return
     }
     let liveGeometryWindowIDs = borderManager.liveGeometryWindowIDs
@@ -643,6 +665,7 @@ extension MacOSPlatform {
       return
     }
     if frameCoordinator.isBusy {
+      let pendingWindowIDs = frameCoordinator.pendingWindowIDs
       let displayedFrames: [WindowID: Rect] = Dictionary(
         uniqueKeysWithValues: liveGeometryWindowIDs.compactMap { windowID in
           guard
@@ -650,6 +673,11 @@ extension MacOSPlatform {
               $0.windowID == windowID
             })
           else { return nil }
+          if pendingWindowIDs.contains(windowID),
+            borderManager.hasVisibleOverlay(for: windowID, at: assignment.frame)
+          {
+            return (windowID, assignment.frame)
+          }
           return (
             windowID,
             displayedBorderFrame(for: assignment, nativeFrame: nil)
@@ -778,8 +806,20 @@ extension MacOSPlatform {
     guard !windowIDs.isEmpty else { return false }
     for windowID in windowIDs { snapshotEngine.recordCachedBorderFrame(for: windowID) }
     let frames = Dictionary(
-      uniqueKeysWithValues: windowIDs.compactMap { windowID in
-        resolvedBorderFrame(for: windowID).map { (windowID, $0) }
+      uniqueKeysWithValues: windowIDs.compactMap { windowID -> (WindowID, Rect)? in
+        guard let resolved = resolvedBorderFrame(for: windowID) else { return nil }
+        // A ring handed off onto an incoming tab stays at its column instead of jumping to the tab's stale parked spot.
+        if let planned = borderFrames.first(where: { $0.windowID == windowID })?.frame,
+          borderManager.hasVisibleOverlay(for: windowID, at: planned),
+          !lastMonitorFrames.isEmpty,
+          lastMonitorFrames.allSatisfy({
+            min(resolved.x + resolved.width, $0.x + $0.width) - max(resolved.x, $0.x) <= parkedSliverWidth + 1
+              || min(resolved.y + resolved.height, $0.y + $0.height) - max(resolved.y, $0.y) <= parkedSliverWidth + 1
+          })
+        {
+          return (windowID, planned)
+        }
+        return (windowID, resolved)
       }
     )
     guard !frames.isEmpty else {
@@ -817,9 +857,23 @@ extension MacOSPlatform {
 
   public func presentHideWindowBorders() {
     borderManager.hide()
+    tabIndicatorManager.hide()
+  }
+
+  /// Shows these tab indicators beside their selected tabs, and a click on one focuses that tab.
+  public func presentUpdateTabIndicators(
+    _ placements: [TabIndicatorPlacement], onSelect: @escaping @MainActor (WindowID) -> Void
+  ) {
+    tabIndicatorManager.onSelect = onSelect
+    tabIndicatorManager.update(placements)
+    // NSApp is nil in tests.
+    guard let appearance = NSApp?.effectiveAppearance else { return }
+    let colors = TabIndicatorColors(appearance: appearance)
+    NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
   }
 
   public func presentSetWindowBordersSuppressed(_ suppressed: Bool) {
+    tabIndicatorManager.isSuppressed = suppressed
     guard borderManager.isSuppressed != suppressed else { return }
     borderManager.setSuppressed(suppressed)
     if suppressed {

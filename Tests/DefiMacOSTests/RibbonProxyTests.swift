@@ -181,6 +181,19 @@ struct RibbonProxyTests {
     #expect(windowProxyDeferredMoves(frames, previous: [:], skipped: [a]).isEmpty)
   }
 
+  @Test func `A tab sent behind the shown one stays under it, and a parked tab stays parked`() {
+    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), c = WindowID(rawValue: 3)
+    let shown = Rect(x: 16, y: 40, width: 484, height: 800)
+    let indicators = tabIndicators([
+      Column(windows: [a, b, c], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+    ])
+    // a was on screen before this layout, c already parked.
+    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [b: shown],
+      previousRibbonFrames: [a: Rect(x: 0, y: 40, width: 500, height: 400)]) == [a: shown])
+    // The shown tab out of this layout: nothing to stay under.
+    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [:], previousRibbonFrames: [a: shown]).isEmpty)
+  }
+
   @Test func aLayoutLimitedToOneDisplayLeavesTheOtherStillOnTheNextFullLayout() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let slot = Rect(x: 0, y: 40, width: 500, height: 800)

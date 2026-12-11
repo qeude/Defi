@@ -416,6 +416,36 @@ func restart(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
   }
 }
 
+/// One column of three tabs: switching at a human pace, then with an app that answers late, and stacking again.
+func tabs(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  // Columns do not open in creation order: three neighbours, read from the layout.
+  let tabs = try bench.columns(try bench.active()).dropFirst().prefix(3).map { try must($0.first, "IndexError") }
+  _ = try must(tabs.count == 3 ? tabs : nil, "IndexError")
+  try bench.command("focus-window-id", String(tabs[1]))
+  try bench.act("tab-join", ["join-window", "left"], expect: tabs[1])
+  try bench.command("focus-window-id", String(tabs[2]))
+  try bench.act("tab-join", ["join-window", "left"], expect: tabs[2])
+  try bench.act("tab-display", ["toggle-column-tabbed-display"], expect: tabs[2])
+  var shown = 2
+  func switchTabs(_ action: String) throws {
+    for _ in 0..<6 {
+      let direction = shown == 0 ? "down" : shown == 2 ? "up" : rng.choice(["up", "down"])
+      shown += direction == "down" ? 1 : -1
+      try bench.act(action, ["focus-window", direction], expect: tabs[shown], pause: rng.uniform(0.2, 0.6))
+    }
+  }
+  for _ in 0..<rounds {
+    try switchTabs("tab-switch")
+    _ = try bench.fixture("a").ask("set-busy", ["delay": 0.12, "period": 0.3])
+    try switchTabs("tab-switch-slow")
+    _ = try bench.fixture("a").ask("set-busy", ["delay": 0, "period": 1])
+    try bench.act("tab-stack", ["toggle-column-tabbed-display"], expect: tabs[shown], pause: 0.3)
+    try bench.act("tab-display", ["toggle-column-tabbed-display"], expect: tabs[shown], pause: 0.3)
+  }
+  try bench.act("tab-stack", ["toggle-column-tabbed-display"], expect: tabs[shown])
+  try bench.act("tab-unjoin", ["unjoin-windows"])
+}
+
 func slow(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
   _ = try bench.fixture("a").ask("set-busy", ["delay": 0.12, "period": 0.3])
   defer { _ = try? bench.fixture("a").ask("set-busy", ["delay": 0, "period": 1]) }
@@ -562,6 +592,6 @@ func appSwitch(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws 
 let scenarios: [(String, Scenario)] = [
   ("columns", columns), ("workspaces", workspaces), ("windows", windows), ("activation", activation),
   ("overview", overview), ("fullscreen", fullscreen), ("restart", restart), ("slow", slow),
-  ("displays", displays), ("settings", settings), ("hidden-close", hiddenClose), ("pinned", pinned),
+  ("displays", displays), ("settings", settings), ("hidden-close", hiddenClose), ("pinned", pinned), ("tabs", tabs),
   ("app-switch", appSwitch), ("requested", requested),
 ]

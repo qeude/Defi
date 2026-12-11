@@ -760,6 +760,26 @@ struct MouseReorderingTests {
   }
 
   @Test
+  func `Dropping on the middle of a tabbed column adds a tab, its edges a column`() throws {
+    var state = try stackedState(stackSize: 2)
+    state.monitors[0].workspaces[0].columns[0].display = .tabbed
+    let dragged = WindowID(rawValue: 3)
+    let host = try heldFrame(WindowID(rawValue: 1), holding: dragged, state: state)
+    #expect(dropTarget(3, host.x + 10, y: host.y + host.height / 2, state: state) == .column(index: 0))
+    let target = try #require(dropTarget(3, host.x + host.width / 2, y: host.y + host.height / 2, state: state))
+    guard case .stack(let stack) = target else { Issue.record("expected a tab, got \(target)"); return }
+    #expect(stack.row == 2)
+    // The new tab takes the whole column, not a stacking band.
+    #expect(mouseDropHintFrame(dragged, target, state: state, viewports: [monitorID: viewport]) == host)
+    #expect(applyMouseDrop(dragged, target, state: &state, viewports: [monitorID: viewport]))
+    let column = try #require(state.monitors[0].workspaces[0].columns.first)
+    #expect(state.monitors[0].workspaces[0].columns.count == 1)
+    #expect(column.windows.map(\.rawValue) == [1, 2, 3])
+    #expect(column.isTabbed)
+    #expect(column.focusedWindow == 2)
+  }
+
+  @Test
   func `Pulling a stacked window sideways out of its column unstacks it`() throws {
     var state = try makeState(windowCount: 3)
     try reduce(.joinWindow(.left), on: monitorID, state: &state)

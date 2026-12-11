@@ -203,6 +203,10 @@ final class RibbonProxyPresenter {
   static var dimFocusChangedAt: CFTimeInterval = 0
   /// Floating windows, which no native dim covers, so their cards stay lit too.
   static var floatingWindowIDs: Set<WindowID> = []
+  static var tabIndicators: [WindowID: TabIndicator] = [:]
+  static var tabIndicatorColors: TabIndicatorColors?
+  /// Each tab's process, whose icon the rail draws; the icons are cached before it is set.
+  static var tabProcessIDs: [WindowID: Int32] = [:]
   static func setDimFocus(_ windowID: WindowID?) {
     guard dimFocus.current != windowID else { return }
     dimFocus = (windowID, dimFocus.current)
@@ -505,9 +509,11 @@ final class RibbonProxyPresenter {
       for sublayer in layer.sublayers ?? [] { sublayer.removeAllAnimations() }
       let styled = style(layer, for: window, selected: window.id == selectedWindowID, dimFrom: dimFrom,
         leaves: !ribbonProxyShows(to, in: layers.root.bounds))
-      // A window parked for the whole motion has no border at rest: its sliver gets none here.
+      // A window parked for the whole motion has no border or tab rail at rest: its sliver gets none here.
       if !ribbonProxyShows(from, in: layers.root.bounds), !ribbonProxyShows(to, in: layers.root.bounds) {
-        layer.sublayers?.first { $0.name == "border" }?.isHidden = true
+        for sublayer in layer.sublayers ?? [] where sublayer.name == "border" || sublayer.name == "tabs" {
+          sublayer.isHidden = true
+        }
       }
       if styled.pictured { pictured += 1 }
       if styled.badged { badged += 1; veiled.insert(window.id) } else { veiled.remove(window.id) }
@@ -518,7 +524,9 @@ final class RibbonProxyPresenter {
       }
       // The active window travels above the windows it crosses, as in Niri.
       let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
-      if window.pinned {
+      if window.tucked {
+        layer.zPosition = -1
+      } else if window.pinned {
         layer.zPosition = 150_000
       } else if window.floats {
         layer.zPosition = 120_000 + (selected ? 10_000 : stacked)
@@ -1591,7 +1599,10 @@ final class RibbonProxyPresenter {
     dim.cornerCurve = .continuous
     let border = CALayer()
     border.name = "border"; border.cornerCurve = .continuous
-    for sublayer in [shadow, content, icon, dim, border] { layer.addSublayer(sublayer) }
+    // A tabbed column's indicator, in the room the column keeps left of the window.
+    let tabs = CALayer()
+    tabs.name = "tabs"
+    for sublayer in [shadow, content, icon, dim, border, tabs] { layer.addSublayer(sublayer) }
     return layer
   }
 
@@ -1611,7 +1622,19 @@ final class RibbonProxyPresenter {
       sublayers["border"]?.isHidden = true
       sublayers["dim"]?.opacity = 0
       sublayers["shadow"]?.isHidden = true
+      sublayers["tabs"]?.isHidden = true
       return (true, false)
+    }
+    if let tabs = sublayers["tabs"] {
+      let indicator = Self.tabIndicators[window.id]
+      tabs.isHidden = indicator == nil || Self.tabIndicatorColors == nil
+      if let indicator, let colors = Self.tabIndicatorColors {
+        tabs.setValue(indicator.tabs.count, forKey: ribbonProxyTabCountKey)
+        tabs.bounds = CGRect(origin: .zero, size: tabRailFrame(count: indicator.tabs.count, windowHeight: window.to.height).size)
+        layoutTabRail(tabs, style: tabRailStyle(indicator, focused: selected, colors: colors),
+          icons: indicator.tabs.map { Self.tabProcessIDs[$0].flatMap(WindowCaptureStore.shared.icon) },
+          colors: colors)
+      }
     }
     sublayers["shadow"]?.isHidden = false
     let picture = WindowCaptureStore.shared.picture(window.id)

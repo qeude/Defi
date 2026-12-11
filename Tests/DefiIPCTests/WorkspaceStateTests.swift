@@ -124,6 +124,16 @@ struct WorkspaceStateTests {
     #expect(pinned.windows.map(\.pinned) == [true])
     #expect(!pinned.occupied)
     #expect(pinned.applications.isEmpty)
+    #expect(pinned.windows.map(\.tab) == [nil])
+    #expect(tiled["tab"] == nil)
+
+    let tabbed = makeWorkspaceStateSnapshot(
+      monitors: [Monitor(id: firstMonitor, workspaces: [Workspace(id: dev, columns: [
+        Column(windows: [windowID, floatingWindowID], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+      ])], activeWorkspace: dev)],
+      windows: windows, displayOrder: [firstMonitor], focusedMonitorID: nil
+    ).monitors[0].workspaces[0]
+    #expect(tabbed.windows.map(\.tab) == ["hidden", "shown"])
   }
 
 }

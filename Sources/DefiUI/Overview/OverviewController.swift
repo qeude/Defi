@@ -1317,7 +1317,7 @@ public final class OverviewController: NSObject {
           of: windowID
         ) ?? 0
         let targetWindowID = targetColumn.windows[
-          min(sourceWindowIndex, targetColumn.windows.count - 1)
+          min(targetColumn.isTabbed ? targetColumn.focusedWindow : sourceWindowIndex, targetColumn.windows.count - 1)
         ]
         return .window(
           windowID: targetWindowID,
@@ -1485,7 +1485,8 @@ public final class OverviewController: NSObject {
       viewport: viewports[panel.monitorID] ?? OverviewViewport(),
       layout: layout,
       zoom: overviewZoom,
-      includeOffscreenContent: includeOffscreenContent
+      includeOffscreenContent: includeOffscreenContent,
+      shownTab: selection?.windowID
     )
   }
 
@@ -2005,7 +2006,9 @@ extension OverviewController: OverviewViewDelegate {
     switch hit {
     case .window(let windowID, let monitorID, let workspaceID):
       guard snapshot.windows[windowID] != nil else { return }
-      selection = .window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID)
+      // A tab icon on the card chooses that tab.
+      let tab = view.tabWindowID(at: point, onCardOf: windowID).flatMap { snapshot.windows[$0] == nil ? nil : $0 }
+      selection = .window(windowID: tab ?? windowID, monitorID: monitorID, workspaceID: workspaceID)
     case .workspace(let monitorID, let workspaceID):
       selection = .workspace(monitorID: monitorID, workspaceID: workspaceID)
     }

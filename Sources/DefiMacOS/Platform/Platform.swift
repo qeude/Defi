@@ -557,6 +557,7 @@ func copyWindowBorderStacking(
   targetFrame: Rect?,
   monitorFrames: [Rect],
   knownWindowIDs: Set<WindowID>,
+  hiddenWindowIDs: Set<WindowID> = [],
   onScreen: [WindowStackEntry]? = nil
 ) -> WindowBorderStacking {
   let canQueryAboveTarget = targetWindowID != nil
@@ -594,7 +595,8 @@ func copyWindowBorderStacking(
     floatingLevel: NSWindow.Level.floating.rawValue,
     entries: entries,
     monitorFrames: monitorFrames,
-    knownWindowIDs: knownWindowIDs
+    knownWindowIDs: knownWindowIDs,
+    hiddenWindowIDs: hiddenWindowIDs
   )
 }
 

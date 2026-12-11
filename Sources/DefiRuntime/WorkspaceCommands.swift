@@ -130,7 +130,8 @@ func moveFocusedSelection(
       transferredColumn = Column(
         window: rootWindowID,
         width: sourceColumn.width,
-        preMaximizedWidth: sourceColumn.preMaximizedWidth
+        preMaximizedWidth: sourceColumn.preMaximizedWidth,
+        display: sourceColumn.windows.count == 1 ? sourceColumn.display : state.layout(on: targetMonitorID).newColumnDisplay
       )
     }
   }

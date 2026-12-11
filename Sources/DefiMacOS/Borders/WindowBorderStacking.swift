@@ -91,7 +91,8 @@ func windowBorderStacking(
   floatingLevel: Int,
   entries: [WindowStackEntry],
   monitorFrames: [Rect] = [],
-  knownWindowIDs: Set<WindowID> = []
+  knownWindowIDs: Set<WindowID> = [],
+  hiddenWindowIDs: Set<WindowID> = []
 ) -> WindowBorderStacking {
   // Defi's surfaces never occlude; its tiled Settings window can still be the target.
   let externalEntries = entries.filter { $0.processID != ownProcessID || $0.windowID == targetWindowID }
@@ -123,7 +124,8 @@ func windowBorderStacking(
   // monitor without covering the target, and keyboard focus does not raise z-order.
   let frontmostNormalWindowID = relevantEntries.first { entry in
     guard entry.layer == NSWindow.Level.normal.rawValue,
-      entry.frame.width * entry.frame.height >= minimumBorderOccludingWindowArea
+      entry.frame.width * entry.frame.height >= minimumBorderOccludingWindowArea,
+      !hiddenWindowIDs.contains(entry.windowID)
     else { return false }
     if entry.windowID == targetWindowID { return true }
     if let targetEntryFrame,

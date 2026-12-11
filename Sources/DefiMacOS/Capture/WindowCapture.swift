@@ -712,12 +712,7 @@ final package class WindowCaptureCache {
 
   private func prepareIcon(_ processID: Int32) {
     guard WindowCaptureStore.shared.icon(processID) == nil else { return }
-    Task.detached(priority: .utility) {
-      var rect = CGRect(x: 0, y: 0, width: 64, height: 64)
-      guard let icon = NSRunningApplication(processIdentifier: processID)?.icon?
-        .cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return }
-      WindowCaptureStore.shared.setIcon(icon, for: processID)
-    }
+    Task.detached(priority: .utility) { _ = applicationIcon(processID) }
   }
 
   // Throttled, not debounced: rapid navigation must not postpone captures
@@ -1041,4 +1036,14 @@ extension Rect {
     x + width > other.x && other.x + other.width > x
       && y + height > other.y && other.y + other.height > y
   }
+}
+
+/// An app's icon, 64 px, shared with the overlay's cards and loaded on first use.
+package func applicationIcon(_ processID: Int32) -> CGImage? {
+  if let icon = WindowCaptureStore.shared.icon(processID) { return icon }
+  var rect = CGRect(x: 0, y: 0, width: 64, height: 64)
+  guard let icon = NSRunningApplication(processIdentifier: processID)?.icon?
+    .cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+  WindowCaptureStore.shared.setIcon(icon, for: processID)
+  return icon
 }

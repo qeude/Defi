@@ -156,6 +156,8 @@ final class Daemon {
   var activeMonitorID: MonitorID?
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
+  /// The tab each tabbed column showed at the last layout: a change is a tab switch, whatever caused it.
+  var laidOutShownTabs: Set<WindowID> = []
   var shouldShutdown = false
   /// A restart: the next daemon takes the windows where they are, so they are not restored.
   var handsOffWindows = false

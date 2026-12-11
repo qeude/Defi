@@ -137,4 +137,17 @@ struct ParkingTests {
       ? frame : Rect(x: -1_199, y: 40, width: 1_200, height: 900)))
     #expect(plan.parkedWindowIDs == (overlap > 1 ? [] : [id]))
   }
+
+  @Test
+  func `Hidden windows park even in full view, a pinned one too`() {
+    let ids = [WindowID(rawValue: 1), WindowID(rawValue: 2)]
+    let frame = Rect(x: 100, y: 40, width: 1_200, height: 900)
+    let plan = continuousStripFramesForActiveWorkspace(
+      ids.map { FrameAssignment(windowID: $0, frame: frame) },
+      viewport: external.frame, pinned: Set(ids), hidden: [ids[1]],
+      park: { park($0.frame, on: external, among: []) }
+    )
+    #expect(plan.parkedWindowIDs == [ids[1]])
+    #expect(plan.frames[0].frame == frame)
+  }
 }

@@ -48,6 +48,15 @@ public final class MacOSPlatform {
   public var layoutFloatingWindowIDs: Set<WindowID> = [] {
     didSet { RibbonProxyPresenter.floatingWindowIDs = layoutFloatingWindowIDs }
   }
+  /// The tab indicators of the active workspaces, keyed by their selected tab, which the overlay
+  /// draws beside that tab while it moves.
+  public var tabIndicators: [WindowID: TabIndicator] = [:] {
+    didSet { RibbonProxyPresenter.tabIndicators = tabIndicators }
+  }
+  /// Each of those tabs' process, whose icon the overlay draws on the rail.
+  public var tabProcessIDs: [WindowID: Int32] = [:] {
+    didSet { RibbonProxyPresenter.tabProcessIDs = tabProcessIDs }
+  }
   /// Scratchpad windows, which slide in from above the screen as they show and back up as they park.
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
@@ -509,6 +518,7 @@ public final class MacOSPlatform {
 
 
   @MainActor lazy var borderManager = WindowBorderManager()
+  @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider
