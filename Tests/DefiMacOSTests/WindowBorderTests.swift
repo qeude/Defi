@@ -787,13 +787,16 @@ struct WindowBorderTests {
     let panels = NSApp.windows.filter {
       manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber))
     }
-    let paths = panels.map { $0.contentView?.layer?.sublayers?.first as? CAShapeLayer }
-      .compactMap { $0?.path }
-    #expect(paths.count == 4)
+    let layers = panels.compactMap { $0.contentView?.layer?.sublayers?.first }
+    let initialFrames = layers.map(\.frame)
+    #expect(layers.count == 4)
+    #expect(layers.allSatisfy { $0.cornerCurve == .continuous && $0.borderWidth == style.width })
     let translated = Rect(x: 180, y: 130, width: 800, height: 600)
     manager.updateGeometry(frames: [first: translated], style: style)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let pixels = manager.performance.estimatedSurfacePixels
     manager.prepareForSelection(second, displayedFrame: translated)
@@ -801,13 +804,15 @@ struct WindowBorderTests {
     #expect(manager.activeWindowID == second)
     #expect(manager.performance.allocated == 1)
     #expect(manager.performance.estimatedSurfacePixels == pixels)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let resized = Rect(x: 180, y: 130, width: 900, height: 650)
     #expect(manager.updateGeometry(frames: [second: resized], style: style))
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path !== path)
+    for (panel, initialFrame) in zip(panels, initialFrames) {
+      #expect(panel.contentView?.layer?.sublayers?.first?.frame != initialFrame)
     }
     #expect(!manager.updateGeometry(frames: [second: resized], style: style))
     // Reassert native geometry if AppKit moved one of our panels independently.
