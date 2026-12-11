@@ -172,7 +172,7 @@ struct MenuBarTests {
       MenuColumn(x: 500, width: 500, windows: 2, windowID: 12),
       MenuColumn(x: 1000, width: 330, windows: 1, windowID: 13)]
     let monitor = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
-      columns: columns, focusedColumn: 1, stripWidth: 1000)
+      columns: columns, focusedColumn: 1, screenWidth: 1000)
     let layout = menuBarColumnsLayout(monitor, maxWidth: 60)
     #expect(layout.bars.map(\.alpha) == [0.28, 1, 0.55, 0.28])
     #expect(layout.frame.minX < layout.bars[1].rect.minX && layout.bars[2].rect.maxX < layout.frame.maxX)
@@ -181,21 +181,28 @@ struct MenuBarTests {
     // A click near the edge of a wide bar stays on it, even when a narrow neighbor's middle is closer.
     let edge = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: [MenuColumn(x: 0, width: 2000, windows: 1, windowID: 1), MenuColumn(x: 2000, width: 100, windows: 1, windowID: 2)],
-      focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(edge.windowID(atX: edge.bars[0].rect.maxX - 0.5) == 1)
 
     // A column half off the left edge: the frame starts in its middle, not at the focused one.
     let partial = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: [MenuColumn(x: -250, width: 500, windows: 1, windowID: 1), MenuColumn(x: 250, width: 750, windows: 1, windowID: 2)],
-      focusedColumn: 1, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 1, screenWidth: 1000), maxWidth: 60)
     #expect(abs(partial.frame.minX - (partial.bars[0].rect.midX - 1.5)) < 0.01)
     #expect(abs(partial.frame.maxX - (partial.bars[1].rect.maxX + 1.5)) < 0.01)
+
+    // A maximized window between gaps, its neighbor settled 0.2 points wider: the frame hugs it evenly.
+    let maximized = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+      columns: [MenuColumn(x: -1207, width: 1201.2, windows: 1, windowID: 1), MenuColumn(x: 6, width: 1504, windows: 1, windowID: 2)],
+      focusedColumn: 1, screenWidth: 1512), maxWidth: 30)
+    #expect(abs((maximized.bars[1].rect.minX - maximized.frame.minX)
+      - (maximized.frame.maxX - maximized.bars[1].rect.maxX)) < 0.1)
 
     // Scrolling slides the frame over the bars; a new column fades in.
     let scrolled = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows, windowID: $0.windowID) }
         + [MenuColumn(x: 830, width: 300, windows: 1, windowID: 14)],
-      focusedColumn: 2, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 2, screenWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
     let halfway = interpolate(layout, scrolled, 0.5)
     // The image keeps its widest size and right-aligns its content, so the item lays out once.
@@ -206,13 +213,13 @@ struct MenuBarTests {
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
     let crowded = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(crowded.size.width <= 60)
     let wide = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, stripWidth: 1000), maxWidth: 120)
+      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, screenWidth: 1000), maxWidth: 120)
     #expect(wide.size.width > crowded.size.width && wide.size.width <= 120)
     let packed = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: many, focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(packed.bars.allSatisfy { $0.rect.width >= 2 })
     #expect(menuBarColumnsLayout(nil, maxWidth: 60).bars.isEmpty)
   }

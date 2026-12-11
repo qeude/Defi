@@ -30,20 +30,20 @@ private let menuBarColumnsPerScreen: CGFloat = 18
 
 func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat, increaseContrast: Bool = false) -> MenuBarColumnsLayout {
   let height: CGFloat = 18
-  guard let monitor, !monitor.columns.isEmpty, monitor.stripWidth > 0 else {
+  guard let monitor, !monitor.columns.isEmpty, monitor.screenWidth > 0 else {
     return MenuBarColumnsLayout(size: CGSize(width: 12, height: height), bars: [],
       frame: CGRect(x: 1, y: 0.75, width: 10, height: 16.5))
   }
   let columns = monitor.columns
   let total = columns.reduce(0) { $0 + $1.width }
   let room = maxWidth - 2 * menuBarColumnPadding - menuBarColumnGap * CGFloat(columns.count - 1)
-  let scale = min(menuBarColumnsPerScreen / monitor.stripWidth, max(room, 0) / max(total, 1))
+  let scale = min(menuBarColumnsPerScreen / monitor.screenWidth, max(room, 0) / max(total, 1))
   var x = menuBarColumnPadding
   var bars: [MenuBarColumnsLayout.Bar] = []
   for (index, column) in columns.enumerated() {
     let rect = CGRect(x: x, y: 3, width: max(menuBarColumnMinimum, column.width * scale), height: 12)
     let center = column.x + column.width / 2
-    let onScreen = center > 0 && center < monitor.stripWidth
+    let onScreen = center > 0 && center < monitor.screenWidth
     var alpha = menuBarContrastAlpha(onScreen ? 0.55 : 0.28, increaseContrast: increaseContrast)
     if index == monitor.focusedColumn { alpha = 1 }
     bars.append(.init(windowID: column.windowID, rect: rect, windows: column.windows, alpha: alpha))
@@ -57,8 +57,8 @@ func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat, increaseCo
     for (column, bar) in zip(columns, bars) {
       if point < column.x {
         guard let previous, column.x > previous.end else { return bar.rect.minX - CGFloat(column.x - point) * scale }
-        let t = CGFloat((point - previous.end) / (column.x - previous.end))
-        return previous.maxX + max(0, t) * (bar.rect.minX - previous.maxX)
+        // A screen edge between two windows frames the whole column on screen.
+        return leading ? bar.rect.minX : previous.maxX
       }
       if leading ? point < column.x + column.width : point <= column.x + column.width {
         return bar.rect.minX + CGFloat((point - column.x) / max(column.width, 1)) * bar.rect.width
@@ -68,7 +68,7 @@ func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat, increaseCo
     return bars[bars.count - 1].rect.maxX + CGFloat(point - (previous?.end ?? 0)) * scale
   }
   let minX = max(0.75, imageX(0, leading: true) - 1.5)
-  let maxX = min(width - 0.75, imageX(monitor.stripWidth, leading: false) + 1.5)
+  let maxX = min(width - 0.75, imageX(monitor.screenWidth, leading: false) + 1.5)
   return MenuBarColumnsLayout(
     size: CGSize(width: width, height: height), bars: bars,
     frame: CGRect(x: minX, y: 0.75, width: max(maxX - minX, 3), height: 16.5))

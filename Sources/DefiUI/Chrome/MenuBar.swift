@@ -25,14 +25,14 @@ public struct MenuMonitor: Equatable, Sendable {
   public let isFocused: Bool
   public let activeWorkspace: String
   public let workspaces: [MenuWorkspace]
-  /// Columns of the active workspace at their target scroll, in points from the strip's left edge.
+  /// The focused windows of the active workspace's columns at their target scroll, in points from the screen's left edge.
   public let columns: [MenuColumn]
   public let focusedColumn: Int?
-  public let stripWidth: Double
+  public let screenWidth: Double
 
   public init(
     id: UInt64, isFocused: Bool, activeWorkspace: String, workspaces: [MenuWorkspace],
-    columns: [MenuColumn] = [], focusedColumn: Int? = nil, stripWidth: Double = 0
+    columns: [MenuColumn] = [], focusedColumn: Int? = nil, screenWidth: Double = 0
   ) {
     self.id = id
     self.isFocused = isFocused
@@ -40,7 +40,7 @@ public struct MenuMonitor: Equatable, Sendable {
     self.workspaces = workspaces
     self.columns = columns
     self.focusedColumn = focusedColumn
-    self.stripWidth = stripWidth
+    self.screenWidth = screenWidth
   }
 }
 

@@ -72,7 +72,7 @@ struct SettingsMenuBarPreview: View {
     let columns = [MenuColumn(x: -300, width: 500, windows: 1, windowID: 1),
       MenuColumn(x: 220, width: 700, windows: 2, windowID: 2), MenuColumn(x: 940, width: 520, windows: 1, windowID: 3)]
     let main = MenuMonitor(id: 1, isFocused: true, activeWorkspace: workspaces[0].id, workspaces: workspaces,
-      columns: columns, focusedColumn: 1, stripWidth: 1440)
+      columns: columns, focusedColumn: 1, screenWidth: 1440)
     guard displays > 1, config.menuBar.show == .all else { return [main] }
     let second = MenuWorkspace(id: "display-2", label: "2", position: 1)
     return [main, MenuMonitor(id: 2, isFocused: false, activeWorkspace: second.id, workspaces: [second])]
