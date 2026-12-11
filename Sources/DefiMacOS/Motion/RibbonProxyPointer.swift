@@ -240,14 +240,14 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   func move(to point: CGPoint, at time: CFTimeInterval? = nil) {
     guard let (current, guests, input, generation) = lock.withLock({
       () -> (Mode, [(layer: CALayer, area: Rect)], CGPoint, UInt64)? in
-      guard let mode else { return nil }
+      guard let activeMode = self.mode else { return nil }
       var input = point
-      if case .pan(let pan) = mode {
-        input = CGPoint(x: panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0, y: 0)
+      if case .pan(let pan) = activeMode {
+        input = CGPoint(x: self.panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0, y: 0)
       } else if let time {
-        pointerFrame = (point, time)
+        self.pointerFrame = (point, time)
       }
-      return input == drawnInput ? nil : (mode, guests, input, modeGeneration)
+      return input == self.drawnInput ? nil : (activeMode, self.guests, input, self.modeGeneration)
     })
     else { return }
     var mode = current
