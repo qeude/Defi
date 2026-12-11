@@ -116,7 +116,7 @@ final class SettingsSearchViewTests: XCTestCase {
     for (offset, character) in "cen".enumerated() {
       let editor = try XCTUnwrap(search.currentEditor() as? NSTextView, "Focus left the field before character \(offset + 1)")
       editor.insertText(String(character), replacementRange: NSRange(location: offset, length: 0))
-      _ = converge({ false }, timeout: 0.2)
+      _ = converge({ false }, timeout: 0.05)
     }
     XCTAssertEqual(search.stringValue, "cen")
     XCTAssertNotNil(search.currentEditor(), "The results appearing must not take focus from the search field")

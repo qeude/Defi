@@ -138,6 +138,13 @@ extension Daemon {
   }
 
   private func applyOverviewToggle(_ request: OverviewToggleRequest) {
+    if platform.simulatedBackend != nil {
+      guard overviewToggleState.beginApplying(request) else { return }
+      overviewState.isOpen = request.isOpen
+      overviewState.usesWorkspaceParking = false
+      overviewToggleState.finishApplying(request, actualIsOpen: request.isOpen)
+      return
+    }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
     DispatchQueue.main.async { [self] in
       guard overviewToggleState.beginApplying(request) else { return }
@@ -168,6 +175,7 @@ extension Daemon {
   }
 
   private func presentOverview() {
+    guard platform.simulatedBackend == nil else { return }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
     DispatchQueue.main.async { [self] in
       let controller = overviewController ?? makeOverviewController()
@@ -190,6 +198,13 @@ extension Daemon {
 
   func closeOverview() {
     let request = overviewToggleState.requestClose()
+    if platform.simulatedBackend != nil {
+      guard overviewToggleState.beginApplying(request) else { return }
+      overviewState.isOpen = false
+      overviewState.usesWorkspaceParking = false
+      overviewToggleState.finishApplying(request, actualIsOpen: false)
+      return
+    }
     DispatchQueue.main.async { [self] in
       guard overviewToggleState.beginApplying(request) else { return }
       overviewController?.close()

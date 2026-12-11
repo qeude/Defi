@@ -93,6 +93,7 @@ extension MacOSPlatform {
   public nonisolated func enqueuePresentation(
     _ effect: @escaping @MainActor @Sendable (MacOSPlatform) -> Void
   ) {
+    guard !suppressesPresentation.load(ordering: .relaxed) else { return }
     DispatchQueue.main.async { [self] in
       effect(self)
       publishPresentationStatus()
