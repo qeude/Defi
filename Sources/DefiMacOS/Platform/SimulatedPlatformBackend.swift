@@ -22,6 +22,8 @@ package protocol SimulatedPlatformBackend: AnyObject {
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
   ) -> NativeFocusRequestID
 
+  func cancelFocus(_ requestID: NativeFocusRequestID) -> Bool
+
   func pressCloseButton(_ windowID: WindowID) -> Bool
 
   func windowServerFrame(_ windowID: WindowID) -> Rect?

@@ -291,6 +291,15 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     entry.completion?(result)
   }
 
+  func cancelFocus(_ requestID: NativeFocusRequestID) -> Bool {
+    guard let index = pendingFocusCompletions.firstIndex(where: { $0.requestID == requestID }) else {
+      return false
+    }
+    let entry = pendingFocusCompletions.remove(at: index)
+    entry.completion?(.cancelled)
+    return true
+  }
+
   func pressCloseButton(_ windowID: WindowID) -> Bool {
     guard let window = windows[windowID] else { return false }
     if !window.refusesClose {

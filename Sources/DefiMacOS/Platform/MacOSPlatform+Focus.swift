@@ -310,6 +310,7 @@ extension MacOSPlatform {
     _ requestID: NativeFocusRequestID,
     recoveringTo windowID: WindowID? = nil
   ) -> Bool {
+    if let simulatedBackend { return simulatedBackend.cancelFocus(requestID) }
     let fallback = windowID.flatMap { fallbackWindowID in
       processIDs[fallbackWindowID].map {
         NativeFocusRecoveryFallback(
