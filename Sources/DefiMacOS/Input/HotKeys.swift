@@ -618,7 +618,7 @@ final class InputMonitor: @unchecked Sendable {
       overviewSlipWatchdog?.cancel()
       overviewSlipWatchdog = nil
       if let ended = overviewSwipe?.cancelIfActive(
-        at: timestamp, overviewOpen: lock.withLock { overviewModeEnabled })
+        at: timestamp, overviewOpen: lock.withLock { self.overviewModeEnabled })
       {
         deliverOverviewSwipe(ended)
       }
@@ -698,7 +698,7 @@ final class InputMonitor: @unchecked Sendable {
       // Without a modifier held or the sheet shown, a key or a click changes nothing in its
       // state (flag changes already cleared it): plain typing and clicks stay on this thread.
       let modifiersHeld = hotKeyModifierBits(event.flags) != 0
-      if modifiersHeld || lock.withLock({ cheatsheetVisible }) {
+      if modifiersHeld || lock.withLock({ self.cheatsheetVisible }) {
         deliverCheatsheet(type == .keyDown ? .keyDown(modifiersHeld: modifiersHeld) : .dismiss)
       }
     }
