@@ -200,31 +200,57 @@ final class WindowBorderManager {
     overlay.setStacking(stacking)
   }
 
+  private func framesMatch(_ a: Rect, _ b: Rect) -> Bool {
+    abs(a.x - b.x) + abs(a.y - b.y) + abs(a.width - b.width) + abs(a.height - b.height) <= 1
+  }
+
+  func hasVisibleOverlay(for windowID: WindowID, at frame: Rect) -> Bool {
+    guard let overlay = overlays[windowID], overlay.isVisible, let current = overlay.frame else { return false }
+    return framesMatch(current, frame)
+  }
+
+  @discardableResult
   func prepareForSelection(
     _ windowID: WindowID?,
-    displayedFrame: Rect?
-  ) {
-    guard !isSuppressed, activeWindowID != windowID else { return }
+    displayedFrame: Rect?,
+    plannedFrame: Rect? = nil,
+    previousActiveIsHidden: Bool = false
+  ) -> Bool {
+    guard !isSuppressed, activeWindowID != windowID else { return false }
     let previousActiveWindowID = activeWindowID
     activeWindowID = windowID
     var handedOff = false
+    var keptVisible = false
     guard let style = lastPlan?.style else {
-      return
+      return false
     }
     if let previousActiveWindowID,
       let overlay = overlays[previousActiveWindowID],
       overlay.isVisible
     {
-      if !style.inactiveEnabled, style.inactiveDim == 0, style.enabled, style.width > 0,
+      let canReuseForActive = (!style.inactiveEnabled && style.inactiveDim == 0) || previousActiveIsHidden
+      let handoffFrame = plannedFrame ?? displayedFrame
+      if canReuseForActive, style.enabled, style.width > 0,
         windowBorderAlpha(of: style.activeColor) > 0,
-        let windowID, displayedFrame != nil, overlays[windowID] == nil
+        let windowID, let handoffFrame, overlays[windowID]?.isVisible != true
       {
-        overlay.retarget(to: windowID, preservingBacking: true)
+        if let dormant = overlays.removeValue(forKey: windowID) {
+          dormant.setOrderingSuspended(false)
+          dormant.spaceDidSettle()
+          if spareOverlays.count < 4 { spareOverlays.append(dormant) } else { dormant.close() }
+        }
+        // A tab switch keeps the active ring at the column's frame instead of blinking off.
+        let sameFrame = previousActiveIsHidden && overlay.opacity > 0
+          && (overlay.frame.map { framesMatch($0, handoffFrame) } ?? false)
+        overlay.retarget(to: windowID, preservingBacking: true, keepingVisible: sameFrame)
         overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
         overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
         overlays[previousActiveWindowID] = nil
         overlays[windowID] = overlay
         handedOff = true
+        keptVisible = sameFrame
+      } else if previousActiveIsHidden {
+        overlay.hide()
       } else {
         overlay.setStacking(.inactive(for: previousActiveWindowID))
         let floating = lastPlan?.floating.contains(previousActiveWindowID) == true
@@ -239,7 +265,7 @@ final class WindowBorderManager {
       }
     }
     if let windowID { overlays[windowID]?.setDim(0, animated: false) }
-    if style.enabled,
+    if !keptVisible, style.enabled,
       style.width > 0,
       windowBorderAlpha(of: style.activeColor) > 0,
       let windowID,
@@ -264,6 +290,7 @@ final class WindowBorderManager {
       overlay.prepareReveal(to: style.activeColor)
     }
     compositorCommitPending = true
+    return keptVisible
   }
 
   @discardableResult

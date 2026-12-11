@@ -38,6 +38,8 @@ final class BorderOverlay {
 
   var isVisible: Bool { visible }
 
+  var frame: Rect? { windowFrame }
+
   var estimatedSurfacePixels: Int {
     surfaces.reduce(0) { $0 + $1.estimatedSurfacePixels }
   }
@@ -106,8 +108,10 @@ final class BorderOverlay {
   /// Off-screen panels count: they cannot fade in.
   var isOnActiveSpace: Bool { surfaces.allSatisfy(\.panelIsOnActiveSpace) }
 
-  func retarget(to windowID: WindowID, preservingBacking: Bool = false) {
-    if preservingBacking {
+  func retarget(to windowID: WindowID, preservingBacking: Bool = false, keepingVisible: Bool = false) {
+    if preservingBacking, keepingVisible {
+      pendingOpacityReveal = nil
+    } else if preservingBacking {
       // Reuse only during a synchronous selection handoff, never as a hidden cache.
       for segment in surfaces { segment.makeTransparent() }
       opacityValue = 0

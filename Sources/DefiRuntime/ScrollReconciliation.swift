@@ -166,7 +166,7 @@ public func learnStackedWindowHeight(
   else { return false }
   let column = workspace.columns[columnIndex]
   let windowIDs = column.windows.filter { !state.nativeFullscreenWindowIDs.contains($0) }
-  guard windowIDs.count > 1, let index = windowIDs.firstIndex(of: windowID),
+  guard !column.isTabbed, windowIDs.count > 1, let index = windowIDs.firstIndex(of: windowID),
     let target = computeLayout(
       workspace: workspace,
       viewport: viewport,
@@ -290,7 +290,7 @@ private func tiledWindowWidthLearning(
       case .pixels(let width):
         configuredSlotWidth = width
       }
-      let gaps = horizontalGaps(settings: state.layout)
+      let gaps = columnHorizontalGaps(workspace.columns[columnIndex], settings: state.layout)
       let minimumTiledWidth = workspace.columns[columnIndex].windows.compactMap {
         state.windows[$0]?.minimumTiledWidth
       }.max().map { $0 + gaps } ?? 0

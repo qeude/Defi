@@ -50,8 +50,11 @@ public struct MenuColumn: Equatable, Sendable {
   public let windows: Int
   /// The window a click on this column focuses.
   public let windowID: UInt64
+  /// A tabbed column, which shows one window at a time.
+  public let tabbed: Bool
 
-  public init(x: Double, width: Double, windows: Int, windowID: UInt64) {
+  public init(x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false) {
+    self.tabbed = tabbed
     self.x = x
     self.width = width
     self.windows = windows

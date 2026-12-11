@@ -392,6 +392,7 @@ public struct Config: Equatable, Sendable {
       "\(modifier)-period": "unjoin-windows",
       "\(modifier)-semicolon": "join-window left",
       "\(modifier)-quote": "join-window right",
+      "\(modifier)-w": "toggle-column-tabbed-display",
       "\(modifier)-r": "cycle-width next",
       "\(modifier)-minus": "cycle-width previous",
       "\(modifier)-equal": "cycle-width next",

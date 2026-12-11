@@ -71,6 +71,8 @@ public enum Command: Equatable, Codable, Sendable {
   case centerVisibleColumns
   /// Pins the focused column to an edge, or returns it to the strip from that edge.
   case pinColumn(ColumnPin)
+  /// Shows the focused column as tabs, one window at a time, or as a stack again.
+  case toggleColumnTabbedDisplay
   case toggleFloating
   /// Adds the focused window to the scratchpad, or takes it out.
   case toggleScratchpadWindow
@@ -96,7 +98,7 @@ public enum Command: Equatable, Codable, Sendable {
     case .toggleScratchpad:
       return CommandEffects(
         resizesManagedLayout: true, explicitlyFocusesFloating: true, movesWindowsAcrossMonitors: true)
-    case .pinColumn:
+    case .pinColumn, .toggleColumnTabbedDisplay:
       return CommandEffects(editsSelectedLayout: true, resizesManagedLayout: true)
     case .joinWindow, .unjoinWindows, .consumeOrExpelWindow, .swapWindow,
       .setWindowHeight, .resetWindowHeight, .switchPresetWindowHeight:

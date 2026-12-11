@@ -974,6 +974,7 @@ extension Daemon {
             updateVisibility: true,
             positionTimeoutSeconds: 0.05,
             positionsOnly: speculativeRibbonNavigation,
+            // A new tab lands over the old one before the old one parks, so the column never shows empty.
             stagesVisibleBeforeParking: switchesWorkspace,
             postCommitFocus: postCommitFocus,
             forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,

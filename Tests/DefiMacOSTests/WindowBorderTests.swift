@@ -184,6 +184,18 @@ struct WindowBorderTests {
     manager.prepareForSelection(one, displayedFrame: displayed[one])
     manager.revealPendingBorders()
     #expect(manager.dimmedWindowIDs.isEmpty)
+
+    // Switching tabs hides the previous tab and hands off the ring in place without dimming it.
+    let tabFrame = displayed[one]!
+    manager.sync(
+      planWindowBorders(frames: [FrameAssignment(windowID: one, frame: tabFrame)], selectedWindowID: one,
+        hiddenWindowIDs: [two], monitorFrames: [monitor], style: dimStyle),
+      displayedFrames: [one: tabFrame], stacking: frontmostStacking(for: one))
+    manager.prepareForSelection(
+      two, displayedFrame: Rect(x: -399, y: 100, width: 400, height: 600),
+      plannedFrame: tabFrame, previousActiveIsHidden: true)
+    #expect(manager.dimmedWindowIDs.isEmpty)
+    #expect(manager.showsActiveRing(for: two))
   }
 
   @Test

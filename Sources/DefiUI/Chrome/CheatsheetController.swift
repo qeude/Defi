@@ -252,6 +252,7 @@ private let shortcutLabels: [(command: String, label: String)] = [
   ("maximize-column", "Maximize column"), ("set-column-width", "Set width"),
   ("expand-column-to-available-width", "Fill free width"),
   ("pin-column left", "Pin column left"), ("pin-column right", "Pin column right"),
+  ("toggle-column-tabbed-display", "Tabs or stack"),
   ("set-window-height", "Window height"), ("switch-preset-window-height", "Next window height"),
   ("reset-window-height", "Even window heights"),
   ("toggle-floating", "Float or tile window"),

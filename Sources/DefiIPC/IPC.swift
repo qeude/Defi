@@ -109,6 +109,8 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let pinned: Bool
   public let selected: Bool
   public let nativeFullscreen: Bool
+  /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
+  public var tab: String? = nil
 }
 
 public func makeWorkspaceStateSnapshot(
@@ -133,13 +135,17 @@ public func makeWorkspaceStateSnapshot(
             active ? workspace.selectedWindowID.flatMap { windows[$0] } : nil
           var workspaceWindows: [WorkspaceWindowSnapshot] = []
           let pinned = Set(workspace.columns.filter { $0.pin != nil }.flatMap(\.windows))
+          let tabs = Dictionary(workspace.columns.filter(\.isTabbed).flatMap { column in
+            column.windows.enumerated().map { ($0.element, $0.offset == column.focusedWindow ? "shown" : "hidden") }
+          }) { first, _ in first }
           forEachWorkspaceWindow(in: workspace) { windowID, column, row in
             guard let window = windows[windowID] else { return }
             workspaceWindows.append(WorkspaceWindowSnapshot(
               id: windowID.rawValue, appID: window.appID, column: column, row: row,
               floating: column == nil, pinned: pinned.contains(windowID),
               selected: windowID == selectedWindow?.id,
-              nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID)
+              nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
+              tab: tabs[windowID]
             ))
           }
           return WorkspaceSnapshot(

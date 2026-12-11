@@ -145,6 +145,10 @@ func analyze(_ out: URL) throws -> JSON {
         Frame(t: f.t, d: f.d, rows: f.rows.map { row in row.filter { !stillHidden.contains($0.label) } })
       }
       judgeMotion(action, seq, width, a, instant)
+      if (action["action"].string ?? "").hasPrefix("tab-") {
+        let prior = frames.last { $0.d == display && $0.t < t0 - 0.05 }.map { [$0] } ?? []
+        judgeTabGap(action, prior + seq, creates, a)
+      }
       if action["action"].string == "app-switch" {
         // The camera logs changes only: the last frame before the action shows what was on screen.
         let prior = frames.last { $0.d == display && $0.t < t0 - 0.05 }.map { [$0] } ?? []
@@ -233,6 +237,26 @@ func viewShift(_ action: JSON, _ frames: [Frame], _ t1: Double, _ a: Analysis) {
   if was != now {
     a.defect(action["scenario"].string ?? "", "view_shift",
              ["action": action["action"], "t": action["t"], "before": JSON(was.sorted()), "after": JSON(now.sorted())])
+  }
+}
+
+/// A tabbed column always shows a tab: where the shown tab lands, the desk never shows for more than a frame.
+func judgeTabGap(_ action: JSON, _ frames: [Frame], _ creates: [JSON], _ a: Analysis) {
+  guard let label = creates.last(where: { $0["window"] == action["expect"] })?["label"].string,
+    let landed = frames.last?.rows[1].filter({ $0.label == label && $0.width >= 30 }).max(by: { $0.width < $1.width })
+  else { return }
+  let x = (landed.x0.double + landed.x1.double) / 2
+  var gap = 0.0, bareSince: Double?
+  for f in frames {
+    if f.rows[1].contains(where: { $0.width >= 30 && $0.x0.double <= x && x <= $0.x1.double }) {
+      if let since = bareSince { gap = max(gap, f.t - since); bareSince = nil }
+    } else if bareSince == nil {
+      bareSince = f.t
+    }
+  }
+  if gap > 0.02 {
+    a.defect(action["scenario"].string ?? "", "tab_gap",
+             ["action": action["action"], "t": action["t"], "ms": JSON(pythonRound(gap * 1000))])
   }
 }
 

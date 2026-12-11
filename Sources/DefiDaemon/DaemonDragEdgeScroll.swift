@@ -162,6 +162,7 @@ extension Daemon {
       .first { $0.id == edge.anchor.workspaceID }
     let windowIDs = workspace.map {
       Set($0.columns.flatMap(\.windows)).subtracting(pinnedWindowIDs($0.columns))
+        .subtracting(inactiveTabWindowIDs($0.columns))
     } ?? []
     let strip = viewports[edge.anchor.monitorID].map {
       scrollingStripWidth(workspace?.columns ?? [], viewport: $0, windowsByID: state.windows,

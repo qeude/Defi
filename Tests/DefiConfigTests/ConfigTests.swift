@@ -169,6 +169,7 @@ struct ConfigTests {
     ("[layout.monitors.\"DELL U3818DW\"]\ndefault_column_width = 0", .invalidValue("layout.monitors.DELL U3818DW.default_column_width")),
     ("[layout.monitors.LG]\npreset_column_widths = []", .invalidValue("layout.monitors.LG.preset_column_widths")),
     ("[layout.monitors.LG]\npreset_column_widths = [1.5]", .invalidValue("layout.monitors.LG.preset_column_widths")),
+    ("[layout]\ndefault_column_display = \"tabs\"", .invalidValue("layout.default_column_display")),
     ("[layout]\nreserved_top = -1", .invalidValue("layout.reserved_top")),
     ("[layout]\nreserved_top = 513", .invalidValue("layout.reserved_top")),
     ("\(rule) = 0", .invalidValue("rules.initial_column_width")),
@@ -326,6 +327,12 @@ struct ConfigTests {
       .centerFocusedColumn == expected)
   }
 
+  @Test(arguments: ColumnDisplay.allCases)
+  func decodesDefaultColumnDisplay(display: ColumnDisplay) throws {
+    #expect(try Config.decode(Data("[layout]\ndefault_column_display = \"\(display.rawValue)\"".utf8)).layout
+      .defaultColumnDisplay == display)
+  }
+
   @Test(arguments: [("true", true), ("false", false)])
   func decodesAlwaysCenterSingleColumn(value: String, expected: Bool) throws {
     #expect(try Config.decode(Data("[layout]\nalways_center_single_column = \(value)".utf8)).layout
@@ -367,6 +374,7 @@ struct ConfigTests {
     #expect(config.keys["mod-3"] == "focus-workspace-position 3")
     #expect(config.keys["mod-minus"] == "cycle-width previous")
     #expect(config.keys["mod-equal"] == "cycle-width next")
+    #expect(config.keys["mod-w"] == "toggle-column-tabbed-display")
     #expect(config.keys["mod-f"] == "maximize-column")
     #expect(config.keys["mod-c"] == "center-column")
     #expect(config.keys["mod-p"] == "pin-column left")

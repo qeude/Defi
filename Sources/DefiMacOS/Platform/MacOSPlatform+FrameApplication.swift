@@ -628,6 +628,18 @@ let windowProxySources: Set<String> = [
   "command-animation", "command-layout-animation", "workspace-transition", "native-focus-animation",
 ]
 
+/// Tabs sent behind the shown one, from the ribbon: each stays under the shown tab while the motion
+/// runs. Sent to its parking spot, it flew across the screen.
+func windowProxyTuckedTabs(_ indicators: [WindowID: TabIndicator], ribbonTargets: [WindowID: Rect],
+  previousRibbonFrames: [WindowID: Rect]) -> [WindowID: Rect] {
+  Dictionary(indicators.values.flatMap { indicator -> [(WindowID, Rect)] in
+    guard let shown = ribbonTargets[indicator.selectedWindowID] else { return [] }
+    return indicator.tabs.compactMap { id in
+      id != indicator.selectedWindowID && previousRibbonFrames[id] != nil ? (id, shown) : nil
+    }
+  }) { first, _ in first }
+}
+
 /// Windows whose ribbon place changed but that this layout skips: they have not moved yet.
 func windowProxyDeferredMoves(_ ribbonFrames: [FrameAssignment], previous: [WindowID: Rect],
   skipped: Set<WindowID>) -> Set<WindowID> {
@@ -844,9 +856,11 @@ extension MacOSPlatform {
       }
       return false
     }
+    let tucked = windowProxyTuckedTabs(tabIndicators, ribbonTargets: ribbonTargets,
+      previousRibbonFrames: previousRibbonFrames)
     // Leaving windows (a vertical switch) only have native targets.
     let otherTargets = Dictionary(native.filter { ribbonTargets[$0.windowID] == nil }
-      .map { ($0.windowID, $0.frame) }) { first, _ in first }
+      .map { ($0.windowID, $0.frame) }) { first, _ in first }.merging(tucked) { _, tab in tab }
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
@@ -880,7 +894,8 @@ extension MacOSPlatform {
       }
       let from = plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
-        from: from, to: plan.to, appears: appears, pinned: pinnedWindowIDs.contains(plan.id))
+        from: from, to: plan.to, appears: appears, pinned: pinnedWindowIDs.contains(plan.id),
+        tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)
     // Visible managed windows without a planned motion (skipped writes, floating
@@ -916,6 +931,7 @@ extension MacOSPlatform {
               self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs, includingHidden: true)
             }
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
+            self.tabIndicatorManager.setPresentationHidden(windowIDs, for: display)
             // A display landing settles every border on real frames, others still moving included.
             if windowIDs.isEmpty { self.settleWindowBordersOnRealFrames() } else { self.borderSettleTask?.cancel() }
           }

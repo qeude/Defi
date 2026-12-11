@@ -160,7 +160,8 @@ public func interpolateOverviewProjection(
           ),
           layer: targetWindow.layer,
           isNativeFullscreen: targetWindow.isNativeFullscreen,
-          canDrag: targetWindow.canDrag
+          canDrag: targetWindow.canDrag,
+          tabs: targetWindow.tabs
         )
       }
       if let foregroundWindowID,
@@ -289,14 +290,18 @@ public struct OverviewWindowProjection: Equatable, Sendable {
   public let layer: OverviewWindowLayer
   public let isNativeFullscreen: Bool
   public let canDrag: Bool
+  /// Every tab of the tabbed column this card shows the selected tab of; empty otherwise.
+  public let tabs: [WindowID]
 
   public init(
     windowID: WindowID,
     frame: Rect,
     layer: OverviewWindowLayer,
     isNativeFullscreen: Bool,
-    canDrag: Bool
+    canDrag: Bool,
+    tabs: [WindowID] = []
   ) {
+    self.tabs = tabs
     self.windowID = windowID
     self.frame = frame
     self.layer = layer
@@ -337,7 +342,8 @@ public func projectOverview(
   layout: LayoutSettings,
   zoom: Double = overviewDefaultZoom,
   workspaceGap: Double = overviewDefaultWorkspaceGap,
-  includeOffscreenContent: Bool = false
+  includeOffscreenContent: Bool = false,
+  shownTab: WindowID? = nil
 ) -> OverviewProjection {
   guard let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
     let monitorFrame = snapshot.monitorFrames[monitorID],
@@ -379,6 +385,10 @@ public func projectOverview(
     guard includeOffscreenContent || workspaceFrame.intersects(projectionBounds) else { continue }
 
     var workspace = originalWorkspace
+    // The Overview's selection shows in its tabbed column, so the selected card is on screen.
+    if let shownTab, let column = workspace.columns.firstIndex(where: { $0.isTabbed && $0.windows.contains(shownTab) }) {
+      workspace.columns[column].focusedWindow = workspace.columns[column].windows.firstIndex(of: shownTab)!
+    }
     workspace.scrollOffset = viewport.horizontalOffsets[workspace.id]
       ?? originalWorkspace.scrollOffset
     let sourceViewport = Rect(
@@ -413,9 +423,11 @@ public func projectOverview(
     var hiddenTiledWindowCountBefore = 0
     var hiddenTiledWindowCountAfter = 0
 
-    for (columnIndex, column) in originalWorkspace.columns.enumerated() {
+    for (columnIndex, column) in workspace.columns.enumerated() {
       for (windowIndex, windowID) in column.windows.enumerated() {
-        guard let frame = tiledFrames[windowID] else { continue }
+        // A tabbed column shows its selected tab, as on the desktop.
+        guard !column.isTabbed || windowIndex == column.focusedWindow,
+          let frame = tiledFrames[windowID] else { continue }
         let projectedFrame = transform(
           frame,
           from: sourceViewport,
@@ -438,7 +450,8 @@ public func projectOverview(
             frame: projectedFrame,
             layer: .tiled(columnIndex: columnIndex, windowIndex: windowIndex),
             isNativeFullscreen: isFullscreen,
-            canDrag: !isFullscreen && snapshot.windows[windowID]?.transientOwnerID == nil
+            canDrag: !isFullscreen && snapshot.windows[windowID]?.transientOwnerID == nil,
+            tabs: column.isTabbed ? column.windows : []
           )
         )
       }
@@ -589,9 +602,10 @@ public func overviewDropTarget(
         if case .tiled(let index, _) = $0.layer { return index == columnIndex }
         return false
       }.sorted { $0.frame.y < $1.frame.y }
-      let insertionIndex = windows.firstIndex {
-        point.y < $0.frame.y + $0.frame.height / 2
-      } ?? windows.count
+      // A tabbed column shows one card: a drop on it adds the last tab.
+      let insertionIndex = workspace.columns[columnIndex].isTabbed
+        ? workspace.columns[columnIndex].windows.count
+        : windows.firstIndex { point.y < $0.frame.y + $0.frame.height / 2 } ?? windows.count
       return .stack(
         monitorID: projection.monitorID,
         workspaceID: workspace.id,

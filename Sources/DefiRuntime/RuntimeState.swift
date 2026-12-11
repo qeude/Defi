@@ -1064,7 +1064,8 @@ extension LayoutSettings {
       outerTopGap: (config.layout.outerTopGap ?? gaps) + border,
       outerRightGap: (config.layout.outerRightGap ?? gaps) + border,
       outerBottomGap: (config.layout.outerBottomGap ?? gaps) + border,
-      outerLeftGap: (config.layout.outerLeftGap ?? gaps) + border
+      outerLeftGap: (config.layout.outerLeftGap ?? gaps) + border,
+      defaultColumnDisplay: config.layout.defaultColumnDisplay
     )
   }
 

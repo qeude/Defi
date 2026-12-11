@@ -21,6 +21,8 @@ final class OverviewSurfaceScene {
   private let cornerRadius: CGFloat
   /// The inactive dim over each card, so the zoom starts and ends as the desktop shows it.
   private var dims: [WindowID: CALayer] = [:]
+  /// A tabbed card's page control, shown only at rest: zoomed with the window it would swell.
+  private var tabMarks: [CALayer] = []
   private let dim: Float
   /// Floating windows, which the desktop never dims.
   private let floatingWindowIDs: Set<WindowID>
@@ -126,6 +128,21 @@ final class OverviewSurfaceScene {
         item.addSublayer(shade)
         dims[windowID] = shade
       }
+      if let card = workspace.windows.first(where: { $0.windowID == windowID }), card.tabs.count > 1 {
+        // Drawn at the card's size: at rest the item's zoom cancels this scale.
+        let holder = CALayer()
+        holder.anchorPoint = .zero
+        holder.position = .zero
+        holder.bounds = CGRect(origin: .zero, size: target.size)
+        holder.transform = CATransform3DMakeScale(source.width / target.width, source.height / target.height, 1)
+        holder.opacity = 0
+        let marks = CALayer()
+        holder.addSublayer(marks)
+        renderOverviewTabs(card, icons: card.tabs.map { windows[$0]?.processID.flatMap(applicationIcon) },
+          colors: TabIndicatorColors(appearance: NSApp.effectiveAppearance), in: marks, size: target.size)
+        item.addSublayer(holder)
+        tabMarks.append(holder)
+      }
       layer.addSublayer(item)
       entries.append((windowID, item, source, target))
     }
@@ -199,6 +216,7 @@ final class OverviewSurfaceScene {
   func setProgress(_ progress: Double) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    for marks in tabMarks { marks.removeAnimation(forKey: "overview-tabs"); marks.opacity = 0 }
     for (id, item, source, target) in entries {
       let lerp = { (from: CGFloat, to: CGFloat) in from + (to - from) * progress }
       let frame = CGRect(x: lerp(source.minX, target.minX), y: lerp(source.minY, target.minY),
@@ -309,6 +327,17 @@ final class OverviewSurfaceScene {
       }
     }
     fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead, spring: spring)
+    for marks in tabMarks {
+      marks.removeAnimation(forKey: "overview-tabs")
+      marks.opacity = opening ? 1 : 0
+      guard opening else { continue }
+      let reveal = CABasicAnimation(keyPath: "opacity")
+      reveal.fromValue = 0
+      reveal.duration = 0.15
+      reveal.beginTime = marks.convertTime(CACurrentMediaTime() + lead + duration, from: nil)
+      reveal.fillMode = .backwards
+      marks.add(reveal, forKey: "overview-tabs")
+    }
     CATransaction.commit()
   }
 

@@ -106,6 +106,11 @@ final class OverviewView: NSView {
       )
   }
   private let titleCache = OverviewTitleCache()
+  /// Each tab icon on a card, which names its window on hover.
+  private struct TabToolTip: Equatable { let cardWindowID: WindowID; let windowID: WindowID; let rect: CGRect }
+  private var tabToolTips: [TabToolTip] = []
+  /// Resolved once per render for the tabbed cards.
+  private var tabColors = TabIndicatorColors(appearance: NSAppearance(named: .aqua)!)
   var titleRasterizationCount: Int { titleCache.rasterizationCount }
   private var labelImages: [String: NSImage] = [:]
   private(set) var presentationUpdateCount = 0
@@ -279,10 +284,14 @@ final class OverviewView: NSView {
   override func updateLayer() {
     guard let projection, let snapshot else { return }
     renderCount += 1
+    let previousToolTips = tabToolTips
+    tabToolTips = []
+    defer { if tabToolTips != previousToolTips { registerTabToolTips() } }
     if canvas.superlayer !== layer { layer?.addSublayer(canvas) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    tabColors = TabIndicatorColors(appearance: effectiveAppearance)
     var colors = OverviewLayerColors()
     effectiveAppearance.performAsCurrentDrawingAppearance {
       colors = OverviewLayerColors(
@@ -424,6 +433,12 @@ final class OverviewView: NSView {
     layers.root.backgroundColor = card.isNativeFullscreen
       ? OverviewCardLayers.fullscreenBackground : OverviewCardLayers.background
     let bounds = CGRect(origin: .zero, size: size)
+    let icons = renderOverviewTabs(card, icons: card.tabs.map { snapshot?.windows[$0]?.processID.flatMap(applicationIcon) },
+      colors: tabColors, in: layers.tabs, size: size)
+    for (tab, icon) in zip(card.tabs, icons) {
+      tabToolTips.append(TabToolTip(cardWindowID: card.windowID, windowID: tab,
+        rect: icon.offsetBy(dx: frame.minX, dy: frame.minY)))
+    }
     let preview = previews[card.windowID]
     if surfaceWindowIDs.contains(card.windowID), let preview {
       show(layers.preview, preview.contents, in: bounds)
@@ -1002,10 +1017,12 @@ private final class OverviewCardLayers {
   let icon = CALayer()
   let title = CALayer()
   let fullScreen = CALayer()
+  /// A tabbed column's tabs, as a page control at the bottom of its card.
+  let tabs = CALayer()
   init() {
     root.masksToBounds = true
     for layer in [outgoing, preview, blur, scrim] { layer.contentsGravity = .resize }
-    root.sublayers = [outgoing, preview, blur, scrim, icon, title, fullScreen]
+    root.sublayers = [outgoing, preview, blur, scrim, icon, title, fullScreen, tabs]
   }
 }
 
@@ -1084,4 +1101,67 @@ func overviewBlurRows(pictureSize: CGSize, cardSize: CGSize) -> ClosedRange<CGFl
     titleBandHeight: overviewWindowTitleBandHeight(iconSize: overviewWindowTitleIconSize(cardHeight: cardSize.height)),
     imageScale: 1, imageHeight: cardSize.height)
   return shown.minY...min(shown.minY + shown.height * band / max(cardSize.height, 1), 1)
+}
+
+/// Where a tabbed column's card shows its tabs: the capsule, and each tab's icon in it,
+/// first tab first, in the card's flipped coordinates. The desktop's tab rail laid flat and
+/// scaled up. Empty for a single window, or a card too narrow to hold it.
+func overviewTabIconFrames(_ card: OverviewWindowProjection, size: CGSize) -> (capsule: CGRect, icons: [CGRect]) {
+  guard card.tabs.count > 1 else { return (.zero, []) }
+  let icon = min(24, max(16, (size.height * 0.06).rounded()))
+  let scale = icon / tabRailIcon
+  let gap = tabRailGap * scale, inset = tabRailInset * scale
+  let count = Double(card.tabs.count)
+  let width = count * icon + (count - 1) * gap + inset * 2
+  let height = icon + inset * 2
+  let capsule = CGRect(x: ((size.width - width) / 2).rounded(), y: (size.height - height - inset * 3).rounded(),
+    width: width, height: height)
+  // Narrower than the card, it would only cover the picture.
+  guard capsule.minX > inset else { return (.zero, []) }
+  let icons = card.tabs.indices.map { index in
+    CGRect(x: capsule.minX + inset + Double(index) * (icon + gap), y: capsule.minY + inset,
+      width: icon, height: icon)
+  }
+  return (capsule, icons)
+}
+
+/// The card of a tabbed column shows its tabs as the desktop's rail does, laid flat: each
+/// tab's app icon on a capsule, the shown one on a disc, the others dimmed. `icons` holds each
+/// tab's app icon, in tab order. `layer` is flipped, like the cards. Returns the icons' frames.
+@MainActor @discardableResult
+func renderOverviewTabs(
+  _ card: OverviewWindowProjection, icons: [CGImage?], colors: TabIndicatorColors, in layer: CALayer, size: CGSize
+) -> [CGRect] {
+  let (capsule, frames) = overviewTabIconFrames(card, size: size)
+  guard !frames.isEmpty, let selected = card.tabs.firstIndex(of: card.windowID) else {
+    layer.isHidden = true
+    return []
+  }
+  layer.isHidden = false
+  if layer.frame != capsule { layer.frame = capsule }
+  let local = frames.map { $0.offsetBy(dx: -capsule.minX, dy: -capsule.minY) }
+  let grow = (tabRailSelection - tabRailIcon) / 2 * local[0].width / tabRailIcon
+  layoutTabRail(layer, style: TabRailStyle(
+    selection: local[selected].insetBy(dx: -grow, dy: -grow), selectionColor: colors.selection,
+    opacities: card.tabs.indices.map { $0 == selected ? 1 : colors.iconOpacity }),
+    icons: icons, iconFrames: local, colors: colors)
+  return frames
+}
+
+extension OverviewView: NSViewToolTipOwner {
+  fileprivate func registerTabToolTips() {
+    removeAllToolTips()
+    for tip in tabToolTips { addToolTip(tip.rect, owner: self, userData: nil) }
+  }
+
+  func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+    guard let tip = tabToolTips.first(where: { $0.rect.contains(point) }),
+      let window = snapshot?.windows[tip.windowID] else { return "" }
+    return window.title.isEmpty ? window.appID : window.title
+  }
+
+  /// The tab whose icon holds `point` on the card of `cardWindowID`, which a floating card may cover.
+  func tabWindowID(at point: NSPoint, onCardOf cardWindowID: WindowID) -> WindowID? {
+    tabToolTips.first { $0.cardWindowID == cardWindowID && $0.rect.contains(point) }?.windowID
+  }
 }

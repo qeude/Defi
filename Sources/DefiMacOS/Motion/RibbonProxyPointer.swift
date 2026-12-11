@@ -82,6 +82,7 @@ func ribbonProxyCommit(_ line: Int) {
 }
 
 package let ribbonProxyRadiusKey = "defiWindowRadius"
+let ribbonProxyTabCountKey = "defiTabCount"
 
 func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
   borderStyle: WindowBorderStyle?) -> [(CALayer, CGRect)] {
@@ -105,6 +106,10 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
       sublayer.cornerRadius = radius + outset
       return (sublayer, CGRect(x: -outset, y: -outset, width: size.width + 2 * outset,
         height: size.height + 2 * outset))
+    case "tabs":
+      // It stays centred beside the card, as the native rail beside the window.
+      return (sublayer, tabRailFrame(
+        count: sublayer.value(forKey: ribbonProxyTabCountKey) as? Int ?? 0, windowHeight: size.height))
     default: return nil
     }
   }

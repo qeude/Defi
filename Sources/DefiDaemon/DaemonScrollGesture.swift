@@ -119,6 +119,7 @@ extension Daemon {
     let tiled = workspace.columns.flatMap(\.windows)
     // The pinned column holds its edge while the strip scrolls and stays for every workspace.
     var moving = Set(tiled).subtracting(pinnedWindowIDs(workspace.columns))
+      .subtracting(inactiveTabWindowIDs(workspace.columns))
     var neighbors: [WindowID: Rect] = [:]
     let resting: ClosedRange<Double>, scale: Double, dimension: Double, stiffness: Double
     var steps = 0...0
@@ -145,7 +146,9 @@ extension Daemon {
           windows: other.columns.flatMap(\.windows).compactMap { state.windows[$0] },
           settings: state.layout)
           + floatingAssignments(in: other)
-        for assignment in frames where !(pinned?.windows.contains(assignment.windowID) ?? false) {
+        let inactiveTabs = inactiveTabWindowIDs(other.columns)
+        for assignment in frames where !(pinned?.windows.contains(assignment.windowID) ?? false)
+          && !inactiveTabs.contains(assignment.windowID) {
           var frame = assignment.frame
           frame.y += shift
           neighbors[assignment.windowID] = frame

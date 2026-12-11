@@ -75,6 +75,7 @@ preset_column_widths = [0.33, 0.50, 0.66, 0.80]
 preset_window_heights = [0.33, 0.50, 0.66]
 center_focused_column = "never"
 always_center_single_column = false
+default_column_display = "normal"
 gaps = 8
 outer_top_gap = 8
 outer_right_gap = 8
@@ -91,6 +92,7 @@ reserved_bottom = 0
 | `preset_window_heights` | `[0.33, 0.50, 0.66]` | non-empty list, `0.05` to `0.95` | Shares of the column height that `switch-preset-window-height` steps through for a stacked window, wrapping after the last. |
 | `center_focused_column` | `"never"` | `"never"`, `"always"`, `"on-overflow"` | Where the focused column lands. See [Focused column centering](#focused-column-centering). |
 | `always_center_single_column` | `false` | boolean | Centers a workspace's only column, in every mode. |
+| `default_column_display` | `"normal"` | `"normal"`, `"tabbed"` | How new columns show their windows: stacked, or as tabs. See [Tabbed columns](#tabbed-columns). |
 | `gaps` | `8` | `0` to `256` | Space between windows and around the monitor edges, in points. An outside border counts as part of its window. |
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one monitor edge. |
 | `reserved_top` | `0` | `0` to `512` | Extra top inset below the macOS menu bar, for a status bar such as SketchyBar. |
@@ -206,6 +208,23 @@ shortcut again returns the column to the strip of the workspace you are on.
   strip.
 - `move-column` refuses the pinned column. Dragging it into the strip with the
   mouse unpins it.
+
+### Tabbed columns
+
+`toggle-column-tabbed-display` shows the focused column's windows as tabs: each
+takes the full column height and only the selected one is on screen. A narrow
+rail left of the column shows each tab's app icon and highlights the selected
+one; hover an icon for the window's title, click it to switch tabs. The same
+command stacks the windows again, at the heights they had.
+
+- `focus-window up|down` switches tabs. Joining a window into the column
+  (`join-window`, `consume-or-expel-window`, or a mouse drop on the column) adds a
+  tab; expelling or unjoining takes one out.
+- Window heights and `set-window-height` do not apply while a column is tabbed.
+- With `default_column_display = "tabbed"`, every new column starts tabbed.
+- The Overview shows a tabbed column as one card, with its tabs' app icons;
+  click an icon to open that tab. The menu bar columns item marks a tabbed
+  column with a line left of its bar.
 
 ### Scratchpad
 
@@ -668,6 +687,7 @@ that window alone.
 | `center-column` | Center the focused column until you select another one. | `mod-c` |
 | `center-visible-columns` | Center the columns fully in view as one group, while the selected column stays in view. | unset |
 | `pin-column left\|right` | Pin the focused column to that edge of the screen on every workspace, or return it to the strip when it is already pinned there. See [Pinned columns](#pinned-columns). | `mod-p` / `mod-shift-p` |
+| `toggle-column-tabbed-display` | Show the focused column's windows as tabs, or stack them again. See [Tabbed columns](#tabbed-columns). | `mod-w` |
 | `join-window left\|right` | Add the focused window to the stack on the left or right. | `mod-semicolon` / `mod-quote` |
 | `unjoin-windows` | Split the focused window out of its stack into a new column. | `mod-period` |
 | `consume-or-expel-window left\|right` | Alone in its column, the focused window joins the stack on that side, like `join-window`. In a stack, it leaves as a new column on that side. | `mod-leftbracket` / `mod-rightbracket` |
@@ -1430,6 +1450,7 @@ preset_column_widths = [0.33, 0.50, 0.66, 0.80]
 preset_window_heights = [0.33, 0.50, 0.66]
 center_focused_column = "never"
 always_center_single_column = false
+default_column_display = "normal"
 gaps = 8
 reserved_top = 0
 reserved_bottom = 0
@@ -1512,6 +1533,7 @@ names = []
 "mod-period" = "unjoin-windows"
 "mod-semicolon" = "join-window left"
 "mod-quote" = "join-window right"
+"mod-w" = "toggle-column-tabbed-display"
 "mod-r" = "cycle-width next"
 "mod-minus" = "cycle-width previous"
 "mod-equal" = "cycle-width next"

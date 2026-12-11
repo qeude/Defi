@@ -357,8 +357,8 @@ public func reorderTiledWindowAfterMouseDrag(
     let insertAt = draggedCenterX > sourceFrame.x + sourceFrame.width
       ? sourceColumnIndex + 1 : sourceColumnIndex
     removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
-    workspace.columns.insert(Column(window: windowID, width: workspace.columns[sourceColumnIndex].width),
-      at: insertAt)
+    workspace.columns.insert(Column(window: windowID, width: workspace.columns[sourceColumnIndex].width,
+      display: state.layout(on: state.monitors[monitorIndex].id).newColumnDisplay), at: insertAt)
     workspace.focusedColumn = insertAt
     workspace.focusedLayer = .tiled
     state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
@@ -401,7 +401,9 @@ public func reorderTiledWindowAfterMouseDrag(
   guard
     let sourceWindowIndex = workspace.columns[sourceColumnIndex]
       .windows.firstIndex(of: windowID),
-    workspace.columns[sourceColumnIndex].windows.count > 1
+    workspace.columns[sourceColumnIndex].windows.count > 1,
+    // Tabs share one place: a nudge would send the dragged one first or last.
+    !workspace.columns[sourceColumnIndex].isTabbed
   else {
     return false
   }
@@ -814,6 +816,15 @@ private func rawMouseDropTarget(
     // A fullscreen window's placeholder keeps its own column.
     !layout.columns[index].windows.contains(where: state.nativeFullscreenWindowIDs.contains)
   else { return .column(index: gap) }
+  if layout.columns[index].isTabbed {
+    // Tabs share one frame: the middle half of the column adds a tab, its sides a column.
+    let span = gaps[index + 1] - gaps[index], inset = pointer.x - gaps[index]
+    guard inset > span / 4, inset < span * 3 / 4 else { return .column(index: gap) }
+    let columnIndex = layout.workspaceColumnIndex(index)
+    let windows = layout.workspace.columns[columnIndex].windows
+    return .stack(MouseStackTarget(monitorID: layout.monitorID, workspaceID: layout.workspace.id,
+      columnIndex: columnIndex, row: windows.firstIndex(of: windowID) ?? windows.count))
+  }
   let tiles = mouseDropColumnTiles(layout.columns[index], frames: layout.frames)
   let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
   // A held title bar runs along every other column's top while it crosses: that top counts
@@ -873,7 +884,9 @@ public func applyMouseDrop(
       column.pin = nil
     } else {
       removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
-      column = Column(window: windowID, width: workspace.columns[sourceColumnIndex].width)
+      column = Column(
+        window: windowID, width: workspace.columns[sourceColumnIndex].width,
+        display: state.layout(on: state.monitors[monitorIndex].id).newColumnDisplay)
     }
     let insertAt = min(index, workspace.columns.count)
     workspace.columns.insert(column, at: insertAt)
@@ -962,6 +975,7 @@ public func mouseDropHintFrame(
     let target = columns(stack.monitorID, stack.workspaceID)
     guard target.indices.contains(index) else { return nil }
     let tiles = mouseDropColumnTiles(target[index], frames: frames)
+    if target[index].isTabbed { return tiles.first }
     let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
     guard let first = tiles.first, let last = tiles.last, borders.indices.contains(stack.row) else { return nil }
     let y: Double, height: Double

@@ -268,7 +268,7 @@ extension Daemon {
         ? column.windows[column.focusedWindow] : column.windows.first
       else { continue }
       if index == workspace.focusedColumn, workspace.focusedLayer == .tiled { focused = columns.count }
-      columns.append(MenuColumn(x: x, width: columnWidth, windows: column.windows.count, windowID: windowID.rawValue))
+      columns.append(MenuColumn(x: x, width: columnWidth, windows: column.isTabbed ? 1 : column.windows.count, windowID: windowID.rawValue, tabbed: column.isTabbed))
     }
     return (columns, focused, viewport.width)
   }

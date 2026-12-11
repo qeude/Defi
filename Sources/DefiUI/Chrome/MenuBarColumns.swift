@@ -8,6 +8,7 @@ struct MenuBarColumnsLayout: Equatable {
     var rect: CGRect
     var windows: Int
     var alpha: CGFloat
+    var tabbed = false
   }
 
   var size: CGSize
@@ -46,7 +47,7 @@ func menuBarColumnsLayout(_ monitor: MenuMonitor?, maxWidth: CGFloat, increaseCo
     let onScreen = center > 0 && center < monitor.screenWidth
     var alpha = menuBarContrastAlpha(onScreen ? 0.55 : 0.28, increaseContrast: increaseContrast)
     if index == monitor.focusedColumn { alpha = 1 }
-    bars.append(.init(windowID: column.windowID, rect: rect, windows: column.windows, alpha: alpha))
+    bars.append(.init(windowID: column.windowID, rect: rect, windows: column.windows, alpha: alpha, tabbed: column.tabbed))
     x = rect.maxX + menuBarColumnGap
   }
   let width = (x - menuBarColumnGap + menuBarColumnPadding - 0.001).rounded(.up)
@@ -85,9 +86,10 @@ func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: 
   let bars = to.bars.map { target -> MenuBarColumnsLayout.Bar in
     // A new column fades in where it lands.
     guard let source = sources[target.windowID] else { return .init(windowID: target.windowID, rect: target.rect,
-      windows: target.windows, alpha: target.alpha * t) }
+      windows: target.windows, alpha: target.alpha * t, tabbed: target.tabbed) }
     return .init(windowID: target.windowID, rect: mix(source.rect, target.rect),
-      windows: t < 0.5 ? source.windows : target.windows, alpha: mix(source.alpha, target.alpha))
+      windows: t < 0.5 ? source.windows : target.windows, alpha: mix(source.alpha, target.alpha),
+      tabbed: t < 0.5 ? source.tabbed : target.tabbed)
   }
   // Fixed widest width, content right-aligned: see the workspace marks.
   let width = max(from.size.width, to.size.width)
@@ -101,12 +103,19 @@ func menuBarColumnsImage(_ layout: MenuBarColumnsLayout) -> NSImage {
   let image = NSImage(size: layout.size, flipped: true) { _ in
     for bar in layout.bars {
       NSColor.black.withAlphaComponent(bar.alpha).setFill()
+      var body = bar.rect
+      // A tabbed column: a thin rail line left of its bar, as on the desktop.
+      if bar.tabbed, bar.rect.width >= 6 {
+        NSBezierPath(roundedRect: CGRect(x: body.minX, y: body.midY - 4.5, width: 1.4, height: 9),
+          xRadius: 0.7, yRadius: 0.7).fill()
+        body = CGRect(x: body.minX + 2.6, y: body.minY, width: body.width - 2.6, height: body.height)
+      }
       // Past three stacked windows the slices would be thinner than a point.
       let count = min(bar.windows, 3)
-      let slice = (bar.rect.height - CGFloat(count - 1)) / CGFloat(count)
+      let slice = (body.height - CGFloat(count - 1)) / CGFloat(count)
       for index in 0..<count {
-        let rect = CGRect(x: bar.rect.minX, y: bar.rect.minY + CGFloat(index) * (slice + 1),
-          width: bar.rect.width, height: slice)
+        let rect = CGRect(x: body.minX, y: body.minY + CGFloat(index) * (slice + 1),
+          width: body.width, height: slice)
         NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5).fill()
       }
     }

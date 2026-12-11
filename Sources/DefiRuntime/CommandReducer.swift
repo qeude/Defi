@@ -204,6 +204,16 @@ public func reduce(
           settings: layout
         )
       }
+    case .toggleColumnTabbedDisplay:
+      let index = try workspaceIndex(state.monitors[monitorIndex])
+      let workspace = state.monitors[monitorIndex].workspaces[index]
+      if workspace.columns.indices.contains(workspace.focusedColumn) {
+        state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
+        let column = workspace.columns[workspace.focusedColumn]
+        // Stack heights stay stored, so the stack comes back as it was.
+        state.monitors[monitorIndex].workspaces[index].columns[workspace.focusedColumn].display =
+          column.isTabbed ? nil : .tabbed
+      }
     case .moveColumn(let direction), .moveWindow(let direction):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       if !state.monitors[monitorIndex].workspaces[index].columns.isEmpty {
@@ -311,7 +321,8 @@ public func reduce(
           of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
           change,
           stripWidth: stripWidth,
-          gaps: horizontalGaps(settings: layout),
+          gaps: columnHorizontalGaps(
+            state.monitors[monitorIndex].workspaces[index].columns[columnIndex], settings: layout),
           minimumFraction: minimumFraction,
           maximumFraction: maximumFraction
         )
@@ -619,7 +630,7 @@ public func resizeRefusal(
   switch command {
   case .setColumnWidth(let change):
     switch setWidth(
-      of: &column, change, stripWidth: stripWidth, gaps: horizontalGaps(settings: layout),
+      of: &column, change, stripWidth: stripWidth, gaps: columnHorizontalGaps(column, settings: layout),
       minimumFraction: minimum, maximumFraction: maximum)
     {
     case .upper:
@@ -649,7 +660,7 @@ private func columnWidthBounds(
     state.windows[windowID]?.maximumTiledWidth = nil
   }
   guard let stripWidth else { return (nil, nil) }
-  let gaps = horizontalGaps(settings: state.layout)
+  let gaps = columnHorizontalGaps(column, settings: state.layout)
   let minimum = column.windows.compactMap { state.windows[$0]?.minimumTiledWidth }.max()
   let maximumWidths = column.windows.compactMap { state.windows[$0]?.maximumTiledWidth }
   // One unbounded window leaves the column unbounded.
@@ -672,7 +683,8 @@ private func setFocusedWindowHeight(
     workspace.columns.indices.contains(workspace.focusedColumn)
   else { return }
   var column = workspace.columns[workspace.focusedColumn]
-  guard column.windows.indices.contains(column.focusedWindow) else { return }
+  // Each tab fills the column.
+  guard !column.isTabbed, column.windows.indices.contains(column.focusedWindow) else { return }
   let focusedID = column.windows[column.focusedWindow]
   // Native fullscreen windows leave the stack while fullscreen.
   let windowIDs = column.windows.filter { !state.nativeFullscreenWindowIDs.contains($0) }
@@ -751,7 +763,7 @@ private func commandMutatesNativeFullscreenSelection(_ command: Command) -> Bool
     .moveColumnToWorkspace, .moveWindowToWorkspaceTarget, .moveWindowOrToWorkspace,
     .reorderWorkspace, .moveWorkspaceToMonitor,
     .maximizeColumn, .setColumnWidth, .expandColumnToAvailableWidth, .centerColumn, .centerVisibleColumns,
-    .pinColumn,
+    .pinColumn, .toggleColumnTabbedDisplay,
     .toggleFloating, .toggleScratchpadWindow, .joinWindow, .unjoinWindows, .consumeOrExpelWindow,
     .swapWindow, .setWindowHeight, .resetWindowHeight, .switchPresetWindowHeight:
     true
@@ -839,7 +851,8 @@ func groupedTiledColumns(
       focusedWindow: focusedWindowID.flatMap(windows.firstIndex(of:))
         ?? min(column.focusedWindow, windows.count - 1),
       width: column.width,
-      preMaximizedWidth: column.preMaximizedWidth
+      preMaximizedWidth: column.preMaximizedWidth,
+      display: column.display
     )
     tiledWindowIDs.formUnion(windows)
   }

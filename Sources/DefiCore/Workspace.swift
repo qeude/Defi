@@ -22,7 +22,7 @@ public func insertNewWindow(
   settings: LayoutSettings,
   focusInsertedWindow: Bool = true
 ) {
-  let column = Column(window: windowID, width: width)
+  let column = Column(window: windowID, width: width, display: settings.newColumnDisplay)
   guard !workspace.columns.isEmpty else {
     workspace.columns.append(column)
     workspace.focusedColumn = 0
@@ -416,7 +416,8 @@ public func joinFocusedWindow(
     throw LayoutError.emptyWorkspace
   }
   // Reject before mutating so a refused join leaves membership, focus and scroll intact.
-  if case .rejected(let rejection) = stackFit(
+  // Tabs each fill the column, so a tabbed column takes any window.
+  if !workspace.columns[targetColumnIndex].isTabbed, case .rejected(let rejection) = stackFit(
     workspace.columns[targetColumnIndex].windows
       + [workspace.columns[sourceColumnIndex].windows[sourceWindowIndex]]
   ) {
@@ -485,7 +486,7 @@ public func unjoinFocusedWindow(
     workspace.columns[columnIndex].windows.count - 1
   )
   workspace.columns.insert(
-    Column(window: windowID, width: .fraction(settings.defaultColumnWidth)),
+    Column(window: windowID, width: .fraction(settings.defaultColumnWidth), display: settings.newColumnDisplay),
     at: insertionIndex
   )
   workspace.focusedColumn = insertionIndex
@@ -540,14 +541,17 @@ public func swapFocusedWindow(
   guard workspace.columns[sourceColumnIndex].windows.indices.contains(sourceRow) else {
     throw LayoutError.emptyWorkspace
   }
-  let targetRow = min(sourceRow, workspace.columns[targetColumnIndex].windows.count - 1)
+  let target = workspace.columns[targetColumnIndex]
+  // Into a tabbed column, the window trades places with the tab on screen.
+  let targetRow = target.isTabbed ? min(target.focusedWindow, target.windows.count - 1) : min(sourceRow, target.windows.count - 1)
 
   var sourceWindows = workspace.columns[sourceColumnIndex].windows
   var targetWindows = workspace.columns[targetColumnIndex].windows
   (sourceWindows[sourceRow], targetWindows[targetRow]) =
     (targetWindows[targetRow], sourceWindows[sourceRow])
   // Reject before mutating, as join-window does, when either new stack would not fit.
-  for windows in [sourceWindows, targetWindows] {
+  for (index, windows) in [(sourceColumnIndex, sourceWindows), (targetColumnIndex, targetWindows)]
+  where !workspace.columns[index].isTabbed {
     if case .rejected(let rejection) = stackFit(windows) { throw rejection }
   }
   // Each window takes over the other's height share, as each column keeps its width.
