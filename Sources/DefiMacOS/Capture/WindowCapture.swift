@@ -612,16 +612,16 @@ final package class WindowCaptureCache {
     scheduleRefresh(after: afterLanding ? 0.05 : 0.5, afterLanding: afterLanding)
   }
 
-  /// While someone uses the Mac, every window showing on a display is recaptured once its
-  /// picture is a second old, so the next motion departs with what the user just saw and a
-  /// window opening can hold the screen (it needs pictures under 1.5 s). An idle desktop
-  /// parks the loop until the next input event; fresh pictures or a running motion capture
-  /// nothing, and ScreenCaptureKit never refreshes a picture that is merely old.
+  /// While someone uses the Mac, visible windows are recaptured on a gentle cadence so
+  /// the next motion departs with a recent picture and a window opening can hold the screen
+  /// (pictures under `ribbonProxyPictureFreshness`). An idle desktop parks the loop until
+  /// the next input event; fresh pictures or a running motion capture nothing, and
+  /// ScreenCaptureKit never refreshes a picture that is merely old.
   fileprivate func keepWarm() {
     guard warming == nil else { return }
     warming = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1.2))
+        try? await Task.sleep(for: .seconds(2.5))
         guard let self else { return }
         guard RibbonProxyRenderer.shared.enabled else { warming = nil; return }
         guard CGEventSource.secondsSinceLastEventType(.combinedSessionState,
@@ -651,7 +651,7 @@ final package class WindowCaptureCache {
         // The app worked in keeps fresh pictures; static windows beside it age longer.
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let due = pendingRefresh.filter { window in
-          let maximumAge: CFTimeInterval = window.processID == frontmost ? 1 : 4
+          let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
           return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
         }.map(\.id)
         guard !due.isEmpty || !staleScreens.isEmpty else { continue }
