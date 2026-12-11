@@ -114,11 +114,10 @@ serial runner, because SwiftPM's parallel XML writer can hide skipped cases.
 Zero executed tests or any skipped test make the result incomplete, never a full
 pass.
 
-Four lanes may skip by name, and are listed under `desktop.not_run` with their
+Three lanes may skip by name, and are listed under `desktop.not_run` with their
 reason: `testTwoDisplay*` needs two displays,
-`testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`,
-`notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`, which the VM sets, and
-`vm-daemon` (window drags and stack constraints) runs only in the VM. They never
+`testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`, and
+`notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`, which the VM sets. They never
 count as passed. The report also records the session `restoration` and
 the `daemons` count before and after, which must both be exactly one. Visual
 inspection is always reported as `not-run`.
@@ -209,9 +208,10 @@ its own at the end, which frees its memory and disk. If a run is killed
 outright, use `tart delete defi-e2e-session`. The VM runs with `--no-audio`, so
 alert sounds from test shortcuts stay off your speakers.
 
-The `vm-daemon` lane runs the real `defi-daemon` on ClampFixture windows and
-drags them through the HID tap. That daemon tiles every window on the display,
-so the lane runs only in the VM, where `script/test_vm.sh` copies both binaries.
+Full daemon journeys (drag preview, stack constraints, scroll haptics, close
+window, floating moves, pinned columns, scratchpad, focus races) run headlessly
+in `Tests/DefiDaemonTests/SimulatedDaemonJourneyTests.swift` via
+`script/dev.sh verify`, without a VM or desktop reservation.
 
 The VM runs with SIP disabled, so it cannot certify SIP-enabled behavior, the
 signed installed app, real multi-display hardware, or animation quality.

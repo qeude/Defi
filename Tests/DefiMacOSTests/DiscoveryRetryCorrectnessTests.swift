@@ -114,6 +114,7 @@ extension DiscoveryRetryPerformanceTests {
           let now = queryNow.withLock { $0 }
           _ = engine.nextProcessWindowRetryAt(now: now)
           _ = engine.dueProcessWindowRetryIDs(now: now)
+          sched_yield()
         }
         group.leave()
       }

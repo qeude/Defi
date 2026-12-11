@@ -267,28 +267,26 @@ Choose verification by the changed behavior:
 
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
-- Code, tests, or build configuration: run `script/dev.sh verify`, also while
-  iterating. It builds, then runs the non-desktop Swift tests and the workflow
-  tests side by side, and fails when they take longer than 30 seconds; a test
-  that pushes it over gets faster, not a higher ceiling. A test bundle whose
-  binary and test inputs match its last pass is not run again; CI runs all.
-- Platform integration, daemon startup, packaging, or desktop-visible behavior:
-  `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` prepares a signed
-  bundle, waits for the desktop, then installs it and runs native tests. By
-  default, run only the desktop tests covering the interactions you changed.
-  Widen the selection, up to the whole suite, wherever you suspect a side
-  effect, or when the change touches shared platform plumbing no specific test
-  maps to. Report the chosen tests and why. To prepare first and take the
-  desktop later, run `script/verify.sh local --stage`, then
-  `script/verify.sh desktop <run-directory> --filter …`. Before tagging a
-  release, run `script/dev.sh verify-desktop` unfiltered on the release commit; it
-  certifies the batch of changes the scoped runs let through. Also run
-  `script/dev.sh perf-release` on the version bump and commit `perf/releases/v<version>.*`. Inspect progress
-  with `script/dev.sh verify-status` or `script/verify.sh status [run-directory]`.
-  Desktop tests use Defi-owned fixture windows only. A run with one display
-  reports the two-display lane under `desktop.not_run`; that lane is not
-  covered, so name it in the handoff. The render budget is an opt-in perf
-  lane (`DEFI_E2E_PERF=1`), outside pass/fail.
+- Code, tests, or build configuration (including daemon journeys, drag/scroll,
+  focus, parking, pinned columns, scratchpad, and overview logic): run
+  `script/dev.sh verify`, also while iterating. It builds, then runs the
+  non-desktop Swift tests (including `SimulatedDaemonJourneyTests` against
+  `SimulatedDesktop`) and the workflow tests side by side under a 30-second
+  ceiling. It never touches the maintainer's desktop and requires no VM.
+  Prefer testing every new daemon or layout behavior in `DefiRuntimeTests` or
+  `SimulatedDaemonJourneyTests` rather than adding desktop E2E tests.
+- Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
+  hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
+  signing, or packaging) and release tagging: run scoped
+  `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` only when
+  those OS boundaries changed, and unfiltered before tagging a release.
+  Desktop tests use Defi-owned fixture windows only and reserve the desktop
+  automatically. A run with one display reports the two-display lane under
+  `desktop.not_run`; name it in the handoff. The render budget is an opt-in
+  perf lane (`DEFI_E2E_PERF=1`), outside pass/fail. Also run
+  `script/dev.sh perf-release` on the version bump and commit
+  `perf/releases/v<version>.*`. Inspect progress with
+  `script/dev.sh verify-status` or `script/verify.sh status [run-directory]`.
 
 ### Tests
 
@@ -311,43 +309,24 @@ Choose verification by the changed behavior:
 Complete the applicable checks and fix failures caused by the requested change
 before handoff. Report any check that could not run and why.
 
-When `tart list` shows a local `defi-e2e` VM, prefer `script/test_vm.sh` for
-iterating on desktop tests, so the user keeps their desktop; `verify.sh
-desktop` remains the certifying lane.
-
 Use a separate worktree per concurrent code writer. Prepared bundles and results
 live under the ignored `dist/verification/`; source drift invalidates a run.
 Local verification never enables desktop E2E tests or installs the app.
 Desktop verification checkpoints the running daemon's session stores and restores
 them afterward, checking all monitor workspaces, logical focus, widths, scroll,
 and managed-frame convergence. An incomplete restoration fails the run; inspect
-the checkpoint artifacts before further desktop work. Native focus remains part
-of Computer Use validation.
+the checkpoint artifacts before further desktop work.
 
-All installation, desktop tests, and Computer Use validation must share the
-per-user desktop reservation. Scripts acquire it automatically and exit 75
-when busy. Use `verify.sh desktop <run-directory> --wait` to resume automatically
-when available; sources and the bundle are rechecked after acquiring the reservation.
-For Computer Use, hold
-`script/desktop_lock.sh --wait bash` in a persistent interactive terminal,
-run any installation from that shell, inspect the desktop while it remains
-open, and exit the shell after restoration. Other agents can continue local
-work. This lock coordinates cooperating agents, not the user's mouse or keyboard.
+All installation and real-desktop tests share the per-user desktop reservation.
+Scripts acquire it automatically and exit 75 when busy. Use
+`verify.sh desktop <run-directory> --wait` to resume automatically when
+available; sources and the bundle are rechecked after acquiring the reservation.
+Other agents can continue local work. Do not take over the maintainer's desktop
+with Computer Use unless the maintainer explicitly asks for it.
 
 Platform smoke tests must report whether Accessibility permission was available.
 Run real-desktop tests with `./script/test_desktop.sh`; it temporarily stops the
 installed app so no second daemon can fight test frame writes, then restores it.
-
-For user-visible changes to animation, focus, parking, hotkeys, native Dock or
-Command-Tab interactions, mouse behavior, or multi-monitor routing, also validate
-the installed build with Computer Use.
-
-- exercise realistic human timing, including ordinary clicks and short navigation sequences; do not rely only on synthetic command bursts
-- correlate visual behavior with `defi status` and `defi trace` when diagnosing timing or rollback issues
-- confirm no visible glitch, rollback, lost input, focus oscillation, or parking leak in the changed interaction
-- restore the user's initial workspace after validation
-- confirm exactly one `defi-daemon` remains after validation
-- skip Computer Use for documentation-only changes, pure logic, or configuration parsing without desktop-visible behavior
 
 ## Git
 

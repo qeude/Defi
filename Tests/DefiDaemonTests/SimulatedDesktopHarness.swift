@@ -1,0 +1,541 @@
+import CoreGraphics
+import DefiConfig
+import DefiCore
+import DefiIPC
+import DefiModel
+import Foundation
+import Testing
+
+@testable import DefiDaemon
+@testable import DefiMacOS
+@testable import DefiRuntime
+@testable import DefiUI
+
+extension Rect {
+  var maxX: Double { x + width }
+  var maxY: Double { y + height }
+  var midX: Double { x + width / 2 }
+  var midY: Double { y + height / 2 }
+}
+
+struct SimulatedWindow: Sendable {
+  let id: WindowID
+  var appID: String
+  var processID: pid_t
+  var title: String
+  var frame: Rect
+  var minimumSize: CGSize?
+  var maximumSize: CGSize?
+  var refusesClose: Bool
+  var isHidden: Bool = false
+
+  func clamped(_ requested: Rect) -> Rect {
+    var width = requested.width
+    var height = requested.height
+    if let minSize = minimumSize {
+      width = max(width, Double(minSize.width))
+      height = max(height, Double(minSize.height))
+    }
+    if let maxSize = maximumSize {
+      width = min(width, Double(maxSize.width))
+      height = min(height, Double(maxSize.height))
+    }
+    return Rect(x: requested.x, y: requested.y, width: width, height: height)
+  }
+
+  func asModelWindow(monitorID: MonitorID) -> Window {
+    Window(
+      id: id,
+      appID: appID,
+      title: title,
+      frame: frame,
+      processID: processID,
+      monitorID: monitorID,
+      minimumTiledWidth: minimumSize.map { Double($0.width) },
+      maximumTiledWidth: maximumSize.map { Double($0.width) },
+      maximumTiledHeight: maximumSize.map { Double($0.height) },
+      minimumTiledHeight: minimumSize.map { Double($0.height) }
+    )
+  }
+}
+
+struct SimulatedFrameWrite: Equatable, Sendable {
+  let windowID: WindowID
+  let requested: Rect
+  let actual: Rect
+  let hidden: Bool
+  let positionsOnly: Bool
+  let source: String
+}
+
+struct SimulatedDragResult {
+  let heldColumns: [[WindowID]]
+  let previewTarget: MouseDropTarget?
+  let previewedFrames: [WindowID: Rect]?
+  let rejectedFrame: Rect?
+}
+
+/// Deterministic in-process macOS desktop for testing the full `Daemon` (IPC commands,
+/// runtime reducer, layout, parking, focus, drag preview, scroll pan, overview) in
+/// milliseconds without touching Accessibility, WindowServer, or AppKit windows.
+@NavigationActor
+final class SimulatedDesktop: SimulatedPlatformBackend {
+  let directory: URL
+  let configURL: URL
+  let socketURL: URL
+  let lockURL: URL
+  let topologyStore: WorkspaceTopologyStore
+  private let menuBar: MenuBarState
+  var daemon: Daemon
+  var monitors: [MonitorSnapshot]
+  var windows: [WindowID: SimulatedWindow] = [:]
+  var windowOrder: [WindowID] = []
+  var focusedWindowID: WindowID?
+
+  var writes: [SimulatedFrameWrite] = []
+  var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
+  var focusRequests: [(windowID: WindowID, requestID: NativeFocusRequestID)] = []
+  var defersFocus = false
+  var pendingFocusCompletions: [(
+    windowID: WindowID,
+    requestID: NativeFocusRequestID,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  )] = []
+
+  var previews: [(frames: [WindowID: Rect], heldWindowID: WindowID, rejectedFrame: Rect?, hint: Rect?)] = []
+  private var activeDetentLanding: (@Sendable (Double) -> Int?)?
+  private var lastDetentLanding: Int?
+  var scrollPanHapticLandings: [Int] = []
+
+  private var nextWindowRawID: UInt64 = 100
+  private var nextProcessID: pid_t = 1_000
+  private var nextFocusRequestRawID: UInt64 = 1
+  private var nextGestureID: UInt64 = 1
+  private var clock: TimeInterval = ProcessInfo.processInfo.systemUptime
+
+  init(
+    config: String = "",
+    monitors: [MonitorSnapshot] = [
+      MonitorSnapshot(
+        id: MonitorID(rawValue: 1),
+        frame: Rect(x: 0, y: 25, width: 1_440, height: 875),
+        physicalFrame: Rect(x: 0, y: 0, width: 1_440, height: 900),
+        name: "Built-in"
+      )
+    ],
+    menuBar: MenuBarState
+  ) throws {
+    self.directory = URL(filePath: "/tmp/defi-sim-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    self.configURL = directory.appending(path: "config.toml")
+    self.socketURL = directory.appending(path: "daemon.sock")
+    self.lockURL = directory.appending(path: "daemon.lock")
+    self.topologyStore = WorkspaceTopologyStore(url: directory.appending(path: "topology.json"))
+    self.menuBar = menuBar
+    let fullConfig = config.contains("[animation]") ? config : config + "\n[animation]\nenabled = false\n"
+    try fullConfig.write(to: configURL, atomically: true, encoding: .utf8)
+    self.monitors = monitors
+    self.daemon = try Daemon(
+      options: DaemonOptions(arguments: [
+        "--config", configURL.path,
+        "--socket", socketURL.path,
+      ]),
+      menuBar: menuBar,
+      instanceLockURL: lockURL,
+      topologyStore: topologyStore,
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    daemon.platform.simulatedBackend = self
+    daemon.restorationInFlight = false
+    daemon.windowManagementStarted = true
+    daemon.latestMonitors = monitors
+    daemon.activeMonitorID = monitors.first?.id
+    for monitor in monitors {
+      daemon.state.attachMonitor(monitor.id)
+    }
+    sync()
+  }
+
+  func updateConfig(_ toml: String) throws {
+    let fullConfig = toml.contains("[animation]") ? toml : toml + "\n[animation]\nenabled = false\n"
+    try fullConfig.write(to: configURL, atomically: true, encoding: .utf8)
+  }
+
+  func reloadConfig() async {
+    daemon.reloadConfiguration()
+    await daemon.configReloadTask?.value
+    sync()
+  }
+
+  private var restartCount = 0
+
+  /// Simulates `defi service restart`: flushes persisted topology, drops the old daemon,
+  /// boots a fresh `Daemon` against the same store/config, and reconciles live windows.
+  func restart() throws {
+    daemon.flushPendingTopologyWrite()
+    daemon.platform.simulatedBackend = nil
+    restartCount += 1
+    let freshLockURL = directory.appending(path: "r\(restartCount).lock")
+    let freshSocketURL = directory.appending(path: "r\(restartCount).sock")
+    let next = try Daemon(
+      options: DaemonOptions(arguments: [
+        "--config", configURL.path,
+        "--socket", freshSocketURL.path,
+      ]),
+      menuBar: menuBar,
+      instanceLockURL: freshLockURL,
+      topologyStore: topologyStore,
+      workspaceStatePublisher: { _ in },
+      desktopSnapshotOverviewUpdater: { _ in }
+    )
+    next.platform.simulatedBackend = self
+    next.restorationInFlight = false
+    next.windowManagementStarted = true
+    next.latestMonitors = monitors
+    next.activeMonitorID = monitors.first?.id
+    for monitor in monitors {
+      next.state.attachMonitor(monitor.id)
+    }
+    daemon = next
+    sync()
+  }
+
+  static func make(
+    config: String = "",
+    monitors: [MonitorSnapshot] = [
+      MonitorSnapshot(
+        id: MonitorID(rawValue: 1),
+        frame: Rect(x: 0, y: 25, width: 1_440, height: 875),
+        physicalFrame: Rect(x: 0, y: 0, width: 1_440, height: 900),
+        name: "Built-in"
+      )
+    ]
+  ) async throws -> SimulatedDesktop {
+    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { true }) }
+    return try SimulatedDesktop(config: config, monitors: monitors, menuBar: menuBar)
+  }
+
+  func cleanup() {
+    daemon.flushPendingTopologyWrite()
+    daemon.platform.simulatedBackend = nil
+    try? FileManager.default.removeItem(at: directory)
+  }
+
+  // MARK: SimulatedPlatformBackend
+
+  func applyFrames(
+    _ assignments: [FrameAssignment],
+    hiddenWindowIDs: Set<WindowID>,
+    skippedWindowIDs: Set<WindowID>,
+    positionsOnly: Bool,
+    animated: Bool,
+    source: String
+  ) -> [WindowID: Rect] {
+    let eligible = assignments.filter { !skippedWindowIDs.contains($0.windowID) }
+    var accepted: [WindowID: Rect] = [:]
+    var changedCount = 0
+    for assignment in eligible {
+      guard var window = windows[assignment.windowID] else { continue }
+      let requested = positionsOnly
+        ? Rect(x: assignment.frame.x, y: assignment.frame.y, width: window.frame.width, height: window.frame.height)
+        : assignment.frame
+      let actual = window.clamped(requested)
+      let hidden = hiddenWindowIDs.contains(assignment.windowID)
+      let changed = window.frame != actual || window.isHidden != hidden
+      if changed {
+        changedCount += 1
+        writes.append(SimulatedFrameWrite(
+          windowID: assignment.windowID,
+          requested: requested,
+          actual: actual,
+          hidden: hidden,
+          positionsOnly: positionsOnly,
+          source: source
+        ))
+        window.frame = actual
+        window.isHidden = hidden
+        windows[assignment.windowID] = window
+      }
+      accepted[assignment.windowID] = actual
+    }
+    if !eligible.isEmpty {
+      applyLog.append((animated: animated, source: source, changedCount: changedCount))
+    }
+    return accepted
+  }
+
+  func focusWindow(
+    _ windowID: WindowID,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  ) -> NativeFocusRequestID {
+    let requestID = NativeFocusRequestID(rawValue: nextFocusRequestRawID)
+    nextFocusRequestRawID &+= 1
+    focusRequests.append((windowID, requestID))
+    if defersFocus {
+      pendingFocusCompletions.append((windowID, requestID, completion))
+    } else if windows[windowID] != nil {
+      focusedWindowID = windowID
+      completion?(.completed)
+    } else {
+      completion?(.failed)
+    }
+    return requestID
+  }
+
+  func resolvePendingFocus(at index: Int = 0, result: NativeFocusResult = .completed) {
+    let entry = pendingFocusCompletions.remove(at: index)
+    if result == .completed, windows[entry.windowID] != nil {
+      focusedWindowID = entry.windowID
+    }
+    entry.completion?(result)
+  }
+
+  func pressCloseButton(_ windowID: WindowID) -> Bool {
+    guard let window = windows[windowID] else { return false }
+    if !window.refusesClose {
+      windows.removeValue(forKey: windowID)
+      windowOrder.removeAll { $0 == windowID }
+      if focusedWindowID == windowID {
+        focusedWindowID = windowOrder.last
+      }
+    }
+    return true
+  }
+
+  func windowServerFrame(_ windowID: WindowID) -> Rect? {
+    windows[windowID]?.frame
+  }
+
+  func presentWindowProxyPreview(
+    _ frames: [WindowID: Rect],
+    heldWindowID: WindowID,
+    rejectedFrame: Rect?,
+    hint: Rect?
+  ) {
+    previews.append((frames, heldWindowID, rejectedFrame, hint))
+  }
+
+  func endWindowProxyPreview() {}
+
+  func beginScrollPanDetents(_ id: UInt64, landing: @escaping @Sendable (Double) -> Int?) {
+    activeDetentLanding = landing
+    lastDetentLanding = landing(0)
+  }
+
+  func endScrollPan() {
+    activeDetentLanding = nil
+    lastDetentLanding = nil
+  }
+
+  // MARK: Desktop operations
+
+  @discardableResult
+  func openWindow(
+    appID: String? = nil,
+    title: String? = nil,
+    frame: Rect? = nil,
+    minimumHeight: Double? = nil,
+    minimumWidth: Double? = nil,
+    maximumWidth: Double? = nil,
+    maximumHeight: Double? = nil,
+    refusesClose: Bool = false,
+    on monitorID: MonitorID? = nil,
+    focus: Bool = true
+  ) -> WindowID {
+    let id = WindowID(rawValue: nextWindowRawID)
+    nextWindowRawID &+= 1
+    let pid = nextProcessID
+    nextProcessID += 1
+    let targetMonitor = monitors.first { $0.id == (monitorID ?? daemon.activeMonitorID) } ?? monitors[0]
+    let minSize: CGSize? = (minimumWidth != nil || minimumHeight != nil)
+      ? CGSize(width: minimumWidth ?? 0, height: minimumHeight ?? 0) : nil
+    let maxSize: CGSize? = (maximumWidth != nil || maximumHeight != nil)
+      ? CGSize(width: maximumWidth ?? .greatestFiniteMagnitude, height: maximumHeight ?? .greatestFiniteMagnitude) : nil
+    let defaultFrame = Rect(
+      x: targetMonitor.frame.x + 40,
+      y: targetMonitor.frame.y + 40,
+      width: max(minimumWidth ?? 0, min(600, targetMonitor.frame.width * 0.4)),
+      height: max(minimumHeight ?? 0, targetMonitor.frame.height)
+    )
+    let window = SimulatedWindow(
+      id: id,
+      appID: appID ?? "com.defi.sim.app-\(id.rawValue)",
+      processID: pid,
+      title: title ?? "Window \(id.rawValue)",
+      frame: frame ?? defaultFrame,
+      minimumSize: minSize,
+      maximumSize: maxSize,
+      refusesClose: refusesClose
+    )
+    windows[id] = window
+    windowOrder.append(id)
+    if focus { focusedWindowID = id }
+    sync(nativeFocusChanged: focus)
+    return id
+  }
+
+  func closeWindow(_ id: WindowID) {
+    windows.removeValue(forKey: id)
+    windowOrder.removeAll { $0 == id }
+    if focusedWindowID == id {
+      focusedWindowID = windowOrder.last
+    }
+    sync(nativeFocusChanged: true)
+  }
+
+  @discardableResult
+  func send(_ command: String, monitorIndex: Int? = nil) -> CommandResponse {
+    clock += 0.05
+    let response = daemon.handle(command, monitorIndex: monitorIndex, receivedAt: clock)
+    sync()
+    return response
+  }
+
+  @discardableResult
+  func run(_ command: String, monitorIndex: Int? = nil) throws -> String {
+    let response = send(command, monitorIndex: monitorIndex)
+    #expect(response.ok, "Command '\(command)' failed: \(response.message)")
+    return response.message
+  }
+
+  func sync(
+    nativeFocusChanged: Bool = false,
+    externallyChangedFrames: [WindowID: Rect] = [:],
+    leftMouseButtonDown: Bool = false,
+    mouseResizeGestureObserved: Bool = false,
+    mouseFocusIntentWindowID: WindowID? = nil
+  ) {
+    clock += 0.01
+    let modelWindows = windowOrder.compactMap { id -> Window? in
+      guard let sim = windows[id] else { return nil }
+      let ownerMonitor = daemon.state.monitorID(containing: id)
+        ?? monitorContaining(sim.frame)
+        ?? monitors[0].id
+      return sim.asModelWindow(monitorID: ownerMonitor)
+    }
+    daemon.applyDesktopSnapshot(
+      DesktopSnapshot(
+        monitors: monitors,
+        windows: modelWindows,
+        focusedWindowID: focusedWindowID,
+        nativeFocusChanged: nativeFocusChanged,
+        externallyChangedFrames: externallyChangedFrames,
+        leftMouseButtonDown: leftMouseButtonDown,
+        mouseResizeGestureObserved: mouseResizeGestureObserved,
+        mouseFocusIntentWindowID: mouseFocusIntentWindowID,
+        keyboardFocusIntentTimestamp: nativeFocusChanged ? clock : nil
+      ),
+      nativeFocusWasPending: nativeFocusChanged,
+      forceFullWindowRefresh: false,
+      forceWindowListRefresh: false,
+      forceApplicationInventoryRefresh: false,
+      targetedWindowRetryRefresh: false,
+      consumePeriodicWindowRefresh: false
+    )
+  }
+
+  /// Drags `windowID` to `pointer`, checking preview state while held, then releases.
+  func drag(_ windowID: WindowID, to pointer: CGPoint, workspaceID: String) -> SimulatedDragResult {
+    previews.removeAll()
+    daemon.activelyResizedWindowID = windowID
+    daemon.presentMouseDropPreview(windowID, pointer: (Double(pointer.x), Double(pointer.y)), force: true)
+    let heldColumns = columns(of: workspaceID)
+    let previewTarget = daemon.proxyPreviewTarget
+    let lastPreview = previews.last
+    daemon.dropPreviewedWindowOnRelease()
+    sync()
+    return SimulatedDragResult(
+      heldColumns: heldColumns,
+      previewTarget: previewTarget,
+      previewedFrames: lastPreview?.frames,
+      rejectedFrame: lastPreview?.rejectedFrame
+    )
+  }
+
+  /// Runs a simulated two-finger scroll pan gesture and returns every detent haptic landing.
+  @discardableResult
+  func swipe(
+    vertical: Bool = false,
+    steps: Int,
+    deltaPerStep: Double,
+    velocity: Double = 0,
+    at location: CGPoint? = nil
+  ) -> [Int] {
+    let id = nextGestureID
+    nextGestureID &+= 1
+    let targetMonitor = monitors.first { $0.id == daemon.activeMonitorID } ?? monitors[0]
+    let point = location ?? CGPoint(x: targetMonitor.frame.midX, y: targetMonitor.frame.midY)
+    var taps: [Int] = []
+    clock += 0.01
+    daemon.handleScrollGesture(.panBegan(id: id, vertical: vertical, location: point, timestamp: clock))
+    var travel = 0.0
+    for _ in 0..<steps {
+      travel += deltaPerStep
+      clock += 0.016
+      if let landing = activeDetentLanding?(travel), landing != lastDetentLanding {
+        lastDetentLanding = landing
+        taps.append(landing)
+        scrollPanHapticLandings.append(landing)
+      }
+    }
+    clock += 0.016
+    daemon.handleScrollGesture(.panEnded(id: id, travel: travel, velocity: velocity, timestamp: clock))
+    sync()
+    return taps
+  }
+
+  // MARK: Inspection helpers
+
+  func frame(of id: WindowID) -> Rect? { windows[id]?.frame }
+
+  func isParked(_ id: WindowID, on monitorID: MonitorID? = nil) -> Bool {
+    guard let rect = windows[id]?.frame else { return false }
+    let display = (monitors.first { $0.id == (monitorID ?? self.monitorID(containing: id)) } ?? monitors[0]).physicalFrame
+    let overlapX = max(0, min(rect.maxX, display.maxX) - max(rect.x, display.x))
+    let overlapY = max(0, min(rect.maxY, display.maxY) - max(rect.y, display.y))
+    return overlapX <= 2 || overlapY <= 2
+  }
+
+  func columns(of workspaceID: String) -> [[WindowID]] {
+    let target = WorkspaceID(rawValue: workspaceID)
+    return daemon.state.monitors
+      .flatMap(\.workspaces)
+      .first { $0.id == target }?
+      .columns.map(\.windows) ?? []
+  }
+
+  func members(of workspaceID: String) -> [WindowID] {
+    let target = WorkspaceID(rawValue: workspaceID)
+    guard let ws = daemon.state.monitors.flatMap(\.workspaces).first(where: { $0.id == target }) else {
+      return []
+    }
+    return ws.columns.flatMap(\.windows) + ws.floatingWindows + (ws.scratchpadWindows ?? [])
+  }
+
+  func activeWorkspaceID(on monitorID: MonitorID? = nil) -> String? {
+    let target = monitorID ?? daemon.activeMonitorID
+    return daemon.state.monitors.first { $0.id == target }?.activeWorkspace.rawValue
+  }
+
+  func selectedWindowID(on monitorID: MonitorID? = nil) -> WindowID? {
+    let target = monitorID ?? daemon.activeMonitorID
+    return target.flatMap { daemon.state.selectedWindowID(on: $0) }
+  }
+
+  func monitorID(containing id: WindowID) -> MonitorID? {
+    daemon.state.monitorID(containing: id)
+  }
+
+  func writeCount(to id: WindowID, since index: Int = 0) -> Int {
+    writes.dropFirst(index).count { $0.windowID == id }
+  }
+
+  private func monitorContaining(_ rect: Rect) -> MonitorID? {
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    return monitors.first {
+      center.x >= $0.physicalFrame.x && center.x <= $0.physicalFrame.maxX
+        && center.y >= $0.physicalFrame.y && center.y <= $0.physicalFrame.maxY
+    }?.id
+  }
+}

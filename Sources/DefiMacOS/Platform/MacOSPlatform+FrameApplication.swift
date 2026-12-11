@@ -48,6 +48,39 @@ extension MacOSPlatform {
     let skippedWindowIDs = requestedSkippedWindowIDs.union(
       nativeFullscreenWindowIDs
     )
+    if let simulatedBackend {
+      let hiddenWindowIDs = requestedHiddenWindowIDs.union(hiddenUnlessSlid)
+      lastHiddenWindowIDs = hiddenWindowIDs
+      let accepted = simulatedBackend.applyFrames(
+        assignments,
+        hiddenWindowIDs: hiddenWindowIDs,
+        skippedWindowIDs: skippedWindowIDs,
+        positionsOnly: positionsOnly,
+        animated: animated,
+        source: source
+      )
+      for assignment in assignments where !skippedWindowIDs.contains(assignment.windowID) {
+        targetFrames[assignment.windowID] = assignment.frame
+      }
+      for (windowID, frame) in accepted {
+        latestObservedFrames[windowID] = frame
+      }
+      if !accepted.isEmpty {
+        let positionOnlyWindowIDs: Set<WindowID> = positionsOnly ? Set(accepted.keys) : []
+        acceptedFrameHandler?(accepted, positionOnlyWindowIDs)
+      }
+      if let focusWindowIDAfterCommit {
+        let requestID = focus(
+          focusWindowIDAfterCommit,
+          unlessUserInputAfter: focusInputTimestampAfterCommit,
+          cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
+          cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
+          completion: focusCompletionAfterCommit
+        )
+        focusRequestIDAfterCommit?(requestID)
+      }
+      return
+    }
     let previousRibbonFrames = previousLogicalRibbonFrames
     // An animated layout that cannot write a window yet (its native focus still pending,
     // a closed window's neighbour) leaves it in place; the next layout writing it, even

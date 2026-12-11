@@ -435,6 +435,18 @@ extension Daemon {
       if overviewState.isOpen, parsedCommand.editsSelectedLayout || parsedCommand == .closeWindow(nil),
         monitorIndex == nil
       {
+        if platform.simulatedBackend != nil {
+          guard let monitorID = activeMonitorID,
+            let windowID = state.selectedWindowID(on: monitorID),
+            let location = state.location(containing: windowID),
+            let window = state.windows[windowID]
+          else {
+            return .failure("overview selection cannot apply this layout command")
+          }
+          return editLayoutFromOverview(parsedCommand, intent: OverviewWindowIntent(
+            windowID: windowID, expectedAppID: window.appID,
+            sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID))
+        }
         let originatingSession = overviewToggleState.snapshot().sessionGeneration
         deferredResponse?.deferResponse()
         DispatchQueue.main.async { [weak self] in

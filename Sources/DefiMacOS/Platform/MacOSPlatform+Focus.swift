@@ -97,6 +97,9 @@ extension MacOSPlatform {
     restoresPreviousFocusOnFailure: Bool = true,
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)? = nil
   ) -> NativeFocusRequestID? {
+    if let simulatedBackend {
+      return simulatedBackend.focusWindow(windowID, completion: completion)
+    }
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID
     if activatesNativeFullscreen { nativeFullscreenActivationWindowID = nil }
     // Restored by a restart while its Space was hidden, the window has no element yet:
@@ -582,6 +585,7 @@ extension MacOSPlatform {
   /// Presses the window's close button off the input path. The window leaves the model only when
   /// macOS reports it destroyed: an app may answer with a sheet and keep it.
   public func pressCloseButton(_ windowID: WindowID) -> Bool {
+    if let simulatedBackend { return simulatedBackend.pressCloseButton(windowID) }
     guard let element = elements[windowID] else { return false }
     let window = PreparedAXWindowElement(
       windowID: windowID, processID: processIDs[windowID] ?? 0, element: element, usesBatchedAttributeReads: false)

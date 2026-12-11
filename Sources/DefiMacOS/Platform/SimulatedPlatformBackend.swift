@@ -1,0 +1,44 @@
+import CoreGraphics
+import DefiCore
+import DefiModel
+import Foundation
+
+/// In-process OS boundary for headless daemon tests. When attached to `MacOSPlatform`,
+/// frame writes, focus mutations, close-button presses, drag previews, and scroll-pan detents
+/// run against a simulated desktop instead of Accessibility, WindowServer, or AppKit panels.
+@NavigationActor
+package protocol SimulatedPlatformBackend: AnyObject {
+  func applyFrames(
+    _ assignments: [FrameAssignment],
+    hiddenWindowIDs: Set<WindowID>,
+    skippedWindowIDs: Set<WindowID>,
+    positionsOnly: Bool,
+    animated: Bool,
+    source: String
+  ) -> [WindowID: Rect]
+
+  func focusWindow(
+    _ windowID: WindowID,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  ) -> NativeFocusRequestID
+
+  func pressCloseButton(_ windowID: WindowID) -> Bool
+
+  func windowServerFrame(_ windowID: WindowID) -> Rect?
+
+  func presentWindowProxyPreview(
+    _ frames: [WindowID: Rect],
+    heldWindowID: WindowID,
+    rejectedFrame: Rect?,
+    hint: Rect?
+  )
+
+  func endWindowProxyPreview()
+
+  func beginScrollPanDetents(
+    _ id: UInt64,
+    landing: @escaping @Sendable (Double) -> Int?
+  )
+
+  func endScrollPan()
+}

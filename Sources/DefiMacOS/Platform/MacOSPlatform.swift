@@ -29,6 +29,11 @@ public struct WindowProxyMonitor: Equatable, Sendable {
 
 @NavigationActor
 public final class MacOSPlatform {
+  /// Optional in-process OS boundary for headless daemon tests.
+  package var simulatedBackend: (any SimulatedPlatformBackend)? {
+    didSet { suppressesPresentation.store(simulatedBackend != nil, ordering: .relaxed) }
+  }
+  nonisolated let suppressesPresentation = Atomic<Bool>(false)
   public var windowProxiesEnabled = false {
     didSet { RibbonProxyPresenter.enabled = windowProxiesEnabled }
   }
@@ -70,7 +75,8 @@ public final class MacOSPlatform {
   /// The window's frame now, from the WindowServer: desktop reads wait while the
   /// overlay draws, so a snapshot can still hold an older frame.
   public func windowServerFrame(_ windowID: WindowID) -> Rect? {
-    ribbonProxyNativeFrames([windowID])[windowID]
+    if let simulatedBackend { return simulatedBackend.windowServerFrame(windowID) }
+    return ribbonProxyNativeFrames([windowID])[windowID]
   }
   /// Marks where a drop at the pointer would land, on the overlay only. `frames` place every
   /// window on every display as the strip stands without the held one, which keeps its
@@ -81,13 +87,21 @@ public final class MacOSPlatform {
     _ frames: [WindowID: Rect], heldWindowID: WindowID, rejectedFrame: Rect?, hint: Rect? = nil,
     scroll: (shift: Double, windowIDs: Set<WindowID>)? = nil
   ) {
+    if let simulatedBackend {
+      simulatedBackend.presentWindowProxyPreview(
+        frames, heldWindowID: heldWindowID, rejectedFrame: rejectedFrame, hint: hint)
+      return
+    }
     guard windowProxiesEnabled else { return }
     windowProxyPreview = (frames, heldWindowID, rejectedFrame, hint)
     hostWindowProxyPreview()
     presentPendingWindowProxyPreview(scroll: scroll)
   }
   /// The pointer let go: the next drag starts without a preview.
-  public func endWindowProxyPreview() { windowProxyPreview = nil }
+  public func endWindowProxyPreview() {
+    simulatedBackend?.endWindowProxyPreview()
+    windowProxyPreview = nil
+  }
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
   public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
@@ -102,6 +116,10 @@ public final class MacOSPlatform {
   /// Taps the trackpad each time the column, or workspace, that releasing scroll gesture `id`
   /// at a travel would land on changes. `landing` runs on the main queue.
   public func beginScrollPanDetents(_ id: UInt64, landing: @escaping @Sendable (Double) -> Int?) {
+    if let simulatedBackend {
+      simulatedBackend.beginScrollPanDetents(id, landing: landing)
+      return
+    }
     let coordinator = frameCoordinator
     ScrollPanDetents.shared.begin(id, landing: landing) { coordinator.recordTrace($0) }
   }
@@ -211,6 +229,10 @@ public final class MacOSPlatform {
 
   /// The gesture released: the next animated layout settles the strip from where it is drawn.
   public func endScrollPan(velocity: Double, vertical: Bool) {
+    if let simulatedBackend {
+      simulatedBackend.endScrollPan()
+      return
+    }
     ScrollPanDetents.shared.end()
     scrollPanDisplay.map { RibbonProxyPresenter.on($0).endPan(velocity: velocity, vertical: vertical) }
     scrollPanDisplay = nil
@@ -218,6 +240,10 @@ public final class MacOSPlatform {
 
   /// The gesture gave way to something else: the windows show where they really are.
   public func cancelScrollPan() {
+    if let simulatedBackend {
+      simulatedBackend.endScrollPan()
+      return
+    }
     ScrollPanDetents.shared.end()
     scrollPanDisplay.map { RibbonProxyPresenter.on($0).cancel("scroll-pan") }
     scrollPanDisplay = nil
