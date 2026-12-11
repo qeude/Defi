@@ -289,7 +289,7 @@ private final class TabIndicatorView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     guard let placement, let index = tab(at: convert(event.locationInWindow, from: nil)),
-      index != placement.indicator.selected
+      !placement.focused || index != placement.indicator.selected
     else { return }
     onSelect(placement.indicator.tabs[index])
   }
