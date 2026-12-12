@@ -30,10 +30,14 @@ struct AppUpdaterTests {
 
   @Test
   func asksForSupportOnlyAfterAMajorUpdate() {
+    #expect(SupportPrompt.isMajorUpdate(from: "0.13.0", to: "0.14.0"))
+    #expect(SupportPrompt.isMajorUpdate(from: "0.9.0", to: "0.10.0"))
     #expect(SupportPrompt.isMajorUpdate(from: "0.12.3", to: "1.0.0"))
     #expect(SupportPrompt.isMajorUpdate(from: "9.4.0", to: "10.0.0"))
     #expect(!SupportPrompt.isMajorUpdate(from: nil, to: "1.0.0"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "0.11.2", to: "0.12.0"))
+    #expect(!SupportPrompt.isMajorUpdate(from: "0.13.0", to: "0.13.1"))
+    #expect(!SupportPrompt.isMajorUpdate(from: "0.14.0", to: "0.13.0"))
+    #expect(!SupportPrompt.isMajorUpdate(from: "1.0.0", to: "1.1.0"))
     #expect(!SupportPrompt.isMajorUpdate(from: "1.0.0", to: "1.0.1"))
     #expect(!SupportPrompt.isMajorUpdate(from: "2.0.0", to: "1.9.0"))
   }
