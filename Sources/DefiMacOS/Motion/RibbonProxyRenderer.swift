@@ -245,8 +245,12 @@ final class RibbonProxyPresenter {
   private var panAnchor: (layer: CALayer, rest: CGPoint)?
   /// What brings the released stack back to rest, when nothing shown moves it (an empty workspace).
   private var panReturn = CGPoint.zero
-  /// Resized windows whose fresh capture the landing waits for.
-  private var awaitingFresh: Set<WindowID> = []
+  /// Resized windows whose live native redraw we cross-dissolve into during and at landing.
+  private var hasResizedVisible = false
+  /// Resized windows awaiting a mid-motion capture to cross-dissolve over the old content.
+  private var resizingIDs: Set<WindowID> = []
+  /// The spring active for the running motion (critically damped layout spring vs navigation spring).
+  private var activeSpring = AnimationConfig()
   /// Windows shown with their icon, until a picture newer than `veiledSince` arrives.
   private var veiled: Set<WindowID> = []
   /// Native frames read when the motion landed; the fade starts from them.
@@ -262,8 +266,8 @@ final class RibbonProxyPresenter {
   /// The mark shown for the drop while held; the slot is where the window lands.
   private var previewHint: Rect?
   private var rejectionMarker: CALayer?
-  /// Running slide of each proxy centre, so a retarget keeps its velocity.
-  private var slides: [WindowID: (from: CGPoint, to: CGPoint, start: CFTimeInterval, velocity: Double)] = [:]
+  /// Running slide of each proxy frame, so a retarget keeps both position and size velocity.
+  private var slides: [WindowID: (from: CGRect, to: CGRect, start: CFTimeInterval, positionVelocity: Double, sizeVelocity: Double)] = [:]
   private var presenting = false
   /// Outgoing windows of earlier motions not yet seen off screen: a quick next motion
   /// (a focus change right after a switch) must still wait for them before lifting.
@@ -306,7 +310,7 @@ final class RibbonProxyPresenter {
     duration: TimeInterval, selectedWindowID: WindowID?,
     keepsOffscreen: Bool = false, holds: Bool = false,
     managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil,
-    held: Bool = false) -> Bool {
+    held: Bool = false, isLayoutTransform: Bool = false) -> Bool {
     let began = CACurrentMediaTime()
     // Any layout landing mid-drag leaves the carried proxy to the pointer.
     let draggedWindowID = drag.heldWindowID
@@ -401,6 +405,10 @@ final class RibbonProxyPresenter {
     }
 
     let previous = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
+    let droppingID: WindowID? = if case .dropping(let id) = drag { id } else { nil }
+    let droppingShadowOpacity: Float? = droppingID.flatMap { id in
+      windowLayers[id]?.sublayers?.first { $0.name == "shadow" }.map { ($0.presentation() ?? $0).opacity }
+    }
     let now = CACurrentMediaTime()
     let releasedPan = panRelease
     panRelease = nil
@@ -454,15 +462,29 @@ final class RibbonProxyPresenter {
     // A released gesture continues every window from where it was drawn, on screen or not.
     // Rapid commands retarget mid-flight: carry the current velocity instead of
     // restarting the spring from rest.
+    let previousSpring = activeSpring
+    let motionSpring = isLayoutTransform ? ribbonLayoutTransformSpring(store.spring) : store.spring
+    activeSpring = motionSpring
     let inFlight = Dictionary(shown.compactMap { window -> (WindowID, RibbonProxyDrawn)? in
       guard let current = previous[window.id].flatMap({
         releasedPan != nil || ribbonProxyShows($0, in: layers.root.bounds) ? $0 : nil
       }) else { return nil }
-      let velocity = releasedPan ?? slides[window.id].map {
-        ribbonProxySpringVelocity(from: $0.from, to: $0.to, elapsed: now - $0.start, velocity: $0.velocity)
+      let slide = slides[window.id]
+      let velocity = releasedPan ?? slide.map {
+        ribbonProxySpringVelocity(
+          from: CGPoint(x: $0.from.midX, y: $0.from.midY),
+          to: CGPoint(x: $0.to.midX, y: $0.to.midY),
+          elapsed: now - $0.start, velocity: $0.positionVelocity, spring: previousSpring)
       } ?? .zero
-      return (window.id, (local(window.from, area), current, velocity, window.pinned || window.floats))
+      let sizeVelocity = releasedPan != nil ? .zero : slide.map {
+        ribbonProxySpringSizeVelocity(
+          from: $0.from.size, to: $0.to.size, elapsed: now - $0.start, velocity: $0.sizeVelocity, spring: previousSpring)
+      } ?? .zero
+      return (window.id, (local(window.from, area), current, velocity, sizeVelocity, window.pinned || window.floats))
     }) { first, _ in first }
+    let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
+    hasResizedVisible = false
+    var resizingWindows: [RibbonProxyWindow] = []
     for window in shown {
       let layer = windowLayers[window.id] ?? makeLayer()
       windowLayers[window.id] = layer
@@ -470,6 +492,7 @@ final class RibbonProxyPresenter {
       let current = inFlight[window.id]?.drawn
       var from = current ?? local(window.from, area)
       var velocity = inFlight[window.id]?.velocity ?? .zero
+      let sizeVelocity = inFlight[window.id]?.sizeVelocity ?? .zero
       // Entering mid-flight, it rides with its drawn neighbour: from rest, a gap opened between them.
       let carried = current == nil && !window.appears && !window.pinned && !window.floats
         ? ribbonProxyEnteringStart(from, to: local(window.to, area), beside: inFlight.values.filter { !$0.floats }) : nil
@@ -489,6 +512,13 @@ final class RibbonProxyPresenter {
       }
       if releasedPan != nil, current != nil, hypot(to.midX - from.midX, to.midY - from.midY) > hypot(rigid.x, rigid.y) {
         rigid = CGPoint(x: to.midX - from.midX, y: to.midY - from.midY)
+      }
+      if ribbonProxyShows(to, in: layers.root.bounds),
+        abs(to.width - from.width) >= 2 || abs(to.height - from.height) >= 2 {
+        hasResizedVisible = true
+        if window.picture == nil, !window.appears, !held, !holds {
+          resizingWindows.append(window)
+        }
       }
       // The dim on screen as the motion takes over: the card's own, or the desktop's.
       var dimFrom = ribbonCardDimStart(
@@ -516,7 +546,7 @@ final class RibbonProxyPresenter {
       } else {
         standIns.remove(window.id)
       }
-      // The active window travels above the windows it crosses, as in Niri.
+      // The active column travels above the windows it crosses, as in Niri.
       let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
       if window.tucked {
         layer.zPosition = -1
@@ -524,22 +554,38 @@ final class RibbonProxyPresenter {
         layer.zPosition = 150_000
       } else if window.floats {
         layer.zPosition = 120_000 + (selected ? 10_000 : stacked)
+      } else if selected {
+        layer.zPosition = 100_000
+      } else if selectedColumnIDs.contains(window.id) {
+        layer.zPosition = 99_999
       } else {
-        layer.zPosition = selected ? 100_000 : stacked
+        layer.zPosition = stacked
       }
       // Mid-flight windows retarget at once: holding them still would stall their motion.
       let start = current == nil && carried == nil ? motionStart : now
-      let launched = ribbonProxyMove(layer, from: from, to: to, velocity: velocity, at: start)
-      slides[window.id] = (CGPoint(x: from.midX, y: from.midY), CGPoint(x: to.midX, y: to.midY), start, launched)
+      let launched = ribbonProxyMove(layer, from: from, to: to, velocity: velocity, sizeVelocity: sizeVelocity,
+        spring: motionSpring, at: start)
+      slides[window.id] = (from, to, start, launched.position, launched.size)
       // A motion from rest starts after its lead: it settles that much later than now.
       stop = max(stop, start - now + max(
-        ribbonProxyVisualStop(travel: hypot(to.midX - from.midX, to.midY - from.midY), velocity: launched),
-        ribbonProxyVisualStop(travel: abs(to.width - from.width) + abs(to.height - from.height))))
+        ribbonProxyVisualStop(travel: hypot(to.midX - from.midX, to.midY - from.midY),
+          velocity: launched.position, spring: motionSpring),
+        ribbonProxyVisualStop(travel: abs(to.width - from.width) + abs(to.height - from.height),
+          velocity: launched.size, spring: motionSpring)))
       layer.opacity = 1
+      if window.id == droppingID, let lifted = droppingShadowOpacity,
+        lifted > ribbonProxyRestingShadowOpacity + 0.01,
+        let shadow = layer.sublayers?.first(where: { $0.name == "shadow" }) {
+        shadow.opacity = ribbonProxyRestingShadowOpacity
+        let settle = CABasicAnimation(keyPath: "opacity")
+        settle.fromValue = lifted; settle.toValue = ribbonProxyRestingShadowOpacity; settle.duration = 0.16
+        settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ribbonProxyStartNow(settle, on: shadow, key: "opacity", at: start)
+      }
       if window.appears {
         // A new window grows in at its place, like Niri's open animation. A short reveal:
         // a longer one blends it with the neighbour sliding out beneath.
-        let grow = ribbonProxySpringAnimation("transform.scale")
+        let grow = ribbonProxySpringAnimation("transform.scale", spring: motionSpring)
         grow.fromValue = 0.9; grow.toValue = 1
         ribbonProxyStartNow(grow, on: layer, at: start)
         let reveal = CABasicAnimation(keyPath: "opacity")
@@ -548,19 +594,28 @@ final class RibbonProxyPresenter {
         ribbonProxyStartNow(reveal, on: layer, at: start)
       }
       let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
+      let sublayerVelocity = CGPoint(x: sizeVelocity.width / 2, y: sizeVelocity.height / 2)
       for (sublayer, end) in sublayerFrames(layer, size: to.size) {
-        ribbonProxyMove(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end, at: start)
+        let subFrom = starts[ObjectIdentifier(sublayer)] ?? end
+        let subPosVel = sublayer.name == "tabs" ? CGPoint(x: 0, y: sizeVelocity.height / 2) : sublayerVelocity
+        let subSizeVel = sublayer.name == "icon" || sublayer.name == "tabs" ? .zero : sizeVelocity
+        ribbonProxyMove(sublayer, from: subFrom, to: end, velocity: subPosVel, sizeVelocity: subSizeVel,
+          spring: motionSpring, at: start)
       }
     }
     // Otherwise nothing on screen would say the column moved: it dips and leans its way and back.
-    if let swap, let selectedWindowID, let layer = windowLayers[selectedWindowID] {
-      let leaned = CATransform3DScale(CATransform3DMakeTranslation(40 * swap.direction, 0, 0), 0.96, 0.96, 1)
-      let nudge = CAKeyframeAnimation(keyPath: "transform")
-      nudge.values = [CATransform3DIdentity, leaned, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
-      nudge.keyTimes = [0, 0.4, 1]
-      nudge.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
-      nudge.duration = ribbonColumnNudgeDuration
-      ribbonProxyStartNow(nudge, on: layer, key: "nudge", at: motionStart)
+    if let swap {
+      let nudgedIDs = selectedColumnIDs.isEmpty ? Set([selectedWindowID].compactMap { $0 }) : selectedColumnIDs
+      for id in nudgedIDs {
+        guard let layer = windowLayers[id] else { continue }
+        let leaned = CATransform3DScale(CATransform3DMakeTranslation(40 * swap.direction, 0, 0), 0.96, 0.96, 1)
+        let nudge = CAKeyframeAnimation(keyPath: "transform")
+        nudge.values = [CATransform3DIdentity, leaned, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
+        nudge.keyTimes = [0, 0.4, 1]
+        nudge.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        nudge.duration = ribbonColumnNudgeDuration
+        ribbonProxyStartNow(nudge, on: layer, key: "nudge", at: motionStart)
+      }
       stop = max(stop, motionStart - now + ribbonColumnNudgeDuration)
     }
     // A closed window macOS takes away under the overlay shrinks and fades behind the reflow, as in Niri.
@@ -598,14 +653,17 @@ final class RibbonProxyPresenter {
       for (id, layer) in windowLayers where !shownIDs.contains(id) {
         let from = (layer.presentation() ?? layer).frame
         let launched = ribbonProxyMove(layer, from: from, to: from.offsetBy(dx: rigid.x, dy: rigid.y), velocity: releasedPan)
-        stop = max(stop, ribbonProxyVisualStop(travel: hypot(rigid.x, rigid.y), velocity: launched))
+        stop = max(stop, ribbonProxyVisualStop(travel: hypot(rigid.x, rigid.y), velocity: launched.position))
       }
     }
     if case .dropping = drag { drag = .idle }
     if draggedWindowID != nil {
       showSlot(in: layers)
     } else if let placeholder {
-      placeholder.removeFromSuperlayer(); self.placeholder = nil
+      // Keep a placeholder that is already fading out from a drop; only a stale one goes at once.
+      if placeholder.animation(forKey: "drop-fade") == nil {
+        placeholder.removeFromSuperlayer(); self.placeholder = nil
+      }
     }
     layers.root.removeAnimation(forKey: "fade")
     layers.root.opacity = 1
@@ -676,6 +734,19 @@ final class RibbonProxyPresenter {
         }
       }
     }
+    resizingIDs = Set(resizingWindows.map(\.id))
+    if !resizingWindows.isEmpty {
+      let toRecapture = resizingWindows
+      Task { [weak self] in
+        // Capture the 1:1 reflowed window during the spring (50 ms for native apps, 110/165 ms
+        // for Electron/web apps) so the content transition finishes inside the same motion.
+        for delay in [50, 60, 55] {
+          try? await Task.sleep(for: .milliseconds(delay))
+          guard let self, generation == token, !resizingIDs.isEmpty else { return }
+          toRecapture.filter { self.resizingIDs.contains($0.id) }.forEach(ribbonProxyCaptureNow)
+        }
+      }
+    }
     // Windows leaving the screen must be gone too, or a slow app's outgoing window
     // pops back into view when the overlay lifts.
     let leaving = Set(windows.filter {
@@ -715,13 +786,31 @@ final class RibbonProxyPresenter {
       }
       let polled = Set(expected.keys).union(leaving)
       var pollInterval = 8
+      var stableNative: [WindowID: Rect]?
+      var stableSince: CFTimeInterval = 0
       while CACurrentMediaTime() < deadline {
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         // On the main thread: off it, SkyLight waits for the main thread's pending commit
         // while holding the lock that commit needs, stalling both for half a second.
         native = await MainActor.run { MotionSignpost.cause("poll") { ribbonProxyNativeFrames(polled) } }
-        if ribbonProxyLanded(native: native, targets: expected), leaving.allSatisfy(cleared) {
+        let allCleared = leaving.allSatisfy(cleared)
+        if ribbonProxyLanded(native: native, targets: expected), allCleared {
           landed = true; break
+        }
+        // An app clamping to its own min/max size (e.g. Safari 504 pt) is already in place:
+        // once its frame stays stable for ~40 ms at the target position, land without a 900 ms stall.
+        if allCleared, ribbonProxyPositioned(native: native, targets: expected) {
+          let now = CACurrentMediaTime()
+          if stableNative == native {
+            if now - stableSince >= 0.04 {
+              landed = true; break
+            }
+          } else {
+            stableNative = native
+            stableSince = now
+          }
+        } else {
+          stableNative = nil
         }
         // One quick recheck, then a frame apart: a slow app must not cost the main thread a read every 8 ms.
         try? await Task.sleep(for: .milliseconds(pollInterval))
@@ -905,54 +994,37 @@ final class RibbonProxyPresenter {
     // The carried window and the reflowed neighbours stay on the overlay until the
     // drop layout (or its timeout) takes over.
     guard drag == .idle else { return }
-    // A window whose size changed shows a cropped picture while the app has reflowed:
-    // recapture it first, so the fade joins two matching
-    // images. A fresh capture lands once the app has redrawn at its new size; at most
-    // 0.9 s, and a timed-out landing does not wait again.
-    let resized = landedRefresh.filter { window in
+    // Only extend the landing dissolve when a resized window never got its mid-motion fresh capture.
+    let hasUnrefreshedResize = !resizingIDs.isEmpty || (hasResizedVisible && landedRefresh.contains { window in
       window.distance == 0 && WindowCaptureStore.shared.picture(window.id).map {
         !ribbonProxyPictureMatches(captured: $0.size, native: window.frame)
       } == true
-    }
-    if !timedOut, awaitingFresh.isEmpty, !resized.isEmpty {
-      awaitingFresh = Set(resized.map(\.id))
-      ribbonProxyLogger.debug("await-fresh ids=\(resized.map { "\($0.id.rawValue):\(Int($0.frame.width))x\(Int($0.frame.height))" }, privacy: .public)")
-      stopMoving()
-      DispatchQueue.main.async { WindowCaptureCache.shared.captureSoon(resized) }
-      Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(900))
-        guard let self, generation == token, !awaitingFresh.isEmpty else { return }
-        awaitingFresh = []
-        land(token, timedOut: true)
-      }
-      return
-    }
-    awaitingFresh = []
-    // Always a cross-fade, never a cut: stale or stretched pictures dissolve into
-    // the live windows already in place below. Cards take a little longer.
+    })
+    // Always a cross-fade, never a cut: stale or resized pictures dissolve smoothly
+    // directly into the live windows already in place below, without stalling to recapture.
     if let layers {
       generation &+= 1
       let fadeToken = generation
-      // Pictures sit exactly on their windows: a few frames hide the swap without
-      // lingering once the ribbon stops.
-      let duration = veiled.isEmpty ? 0.06 : 0.18
+      let duration = ribbonProxyLandingFadeDuration(veiled: !veiled.isEmpty, resized: hasUnrefreshedResize)
+      let easing: CAMediaTimingFunctionName = veiled.isEmpty ? .easeOut : .easeInEaseOut
       CATransaction.begin(); CATransaction.setDisableActions(true)
       // Landing tolerates a few points (an app's own clamp or rounding): the pictures
-      // glide onto the real windows while they fade, so nothing shifts in the dissolve.
+      // glide onto the real windows over the exact fade duration, so nothing shifts in the dissolve.
       for (id, layer) in windowLayers {
         guard let native = landedNative[id] else { continue }
         let to = local(native, layers.area), from = layer.frame
         guard from != to, abs(to.minX - from.minX) < 40, abs(to.minY - from.minY) < 40,
           abs(to.width - from.width) < 40, abs(to.height - from.height) < 40 else { continue }
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
-        ribbonProxyMove(layer, from: from, to: to)
+        ribbonProxyGlide(layer, from: from, to: to, duration: duration, timing: easing)
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
           content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
             width: max(from.width, to.width), height: max(from.height, to.height)))
         }
         for (sublayer, end) in sublayerFrames(layer, size: to.size) {
-          ribbonProxyMove(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end)
+          ribbonProxyGlide(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end,
+            duration: duration, timing: easing)
         }
       }
       ribbonProxyLogger.notice("fade ms=\(Int((CACurrentMediaTime() - self.veiledSince) * 1_000))")
@@ -970,7 +1042,7 @@ final class RibbonProxyPresenter {
       let ringID = selectedID.flatMap { id in
         windowLayers[id]?.sublayers?.contains { $0.name == "border" && !$0.isHidden } == true ? id : nil
       }
-      let nativeBordersShown = Self.nativeBordersShown, easing = veiled.isEmpty ? CAMediaTimingFunctionName.easeOut : .easeInEaseOut
+      let nativeBordersShown = Self.nativeBordersShown
       let dimmed = (borderStyle?.inactiveDim ?? 0) > 0
         ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.floatingWindowIDs) : []
       Task {
@@ -1037,35 +1109,9 @@ final class RibbonProxyPresenter {
     }
   }
 
-  /// Late pictures fade in over the cards of a running motion; recaptured resized
-  /// windows replace their cropped picture before the overlay lifts.
+  /// Late pictures fade in over the cards of a running motion.
   func picturesArrived() {
     guard presenting else { return }
-    if !awaitingFresh.isEmpty {
-      // Swapped at once, as the app reflows: a dissolve showed the old layout twice and
-      // let the backdrop through where the old picture did not reach the grown frame.
-      CATransaction.begin(); CATransaction.setDisableActions(true)
-      for id in awaitingFresh {
-        guard let layer = windowLayers[id],
-          let content = layer.sublayers?.first(where: { $0.name == "content" }),
-          let picture = WindowCaptureStore.shared.picture(id),
-          abs(picture.size.width - content.bounds.width) < 3, abs(picture.size.height - content.bounds.height) < 3
-        else { continue }
-        show(picture, in: content)
-        awaitingFresh.remove(id)
-      }
-      ribbonProxyCommit(#line)
-      if awaitingFresh.isEmpty {
-        land(generation, timedOut: false)
-      } else {
-        // The app had not redrawn at its new size yet: capture again shortly.
-        let again = landedRefresh.filter { awaitingFresh.contains($0.id) }
-        Task {
-          try? await Task.sleep(for: .milliseconds(60))
-          DispatchQueue.main.async { WindowCaptureCache.shared.captureSoon(again) }
-        }
-      }
-    }
     // Restored stand-ins sharpen in place, without a dissolve.
     CATransaction.begin(); CATransaction.setDisableActions(true)
     for id in standIns {
@@ -1075,6 +1121,46 @@ final class RibbonProxyPresenter {
       standIns.remove(id)
     }
     CATransaction.commit()
+    // Resized windows cross-dissolve smoothly into their newly reflowed layout mid-motion,
+    // inside the animating rounded frame, so no flat edge fill lingers until landing.
+    if !resizingIDs.isEmpty {
+      CATransaction.begin(); CATransaction.setDisableActions(true)
+      for id in resizingIDs {
+        guard let layer = windowLayers[id], let picture = WindowCaptureStore.shared.picture(id),
+          picture.capturedAt > veiledSince,
+          let fresh = layer.sublayers?.first(where: { $0.name == "fresh" }),
+          let content = layer.sublayers?.first(where: { $0.name == "content" })
+        else { continue }
+        let slot = layer.bounds.size
+        // Wait until the app actually redrew at a different size (or matches its target slot).
+        let matchesSlot = abs(picture.size.width - slot.width) < 3 && abs(picture.size.height - slot.height) < 3
+        let oldImage: CGImage? = content.contents.flatMap { raw in
+          CFGetTypeID(raw as CFTypeRef) == CGImage.typeID ? (raw as! CGImage) : nil
+        }
+        let oldWidth = oldImage.map { CGFloat($0.width) / max(content.contentsScale, 1) } ?? 0
+        let oldHeight = oldImage.map { CGFloat($0.height) / max(content.contentsScale, 1) } ?? 0
+        let changedSize = abs(picture.size.width - oldWidth) >= 2 || abs(picture.size.height - oldHeight) >= 2
+        guard matchesSlot || changedSize else { continue }
+        let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
+        fresh.cornerRadius = radius
+        fresh.contentsGravity = .topLeft
+        fresh.contents = picture.contents
+        fresh.contentsScale = picture.pixelScale
+        fresh.backgroundColor = ribbonProxyEdgeFill(picture, covering: slot)
+        let currentOpacity = fresh.isHidden ? Float(0) : (fresh.presentation() ?? fresh).opacity
+        fresh.isHidden = false
+        fresh.opacity = 1
+        if currentOpacity < 0.99 {
+          let dissolve = CABasicAnimation(keyPath: "opacity")
+          dissolve.fromValue = currentOpacity; dissolve.toValue = Float(1)
+          dissolve.duration = 0.13
+          dissolve.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+          ribbonProxyStartNow(dissolve, on: fresh, key: "fresh-dissolve")
+        }
+        if matchesSlot { resizingIDs.remove(id) }
+      }
+      CATransaction.commit()
+    }
     // A fresh picture lifts the veil and icon in one smooth dissolve.
     CATransaction.begin(); CATransaction.setAnimationDuration(0.22)
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
@@ -1163,7 +1249,7 @@ final class RibbonProxyPresenter {
     holdUntil = 0
     expectedTargets = [:]; requestedTargets = [:]
     releasePointerTrack()
-    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; awaitingFresh = []; veiled = []; refreshing = []; standIns = []
+    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; standIns = []
     removeRejection()
     guard presenting, let layers else { return }
     removePlaceholder()
@@ -1219,14 +1305,29 @@ final class RibbonProxyPresenter {
       layer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
       ribbonProxyCommit(#line)
       if let held = windows.first(where: { $0.id == id }) {
+        let base = slot ?? held.to
         let picture = WindowCaptureStore.shared.picture(id)
+        var siblings: [RibbonProxyStretchSibling] = []
+        var ribbon: [(CALayer, Rect)] = []
+        for window in windows where window.id != id {
+          guard let neighborLayer = windowLayers[window.id] else { continue }
+          if !window.floats && !window.pinned
+            && abs(window.to.x - base.x) < 1 && abs(window.to.width - base.width) < 1 {
+            neighborLayer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
+            let siblingPicture = WindowCaptureStore.shared.picture(window.id)
+            siblings.append(RibbonProxyStretchSibling(
+              layer: neighborLayer, base: window.to,
+              pictureSize: siblingPicture?.size ?? .zero,
+              edgeColor: siblingPicture?.edge ?? CGColor(gray: 0.16, alpha: 1)))
+          } else {
+            ribbon.append((neighborLayer, window.to))
+          }
+        }
         // Without a picture, the grey card `style` draws.
         RibbonProxyPointerTrack.shared.set(.stretch(RibbonProxyStretch(
           // Its ribbon place: a fast drag has resized the native window before the overlay starts.
-          id: id, layer: layer, area: layers.area, base: slot ?? held.to, widths: widths,
-          ribbon: windows.compactMap { window in
-            window.id == id ? nil : windowLayers[window.id].map { ($0, window.to) }
-          },
+          id: id, layer: layer, area: layers.area, base: base, widths: widths,
+          siblings: siblings, ribbon: ribbon,
           borderStyle: borderStyle, pictureSize: picture?.size ?? .zero,
           edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1), haptics: haptics)), display: display)
       }
@@ -1358,20 +1459,18 @@ final class RibbonProxyPresenter {
         continue
       }
       // Retargets stack on the motions under way, which keep their own velocity.
-      slides[id] = (CGPoint(x: current.midX, y: current.midY), CGPoint(x: to.midX, y: to.midY), now, 0)
+      slides[id] = (current, to, now, 0, 0)
       ribbonProxyRetarget(layer, to: to, following: shift(id))
-      // Stacking shrinks the window in place: its picture is cropped to the new frame
-      // instead of overflowing it at full height.
+      // Keep the picture clipped whenever either end of the motion is smaller than the capture,
+      // so un-previewing a stack does not pop the full-height picture out before the frame grows.
       if let content = layer.sublayers?.first(where: { $0.name == "content" }),
         let picture = WindowCaptureStore.shared.picture(id) {
-        content.masksToBounds = picture.size.width > to.width + 0.5 || picture.size.height > to.height + 0.5
+        content.masksToBounds = ribbonProxyNeedsContentMask(picture: picture.size, from: current.size, to: to.size)
         content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
           width: max(current.width, to.width), height: max(current.height, to.height)))
       }
-      let starts = Dictionary(sublayerFrames(layer, size: current.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
       for (sublayer, end) in sublayerFrames(layer, size: to.size) {
-        sublayer.removeAllAnimations()
-        ribbonProxyMove(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end)
+        ribbonProxyRetarget(sublayer, to: end, following: 0)
       }
     }
     previewSlot = frames[heldWindowID]
@@ -1419,27 +1518,50 @@ final class RibbonProxyPresenter {
     let landing = previewSlot.flatMap { slot in layers.map { local(slot, $0.area) } } ?? placeholder?.frame
     // The zone and the window gliding into it change in one commit.
     if let landing {
+      let now = CACurrentMediaTime()
       CATransaction.begin(); CATransaction.setDisableActions(true)
-      if let placeholder, placeholder.frame != landing {
-        placeholder.borderWidth = 4
-        placeholder.cornerRadius = defaultWindowCornerRadius
-        ribbonProxyRetarget(placeholder, to: landing, following: 0)
+      if let placeholder {
+        // Fade the drop mark out cleanly instead of snapping it away when the drop layout takes over.
+        if previewHint == nil, placeholder.frame != landing {
+          placeholder.borderWidth = 4
+          placeholder.cornerRadius = defaultWindowCornerRadius
+          ribbonProxyRetarget(placeholder, to: landing, following: 0)
+        }
+        placeholder.zPosition = -1
+        let shownOpacity = (placeholder.presentation() ?? placeholder).opacity
+        placeholder.opacity = 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = shownOpacity; fade.toValue = 0; fade.duration = 0.14
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ribbonProxyStartNow(fade, on: placeholder, key: "drop-fade", at: now)
       }
-      // The window lands into the zone: it goes back under it.
-      placeholder?.zPosition = -1
       if carried, let layer = windowLayers[id] {
         let current = layer.presentation() ?? layer
-        let from = CGRect(x: current.position.x - layer.bounds.width / 2,
-          y: current.position.y - layer.bounds.height / 2, width: layer.bounds.width, height: layer.bounds.height)
+        let from = CGRect(x: current.position.x - current.bounds.width / 2,
+          y: current.position.y - current.bounds.height / 2,
+          width: current.bounds.width, height: current.bounds.height)
         layer.removeAllAnimations()
-        ribbonProxyMove(layer, from: from, to: landing)
+        let launched = ribbonProxyMove(layer, from: from, to: landing, at: now)
+        slides[id] = (from, landing, now, launched.position, launched.size)
+        if let content = layer.sublayers?.first(where: { $0.name == "content" }),
+          let picture = WindowCaptureStore.shared.picture(id) {
+          content.masksToBounds = ribbonProxyNeedsContentMask(picture: picture.size, from: from.size, to: landing.size)
+          content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
+            width: max(from.width, landing.width), height: max(from.height, landing.height)))
+        }
+        let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
+        for (sublayer, end) in sublayerFrames(layer, size: landing.size) {
+          sublayer.removeAllAnimations()
+          ribbonProxyMove(sublayer, from: starts[ObjectIdentifier(sublayer)] ?? end, to: end, at: now)
+        }
         // It sets down as it was lifted.
         if let shadow = layer.sublayers?.first(where: { $0.name == "shadow" }) {
           let lifted = (shadow.presentation() ?? shadow).opacity
           shadow.opacity = ribbonProxyRestingShadowOpacity
           let settle = CABasicAnimation(keyPath: "opacity")
           settle.fromValue = lifted; settle.toValue = ribbonProxyRestingShadowOpacity; settle.duration = 0.18
-          ribbonProxyStartNow(settle, on: shadow)
+          settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          ribbonProxyStartNow(settle, on: shadow, key: "opacity", at: now)
         }
       }
       ribbonProxyCommit(#line)
@@ -1583,6 +1705,12 @@ final class RibbonProxyPresenter {
     // Captures already carry the window's transparent rounded corners: the content is
     // only clipped while a larger picture is cropped by a smaller frame.
     content.cornerRadius = defaultWindowCornerRadius; content.cornerCurve = .continuous
+    // Receives the newly reflowed capture during a resize or stack so it cross-dissolves
+    // smoothly over the old picture while the window frame is still springing.
+    let fresh = CALayer()
+    fresh.name = "fresh"; fresh.contentsGravity = .topLeft
+    fresh.cornerRadius = defaultWindowCornerRadius; fresh.cornerCurve = .continuous
+    fresh.masksToBounds = true; fresh.opacity = 0; fresh.isHidden = true
     let icon = CALayer()
     icon.name = "icon"; icon.contentsGravity = .resizeAspect
     icon.shadowColor = CGColor(gray: 0, alpha: 1); icon.shadowOpacity = 0.4
@@ -1596,7 +1724,7 @@ final class RibbonProxyPresenter {
     // A tabbed column's indicator, in the room the column keeps left of the window.
     let tabs = CALayer()
     tabs.name = "tabs"
-    for sublayer in [shadow, content, icon, dim, border, tabs] { layer.addSublayer(sublayer) }
+    for sublayer in [shadow, content, fresh, icon, dim, border, tabs] { layer.addSublayer(sublayer) }
     return layer
   }
 
@@ -1606,6 +1734,9 @@ final class RibbonProxyPresenter {
     selected: Bool, dimFrom: Float, leaves: Bool) -> (pictured: Bool, badged: Bool) {
     let sublayers = Dictionary((layer.sublayers ?? []).compactMap { sublayer in
       sublayer.name.map { ($0, sublayer) } }) { first, _ in first }
+    if let fresh = sublayers["fresh"] {
+      fresh.isHidden = true; fresh.opacity = 0; fresh.contents = nil; fresh.backgroundColor = nil
+    }
     if let own = window.picture {
       setContents(sublayers["content"], own)
       sublayers["content"]?.contentsScale = CGFloat(own.width) / max(window.to.width, 1)
@@ -1639,6 +1770,7 @@ final class RibbonProxyPresenter {
     layer.setValue(radius, forKey: ribbonProxyRadiusKey)
     sublayers["content"]?.cornerRadius = radius
     setContents(sublayers["content"], picture?.contents)
+    sublayers["content"]?.contentsGravity = .topLeft
     sublayers["content"]?.masksToBounds = picture.map {
       $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
         || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
@@ -1935,9 +2067,19 @@ extension AnimationConfig {
   }
 }
 
+/// Niri's default layout spring (`damping-ratio=1.0, stiffness=800`): crisp, critically damped
+/// with zero overshoot so sibling gaps never breathe during resize, column move, or stack.
+func ribbonLayoutTransformSpring(_ base: AnimationConfig) -> AnimationConfig {
+  AnimationConfig(
+    enabled: base.enabled,
+    stiffness: base.stiffness,
+    dampingRatio: max(base.dampingRatio, 1.0)
+  )
+}
+
 // A spring starts gently and settles without a long ease-out crawl, whatever the travel.
-private func ribbonProxySpringAnimation(_ key: String) -> CASpringAnimation {
-  let config = RibbonProxyStore.shared.spring
+private func ribbonProxySpringAnimation(_ key: String, spring config: AnimationConfig? = nil) -> CASpringAnimation {
+  let config = config ?? RibbonProxyStore.shared.spring
   let spring = CASpringAnimation(keyPath: key)
   spring.mass = 1; spring.stiffness = config.stiffness
   spring.damping = 2 * config.dampingRatio * config.omega
@@ -1949,18 +2091,19 @@ var ribbonProxySpringDuration: TimeInterval { ribbonProxySpringAnimation("positi
 
 /// When a motion of `travel` points last has two points or more left (an overshoot
 /// counts): the ribbon visibly stops there, and the landing fade glides over the rest.
-func ribbonProxyVisualStop(travel: Double, velocity: Double = 0) -> TimeInterval {
-  let config = RibbonProxyStore.shared.spring, duration = ribbonProxySpringDuration
+func ribbonProxyVisualStop(travel: Double, velocity: Double = 0, spring: AnimationConfig? = nil) -> TimeInterval {
+  let config = spring ?? RibbonProxyStore.shared.spring
+  let duration = ribbonProxySpringAnimation("position", spring: config).settlingDuration
   let steps = Int((duration * 240).rounded(.up))
   let last = (0..<steps).last { abs(config.remaining(after: Double($0) / 240, velocity: velocity)) * travel >= 2 }
   return min(max(Double((last ?? -1) + 1) / 240, 0.12), duration)
 }
 
 private func ribbonProxySpring(_ layer: CALayer, _ key: String, _ from: Any, _ to: Any,
-  at start: CFTimeInterval? = nil) {
-  let spring = ribbonProxySpringAnimation(key)
-  spring.fromValue = from; spring.toValue = to
-  ribbonProxyStartNow(spring, on: layer, at: start)
+  spring: AnimationConfig? = nil, at start: CFTimeInterval? = nil) {
+  let animation = ribbonProxySpringAnimation(key, spring: spring)
+  animation.fromValue = from; animation.toValue = to
+  ribbonProxyStartNow(animation, on: layer, at: start)
 }
 
 /// Layers are committed off the main thread, and the main run loop may commit the
@@ -1984,6 +2127,17 @@ func ribbonProxyAccentColor(_ style: WindowBorderStyle?) -> CGColor {
 let ribbonColumnNudgeDuration: CFTimeInterval = 0.22
 let ribbonWindowCloseDuration: CFTimeInterval = 0.16
 
+/// All non-floating, non-pinned windows belonging to the selected window's column,
+/// so a stacked column travels and nudges as one cohesive unit above its neighbours.
+func ribbonSelectedColumnWindowIDs(selected: WindowID?, windows: [RibbonProxyWindow]) -> Set<WindowID> {
+  guard let column = windows.first(where: { $0.id == selected }), !column.floats, !column.pinned else { return [] }
+  return Set(windows.filter { window in
+    !window.floats && !window.pinned
+      && abs(window.from.x - column.from.x) < 1 && abs(window.from.width - column.from.width) < 1
+      && abs(window.to.x - column.to.x) < 1 && abs(window.to.width - column.to.width) < 1
+  }.map(\.id))
+}
+
 /// A full-width column moved along the strip stays where it is, and only the neighbour it
 /// swapped with crosses beneath it. Returns that neighbour and the column's move, -1 left or 1 right.
 func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: Rect)
@@ -1991,8 +2145,9 @@ func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: R
   guard let column = windows.first(where: { $0.id == selected }), !column.floats, !column.pinned,
     abs(column.to.x - column.from.x) < 1, abs(column.to.y - column.from.y) < 1,
     abs(column.to.width - column.from.width) < 1, column.to.width >= area.width * 0.9 else { return nil }
+  let columnIDs = ribbonSelectedColumnWindowIDs(selected: selected, windows: windows)
   let left = column.to.x + 1, right = column.to.x + column.to.width - 1
-  for window in windows where window.id != column.id && !window.floats && !window.pinned
+  for window in windows where !columnIDs.contains(window.id) && !window.floats && !window.pinned
     && abs(window.to.y - window.from.y) < 1 {
     let fromLeft = window.from.x + window.from.width <= left, fromRight = window.from.x >= right
     let toLeft = window.to.x + window.to.width <= left, toRight = window.to.x >= right
@@ -2000,6 +2155,41 @@ func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: R
     if fromRight && toLeft { return (window.id, 1) }
   }
   return nil
+}
+
+/// How long the overlay dissolves into the live desktop once the spring settles.
+/// Resized windows cross-dissolve slightly longer so reflowed content blends seamlessly.
+func ribbonProxyLandingFadeDuration(veiled: Bool, resized: Bool) -> CFTimeInterval {
+  if veiled { return 0.18 }
+  return resized ? 0.11 : 0.06
+}
+
+/// Content stays masked whenever the captured picture is larger than either end of the motion.
+func ribbonProxyNeedsContentMask(picture: CGSize, from: CGSize, to: CGSize) -> Bool {
+  picture.width > to.width + 0.5 || picture.height > to.height + 0.5
+    || picture.width > from.width + 0.5 || picture.height > from.height + 0.5
+}
+
+/// Glides a small landing adjustment over the exact fade duration so the card meets its native frame.
+func ribbonProxyGlide(_ layer: CALayer, from: CGRect, to: CGRect,
+  duration: CFTimeInterval, timing: CAMediaTimingFunctionName) {
+  layer.frame = to
+  guard from != to else { return }
+  layer.removePositionAnimations(); layer.removeAnimation(forKey: "bounds.size")
+  let fn = CAMediaTimingFunction(name: timing)
+  let start = CGPoint(x: from.midX, y: from.midY), end = CGPoint(x: to.midX, y: to.midY)
+  if start != end {
+    let position = CABasicAnimation(keyPath: "position")
+    position.fromValue = NSValue(point: start); position.toValue = NSValue(point: end)
+    position.duration = duration; position.timingFunction = fn
+    ribbonProxyStartNow(position, on: layer, key: "position")
+  }
+  if from.size != to.size {
+    let size = CABasicAnimation(keyPath: "bounds.size")
+    size.fromValue = NSValue(size: from.size); size.toValue = NSValue(size: to.size)
+    size.duration = duration; size.timingFunction = fn
+    ribbonProxyStartNow(size, on: layer, key: "bounds.size")
+  }
 }
 
 /// The window the desktop showed lit as a motion starts: the focus the motion leaves, or
@@ -2018,13 +2208,20 @@ func ribbonCardDimStart(lit: Bool, onScreen: Bool, inactiveDim: Float) -> Float 
 
 /// Velocity of the overlay spring `from` → `to`, launched at `velocity`, after `elapsed` seconds.
 func ribbonProxySpringVelocity(from: CGPoint, to: CGPoint, elapsed: TimeInterval,
-  velocity: Double = 0) -> CGPoint {
-  let factor = RibbonProxyStore.shared.spring.rate(after: max(elapsed, 0), velocity: velocity)
+  velocity: Double = 0, spring: AnimationConfig? = nil) -> CGPoint {
+  let factor = (spring ?? RibbonProxyStore.shared.spring).rate(after: max(elapsed, 0), velocity: velocity)
   return CGPoint(x: (to.x - from.x) * factor, y: (to.y - from.y) * factor)
 }
 
-/// A window mid-flight: its planned start, where it is drawn, and its velocity.
-typealias RibbonProxyDrawn = (from: CGRect, drawn: CGRect, velocity: CGPoint, floats: Bool)
+/// Size velocity of the overlay spring `from` → `to`, launched at `velocity`, after `elapsed` seconds.
+func ribbonProxySpringSizeVelocity(from: CGSize, to: CGSize, elapsed: TimeInterval,
+  velocity: Double = 0, spring: AnimationConfig? = nil) -> CGSize {
+  let factor = (spring ?? RibbonProxyStore.shared.spring).rate(after: max(elapsed, 0), velocity: velocity)
+  return CGSize(width: (to.width - from.width) * factor, height: (to.height - from.height) * factor)
+}
+
+/// A window mid-flight: its planned start, where it is drawn, and its velocities.
+typealias RibbonProxyDrawn = (from: CGRect, drawn: CGRect, velocity: CGPoint, sizeVelocity: CGSize, floats: Bool)
 
 /// Where a window entering mid-flight starts: as far from its planned start as its nearest
 /// drawn neighbour in its row, at the edge they share, moving with it. A window that stays
@@ -2039,39 +2236,54 @@ func ribbonProxyEnteringStart(_ from: CGRect, to: CGRect, beside drawn: [RibbonP
   return (from.offsetBy(dx: dx, dy: neighbour.drawn.minY - neighbour.from.minY), neighbour.velocity)
 }
 
-/// Returns the launch velocity applied, as a fraction of the travel per second.
+/// Projects `(vx, vy)` onto travel `(dx, dy)` as a CASpringAnimation initialVelocity, clamped to `[-omega, omega]`.
+private func ribbonProxyLaunchVelocity(vx: Double, vy: Double, dx: Double, dy: Double, omega: Double) -> Double {
+  let squared = dx * dx + dy * dy
+  guard squared > 1 else { return 0 }
+  return min(max((vx * dx + vy * dy) / squared, -omega), omega)
+}
+
+/// Returns the launch velocities applied, each as a fraction of its travel per second.
 @discardableResult
 func ribbonProxyMove(_ layer: CALayer, from: CGRect, to: CGRect, velocity: CGPoint = .zero,
-  at begin: CFTimeInterval? = nil) -> Double {
+  sizeVelocity: CGSize = .zero, spring: AnimationConfig? = nil,
+  at begin: CFTimeInterval? = nil) -> (position: Double, size: Double) {
   layer.frame = to
   // A still layer gets no spring: a sublayer animated in place under its moving window made
   // the compositor redraw the whole tree each frame, about three dropped frames per motion.
   guard from != to else {
     layer.removePositionAnimations(); layer.removeAnimation(forKey: "bounds.size")
-    return 0
+    return (0, 0)
   }
   layer.removePositionAnimations()
+  let config = spring ?? RibbonProxyStore.shared.spring
+  let omega = config.omega
+  var positionLaunch = 0.0
   let start = CGPoint(x: from.midX, y: from.midY), end = CGPoint(x: to.midX, y: to.midY)
-  let position = ribbonProxySpringAnimation("position")
-  position.fromValue = NSValue(point: start); position.toValue = NSValue(point: end)
-  let distance = CGPoint(x: end.x - start.x, y: end.y - start.y)
-  let squared = distance.x * distance.x + distance.y * distance.y
-  // CASpringAnimation takes velocity as a fraction of the travel per second.
-  if squared > 1 {
-    // Beyond the spring's own rate either way the motion overshoots further and springs back:
-    // a short landing would bounce, and a short reverse flick would whip backward.
-    let omega = RibbonProxyStore.shared.spring.omega
-    position.initialVelocity = min(max((velocity.x * distance.x + velocity.y * distance.y) / squared, -omega), omega)
+  if start != end {
+    let position = ribbonProxySpringAnimation("position", spring: config)
+    position.fromValue = NSValue(point: start); position.toValue = NSValue(point: end)
+    position.initialVelocity = ribbonProxyLaunchVelocity(
+      vx: velocity.x, vy: velocity.y, dx: end.x - start.x, dy: end.y - start.y, omega: omega)
     position.duration = position.settlingDuration
+    ribbonProxyStartNow(position, on: layer, at: begin)
+    positionLaunch = position.initialVelocity
   }
-  ribbonProxyStartNow(position, on: layer, at: begin)
   // An unchanged size is not animated: the compositor then only translates the layer.
+  var sizeLaunch = 0.0
   if from.size != to.size {
-    ribbonProxySpring(layer, "bounds.size", NSValue(size: from.size), NSValue(size: to.size), at: begin)
+    let size = ribbonProxySpringAnimation("bounds.size", spring: config)
+    size.fromValue = NSValue(size: from.size); size.toValue = NSValue(size: to.size)
+    size.initialVelocity = ribbonProxyLaunchVelocity(
+      vx: sizeVelocity.width, vy: sizeVelocity.height,
+      dx: to.width - from.width, dy: to.height - from.height, omega: omega)
+    size.duration = size.settlingDuration
+    ribbonProxyStartNow(size, on: layer, at: begin)
+    sizeLaunch = size.initialVelocity
   } else {
     layer.removeAnimation(forKey: "bounds.size")
   }
-  return position.initialVelocity
+  return (positionLaunch, sizeLaunch)
 }
 
 

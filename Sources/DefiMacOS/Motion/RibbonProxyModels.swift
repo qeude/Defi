@@ -65,6 +65,15 @@ func ribbonProxyLanded(native: [WindowID: Rect], targets: [WindowID: Rect]) -> B
   }
 }
 
+/// Every visible native window is at its target position, even if an app clamped its size
+/// to its own minimum or maximum (e.g. Safari's 504 pt minimum width).
+func ribbonProxyPositioned(native: [WindowID: Rect], targets: [WindowID: Rect]) -> Bool {
+  targets.allSatisfy { id, target in
+    guard let frame = native[id] else { return true }
+    return abs(frame.x - target.x) < 3 && abs(frame.y - target.y) < 12
+  }
+}
+
 /// The native targets a landing waits for. A target showing at most a sliver (an
 /// offscreen column's anchor) is out of view like a leaving window, and macOS may keep
 /// it a title bar higher than asked.

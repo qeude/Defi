@@ -88,7 +88,7 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
   borderStyle: WindowBorderStyle?) -> [(CALayer, CGRect)] {
   (layer.sublayers ?? []).compactMap { sublayer in
     switch sublayer.name {
-    case "content": return (sublayer, CGRect(origin: .zero, size: size))
+    case "content", "fresh": return (sublayer, CGRect(origin: .zero, size: size))
     case "dim":
       sublayer.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
       return (sublayer, CGRect(origin: .zero, size: size))
@@ -133,6 +133,13 @@ func ribbonProxyLimitPulse(_ layer: CALayer, borderStyle: WindowBorderStyle?) {
   ribbonProxyStartNow(flash, on: ring, key: "limit")
 }
 
+struct RibbonProxyStretchSibling {
+  let layer: CALayer
+  let base: Rect
+  let pictureSize: CGSize
+  let edgeColor: CGColor?
+}
+
 struct RibbonProxyStretch {
   let id: WindowID
   let layer: CALayer
@@ -141,6 +148,8 @@ struct RibbonProxyStretch {
   let base: Rect
   /// The window's own width bounds: the app refuses to go past them.
   let widths: ClosedRange<Double>
+  /// Other windows stacked in the same column, stretched horizontally in lockstep.
+  let siblings: [RibbonProxyStretchSibling]
   let ribbon: [(CALayer, Rect)]
   let borderStyle: WindowBorderStyle?
   /// The captured picture's size and edge colour, read once: a frame pulled wider than the
@@ -153,6 +162,18 @@ struct RibbonProxyStretch {
   var clamped = false
   /// Fixed at the first event: the pointer's start, the native frame then, which edge moves.
   var anchor: (pointerX: Double, frame: Rect, movesLeft: Bool)?
+}
+
+/// Computes how another window in the strip reacts when `originalBase` stretches horizontally to `held`.
+func ribbonStretchWindowRect(_ window: Rect, held: Rect, originalBase: Rect) -> Rect {
+  if abs(window.x - originalBase.x) < 1 && abs(window.width - originalBase.width) < 1 {
+    return Rect(x: held.x, y: window.y, width: held.width, height: window.height)
+  }
+  let left = held.x - originalBase.x
+  let right = held.x + held.width - originalBase.x - originalBase.width
+  let shift = window.x >= originalBase.x + originalBase.width - 1 ? right
+    : window.x + window.width <= originalBase.x + 1 ? left : 0
+  return Rect(x: window.x + shift, y: window.y, width: window.width, height: window.height)
 }
 
 /// The ribbon following a scroll gesture: each layer's resting centre, shifted by the
@@ -296,25 +317,29 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
           if stretch.haptics { DispatchQueue.main.async { playAlignmentHaptic() } }
         }
         stretch.clamped = clamped
-        let held = Rect(x: anchor.movesLeft ? anchor.frame.x + anchor.frame.width - width : anchor.frame.x,
-          y: anchor.frame.y, width: width, height: anchor.frame.height)
-        let frame = ribbonProxyLocal(held, in: stretch.area)
-        stretch.layer.removeAllAnimations()
-        stretch.layer.frame = frame
-        for (sublayer, subframe) in ribbonProxySublayerFrames(stretch.layer, size: frame.size,
-          borderStyle: stretch.borderStyle) {
-          sublayer.removeAllAnimations(); sublayer.frame = subframe
-          if sublayer.name == "content" {
-            let fills = frame.width > stretch.pictureSize.width + 0.5 || frame.height > stretch.pictureSize.height + 0.5
-            sublayer.backgroundColor = fills ? stretch.edgeColor : nil
+        func applyStretched(_ layer: CALayer, rect: Rect, pictureSize: CGSize, edgeColor: CGColor?) {
+          let frame = ribbonProxyLocal(rect, in: stretch.area)
+          layer.removeAllAnimations()
+          layer.frame = frame
+          for (sublayer, subframe) in ribbonProxySublayerFrames(layer, size: frame.size,
+            borderStyle: stretch.borderStyle) {
+            sublayer.removeAllAnimations(); sublayer.frame = subframe
+            if sublayer.name == "content" {
+              let fills = frame.width > pictureSize.width + 0.5 || frame.height > pictureSize.height + 0.5
+              sublayer.backgroundColor = fills ? edgeColor : nil
+            }
           }
         }
-        let left = held.x - stretch.base.x
-        let right = held.x + held.width - stretch.base.x - stretch.base.width
+        let held = Rect(x: anchor.movesLeft ? anchor.frame.x + anchor.frame.width - width : anchor.frame.x,
+          y: anchor.frame.y, width: width, height: anchor.frame.height)
+        applyStretched(stretch.layer, rect: held, pictureSize: stretch.pictureSize, edgeColor: stretch.edgeColor)
+        for sibling in stretch.siblings {
+          applyStretched(sibling.layer,
+            rect: ribbonStretchWindowRect(sibling.base, held: held, originalBase: stretch.base),
+            pictureSize: sibling.pictureSize, edgeColor: sibling.edgeColor)
+        }
         for (layer, base) in stretch.ribbon {
-          let shift = base.x >= stretch.base.x + stretch.base.width - 1 ? right
-            : base.x + base.width <= stretch.base.x + 1 ? left : 0
-          let moved = ribbonProxyLocal(Rect(x: base.x + shift, y: base.y, width: base.width, height: base.height),
+          let moved = ribbonProxyLocal(ribbonStretchWindowRect(base, held: held, originalBase: stretch.base),
             in: stretch.area)
           layer.removePositionAnimations()
           layer.position = CGPoint(x: moved.midX, y: moved.midY)

@@ -629,13 +629,20 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
     let shift = ribbonTargets[id] == nil && !arrives ? .zero : ribbonShift(logicalTo)
     let start = leavingFrom ?? (arrives ? nil : previousLogical[id])
       ?? Rect(x: logicalTo.x - shift.x, y: logicalTo.y - shift.y, width: logicalTo.width, height: logicalTo.height)
+    // Start from the window's actual clamped y/height even when the target height changes
+    // (stacking, unstacking, or height resize), so frame 1 does not jump vertically.
+    let startClamped = !opened.contains(id) && id != dropped && previousLogical[id] != nil
+      && abs(native.height - start.height) < 40 && abs(native.y - start.y) < 40
+    let from = startClamped
+      ? Rect(x: start.x, y: native.y, width: start.width, height: native.height)
+      : Rect(x: start.x, y: start.y + clamp, width: start.width, height: clamped ? native.height : start.height)
     // Where this app really put the window last time it had this size (its own cell
     // grid or clamp): the picture lands exactly on the window, not a few points off.
     if let settle = settled[id], settle.matches(logicalTo) {
-      return (id, settle.apply(to: start), settle.apply(to: logicalTo))
+      let settledFrom = settle.matches(start) ? settle.apply(to: start) : from
+      return (id, settledFrom, settle.apply(to: logicalTo))
     }
-    return (id,
-      Rect(x: start.x, y: start.y + clamp, width: start.width, height: clamped ? native.height : start.height),
+    return (id, from,
       Rect(x: logicalTo.x, y: logicalTo.y + clamp, width: logicalTo.width,
         height: clamped ? native.height : logicalTo.height))
   }
@@ -678,6 +685,7 @@ extension MacOSPlatform {
         previousRibbonFrames: previousRibbonFrames, previousPlaceholderFrames: previousPlaceholderFrames,
         skippedWindowIDs: skippedWindowIDs, hiddenWindowIDs: hiddenWindowIDs, allWindows: allWindows,
         toggledScratchpad: toggled, isLifecycle: source == "window-lifecycle-animation",
+        isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
           hasRibbon: !ribbon.isEmpty || !toggled.isEmpty || presenter.releasesPan,
           workspaceShift: monitor.workspaceShift))
@@ -691,7 +699,8 @@ extension MacOSPlatform {
     assignments: [FrameAssignment], ribbonFrames: [FrameAssignment],
     previousRibbonFrames: [WindowID: Rect], previousPlaceholderFrames: [WindowID: Rect],
     skippedWindowIDs: Set<WindowID>, hiddenWindowIDs: Set<WindowID>, allWindows: [WindowID: Window],
-    toggledScratchpad: [WindowID: Bool], isLifecycle: Bool, motion duration: TimeInterval?) -> Bool {
+    toggledScratchpad: [WindowID: Bool], isLifecycle: Bool, isLayoutTransform: Bool = false,
+    motion duration: TimeInterval?) -> Bool {
     let viewport = monitor.viewport, workspaceShift = monitor.workspaceShift
     // A fullscreen Space hides this desktop: the layout lands at once, ready when it slides back.
     guard monitor.windowIDs.isDisjoint(with: activeNativeFullscreenWindowIDs) else {
@@ -839,7 +848,7 @@ extension MacOSPlatform {
       generation: frameSubmissionGeneration, nativeTargets: targets, requestedTargets: requested,
       duration: duration,
       selectedWindowID: desiredSelectedWindowID, managedWindowIDs: Set(allWindows.keys),
-      borderWindowIDs: monitor.windowIDs)
+      borderWindowIDs: monitor.windowIDs, isLayoutTransform: isLayoutTransform)
   }
 
   /// The display a new window lands on: the selected window's, as Defi places it there.

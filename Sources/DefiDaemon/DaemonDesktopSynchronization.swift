@@ -750,7 +750,11 @@ extension Daemon {
             platform.carryWindowProxy(gestureWindowID, stretches: false)
           } else if mouseFrameWasResized(from: mouseGestureInitialFrame, to: actualFrame) {
             mouseGestureChangedWindowFrame = true
-            platform.carryWindowProxy(gestureWindowID, stretches: true)
+            // Only horizontal width drags enter the overlay's horizontal stretch mode;
+            // vertical edge drags on stacked windows resize natively and settle on release.
+            if abs(actualFrame.width - mouseGestureInitialFrame.width) > 2 {
+              platform.carryWindowProxy(gestureWindowID, stretches: true)
+            }
           }
         }
         // A drag never reorders for real: the overlay shows the layout the drop would
