@@ -640,5 +640,33 @@ struct RibbonProxyTests {
     #expect(ring.cornerRadius == 20)
   }
 
+  @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool) -> CGImage {
+      var pixels = [UInt8](repeating: 20, count: width * height * 4)
+      for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
+      if paintRightStrip {
+        for y in 40..<(height - 40) {
+          for x in (width - 80)..<(width - 40) {
+            let offset = (y * width + x) * 4
+            pixels[offset] = 220; pixels[offset + 1] = 220; pixels[offset + 2] = 220
+          }
+        }
+      }
+      let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      return context.makeImage()!
+    }
+    let from = CGSize(width: 200, height: 200), wider = CGSize(width: 400, height: 200)
+    let blankWiden = makeImage(width: 400, height: 200, paintRightStrip: false)
+    let paintedWiden = makeImage(width: 400, height: 200, paintRightStrip: true)
+    let unchanged = makeImage(width: 200, height: 200, paintRightStrip: false)
+    let shrunk = makeImage(width: 120, height: 200, paintRightStrip: false)
+    #expect(!ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1))
+    #expect(ribbonProxyResizeCommitReady(paintedWiden, from: from, to: wider, scale: 1))
+    #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
+    #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+  }
+
 }
 
