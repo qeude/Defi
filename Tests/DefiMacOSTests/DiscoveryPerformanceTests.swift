@@ -55,7 +55,7 @@ final class VirtualObservationClock {
     if now >= 0.15 { delayedCreationCoverage.formUnion(pending.topologyProcessIDs) }
     while !deliveries.isEmpty {
       let body = deliveries.removeFirst()
-      NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { body() } }
+      onNavigationActor { body() }
     }
   }
 
@@ -79,9 +79,7 @@ struct DiscoveryPerformanceTests {
   func observationCampaignsPerformance() {
     for overlapping in [false, true] {
       let start = ProcessInfo.processInfo.systemUptime
-      let platform = NavigationActor.shared.queue.sync {
-        NavigationActor.assumeIsolated { MacOSPlatform() }
-      }
+      let platform = makeTestPlatform()
       platform.applicationWindowCounts = [41: 0, 42: 0]
       let clock = VirtualObservationClock()
       clock.attach(platform)
@@ -110,9 +108,7 @@ struct DiscoveryPerformanceTests {
                   "elapsed_ms": (ProcessInfo.processInfo.systemUptime - start) * 1000])
     }
     let lateStarted = ProcessInfo.processInfo.systemUptime
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     platform.applicationWindowCounts = [41: 0, 42: 0]
     let clock = VirtualObservationClock()
     clock.attach(platform)
@@ -125,9 +121,7 @@ struct DiscoveryPerformanceTests {
     #expect(clock.timers.isEmpty)
     #expect(clock.firedAt.contains { abs($0 - 3.5) < 0.001 })
     #expect(clock.firedAt.contains { abs($0 - 6.9) < 0.001 })
-    let creationPlatform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let creationPlatform = makeTestPlatform()
     creationPlatform.applicationWindowCounts = [41: 0]
     let creationClock = VirtualObservationClock()
     creationClock.attach(creationPlatform)
@@ -140,9 +134,7 @@ struct DiscoveryPerformanceTests {
     #expect(creationClock.timers.isEmpty)
     #expect(creationClock.firedAt.contains { abs($0 - 0.35) < 0.001 })
     #expect(creationClock.firedAt.contains { abs($0 - 0.69) < 0.001 })
-    let lifecyclePlatform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let lifecyclePlatform = makeTestPlatform()
     // Only a quit app Defi read keeps a tail.
     lifecyclePlatform.applicationWindowCounts = [41: 0]
     let lifecycleClock = VirtualObservationClock()

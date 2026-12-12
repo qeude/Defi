@@ -9,22 +9,14 @@ public final class PointerMotionTracker: @unchecked Sendable {
   public init() {}
 
   public func record(timestamp: TimeInterval) {
-    lock.lock()
-    self.timestamp = max(self.timestamp, timestamp)
-    lock.unlock()
+    lock.withLock { self.timestamp = max(self.timestamp, timestamp) }
   }
 
   public func invalidate(at timestamp: TimeInterval) {
-    lock.lock()
-    self.timestamp = max(self.timestamp, timestamp).nextUp
-    lock.unlock()
+    lock.withLock { self.timestamp = max(self.timestamp, timestamp).nextUp }
   }
 
-  public var latestTimestamp: TimeInterval {
-    lock.lock()
-    defer { lock.unlock() }
-    return timestamp
-  }
+  public var latestTimestamp: TimeInterval { lock.withLock { timestamp } }
 }
 
 struct PointerWindowTransitionState {

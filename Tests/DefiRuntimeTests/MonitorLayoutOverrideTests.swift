@@ -19,18 +19,14 @@ struct MonitorLayoutOverrideTests {
   }
 
   func state(_ config: Config, names: [MonitorID: String]? = nil) -> RuntimeState {
-    var state = RuntimeState(config: config)
-    state.attachMonitor(laptopID)
-    state.attachMonitor(wideID)
+    var state = makeTwoMonitorState(sourceID: laptopID, targetID: wideID, config: config)
     state.retainMonitors(
       [laptopID, wideID], names: names ?? [laptopID: "Built-in Retina Display", wideID: "dell u3818dw"])
     return state
   }
 
   func open(_ rawID: UInt64, on monitorID: MonitorID, config: Config, state: inout RuntimeState) {
-    let window = Window(
-      id: WindowID(rawValue: rawID), appID: "app", title: "\(rawID)",
-      frame: Rect(x: 0, y: 0, width: 500, height: 700), monitorID: monitorID)
+    let window = testWindow(rawID, title: "\(rawID)", monitorID: monitorID)
     _ = reconcileWindows(Array(state.windows.values) + [window], config: config, state: &state)
   }
 

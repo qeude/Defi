@@ -31,17 +31,14 @@ extension AXFrameCoordinator {
       deadline: now + 1.4,
       monitorFrames: monitorFrames
     )
-    lock.lock()
-    guard parkingVerificationShouldSchedule(
-      current: parkingVerificationSchedules[windowID],
-      expectedPoint: expectedPoint,
-      now: now
-    ) else {
-      lock.unlock()
-      return
+    let scheduled = lock.withLock {
+      guard parkingVerificationShouldSchedule(
+        current: parkingVerificationSchedules[windowID], expectedPoint: expectedPoint, now: now
+      ) else { return false }
+      parkingVerificationSchedules[windowID] = schedule
+      return true
     }
-    parkingVerificationSchedules[windowID] = schedule
-    lock.unlock()
+    guard scheduled else { return }
     for (index, delay) in [0.4, 1.4].enumerated() {
       enqueueVerification(for: processID, after: delay) { [weak self] in
         self?.verifyParkingTarget(
@@ -82,21 +79,18 @@ extension AXFrameCoordinator {
       .combinedSessionState,
       button: .left
     )
-    lock.lock()
-    guard let settlementTarget = initialSettlementTargets[windowID],
-      ProcessInfo.processInfo.systemUptime < settlementTarget.deadline,
-      initialSettlementRepairIsCurrent(
-        expectedGeneration: settlementTarget.generation,
-        currentGeneration: settlementTarget.generation,
-        repairsSuspended: initialSettlementRepairsSuspended,
-        leftMouseButtonDown: leftMouseButtonDown
-      )
-    else {
-      lock.unlock()
-      return
-    }
+    guard let settlementTarget: InitialSettlementTarget = lock.withLock({
+      guard let target = initialSettlementTargets[windowID],
+        ProcessInfo.processInfo.systemUptime < target.deadline,
+        initialSettlementRepairIsCurrent(
+          expectedGeneration: target.generation, currentGeneration: target.generation,
+          repairsSuspended: initialSettlementRepairsSuspended,
+          leftMouseButtonDown: leftMouseButtonDown
+        )
+      else { return nil }
+      return target
+    }) else { return }
     let write = settlementTarget.write
-    lock.unlock()
 
     let target = Rect(
       x: write.point.x,
@@ -116,49 +110,33 @@ extension AXFrameCoordinator {
         minimumFrameReadbackTimeout, elements: [write.element]
       ) { accessibilityWriter.readFrame(write.element) }
     }
-    guard let actual = observedFrame
-    else {
-      return
-    }
-    lock.lock()
-    completedInitialSettlementChecks += 1
-    lock.unlock()
+    guard let actual = observedFrame else { return }
+    lock.withLock { completedInitialSettlementChecks += 1 }
     switch initialSettlementObservation(
-      actual: actual,
-      target: target,
-      now: ProcessInfo.processInfo.systemUptime,
-      deadline: settlementTarget.deadline
+      actual: actual, target: target,
+      now: ProcessInfo.processInfo.systemUptime, deadline: settlementTarget.deadline
     ) {
     case .expired:
-      clearInitialSettlementTarget(
-        windowID: windowID,
-        matchingGeneration: settlementTarget.generation
-      )
+      clearInitialSettlementTarget(windowID: windowID, matchingGeneration: settlementTarget.generation)
       return
     case .stable:
-      lock.lock()
-      initialSettlementDriftSamples[windowID] = nil
-      lock.unlock()
+      lock.withLock { initialSettlementDriftSamples[windowID] = nil }
       return
     case .drifted:
       break
     }
     let observationTime = ProcessInfo.processInfo.systemUptime
-    lock.lock()
-    let previousDrift = initialSettlementDriftSamples[windowID]
-    let driftIsStable = initialSettlementDriftIsStable(
-      previous: previousDrift,
-      generation: settlementTarget.generation,
-      actual: actual,
-      now: observationTime
-    )
-    initialSettlementDriftSamples[windowID] = updatedInitialSettlementDriftSample(
-      previous: previousDrift,
-      generation: settlementTarget.generation,
-      actual: actual,
-      now: observationTime
-    )
-    lock.unlock()
+    let driftIsStable = lock.withLock {
+      let previousDrift = initialSettlementDriftSamples[windowID]
+      initialSettlementDriftSamples[windowID] = updatedInitialSettlementDriftSample(
+        previous: previousDrift, generation: settlementTarget.generation,
+        actual: actual, now: observationTime
+      )
+      return initialSettlementDriftIsStable(
+        previous: previousDrift, generation: settlementTarget.generation,
+        actual: actual, now: observationTime
+      )
+    }
     guard driftIsStable else {
       if let delay = initialSettlementFollowUpDelay(
         now: observationTime,
@@ -222,48 +200,41 @@ extension AXFrameCoordinator {
         sizeWasReadBack: false
       )
     }
-    lock.lock()
-    initialSettlementDriftSamples[windowID] = nil
-    repairedInitialSettlementDrifts += 1
-    appendTraceLocked(
-      "initial-repair wid=\(windowID.rawValue) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y)) dw=\(String(format: "%.1f", actual.width - target.width)) dh=\(String(format: "%.1f", actual.height - target.height))"
-    )
-    lock.unlock()
+    lock.withLock {
+      initialSettlementDriftSamples[windowID] = nil
+      repairedInitialSettlementDrifts += 1
+      appendTraceLocked(
+        "initial-repair wid=\(windowID.rawValue) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y)) dw=\(String(format: "%.1f", actual.width - target.width)) dh=\(String(format: "%.1f", actual.height - target.height))"
+      )
+    }
   }
 
   func clearInitialSettlementTarget(
     windowID: WindowID,
     matchingGeneration expectedGeneration: UInt64
   ) {
-    lock.lock()
-    if initialSettlementTargets[windowID]?.generation == expectedGeneration {
-      initialSettlementTargets[windowID] = nil
-      initialSettlementDriftSamples[windowID] = nil
+    lock.withLock {
+      if initialSettlementTargets[windowID]?.generation == expectedGeneration {
+        initialSettlementTargets[windowID] = nil
+        initialSettlementDriftSamples[windowID] = nil
+      }
     }
-    lock.unlock()
   }
 
   func isInitialSettlementTargetCurrent(
     windowID: WindowID,
     generation: UInt64
   ) -> Bool {
-    let leftMouseButtonDown = CGEventSource.buttonState(
-      .combinedSessionState,
-      button: .left
-    )
-    lock.lock()
-    defer { lock.unlock() }
-    guard let currentTarget = initialSettlementTargets[windowID],
-      ProcessInfo.processInfo.systemUptime < currentTarget.deadline
-    else {
-      return false
+    let leftMouseButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+    return lock.withLock {
+      guard let currentTarget = initialSettlementTargets[windowID],
+        ProcessInfo.processInfo.systemUptime < currentTarget.deadline
+      else { return false }
+      return initialSettlementRepairIsCurrent(
+        expectedGeneration: generation, currentGeneration: currentTarget.generation,
+        repairsSuspended: initialSettlementRepairsSuspended, leftMouseButtonDown: leftMouseButtonDown
+      )
     }
-    return initialSettlementRepairIsCurrent(
-      expectedGeneration: generation,
-      currentGeneration: currentTarget.generation,
-      repairsSuspended: initialSettlementRepairsSuspended,
-      leftMouseButtonDown: leftMouseButtonDown
-    )
   }
 
   func sameFrameTarget(
@@ -282,32 +253,29 @@ extension AXFrameCoordinator {
     isFinalCheck: Bool,
     retry: Int = 0
   ) {
-    lock.lock()
-    guard parkingVerificationSchedules[windowID] == schedule,
-      let write = parkingTargets[windowID],
-      accessibilityWriter.pointDistance(write.point, expectedPoint) <= 0.1
-    else {
-      lock.unlock()
-      return
-    }
-    lock.unlock()
+    guard let write: AsyncPositionWrite = lock.withLock({
+      guard parkingVerificationSchedules[windowID] == schedule,
+        let write = parkingTargets[windowID],
+        accessibilityWriter.pointDistance(write.point, expectedPoint) <= 0.1
+      else { return nil }
+      return write
+    }) else { return }
     var verified = false
     defer {
       if isFinalCheck {
-        lock.lock()
-        var retries = false
-        if parkingVerificationSchedules[windowID] == schedule {
+        let retries = lock.withLock { () -> Bool in
+          guard parkingVerificationSchedules[windowID] == schedule else { return false }
           if verified {
             parkingVerificationSchedules[windowID] = nil
           } else if retry < parkingVerificationRetryDelays.count {
-            retries = true
+            return true
           } else {
             // An app that never answers or keeps pulling the window back is not retried forever.
             parkingVerificationSchedules[windowID] = nil
             appendTraceLocked("parking-unverified wid=\(windowID.rawValue)")
           }
+          return false
         }
-        lock.unlock()
         if retries {
           enqueueVerification(for: write.processID, after: parkingVerificationRetryDelays[retry]) { [weak self] in
             self?.verifyParkingTarget(
@@ -324,9 +292,7 @@ extension AXFrameCoordinator {
         monitorFrames: schedule.monitorFrames)),
       parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
     {
-      lock.lock()
-      completedParkingChecks += 1
-      lock.unlock()
+      lock.withLock { completedParkingChecks += 1 }
       verified = true
       return
     }
@@ -337,49 +303,35 @@ extension AXFrameCoordinator {
         expectedPoint, spotSize: write.size,
         actualSize: accessibilityWriter.readSize(write.element) ?? write.size,
         monitorFrames: schedule.monitorFrames)
-      guard parkingVerificationIsCurrent(
-        windowID: windowID,
-        expectedPoint: expectedPoint,
-        schedule: schedule
-      ) else { return }
-      lock.lock()
-      completedParkingChecks += 1
-      lock.unlock()
+      guard parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
+      else { return }
+      lock.withLock { completedParkingChecks += 1 }
       guard !parkedPositionHolds(actual, target: target) else {
         verified = true
         return
       }
-      guard parkingVerificationIsCurrent(
-        windowID: windowID,
-        expectedPoint: expectedPoint,
-        schedule: schedule
-      ) else { return }
+      guard parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
+      else { return }
       markProcessNeedsImmediateReadback(write.processID)
       let repair = accessibilityWriter.applyPositionReadingBack(
-        write,
-        point: target,
-        forceOffscreenAccess: write.requiresVerifiedOffscreenWrite,
+        write, point: target, forceOffscreenAccess: write.requiresVerifiedOffscreenWrite,
         shouldApply: {
           self.parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
         }
       )
       guard repair.applied,
         let repaired = repair.verifiedPosition ?? accessibilityWriter.readPosition(write.element),
-        parkedPositionHolds(repaired, target: target)
+        parkedPositionHolds(repaired, target: target),
+        parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
       else { return }
-      guard parkingVerificationIsCurrent(
-        windowID: windowID,
-        expectedPoint: expectedPoint,
-        schedule: schedule
-      ) else { return }
       recordCompletedPosition(repaired, windowID: windowID)
       verified = true
-      lock.lock()
-      repairedParkingDrifts += 1
-      appendTraceLocked(
-        "parking-repair wid=\(windowID.rawValue) sliver=\(write.requiresVerifiedOffscreenWrite ? 1 : 0) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y))"
-      )
-      lock.unlock()
+      lock.withLock {
+        repairedParkingDrifts += 1
+        appendTraceLocked(
+          "parking-repair wid=\(windowID.rawValue) sliver=\(write.requiresVerifiedOffscreenWrite ? 1 : 0) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y))"
+        )
+      }
     }
   }
 
@@ -388,18 +340,16 @@ extension AXFrameCoordinator {
     expectedPoint: CGPoint,
     schedule: ParkingVerificationSchedule
   ) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard parkingVerificationSchedules[windowID] == schedule,
-      let current = parkingTargets[windowID]
-    else { return false }
-    return accessibilityWriter.pointDistance(current.point, expectedPoint) <= 0.1
+    lock.withLock {
+      guard parkingVerificationSchedules[windowID] == schedule,
+        let current = parkingTargets[windowID]
+      else { return false }
+      return accessibilityWriter.pointDistance(current.point, expectedPoint) <= 0.1
+    }
   }
 
   func isCurrent(generation: UInt64) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return latestGeneration == generation
+    lock.withLock { latestGeneration == generation }
   }
 
   func recordCompletedPosition(
@@ -407,18 +357,18 @@ extension AXFrameCoordinator {
     windowID: WindowID,
     positionWasReadBack: Bool = true
   ) {
-    lock.lock()
-    completedPositions[windowID] = point
-    unconfirmedPositions[windowID] = nil
-    let now = ProcessInfo.processInfo.systemUptime
-    borderGeometryWrittenAt[windowID] = now
-    if positionWasReadBack, let geometry = borderGeometries[windowID] {
-      borderGeometries[windowID] = (
-        Rect(x: point.x, y: point.y, width: geometry.frame.width, height: geometry.frame.height),
-        now
-      )
+    lock.withLock {
+      completedPositions[windowID] = point
+      unconfirmedPositions[windowID] = nil
+      let now = ProcessInfo.processInfo.systemUptime
+      borderGeometryWrittenAt[windowID] = now
+      if positionWasReadBack, let geometry = borderGeometries[windowID] {
+        borderGeometries[windowID] = (
+          Rect(x: point.x, y: point.y, width: geometry.frame.width, height: geometry.frame.height),
+          now
+        )
+      }
     }
-    lock.unlock()
   }
 
   func appendTraceLocked(_ event: String) {

@@ -159,14 +159,7 @@ struct DragEdgeScrollTests {
 
   /// Five single-window columns, the strip scrolled to its start.
   private func makeState() throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...5 {
-      try discoverWindow(
-        Window(id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-          frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID),
-        decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
+    var state = try makeRuntimeState(windowCount: 5, monitorID: monitorID)
     restoreWorkspaceScroll(
       WorkspaceScrollAnchor(monitorID: monitorID, workspaceID: state.monitors[0].workspaces[0].id, scrollOffset: 0),
       state: &state)

@@ -366,14 +366,10 @@ func currentFrontmostProcessID(
       $0.isOnscreen && $0.layer == 0 && $0.processID > 0
     }?.processID
   } else {
-    let visibleWindows = CGWindowListCopyWindowInfo(
-      [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-    ) as? [NSDictionary] ?? []
-    let frontmostWindow = visibleWindows.first {
-      ($0[kCGWindowLayer as String] as? Int) == 0
-        && ($0[kCGWindowOwnerPID as String] as? pid_t ?? 0) > 0
+    let frontmostWindow = (cgWindowInfoList() ?? []).first {
+      $0.cgWindowLayer == 0 && ($0.cgWindowOwnerPID ?? 0) > 0
     }
-    coreGraphicsProcessID = frontmostWindow?[kCGWindowOwnerPID as String] as? pid_t
+    coreGraphicsProcessID = frontmostWindow?.cgWindowOwnerPID
   }
   let coreGraphicsBundleID = coreGraphicsProcessID.flatMap(appBundleIdentifier(processID:))
   if let resolved = resolvedFrontmostProcessID(

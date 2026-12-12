@@ -120,7 +120,7 @@ extension SnapshotEngine {
       let previousElements = elements
       let previousProcessIDs = processIDs
       let previousApplications = applications
-      let previousApplicationIDs = applicationIDsByProcess
+      let previousApplicationIDs = self.applicationIDsByProcess
       var previouslyManagedApplicationWindows: [pid_t: [AXUIElement]] = [:]
       var previousWindowIDsByProcessAndElementHash: [pid_t: [UInt: [WindowID]]] = [:]
       for (windowID, element) in previousElements {
@@ -131,19 +131,19 @@ extension SnapshotEngine {
         ].append(windowID)
       }
       let previousWindowsByProcess = Dictionary(
-        grouping: lastSnapshotWindows,
+        grouping: self.lastSnapshotWindows,
         by: \.processID
       )
       let previousWindowsByID = Dictionary(
-        lastSnapshotWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        self.lastSnapshotWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
       )
       var nextElements: [WindowID: AXUIElement] = [:]
       var nextProcessIDs: [WindowID: pid_t] = [:]
       var nextApplications: [pid_t: AXUIElement] = [:]
       var nextApplicationIDs: [pid_t: String] = [:]
       var applicationWindows: [pid_t: [AXUIElement]] = [:]
-      var minimizedWindows = minimizedWindowElementsByProcess
-      var transientGeometryWindows = transientGeometryWindowElementsByProcess
+      var minimizedWindows = self.minimizedWindowElementsByProcess
+      var transientGeometryWindows = self.transientGeometryWindowElementsByProcess
       var windows: [Window] = []
       var ignoredWindowCandidates: [pid_t: [IgnoredWindowCandidate]] = [:]
       var ignoredWindowReasonsByID: [WindowID: String] = [:]
@@ -172,7 +172,7 @@ extension SnapshotEngine {
         let cachedElements = cachedWindows.compactMap { window in
           previousElements[window.id].map { (window.id, $0) }
         }
-        let cachedApplicationWindows = lastApplicationWindowElements[processID]
+        let cachedApplicationWindows = self.lastApplicationWindowElements[processID]
         guard cachedElements.count == cachedWindows.count,
           cachedApplicationWindows != nil || cachedWindows.isEmpty,
           explicitlyDestroyedWindowIDs.isDisjoint(with: cachedWindows.map(\.id))
@@ -184,18 +184,18 @@ extension SnapshotEngine {
         applicationWindows[processID] = cachedApplicationWindows
         windows.append(contentsOf: cachedWindows)
         nextRetainedWindowIDs.formUnion(retainedWindowIDsForCachedWindows(
-          cachedWindows, previousRetainedWindowIDs: retainedWindowIDs
+          cachedWindows, previousRetainedWindowIDs: self.retainedWindowIDs
         ))
         cachedSnapshotWindowIDs.formUnion(cachedWindows.lazy.map(\.id))
         for (windowID, element) in cachedElements {
           nextElements[windowID] = element
           nextProcessIDs[windowID] = processID
-          nextNativeTabHiddenMembers[windowID] = nativeTabHiddenMembersByWindowID[windowID]
+          nextNativeTabHiddenMembers[windowID] = self.nativeTabHiddenMembersByWindowID[windowID]
         }
         return true
       }
       let refreshesApplicationInventory = applicationInventoryRefreshIsRequired(
-        hasCompletedSnapshot: hasCompletedWindowSnapshot,
+        hasCompletedSnapshot: self.hasCompletedWindowSnapshot,
         topologyRequiresFullSnapshot: capturedTopologyRequiresFullSnapshot,
         forced: forceApplicationInventoryRefresh
           || (readsOwnProcess && previousApplications[ownProcessID] == nil)
@@ -216,11 +216,11 @@ extension SnapshotEngine {
       let inventoryStartedAt = ProcessInfo.processInfo.systemUptime
       let workspaceApplications: [(processID: pid_t, application: NSRunningApplication?)] =
         !refreshesApplicationInventory ? []
-        : discoveryMeasurementAccess?.runningProcessIDs?().map { ($0, nil) }
+        : self.discoveryMeasurementAccess?.runningProcessIDs?().map { ($0, nil) }
           ?? NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }
       var fallbackApplicationIDs: [pid_t: String] = [:]
       if refreshesApplicationInventory {
-        applicationInventorySnapshotCount += 1
+        self.applicationInventorySnapshotCount += 1
       }
       let baseApplications: [(processID: pid_t, application: NSRunningApplication?)]
       if refreshesApplicationInventory {
@@ -271,7 +271,7 @@ extension SnapshotEngine {
       if refreshesApplicationInventory {
         recordDurationSample(
           (ProcessInfo.processInfo.systemUptime - inventoryStartedAt) * 1_000,
-          in: &applicationInventoryDurationSamplesMS
+          in: &self.applicationInventoryDurationSamplesMS
         )
       }
       let baseProcessIDs = Set(baseApplications.map(\.processID))
@@ -287,11 +287,11 @@ extension SnapshotEngine {
       }.map(\.processID)).intersection(previousApplications.keys)
       let listReadProcessIDs = readProcessIDs.filter { processID in
         discoveryWindowListReadIsRequired(
-          hasCachedWindows: lastApplicationWindowElements[processID] != nil,
+          hasCachedWindows: self.lastApplicationWindowElements[processID] != nil,
           refreshesAllWindowLists: refreshesApplicationInventory || capturedTopologyRequiresFullSnapshot
             || forceWindowListRefresh || forceWindowListRefreshProcessIDs.contains(processID),
           topologyProcessWasInvalidated: topologyProcessIDs.contains(processID)
-            || retainedWindowIDs.contains { previousProcessIDs[$0] == processID },
+            || self.retainedWindowIDs.contains { previousProcessIDs[$0] == processID },
           hasCreatedElements: createdElements[processID]?.isEmpty == false,
           forceWindowListRefresh: forceWindowListRefresh,
           forceProcessWindowListRefresh: forceWindowListRefreshProcessIDs.contains(processID),
@@ -299,11 +299,11 @@ extension SnapshotEngine {
         )
       }
       let windowListRefreshProcessIDs = readProcessIDs.filter { processID in
-        applicationWindowListRefreshIsRequired(hasCachedWindows: lastApplicationWindowElements[processID] != nil,
+        applicationWindowListRefreshIsRequired(hasCachedWindows: self.lastApplicationWindowElements[processID] != nil,
           refreshesAllWindowLists: refreshesApplicationInventory || capturedTopologyRequiresFullSnapshot
             || forceWindowListRefresh || forceWindowListRefreshProcessIDs.contains(processID),
           topologyProcessWasInvalidated: topologyProcessIDs.contains(processID)
-            || retainedWindowIDs.contains { previousProcessIDs[$0] == processID })
+            || self.retainedWindowIDs.contains { previousProcessIDs[$0] == processID })
       }
       let preparedIncremental = readProcessIDs.count > 1
         && preparedWindowAttributes.isEmpty && preparedApplicationWindows.isEmpty
@@ -350,7 +350,7 @@ extension SnapshotEngine {
           ?? AXUIElementCreateApplication(processID)
         nextApplications[processID] = appElement
         nextApplicationIDs[processID] = appID
-        if enhancedUIByProcess[processID] == nil {
+        if self.enhancedUIByProcess[processID] == nil {
           let observedEnhancedUI = AXMessagingTimeoutAccess.shared
             .withTimeout(
               accessibilityReadTimeoutSeconds,
@@ -362,27 +362,27 @@ extension SnapshotEngine {
                 as: Bool.self
               )
             }
-          enhancedUIByProcess[processID] = observedEnhancedUI
+          self.enhancedUIByProcess[processID] = observedEnhancedUI
         }
         let retryNow = discoveryNow
-        if unmatchedWindowElementsByProcess[processID]?.isEmpty == false {
-          if unmatchedWindowRetryIsPending(attempts: unmatchedWindowRetryAttemptsByProcess[processID] ?? 0),
-            processWindowRetryDeadlines[processID].map({ $0 <= retryNow + 0.000001 }) == true
+        if self.unmatchedWindowElementsByProcess[processID]?.isEmpty == false {
+          if unmatchedWindowRetryIsPending(attempts: self.unmatchedWindowRetryAttemptsByProcess[processID] ?? 0),
+            self.processWindowRetryDeadlines[processID].map({ $0 <= retryNow + 0.000001 }) == true
           {
             consumeUnmatchedWindowRetries(processIDs: [processID])
           } else if forceWindowListRefresh && !unmatchedWindowRetryIsPending(
-            attempts: unmatchedWindowRetryAttemptsByProcess[processID] ?? 0
+            attempts: self.unmatchedWindowRetryAttemptsByProcess[processID] ?? 0
           ) {
-            unmatchedWindowElementsByProcess[processID] = nil
+            self.unmatchedWindowElementsByProcess[processID] = nil
           }
         }
-        let cachedApplicationWindows = lastApplicationWindowElements[processID]
+        let cachedApplicationWindows = self.lastApplicationWindowElements[processID]
         let readsWindowList = discoveryWindowListReadIsRequired(
           hasCachedWindows: cachedApplicationWindows != nil,
           refreshesAllWindowLists: refreshesApplicationInventory || capturedTopologyRequiresFullSnapshot
             || forceWindowListRefresh || forceWindowListRefreshProcessIDs.contains(processID),
           topologyProcessWasInvalidated: topologyProcessIDs.contains(processID)
-            || retainedWindowIDs.contains { previousProcessIDs[$0] == processID },
+            || self.retainedWindowIDs.contains { previousProcessIDs[$0] == processID },
           hasCreatedElements: createdElements[processID]?.isEmpty == false,
           forceWindowListRefresh: forceWindowListRefresh,
           forceProcessWindowListRefresh: forceWindowListRefreshProcessIDs.contains(processID),
@@ -393,14 +393,14 @@ extension SnapshotEngine {
           refreshesAllWindowLists: refreshesApplicationInventory || capturedTopologyRequiresFullSnapshot
             || forceWindowListRefresh || forceWindowListRefreshProcessIDs.contains(processID),
           topologyProcessWasInvalidated: topologyProcessIDs.contains(processID)
-            || retainedWindowIDs.contains { previousProcessIDs[$0] == processID }
+            || self.retainedWindowIDs.contains { previousProcessIDs[$0] == processID }
         )
         let preparedReadIsCurrent = preparedIncremental?.isCurrent(self, processID: processID) ?? true
         var appWindows: [AXUIElement]?
         let created = createdElements[processID] ?? []
         if readsWindowList {
           refreshedProcessIDs.insert(processID)
-          applicationWindowListReadCount += 1
+          self.applicationWindowListReadCount += 1
           let windowListStartedAt = ProcessInfo.processInfo.systemUptime
           let preparedWindows = preparedReadIsCurrent ? preparedApplicationWindows[processID] : nil
           let copiedWindows: [AXUIElement]? = preparedWindows != nil ? preparedWindows!.elements
@@ -424,7 +424,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           recordDurationSample(
             preparedWindows?.durationMS
               ?? (ProcessInfo.processInfo.systemUptime - windowListStartedAt) * 1_000,
-            in: &applicationWindowListDurationSamplesMS
+            in: &self.applicationWindowListDurationSamplesMS
           )
           recordWindowListRetryResult(processID: processID, succeeded: copiedWindows != nil, now: discoveryNow)
           if copiedWindows == nil {
@@ -498,12 +498,12 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
             windows.append(cached)
             nextElements[previousWindowID] = element
             nextProcessIDs[previousWindowID] = processID
-            nextNativeTabHiddenMembers[previousWindowID] = nativeTabHiddenMembersByWindowID[previousWindowID]
+            nextNativeTabHiddenMembers[previousWindowID] = self.nativeTabHiddenMembersByWindowID[previousWindowID]
             cachedSnapshotWindowIDs.insert(previousWindowID)
             continue
           }
           if previousWindowID == nil,
-            unmatchedWindowElementsByProcess[processID]?.contains(where: { CFEqual($0, element) }) == true
+            self.unmatchedWindowElementsByProcess[processID]?.contains(where: { CFEqual($0, element) }) == true
           {
             continue
           }
@@ -538,8 +538,8 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               cacheWindowElementForShortRetry(
                 element,
                 processID: processID,
-                elementsByProcess: &unmatchedWindowElementsByProcess,
-                attemptsByProcess: &unmatchedWindowRetryAttemptsByProcess
+                elementsByProcess: &self.unmatchedWindowElementsByProcess,
+                attemptsByProcess: &self.unmatchedWindowRetryAttemptsByProcess
               )
             }
             continue
@@ -569,8 +569,8 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               cacheWindowElementForShortRetry(
                 element,
                 processID: processID,
-                elementsByProcess: &unmatchedWindowElementsByProcess,
-                attemptsByProcess: &unmatchedWindowRetryAttemptsByProcess
+                elementsByProcess: &self.unmatchedWindowElementsByProcess,
+                attemptsByProcess: &self.unmatchedWindowRetryAttemptsByProcess
               )
             }
             continue
@@ -580,7 +580,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
             decision = ruleDecision
           }
           let previousDisposition = previousWindowID.map {
-            floatingWindowIDs.contains($0) ? WindowDisposition.floating : .tiled
+            self.floatingWindowIDs.contains($0) ? WindowDisposition.floating : .tiled
           }
           let classification = AXMessagingTimeoutAccess.shared.withTimeout(
             accessibilityReadTimeoutSeconds,
@@ -608,8 +608,8 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               cacheWindowElementForShortRetry(
                 element,
                 processID: processID,
-                elementsByProcess: &unmatchedWindowElementsByProcess,
-                attemptsByProcess: &unmatchedWindowRetryAttemptsByProcess
+                elementsByProcess: &self.unmatchedWindowElementsByProcess,
+                attemptsByProcess: &self.unmatchedWindowRetryAttemptsByProcess
               )
             }
             continue
@@ -644,7 +644,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           windows.append(tracked)
           nextElements[tracked.id] = element
           nextProcessIDs[tracked.id] = processID
-          nextNativeTabHiddenMembers[tracked.id] = nativeTabHiddenMembersByWindowID[tracked.id]
+          nextNativeTabHiddenMembers[tracked.id] = self.nativeTabHiddenMembersByWindowID[tracked.id]
         }
 
         let previousWindows = previousWindowsByProcess[processID] ?? []
@@ -693,21 +693,21 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               } ?? false
             }
           },
-          processShowsNativeFullscreen: nativeFullscreenProcessIDsByWindowID.values.contains(processID)
+          processShowsNativeFullscreen: self.nativeFullscreenProcessIDsByWindowID.values.contains(processID)
         )
         let retention = retainedWindowIDsWithinGracePeriod(
           retainableWindowIDs,
           // WindowServer can retain closed, ordered-out surfaces. A successful AX
           // inventory omitting a hidden window must eventually retire its column.
           // Keep visible windows and failed AX inventories recoverable after wake.
-          previousDeadlines: retainedWindowDeadlines.filter {
+          previousDeadlines: self.retainedWindowDeadlines.filter {
             !confirmedWindowIDs.contains($0.key)
           },
           now: discoveryNow
         )
         let processRetainedWindowIDs = retention.windowIDs
         for windowID in previousWindows.map(\.id) {
-          retainedWindowDeadlines[windowID] = retention.deadlines[windowID]
+          self.retainedWindowDeadlines[windowID] = retention.deadlines[windowID]
         }
         nextRetainedWindowIDs.formUnion(processRetainedWindowIDs)
         recordProcessWindowRetryRead(processID: processID, now: discoveryNow, retained: processRetainedWindowIDs)
@@ -728,7 +728,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           nextElements[previousWindow.id] = previousElement
           nextProcessIDs[previousWindow.id] = processID
           nextNativeTabHiddenMembers[previousWindow.id] =
-            nativeTabHiddenMembersByWindowID[previousWindow.id]
+            self.nativeTabHiddenMembersByWindowID[previousWindow.id]
           if applicationWindows[processID]?.contains(where: {
             CFEqual($0, previousElement)
           }) != true {
@@ -749,7 +749,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           processWindows.filter { !processRetainedWindowIDs.contains($0.id) }.map { ($0.id, $0.frame) },
           uniquingKeysWith: { first, _ in first }
         )
-        let previousTabGroups = nativeTabHiddenMembersByWindowID.filter { previousProcessIDs[$0.key] == processID }
+        let previousTabGroups = self.nativeTabHiddenMembersByWindowID.filter { previousProcessIDs[$0.key] == processID }
         let tabTransition = nativeTabTransition(
           previousFrames: Dictionary(
             // A destroyed visible tab still hands its slot to the revealed one; a minimized window does not.
@@ -775,8 +775,8 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
         windowIDReplacements.merge(tabTransition.replacements) { _, latest in latest }
         // Accessibility and WindowServer report a tab change at different times, and both
         // can still show the old tab when its event arrives: reread briefly.
-        nativeTabSettleDeadlines[processID] = nativeTabSettleDeadline(
-          previous: nativeTabSettleDeadlines[processID],
+        self.nativeTabSettleDeadlines[processID] = nativeTabSettleDeadline(
+          previous: self.nativeTabSettleDeadlines[processID],
           hasGroups: !tabTransition.hiddenMembersByVisibleID.isEmpty,
           observedEvent: topologyProcessIDs.contains(processID),
           settling: nativeTabGroupsAreSettling(
@@ -786,7 +786,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           ),
           now: discoveryNow
         )
-        if let deadline = nativeTabSettleDeadlines[processID], deadline > discoveryNow {
+        if let deadline = self.nativeTabSettleDeadlines[processID], deadline > discoveryNow {
           recordProcessWindowRetryRead(
             processID: processID, now: discoveryNow, retained: tabTransition.hiddenWindowIDs
           )
@@ -822,10 +822,10 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
         ? Set(nextProcessIDs.values)
         : topologyProcessIDs
     )
-    nativeTabHiddenMembersByWindowID = nextNativeTabHiddenMembers.filter {
+    self.nativeTabHiddenMembersByWindowID = nextNativeTabHiddenMembers.filter {
       nextElements[$0.key] != nil
     }
-    nativeTabSettleDeadlines = nativeTabSettleDeadlines.filter { nextApplications[$0.key] != nil }
+    self.nativeTabSettleDeadlines = self.nativeTabSettleDeadlines.filter { nextApplications[$0.key] != nil }
     let titleMatchedIgnoredReasons = uniquelyMatchedCGWindowReasons(
       records: publicCGWindows() ?? [], candidatesByProcess: ignoredWindowCandidates
     )
@@ -866,28 +866,28 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
     topologyProcessIDs: Set<pid_t>
   ) {
     let liveWindowIDs = Set(elements.keys)
-    transientOwnerWindowIDs = transientOwnerWindowIDs.filter {
+    self.transientOwnerWindowIDs = self.transientOwnerWindowIDs.filter {
       liveWindowIDs.contains($0.key) && liveWindowIDs.contains($0.value)
     }
-    transientOwnerResolutionAttempts = transientOwnerResolutionAttempts.filter {
+    self.transientOwnerResolutionAttempts = self.transientOwnerResolutionAttempts.filter {
       liveWindowIDs.contains($0.key)
     }
-    transientOwnerResolutionRetryAfter = transientOwnerResolutionRetryAfter.filter {
+    self.transientOwnerResolutionRetryAfter = self.transientOwnerResolutionRetryAfter.filter {
       liveWindowIDs.contains($0.key)
     }
     let candidateIDs = transientOwnerResolutionCandidateIDs(
       windows: windows,
       relationshipChildIDs: Set(preparedOwnerWindowIDs.keys)
-        .union(transientOwnerWindowIDs.keys)
+        .union(self.transientOwnerWindowIDs.keys)
     )
     let livePreparedOwnerWindowIDs = preparedOwnerWindowIDs.filter {
       candidateIDs.contains($0.key) && liveWindowIDs.contains($0.value)
     }
-    transientOwnerWindowIDs.merge(livePreparedOwnerWindowIDs) { _, prepared in prepared }
-    transientOwnerResolutionAttempts = transientOwnerResolutionAttempts.filter {
+    self.transientOwnerWindowIDs.merge(livePreparedOwnerWindowIDs) { _, prepared in prepared }
+    self.transientOwnerResolutionAttempts = self.transientOwnerResolutionAttempts.filter {
       candidateIDs.contains($0.key)
     }
-    transientOwnerResolutionRetryAfter = transientOwnerResolutionRetryAfter.filter {
+    self.transientOwnerResolutionRetryAfter = self.transientOwnerResolutionRetryAfter.filter {
       candidateIDs.contains($0.key)
     }
     let revalidatedCandidateIDs = transientOwnerWindowIDsToRevalidate(
@@ -899,9 +899,9 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
     let ownerLookupCandidateIDs = revalidatedCandidateIDs.union(
       candidateIDs.filter {
         transientOwnerResolutionIsDue(
-          ownerKnown: transientOwnerWindowIDs[$0] != nil,
-          attempts: transientOwnerResolutionAttempts[$0, default: 0],
-          retryAfter: transientOwnerResolutionRetryAfter[$0],
+          ownerKnown: self.transientOwnerWindowIDs[$0] != nil,
+          attempts: self.transientOwnerResolutionAttempts[$0, default: 0],
+          retryAfter: self.transientOwnerResolutionRetryAfter[$0],
           now: now
         )
       }
@@ -927,26 +927,26 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           $0.key != childID && CFEqual($0.value, parent)
         })?.key
       {
-        transientOwnerWindowIDs[childID] = ownerID
+        self.transientOwnerWindowIDs[childID] = ownerID
         resolvedCandidateIDs.insert(childID)
       }
     }
     for childID in ownerLookupCandidateIDs {
       guard resolvedCandidateIDs.contains(childID) == false else {
-        transientOwnerResolutionAttempts[childID] = nil
-        transientOwnerResolutionRetryAfter[childID] = nil
+        self.transientOwnerResolutionAttempts[childID] = nil
+        self.transientOwnerResolutionRetryAfter[childID] = nil
         continue
       }
-      let attempt = transientOwnerResolutionAttempts[childID, default: 0] + 1
-      transientOwnerResolutionAttempts[childID] = attempt
+      let attempt = self.transientOwnerResolutionAttempts[childID, default: 0] + 1
+      self.transientOwnerResolutionAttempts[childID] = attempt
       if transientOwnerResolutionShouldClearCachedOwner(afterAttempt: attempt) {
-        transientOwnerWindowIDs[childID] = nil
+        self.transientOwnerWindowIDs[childID] = nil
       }
-      transientOwnerResolutionRetryAfter[childID] =
+      self.transientOwnerResolutionRetryAfter[childID] =
         transientOwnerResolutionRetryDeadline(afterAttempt: attempt, now: now)
     }
     for index in windows.indices {
-      windows[index].transientOwnerID = transientOwnerWindowIDs[windows[index].id]
+      windows[index].transientOwnerID = self.transientOwnerWindowIDs[windows[index].id]
     }
   }
 }

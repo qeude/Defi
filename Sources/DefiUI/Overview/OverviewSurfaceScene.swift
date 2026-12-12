@@ -44,31 +44,19 @@ final class OverviewSurfaceScene {
     let workspaceIDs = Set(workspace.windows.map(\.windowID))
     // Only this workspace's descriptions, not every window of the session; the on-screen list,
     // front to back, gives their stacking.
-    let infos = ribbonProxyWindowDescriptions(workspaceIDs.compactMap { CGWindowID(exactly: $0.rawValue) })
     let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [NSDictionary] ?? []
     var stacking: [WindowID: Int] = [:]
     for (index, info) in onScreen.enumerated() {
       if let number = info[kCGWindowNumber as String] as? NSNumber { stacking[WindowID(rawValue: number.uint64Value)] = index }
     }
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    let screenOrigin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
-    var frames: [WindowID: CGRect] = [:]
-    var order: [WindowID: Int] = [:]
-    var owners: [WindowID: Int32] = [:]
-    for info in infos {
-      guard let number = info[kCGWindowNumber as String] as? NSNumber else { continue }
-      let id = WindowID(rawValue: number.uint64Value)
-      guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds),
-        let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
-        windows[id]?.processID == owner.int32Value else { continue }
-      owners[id] = owner.int32Value
-      frames[id] = rect.offsetBy(dx: -screenOrigin.x, dy: -screenOrigin.y)
-      order[id] = stacking[id] ?? stacking.count
-    }
+    let observed = observedOverviewWindowFrames(
+      for: workspaceIDs, expectedOwner: { windows[$0]?.processID }, offset: overviewScreenOrigin(screen)
+    )
+    let frames = observed.frames
+    let order = Dictionary(uniqueKeysWithValues: frames.keys.map { ($0, stacking[$0] ?? stacking.count) })
     nativeFrames = frames
-    nativeOwners = owners
+    nativeOwners = observed.owners
     self.projection = projection
     self.cornerRadius = max(cornerRadius, 0)
     self.dim = dim
@@ -191,12 +179,10 @@ final class OverviewSurfaceScene {
   private func fadeOpacity(_ item: CALayer, to opacity: Float, duration: TimeInterval) {
     guard item.opacity != opacity else { return }
     if duration > 0 {
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = (item.presentation() ?? item).opacity
-      fade.duration = duration
-      fade.timingFunction = overviewEaseOut
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      item.add(fade, forKey: "filter")
+      addOverviewAnimation(
+        overviewBasicAnimation("opacity", from: (item.presentation() ?? item).opacity),
+        to: item, key: "filter", duration: duration, timing: overviewEaseOut
+      )
     }
     item.opacity = opacity
   }
@@ -241,18 +227,13 @@ final class OverviewSurfaceScene {
   }
 
   /// Sets each card's dim to `share` of the desktop's: 1 at the desktop pose, 0 in the Overview.
-  private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunctionName,
+  private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunction?,
     lead: CFTimeInterval = 0, spring: OverviewSpring? = nil) {
     for (windowID, shade) in dims {
-      let fade = spring?.animation("opacity") ?? CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = (shade.presentation() ?? shade).opacity
+      let fade = overviewBasicAnimation("opacity", from: (shade.presentation() ?? shade).opacity, spring: spring)
       shade.opacity = lit(windowID) ? 0 : dim * Float(min(max(share, 0), 1))
-      fade.duration = duration
-      if spring == nil { fade.timingFunction = CAMediaTimingFunction(name: timing) }
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      fade.beginTime = shade.convertTime(CACurrentMediaTime() + lead, from: nil)
-      fade.fillMode = .backwards
-      shade.add(fade, forKey: "overview-dim")
+      addOverviewAnimation(fade, to: shade, key: "overview-dim", duration: duration,
+        timing: timing, lead: lead, backwards: true)
     }
   }
 
@@ -262,8 +243,7 @@ final class OverviewSurfaceScene {
   /// A `spring` replaces the curve: it carries the fingers' speed into the rest of the zoom.
   func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true,
     spring: OverviewSpring? = nil) {
-    let timing: CAMediaTimingFunctionName = fromRest ? .easeInEaseOut : .easeOut
-    let motion = { (keyPath: String) -> CABasicAnimation in spring?.animation(keyPath) ?? CABasicAnimation(keyPath: keyPath) }
+    let timing = spring == nil ? CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut) : nil
     if !opening { syncRing(opacity: 0) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -280,50 +260,32 @@ final class OverviewSurfaceScene {
       // Transform a fixed-size image; this retains one texture through the zoom.
       item.bounds = CGRect(origin: .zero, size: source.size)
       item.position = end.origin
-      item.transform = CATransform3DMakeScale(
-        end.width / source.width, end.height / source.height, 1
-      )
-      let radius = motion("cornerRadius")
-      radius.fromValue = presented?.cornerRadius ?? cornerRadius * source.width / start.width
+      item.transform = CATransform3DMakeScale(end.width / source.width, end.height / source.height, 1)
       item.cornerRadius = cornerRadius * source.width / end.width
-      radius.toValue = item.cornerRadius
-      // A card shaped unlike its window, such as a full-screen one, crops like the card
-      // instead of stretching.
-      let crop = motion("contentsRect")
-      crop.fromValue = NSValue(rect: presented?.contentsRect
-        ?? overviewAspectFillContentsRect(for: source.size, in: start.size))
       item.contentsRect = overviewAspectFillContentsRect(for: source.size, in: end.size)
-      crop.toValue = NSValue(rect: item.contentsRect)
-      let position = motion("position")
-      position.fromValue = NSValue(point: startPosition)
-      position.toValue = NSValue(point: end.origin)
-      let transform = motion("transform")
-      transform.fromValue = NSValue(caTransform3D: startTransform)
-      transform.toValue = NSValue(caTransform3D: item.transform)
-      let group = CAAnimationGroup()
-      group.animations = [position, transform, radius, crop]
-      group.duration = duration
-      group.timingFunction = spring == nil ? CAMediaTimingFunction(name: timing) : nil
-      group.preferredFrameRateRange = overviewAnimationFrameRate
+      let radius = overviewBasicAnimation("cornerRadius",
+        from: presented?.cornerRadius ?? cornerRadius * source.width / start.width,
+        to: item.cornerRadius, spring: spring)
+      // A card shaped unlike its window, such as a full-screen one, crops like the card instead of stretching.
+      let crop = overviewBasicAnimation("contentsRect",
+        from: NSValue(rect: presented?.contentsRect ?? overviewAspectFillContentsRect(for: source.size, in: start.size)),
+        to: NSValue(rect: item.contentsRect), spring: spring)
+      let position = overviewBasicAnimation("position",
+        from: NSValue(point: startPosition), to: NSValue(point: end.origin), spring: spring)
+      let transform = overviewBasicAnimation("transform",
+        from: NSValue(caTransform3D: startTransform), to: NSValue(caTransform3D: item.transform), spring: spring)
       // A frame composited before the commit lands draws the start, not the end.
-      group.beginTime = item.convertTime(CACurrentMediaTime() + lead, from: nil)
-      group.fillMode = .backwards
-      item.add(group, forKey: "overview-surface")
+      addOverviewAnimation(overviewAnimationGroup([position, transform, radius, crop]),
+        to: item, key: "overview-surface", duration: duration, timing: timing, lead: lead, backwards: true)
       if let ring, ring.id == id {
         // The ring rides its card and fades toward the desktop's own, which takes over at the end.
-        let fade = motion("opacity")
-        fade.fromValue = (ring.layer.presentation() ?? ring.layer).opacity
+        let fade = overviewBasicAnimation("opacity",
+          from: (ring.layer.presentation() ?? ring.layer).opacity, spring: spring)
         ring.layer.opacity = opening ? 0 : 1
-        let rides = CAAnimationGroup()
-        rides.animations = [position, transform, fade]
-        rides.duration = duration
-        rides.timingFunction = group.timingFunction
-        rides.preferredFrameRateRange = overviewAnimationFrameRate
-        rides.beginTime = group.beginTime
-        rides.fillMode = .backwards
         ring.layer.position = item.position
         ring.layer.transform = item.transform
-        ring.layer.add(rides, forKey: "overview-surface")
+        addOverviewAnimation(overviewAnimationGroup([position, transform, fade]),
+          to: ring.layer, key: "overview-surface", duration: duration, timing: timing, lead: lead, backwards: true)
       }
     }
     fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead, spring: spring)
@@ -331,36 +293,88 @@ final class OverviewSurfaceScene {
       marks.removeAnimation(forKey: "overview-tabs")
       marks.opacity = opening ? 1 : 0
       guard opening else { continue }
-      let reveal = CABasicAnimation(keyPath: "opacity")
-      reveal.fromValue = 0
-      reveal.duration = 0.15
-      reveal.beginTime = marks.convertTime(CACurrentMediaTime() + lead + duration, from: nil)
-      reveal.fillMode = .backwards
-      marks.add(reveal, forKey: "overview-tabs")
+      addOverviewAnimation(overviewBasicAnimation("opacity", from: 0),
+        to: marks, key: "overview-tabs", duration: 0.15, lead: lead + duration, backwards: true)
     }
     CATransaction.commit()
   }
 
   func matchesNativeFrames(screen: NSScreen) -> Bool {
     // The zoomed windows only: the whole list of every Space's windows came back for a few.
-    let infos = ribbonProxyWindowDescriptions(nativeFrames.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    let origin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
-    var current: [WindowID: CGRect] = [:]
-    for info in infos {
-      guard let id = info[kCGWindowNumber as String] as? NSNumber,
-        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds)
-      else { continue }
-      let windowID = WindowID(rawValue: id.uint64Value)
-      if nativeFrames[windowID] != nil {
-        guard let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
-          nativeOwners[windowID] == owner.int32Value else { return false }
-        current[windowID] = rect.offsetBy(dx: -origin.x, dy: -origin.y)
-      }
-    }
-    return current == nativeFrames
+    let observed = observedOverviewWindowFrames(
+      for: nativeFrames.keys, expectedOwner: { nativeOwners[$0] }, offset: overviewScreenOrigin(screen)
+    )
+    return !observed.mismatchedOwner && observed.frames == nativeFrames
   }
+}
+
+@MainActor
+func overviewScreenOrigin(_ screen: NSScreen) -> CGPoint {
+  let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+  return CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
+}
+
+func observedOverviewWindowFrames(
+  for ids: some Sequence<WindowID>,
+  expectedOwner: (WindowID) -> Int32?,
+  offset: CGPoint = .zero
+) -> (frames: [WindowID: CGRect], owners: [WindowID: Int32], mismatchedOwner: Bool) {
+  let infos = ribbonProxyWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) })
+  var frames: [WindowID: CGRect] = [:]
+  var owners: [WindowID: Int32] = [:]
+  var mismatchedOwner = false
+  for info in infos {
+    guard let number = info[kCGWindowNumber as String] as? NSNumber,
+      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: bounds),
+      let owner = info[kCGWindowOwnerPID as String] as? NSNumber
+    else { continue }
+    let id = WindowID(rawValue: number.uint64Value)
+    guard expectedOwner(id) == owner.int32Value else {
+      if expectedOwner(id) != nil { mismatchedOwner = true }
+      continue
+    }
+    owners[id] = owner.int32Value
+    frames[id] = rect.offsetBy(dx: -offset.x, dy: -offset.y)
+  }
+  return (frames, owners, mismatchedOwner)
+}
+
+func overviewBasicAnimation(
+  _ keyPath: String,
+  from: Any? = nil,
+  to: Any? = nil,
+  spring: OverviewSpring? = nil
+) -> CABasicAnimation {
+  let animation = spring?.animation(keyPath) ?? CABasicAnimation(keyPath: keyPath)
+  animation.fromValue = from
+  animation.toValue = to
+  return animation
+}
+
+func overviewAnimationGroup(_ animations: [CAAnimation]) -> CAAnimationGroup {
+  let group = CAAnimationGroup()
+  group.animations = animations
+  return group
+}
+
+func addOverviewAnimation(
+  _ animation: CAAnimation,
+  to layer: CALayer,
+  key: String,
+  duration: TimeInterval,
+  timing: CAMediaTimingFunction? = nil,
+  lead: CFTimeInterval = 0,
+  backwards: Bool = false
+) {
+  animation.duration = duration
+  animation.timingFunction = timing
+  animation.preferredFrameRateRange = overviewAnimationFrameRate
+  if backwards || lead > 0 {
+    animation.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
+    animation.fillMode = .backwards
+  }
+  layer.add(animation, forKey: key)
 }
 
 /// A parked window shows at most a sliver of itself on its display.

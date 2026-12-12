@@ -116,20 +116,14 @@ final class RibbonProxyRenderer {
   /// The overlay panel for a display. Building it orders nothing, so tests assert its
   /// configuration without putting a panel on screen.
   static func overlayPanel(frame: CGRect) -> NSPanel {
-    let panel = NSPanel(contentRect: frame,
-      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
-    panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
     // Above ordinary windows and their dims: floating panels, the Dock and the menu bar
     // stay visible above the motion instead of blinking out.
-    panel.level = NSWindow.Level(rawValue: elevatedWindowDimLevel + 1)
-    // The default panel fade on orderOut produced the earlier handoff ghosting.
-    panel.animationBehavior = .none
     // No .fullScreenAuxiliary: window pictures must never cover a fullscreen Space.
-    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-    // Recordings and screen sharing show the motion the user sees.
-    panel.sharingType = .readOnly
+    let panel = makeOverlayPanel(
+      frame: frame,
+      level: NSWindow.Level(rawValue: elevatedWindowDimLevel + 1),
+      collectionBehavior: [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    )
     panel.title = "Defi Ribbon"
     panel.alphaValue = ribbonProxyDrawingAlpha
     let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
@@ -1674,10 +1668,7 @@ final class RibbonProxyPresenter {
     if let border = sublayers["border"] {
       if let borderStyle, let appearance = overviewWindowBorderAppearance(isSelected: selected,
         style: borderStyle, scale: 1) {
-        let color = appearance.color
-        border.borderColor = CGColor(srgbRed: CGFloat((color >> 16) & 255) / 255,
-          green: CGFloat((color >> 8) & 255) / 255, blue: CGFloat(color & 255) / 255,
-          alpha: CGFloat(windowBorderAlpha(of: color)) / 255)
+        border.borderColor = srgbCGColor(argb: appearance.color)
         border.borderWidth = appearance.width
         border.isHidden = false
       } else {
@@ -1760,24 +1751,14 @@ func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
 // Private and optional, on Defi's own panels only (the overlay, borders, dims): an empty event
 // shape leaves WindowServer no part of the panel to route the pointer to. Missing symbols keep the panel as is.
 let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
-  typealias Connection = @convention(c) () -> Int32
   typealias NewRegion = @convention(c) (UnsafeMutablePointer<OpaquePointer?>) -> Int32
   typealias SetShape = @convention(c) (Int32, UInt32, OpaquePointer) -> Int32
   typealias ReleaseRegion = @convention(c) (OpaquePointer) -> Int32
-  let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-  func symbol(_ names: String...) -> UnsafeMutableRawPointer? {
-    names.lazy.compactMap { dlsym(skyLight, $0) }.first
-  }
-  guard skyLight != nil,
-    let connection = symbol("SLSMainConnectionID", "CGSMainConnectionID"),
-    let setShape = symbol("SLSSetWindowEventShape", "CGSSetWindowEventShape"),
-    let newRegion = symbol("CGSNewEmptyRegion", "SLSNewEmptyRegion"),
-    let releaseRegion = symbol("CGSReleaseRegion", "SLSReleaseRegion")
+  guard let connectionID = SkyLight.mainConnectionID,
+    let setEventShape: SetShape = SkyLight.symbol("SLSSetWindowEventShape", "CGSSetWindowEventShape"),
+    let newEmptyRegion: NewRegion = SkyLight.symbol("CGSNewEmptyRegion", "SLSNewEmptyRegion"),
+    let release: ReleaseRegion = SkyLight.symbol("CGSReleaseRegion", "SLSReleaseRegion")
   else { return nil }
-  let connectionID = unsafeBitCast(connection, to: Connection.self)
-  let setEventShape = unsafeBitCast(setShape, to: SetShape.self)
-  let newEmptyRegion = unsafeBitCast(newRegion, to: NewRegion.self)
-  let release = unsafeBitCast(releaseRegion, to: ReleaseRegion.self)
   return { windowNumber in
     guard let windowID = UInt32(exactly: windowNumber), windowID > 0 else { return }
     var region: OpaquePointer?
@@ -1791,15 +1772,12 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
 // own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs
 // about a second here. Missing symbols leave ScreenCaptureKit as the only path.
 private let ribbonProxyRawWindowServerCapture: (@Sendable ([CGWindowID]) -> [CGImage]?)? = {
-  typealias Connection = @convention(c) () -> Int32
   typealias Capture = @convention(c) (Int32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32)
     -> Unmanaged<CFArray>?
-  guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-    let connection = dlsym(skyLight, "SLSMainConnectionID") ?? dlsym(skyLight, "CGSMainConnectionID"),
-    let symbol = dlsym(skyLight, "CGSHWCaptureWindowList") ?? dlsym(skyLight, "SLSHWCaptureWindowList")
+  guard let connection = SkyLight.mainConnectionID,
+    let capture: Capture = SkyLight.symbol("CGSHWCaptureWindowList", "SLSHWCaptureWindowList")
   else { return nil }
-  let connectionID = unsafeBitCast(connection, to: Connection.self)()
-  let capture = unsafeBitCast(symbol, to: Capture.self)
+  let connectionID = connection()
   return { windowIDs in
     // Only windows WindowServer shows: macOS 27 draws an alert through a separate host
     // window, and capturing the alert's own hidden window blanks it until it redraws.
@@ -1873,14 +1851,11 @@ func ribbonProxyBoundedCapture(deadline: TimeInterval,
 /// one capture of its desktop-level windows.
 func ribbonProxyDesktopImage(_ area: CGRect,
   _ capture: @Sendable ([CGWindowID]) -> [CGImage]?) -> CGImage? {
-  let infos = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [NSDictionary] ?? []
-  let ids = infos.compactMap { info -> CGWindowID? in
-    guard let id = info[kCGWindowNumber as String] as? NSNumber,
-      let layer = info[kCGWindowLayer as String] as? NSNumber, layer.intValue < 0,
-      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-      let rect = CGRect(dictionaryRepresentation: bounds), area.contains(rect)
+  let ids = (cgWindowInfoList(options: .optionOnScreenOnly) ?? []).compactMap { info -> CGWindowID? in
+    guard let id = info.cgWindowID, let layer = info.cgWindowLayer, layer < 0,
+      let rect = info.cgWindowBounds, area.contains(rect)
     else { return nil }
-    return id.uint32Value
+    return id
   }
   // The composite spans the windows given: anything but the whole screen falls back.
   guard !ids.isEmpty, let images = capture(ids), images.count == 1, let image = images.first
@@ -1913,21 +1888,14 @@ func ribbonProxyImageIsBlack(_ image: CGImage) -> Bool {
 }
 
 package func ribbonProxyWindowDescriptions(_ numbers: [CGWindowID]) -> [NSDictionary] {
-  // Raw window numbers, not boxed objects: bridging `as CFArray` matches no window.
-  var pointers = numbers.map { UnsafeRawPointer(bitPattern: UInt($0)) }
-  guard let array = CFArrayCreate(nil, &pointers, pointers.count, nil) else { return [] }
-  return CGWindowListCreateDescriptionFromArray(array) as? [NSDictionary] ?? []
+  cgWindowDescriptions(numbers) ?? []
 }
 
 func ribbonProxyNativeFrames(_ ids: Set<WindowID>) -> [WindowID: Rect] {
-  let infos = ribbonProxyWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) })
   var result: [WindowID: Rect] = [:]
-  for info in infos {
-    guard let number = info[kCGWindowNumber as String] as? NSNumber,
-      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-      let frame = CGRect(dictionaryRepresentation: bounds) else { continue }
-    result[WindowID(rawValue: number.uint64Value)] = Rect(x: frame.minX, y: frame.minY,
-      width: frame.width, height: frame.height)
+  for info in ribbonProxyWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) }) {
+    guard let id = info.cgWindowNumber, let frame = info.cgWindowRect else { continue }
+    result[id] = frame
   }
   return result
 }
@@ -1936,18 +1904,12 @@ func ribbonProxyNativeFrames(_ ids: Set<WindowID>) -> [WindowID: Rect] {
 typealias RibbonProxyOnScreenWindow = (id: WindowID, processID: Int32, layer: Int, frame: Rect)
 
 func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
-  let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-    kCGNullWindowID) as? [NSDictionary] ?? []
-  return infos.compactMap { info in
-    guard let id = info[kCGWindowNumber as String] as? NSNumber,
-      let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
-      let layer = info[kCGWindowLayer as String] as? NSNumber,
-      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-      let rect = CGRect(dictionaryRepresentation: bounds),
-      rect.width > 1, rect.height > 1
+  (cgWindowInfoList() ?? []).compactMap { info in
+    guard let id = info.cgWindowNumber, let owner = info.cgWindowOwnerPID,
+      let layer = info.cgWindowLayer, let frame = info.cgWindowRect,
+      frame.width > 1, frame.height > 1
     else { return nil }
-    return (WindowID(rawValue: id.uint64Value), owner.int32Value, layer.intValue,
-      Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height))
+    return (id, owner, layer, frame)
   }
 }
 
@@ -2015,8 +1977,7 @@ func ribbonProxyStartNow(_ animation: CAAnimation, on layer: CALayer, key: Strin
 /// The border colour, opaque, or the system accent: drop zones and limit pulses glow in it.
 func ribbonProxyAccentColor(_ style: WindowBorderStyle?) -> CGColor {
   style.flatMap { overviewWindowBorderAppearance(isSelected: true, style: $0, scale: 1) }
-    .map { CGColor(srgbRed: CGFloat(($0.color >> 16) & 255) / 255,
-      green: CGFloat(($0.color >> 8) & 255) / 255, blue: CGFloat($0.color & 255) / 255, alpha: 1) }
+    .map { srgbCGColor(argb: $0.color, alpha: 1) }
     ?? NSColor.controlAccentColor.cgColor
 }
 

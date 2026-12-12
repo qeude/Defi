@@ -11,15 +11,11 @@ let inputMonitorTapOptions = CGEventTapOptions.listenOnly
 
 // Private, read-only and optional: capturing apps silence Carbon hotkeys through this mode, but not the tap.
 let keyboardCapturedByAnotherApp: @Sendable () -> Bool = {
-  typealias Connection = @convention(c) () -> Int32
   typealias GetMode = @convention(c) (Int32, UnsafeMutablePointer<Int32>) -> Int32
-  guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-    let connection = dlsym(skyLight, "SLSMainConnectionID") ?? dlsym(skyLight, "CGSMainConnectionID"),
-    let symbol = dlsym(skyLight, "SLSGetGlobalHotKeyOperatingMode")
-      ?? dlsym(skyLight, "CGSGetGlobalHotKeyOperatingMode")
+  guard let connection = SkyLight.mainConnectionID,
+    let getMode: GetMode = SkyLight.symbol("SLSGetGlobalHotKeyOperatingMode", "CGSGetGlobalHotKeyOperatingMode")
   else { return { false } }
-  let connectionID = unsafeBitCast(connection, to: Connection.self)()
-  let getMode = unsafeBitCast(symbol, to: GetMode.self)
+  let connectionID = connection()
   return {
     var mode: Int32 = 0
     return getMode(connectionID, &mode) == 0 && mode != 0
@@ -588,24 +584,23 @@ final class InputMonitor: @unchecked Sendable {
     }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       let timestamp = Double(event.timestamp) / 1_000_000_000
-      lock.lock()
-      // The pointer tap is off on purpose while nothing needs routing.
-      let taps = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
-        .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
-      guard !taps.isEmpty else {
-        lock.unlock()
-        return Unmanaged.passUnretained(event)
+      let taps = lock.withLock { () -> [Tap] in
+        // The pointer tap is off on purpose while nothing needs routing.
+        let disabled = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
+          .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
+        guard !disabled.isEmpty else { return [] }
+        reenables += 1
+        // A release missed while the tap was off must not keep gestures armed.
+        announcedModifierBits = 0
+        pointerTransitionState.reset()
+        pendingPointerMotion = nil
+        pointerDeliveryGeneration &+= 1
+        pointerDeliveryScheduled = false
+        lastPointerDeliveryTimestamp = nil
+        capturedModifierReleaseState.reset()
+        return disabled
       }
-      reenables += 1
-      // A release missed while the tap was off must not keep gestures armed.
-      announcedModifierBits = 0
-      pointerTransitionState.reset()
-      pendingPointerMotion = nil
-      pointerDeliveryGeneration &+= 1
-      pointerDeliveryScheduled = false
-      lastPointerDeliveryTimestamp = nil
-      capturedModifierReleaseState.reset()
-      lock.unlock()
+      guard !taps.isEmpty else { return Unmanaged.passUnretained(event) }
       userInputTracker.invalidate(at: timestamp)
       pointerMotionTracker.invalidate(at: timestamp)
       for tap in taps { CGEvent.tapEnable(tap: tap.port, enable: true) }
@@ -707,12 +702,9 @@ final class InputMonitor: @unchecked Sendable {
     }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let key = Key(code: code, flags: event.flags.rawValue)
-    lock.lock()
-    let overviewModeEnabled = overviewModeEnabled
-    let cheatsheetVisible = cheatsheetVisible
-    let bindings = bindings
-    let closeWindowKeyCode = closeWindowKeyCodes.close
-    lock.unlock()
+    let (overviewModeEnabled, cheatsheetVisible, bindings, closeWindowKeyCode) = lock.withLock {
+      (self.overviewModeEnabled, self.cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
+    }
     if cheatsheetVisible && code == 53 { return Unmanaged.passUnretained(event) }
     if overviewModeEnabled,
       event.flags.contains(.maskCommand), code == Self.commandTabKeyCode {
@@ -733,9 +725,7 @@ final class InputMonitor: @unchecked Sendable {
     {
       return Unmanaged.passUnretained(event)
     }
-    lock.lock()
-    captured += 1
-    lock.unlock()
+    lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
     if recentWindowsHoldBits == nil, case .recentWindows(let action) = try? parseCommand(command),
       action == .next || action == .previous {
@@ -974,97 +964,56 @@ final class InputMonitor: @unchecked Sendable {
     return !taps.isEmpty && taps.allSatisfy { CGEvent.tapIsEnabled(tap: $0.port) }
   }
 
-  var capturedKeyCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return captured
-  }
-
-  var tapReenableCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return reenables
-  }
-
-  var pointerTransitionCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return pointerTransitions
-  }
+  var capturedKeyCount: Int { lock.withLock { captured } }
+  var tapReenableCount: Int { lock.withLock { reenables } }
+  var pointerTransitionCount: Int { lock.withLock { pointerTransitions } }
 
   func resetPointerWindowTransition() {
-    lock.lock()
-    pointerTransitionState.reset()
-    pendingPointerMotion = nil
-    pointerDeliveryGeneration &+= 1
-    pointerDeliveryScheduled = false
-    lock.unlock()
+    lock.withLock {
+      pointerTransitionState.reset()
+      pendingPointerMotion = nil
+      pointerDeliveryGeneration &+= 1
+      pointerDeliveryScheduled = false
+    }
   }
 
-  func setCheatsheetVisible(_ visible: Bool) {
-    lock.lock()
-    cheatsheetVisible = visible
-    lock.unlock()
-  }
+  func setCheatsheetVisible(_ visible: Bool) { lock.withLock { cheatsheetVisible = visible } }
+  func setRecentWindowsOpen(_ open: Bool) { lock.withLock { recentWindowsOpen = open } }
+  func setOverviewModeEnabled(_ enabled: Bool) { lock.withLock { overviewModeEnabled = enabled } }
 
-  func setRecentWindowsOpen(_ open: Bool) {
-    lock.withLock { recentWindowsOpen = open }
-  }
-
-  func setOverviewModeEnabled(_ enabled: Bool) {
-    lock.lock()
-    overviewModeEnabled = enabled
-    lock.unlock()
-  }
-
-  private func enqueuePointerMotionIfNeeded(
-    _ invocation: PointerMotionInvocation,
-    rawWindowID: Int64
-  ) {
-    lock.lock()
-    let rawWindowChanged = pointerTransitionState.changed(to: rawWindowID)
-    let refreshDelay = pointerMotionDeliveryDelay(
-      eventTimestamp: invocation.timestamp,
-      lastDeliveryTimestamp: lastPointerDeliveryTimestamp
-    )
-    let deliveryPlan = pointerMotionDeliveryPlan(
-      rawWindowChanged: rawWindowChanged,
-      refreshDelay: refreshDelay,
-      deliveryScheduled: pointerDeliveryScheduled
-    )
-    pendingPointerMotion = invocation
-    let schedulesDelivery = deliveryPlan.shouldSchedule
-    let deliveryDelay = deliveryPlan.delay
-    pointerDeliveryScheduled = true
-    let deliveryGeneration = pointerDeliveryGeneration
-    lock.unlock()
-
+  private func enqueuePointerMotionIfNeeded(_ invocation: PointerMotionInvocation, rawWindowID: Int64) {
+    let (schedulesDelivery, deliveryDelay, deliveryGeneration) = lock.withLock {
+      let rawWindowChanged = pointerTransitionState.changed(to: rawWindowID)
+      let refreshDelay = pointerMotionDeliveryDelay(
+        eventTimestamp: invocation.timestamp, lastDeliveryTimestamp: lastPointerDeliveryTimestamp
+      )
+      let deliveryPlan = pointerMotionDeliveryPlan(
+        rawWindowChanged: rawWindowChanged, refreshDelay: refreshDelay,
+        deliveryScheduled: pointerDeliveryScheduled
+      )
+      pendingPointerMotion = invocation
+      pointerDeliveryScheduled = true
+      return (deliveryPlan.shouldSchedule, deliveryPlan.delay, pointerDeliveryGeneration)
+    }
     guard schedulesDelivery else { return }
-    NavigationActor.shared.queue.asyncAfter(
-      deadline: .now() + deliveryDelay
-    ) { [weak self] in
+    NavigationActor.shared.queue.asyncAfter(deadline: .now() + deliveryDelay) { [weak self] in
       self?.flushPointerMotion(generation: deliveryGeneration)
     }
   }
 
   private func flushPointerMotion(generation: UInt64) {
-    lock.lock()
-    guard generation == pointerDeliveryGeneration else {
-      lock.unlock()
-      return
+    let invocation: PointerMotionInvocation? = lock.withLock {
+      guard generation == pointerDeliveryGeneration else { return nil }
+      let invocation = pendingPointerMotion
+      pendingPointerMotion = nil
+      pointerDeliveryScheduled = false
+      if let invocation {
+        lastPointerDeliveryTimestamp = invocation.timestamp
+        pointerTransitions += 1
+      }
+      return invocation
     }
-    let invocation = pendingPointerMotion
-    pendingPointerMotion = nil
-    pointerDeliveryScheduled = false
-    if let invocation {
-      lastPointerDeliveryTimestamp = invocation.timestamp
-      pointerTransitions += 1
-    }
-    lock.unlock()
-
-    if let invocation {
-      deliverPointerMotion(invocation)
-    }
+    if let invocation { deliverPointerMotion(invocation) }
   }
 
   func stop() {

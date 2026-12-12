@@ -9,16 +9,11 @@ struct CenterVisibleColumnsTests {
   private let viewport = Rect(x: 0, y: 0, width: 1_000, height: 700)
 
   private func makeState(
-    widths: [Double], focusedColumn: Int = 0,
-    centerFocusedColumn: CenterFocusedColumn = .never
+    widths: [Double], focusedColumn: Int = 0, centerFocusedColumn: CenterFocusedColumn = .never
   ) -> RuntimeState {
-    var state = RuntimeState(
-      config: Config(layout: LayoutConfig(centerFocusedColumn: centerFocusedColumn, gaps: 0))
-    )
-    state.attachMonitor(monitorID)
-    state.monitors[0].workspaces[0].columns = widths.indices.map {
-      Column(window: WindowID(rawValue: UInt64($0 + 1)), width: .fraction(widths[$0]))
-    }
+    var state = makeSingleMonitorState(
+      monitorID, config: Config(layout: LayoutConfig(centerFocusedColumn: centerFocusedColumn, gaps: 0)))
+    state.monitors[0].workspaces[0].columns = widths.indices.map { Column(window: wid(UInt64($0 + 1)), width: .fraction(widths[$0])) }
     state.monitors[0].workspaces[0].focusedColumn = focusedColumn
     synchronizeScrollOffsets(state: &state, viewports: [monitorID: viewport])
     return state

@@ -161,15 +161,6 @@ struct PinColumnRuntimeTests {
   }
 
   private func makeState(windowCount: Int) throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...windowCount {
-      let window = Window(
-        id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-        frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID)
-      try discoverWindow(
-        window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
-    return state
+    try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }
 }

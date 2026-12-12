@@ -54,6 +54,89 @@ struct CGWindowInventory: Sendable {
   }
 }
 
+func cgWindowInfoList(
+  options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements],
+  relativeTo windowID: CGWindowID = kCGNullWindowID
+) -> [NSDictionary]? {
+  // NSDictionary rows: bridging every entry to [String: Any] costs more than the copy.
+  CGWindowListCopyWindowInfo(options, windowID) as? [NSDictionary]
+}
+
+func cgWindowDescriptions(_ windowIDs: [CGWindowID]) -> [NSDictionary]? {
+  guard !windowIDs.isEmpty else { return [] }
+  // Raw window numbers, not boxed objects: bridging `as CFArray` matches no window.
+  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+  return pointers.withUnsafeBufferPointer { buffer in
+    guard let baseAddress = buffer.baseAddress,
+      let array = CFArrayCreate(
+        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
+      )
+    else { return nil }
+    return CGWindowListCreateDescriptionFromArray(array) as? [NSDictionary]
+  }
+}
+
+extension NSDictionary {
+  var cgWindowID: CGWindowID? { (self[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+  var cgWindowNumber: WindowID? { (self[kCGWindowNumber as String] as? NSNumber).map { WindowID(rawValue: $0.uint64Value) } }
+  var cgWindowOwnerPID: pid_t? { (self[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value }
+  var cgWindowLayer: Int? { (self[kCGWindowLayer as String] as? NSNumber)?.intValue }
+  var cgWindowIsOnscreen: Bool { (self[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false }
+  var cgWindowBounds: CGRect? {
+    (self[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
+  }
+  var cgWindowRect: Rect? {
+    cgWindowBounds.map { Rect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
+  }
+}
+
+func srgbCGColor(argb: UInt32, alpha: CGFloat? = nil) -> CGColor {
+  CGColor(
+    srgbRed: CGFloat((argb >> 16) & 0xff) / 255,
+    green: CGFloat((argb >> 8) & 0xff) / 255,
+    blue: CGFloat(argb & 0xff) / 255,
+    alpha: alpha ?? CGFloat((argb >> 24) & 0xff) / 255
+  )
+}
+
+func srgbNSColor(argb: UInt32, alpha: CGFloat? = nil) -> NSColor {
+  NSColor(
+    srgbRed: CGFloat((argb >> 16) & 0xff) / 255,
+    green: CGFloat((argb >> 8) & 0xff) / 255,
+    blue: CGFloat(argb & 0xff) / 255,
+    alpha: alpha ?? CGFloat((argb >> 24) & 0xff) / 255
+  )
+}
+
+func copyAXAttribute(_ element: AXUIElement, name: String) -> CFTypeRef? {
+  var value: CFTypeRef?
+  return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+@MainActor
+func makeOverlayPanel(
+  frame: CGRect = .zero,
+  styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel],
+  level: NSWindow.Level = .normal,
+  ignoresMouseEvents: Bool = true,
+  sharingType: NSWindow.SharingType = .readOnly,
+  collectionBehavior: NSWindow.CollectionBehavior = [.ignoresCycle, .stationary, .transient]
+) -> NSPanel {
+  let panel = NSPanel(contentRect: frame, styleMask: styleMask, backing: .buffered, defer: false)
+  panel.isOpaque = false
+  panel.backgroundColor = .clear
+  panel.hasShadow = false
+  panel.ignoresMouseEvents = ignoresMouseEvents
+  panel.level = level
+  panel.sharingType = sharingType
+  panel.collectionBehavior = collectionBehavior
+  panel.animationBehavior = .none
+  panel.hidesOnDeactivate = false
+  panel.isReleasedWhenClosed = false
+  panel.isExcludedFromWindowsMenu = true
+  return panel
+}
+
 func copyCGWindows(
   options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
 ) -> [CGWindowRecord] {
@@ -63,31 +146,11 @@ func copyCGWindows(
 func copyCGWindowsIfAvailable(
   options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
 ) -> [CGWindowRecord]? {
-  guard
-    let info = CGWindowListCopyWindowInfo(
-      options,
-      kCGNullWindowID
-    ) as? [NSDictionary]
-  else {
-    return nil
-  }
-  // NSDictionary rows: bridging every entry to [String: Any] cost more than the copy.
-  return info.compactMap(cgWindowRecord)
+  cgWindowInfoList(options: options)?.compactMap(cgWindowRecord)
 }
 
 func copyCGWindowsByID(_ windowIDs: [CGWindowID]) -> [CGWindowRecord]? {
-  guard !windowIDs.isEmpty else { return [] }
-  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
-  let raw: CFArray? = pointers.withUnsafeBufferPointer { buffer in
-    guard let baseAddress = buffer.baseAddress,
-      let array = CFArrayCreate(
-        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
-      )
-    else { return nil }
-    return CGWindowListCreateDescriptionFromArray(array)
-  }
-  guard let info = raw as? [NSDictionary] else { return nil }
-  return info.compactMap(cgWindowRecord)
+  cgWindowDescriptions(windowIDs)?.compactMap(cgWindowRecord)
 }
 
 /// Fetches onscreen windows (fast) plus any known offscreen/fullscreen windows by ID,
@@ -136,28 +199,19 @@ func cgInventoryNeedsFullCopy(
 }
 
 func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {
-  guard let layer = item[kCGWindowLayer as String] as? NSNumber,
-      let number = item[kCGWindowNumber as String] as? NSNumber,
-      let ownerPID = item[kCGWindowOwnerPID as String] as? NSNumber,
-      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-      let cgRect = CGRect(dictionaryRepresentation: bounds)
-  else {
-    return nil
-  }
+  guard let layer = item.cgWindowLayer,
+    let id = item.cgWindowID,
+    let ownerPID = item.cgWindowOwnerPID,
+    let frame = item.cgWindowRect
+  else { return nil }
   return CGWindowRecord(
-    id: number.uint32Value,
-    processID: ownerPID.int32Value,
+    id: id,
+    processID: ownerPID,
     ownerName: item[kCGWindowOwnerName as String] as? String ?? "",
-    layer: layer.intValue,
+    layer: layer,
     title: item[kCGWindowName as String] as? String ?? "",
-    frame: Rect(
-      x: cgRect.minX,
-      y: cgRect.minY,
-      width: cgRect.width,
-      height: cgRect.height
-    ),
-    isOnscreen: (item[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue
-      ?? false,
+    frame: frame,
+    isOnscreen: item.cgWindowIsOnscreen,
     memoryUsage: (item[kCGWindowMemoryUsage as String] as? NSNumber)?.intValue,
     alpha: (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
   )
@@ -527,28 +581,16 @@ func frameWindowsRequiringCoverage(
 }
 
 func windowStackEntries(_ info: [NSDictionary]) -> [WindowStackEntry] {
-  info.compactMap { item -> WindowStackEntry? in
-    guard
-      let layer = item[kCGWindowLayer as String] as? NSNumber,
-      let processID = item[kCGWindowOwnerPID as String] as? NSNumber,
-      let number = item[kCGWindowNumber as String] as? NSNumber,
-      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-      let cgRect = CGRect(dictionaryRepresentation: bounds)
-    else {
-      return nil
-    }
-    return WindowStackEntry(
-      windowID: WindowID(rawValue: number.uint64Value),
-      processID: processID.int32Value,
-      layer: layer.intValue,
-      frame: Rect(x: cgRect.minX, y: cgRect.minY, width: cgRect.width, height: cgRect.height)
-    )
+  info.compactMap { item in
+    guard let layer = item.cgWindowLayer, let processID = item.cgWindowOwnerPID,
+      let windowID = item.cgWindowNumber, let frame = item.cgWindowRect
+    else { return nil }
+    return WindowStackEntry(windowID: windowID, processID: processID, layer: layer, frame: frame)
   }
 }
 
 func copyOnScreenWindowStackEntries() -> [WindowStackEntry] {
-  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-  return windowStackEntries(info as? [NSDictionary] ?? [])
+  windowStackEntries(cgWindowInfoList() ?? [])
 }
 
 func copyWindowBorderStacking(
@@ -560,25 +602,17 @@ func copyWindowBorderStacking(
   hiddenWindowIDs: Set<WindowID> = [],
   onScreen: [WindowStackEntry]? = nil
 ) -> WindowBorderStacking {
-  let canQueryAboveTarget = targetWindowID != nil
-    && targetProcessID != nil
-    && targetFrame != nil
+  let canQueryAboveTarget = targetWindowID != nil && targetProcessID != nil && targetFrame != nil
   // A list already read front to back holds the windows above the target: no second read.
   let above = canQueryAboveTarget
     ? onScreen.flatMap { list in list.firstIndex { $0.windowID == targetWindowID }.map { Array(list[..<$0]) } }
     : nil
-  guard
-    let info = above != nil ? [] : CGWindowListCopyWindowInfo(
-      canQueryAboveTarget
-        ? [.optionOnScreenAboveWindow, .excludeDesktopElements]
-        : [.optionOnScreenOnly, .excludeDesktopElements],
-      canQueryAboveTarget
-        ? CGWindowID(targetWindowID!.rawValue)
-        : kCGNullWindowID
-    ) as? [NSDictionary]
-  else {
-    return .inactive(for: targetWindowID)
-  }
+  guard let info = above != nil ? [] : cgWindowInfoList(
+    options: canQueryAboveTarget
+      ? [.optionOnScreenAboveWindow, .excludeDesktopElements]
+      : [.optionOnScreenOnly, .excludeDesktopElements],
+    relativeTo: canQueryAboveTarget ? CGWindowID(targetWindowID!.rawValue) : kCGNullWindowID
+  ) else { return .inactive(for: targetWindowID) }
   let ownProcessID = ProcessInfo.processInfo.processIdentifier
   var entries = above ?? windowStackEntries(info)
   if let targetWindowID, let targetProcessID, let targetFrame {

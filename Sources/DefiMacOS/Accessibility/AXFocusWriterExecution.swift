@@ -10,31 +10,20 @@ import OSLog
 extension AXFocusWriter {
   func drain() {
     while true {
-      lock.lock()
-      guard let queued = pending else {
-        running = false
-        lock.unlock()
-        return
-      }
-      pending = nil
-      activeProcessID = queued.request.processID
-      activeGeneration = queued.generation
-      lock.unlock()
+      guard let queued: QueuedFocusRequest = lock.withLock({
+        guard let queued = pending else { running = false; return nil }
+        pending = nil
+        activeProcessID = queued.request.processID
+        activeGeneration = queued.generation
+        return queued
+      }) else { return }
 
       let startedAt = ProcessInfo.processInfo.systemUptime
       let request = queued.request
       guard isCurrent(queued) else {
         let generationCurrent = isCurrent(queued.generation)
-        lock.lock()
-        activeProcessID = nil
-        activeGeneration = nil
-        cancelledCount += 1
-        lock.unlock()
-        complete(
-          queued,
-          result: generationCurrent ? .cancelled : .superseded,
-          generationCurrent: generationCurrent
-        )
+        lock.withLock { activeProcessID = nil; activeGeneration = nil; cancelledCount += 1 }
+        complete(queued, result: generationCurrent ? .cancelled : .superseded, generationCurrent: generationCurrent)
         continue
       }
       var usedFastPath = false
@@ -54,77 +43,27 @@ extension AXFocusWriter {
         )
       }
       if selectsSpecificWindow {
-        operations.withTimeout(
-          frameRefreshInterval,
-          [request.application, request.element]
-        ) {
-          guard isCurrent(queued) else {
-            cancelled = true
-            return
-          }
-          let mainStartedAt = ProcessInfo.processInfo.systemUptime
-          var mainResult = operations.setMain(request.element)
-          focusMutationApplied = mainResult == .success
-          windowSelectionSucceeded = mainResult == .success
-          mainDurationMS =
-            (ProcessInfo.processInfo.systemUptime - mainStartedAt) * 1_000
-          cancelled = !isCurrent(queued)
-          var raiseResult = AXError.cannotComplete
-          if !cancelled, mainResult != .success {
-            guard isCurrent(queued) else {
-              cancelled = true
-              return
-            }
-            let raiseStartedAt = ProcessInfo.processInfo.systemUptime
-            raiseResult = operations.raise(request.element)
-            focusMutationApplied =
-              focusMutationApplied
-              || raiseResult == .success
-            windowSelectionSucceeded =
-              windowSelectionSucceeded
-              || raiseResult == .success
-            raiseDurationMS =
-              (ProcessInfo.processInfo.systemUptime - raiseStartedAt) * 1_000
-          }
-          cancelled = cancelled || !isCurrent(queued)
-          if !cancelled,
-            mainResult != .success && raiseResult != .success
-          {
+        func attemptSelection() -> (main: AXError, raise: AXError) {
+          guard isCurrent(queued) else { cancelled = true; return (.cannotComplete, .cannotComplete) }
+          let mainStart = ProcessInfo.processInfo.systemUptime
+          let main = operations.setMain(request.element)
+          if main == .success { focusMutationApplied = true; windowSelectionSucceeded = true }
+          mainDurationMS += (ProcessInfo.processInfo.systemUptime - mainStart) * 1_000
+          if !isCurrent(queued) { cancelled = true; return (main, .cannotComplete) }
+          guard main != .success else { return (main, .cannotComplete) }
+          let raiseStart = ProcessInfo.processInfo.systemUptime
+          let raise = operations.raise(request.element)
+          if raise == .success { focusMutationApplied = true; windowSelectionSucceeded = true }
+          raiseDurationMS += (ProcessInfo.processInfo.systemUptime - raiseStart) * 1_000
+          if !isCurrent(queued) { cancelled = true }
+          return (main, raise)
+        }
+        operations.withTimeout(frameRefreshInterval, [request.application, request.element]) {
+          let first = attemptSelection()
+          if !cancelled, first.main != .success, first.raise != .success {
             retried = true
-            operations.withTimeout(
-              accessibilityReadTimeoutSeconds,
-              [request.application, request.element]
-            ) {
-              guard isCurrent(queued) else {
-                cancelled = true
-                return
-              }
-              let retryMainStartedAt = ProcessInfo.processInfo.systemUptime
-              mainResult = operations.setMain(request.element)
-              focusMutationApplied =
-                focusMutationApplied
-                || mainResult == .success
-              windowSelectionSucceeded =
-                windowSelectionSucceeded
-                || mainResult == .success
-              mainDurationMS +=
-                (ProcessInfo.processInfo.systemUptime - retryMainStartedAt) * 1_000
-              if mainResult != .success {
-                guard isCurrent(queued) else {
-                  cancelled = true
-                  return
-                }
-                let retryRaiseStartedAt = ProcessInfo.processInfo.systemUptime
-                raiseResult = operations.raise(request.element)
-                focusMutationApplied =
-                  focusMutationApplied
-                  || raiseResult == .success
-                windowSelectionSucceeded =
-                  windowSelectionSucceeded
-                  || raiseResult == .success
-                raiseDurationMS +=
-                  (ProcessInfo.processInfo.systemUptime - retryRaiseStartedAt) * 1_000
-              }
+            operations.withTimeout(accessibilityReadTimeoutSeconds, [request.application, request.element]) {
+              _ = attemptSelection()
             }
             cancelled = !isCurrent(queued)
           }
@@ -215,36 +154,26 @@ extension AXFocusWriter {
         markRecoveryActivationNeeded()
         cancelled = true
       }
-      let durationMS =
-        (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-      lock.lock()
-      lastDurationMS = durationMS
-      if usedFastPath { fastPathCount += 1 }
-      if cancelled { cancelledCount += 1 }
-      if retried { retryCount += 1 }
-      lastMainDurationMS = mainDurationMS
-      lastRaiseDurationMS = raiseDurationMS
-      lastActivationDurationMS = activationDurationMS
-      activeProcessID = nil
-      activeGeneration = nil
-      lock.unlock()
+      let durationMS = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+      lock.withLock {
+        lastDurationMS = durationMS
+        if usedFastPath { fastPathCount += 1 }
+        if cancelled { cancelledCount += 1 }
+        if retried { retryCount += 1 }
+        lastMainDurationMS = mainDurationMS
+        lastRaiseDurationMS = raiseDurationMS
+        lastActivationDurationMS = activationDurationMS
+        activeProcessID = nil
+        activeGeneration = nil
+      }
       let generationCurrent = isCurrent(queued.generation)
-      let inputCurrent = inputGuardIsCurrent(request)
-        && !isExplicitlyCancelled(queued.generation)
-      let focusSucceeded =
-        windowSelectionSucceeded && activationSucceeded
+      let inputCurrent = inputGuardIsCurrent(request) && !isExplicitlyCancelled(queued.generation)
       let result = resolvedNativeFocusResult(
-        mutationApplied: focusMutationApplied,
-        generationCurrent: generationCurrent,
-        inputCurrent: inputCurrent,
-        cancelled: cancelled,
-        focusSucceeded: focusSucceeded
+        mutationApplied: focusMutationApplied, generationCurrent: generationCurrent,
+        inputCurrent: inputCurrent, cancelled: cancelled,
+        focusSucceeded: windowSelectionSucceeded && activationSucceeded
       )
-      complete(
-        queued,
-        result: result,
-        generationCurrent: generationCurrent
-      )
+      complete(queued, result: result, generationCurrent: generationCurrent)
     }
   }
 
@@ -253,67 +182,41 @@ extension AXFocusWriter {
     result: NativeFocusResult,
     generationCurrent: Bool
   ) {
-    lock.lock()
-    explicitlyCancelledGenerations.remove(queued.generation)
-    let explicitCancellationFallback = explicitCancellationFallbacks.removeValue(
-      forKey: queued.generation
-    )
-    let recoveryResetGeneration = minimumRecoveryGeneration
-    lock.unlock()
+    let (explicitCancellationFallback, recoveryResetGeneration) = lock.withLock {
+      explicitlyCancelledGenerations.remove(queued.generation)
+      return (explicitCancellationFallbacks.removeValue(forKey: queued.generation), minimumRecoveryGeneration)
+    }
     if appliedRecoveryResetGeneration < recoveryResetGeneration {
       carriedFocusRecovery = nil
       appliedRecoveryResetGeneration = recoveryResetGeneration
     }
-    let discardsRecovery = queued.generation < recoveryResetGeneration
-    if discardsRecovery {
+    if queued.generation < recoveryResetGeneration {
       carriedFocusRecovery = nil
-      queued.completion(
-        NativeFocusCompletion(result: result, recoveryRequest: nil)
-      )
+      queued.completion(NativeFocusCompletion(result: result, recoveryRequest: nil))
       return
     }
     let recoveryRequest = nativeFocusRecoveryRequestForCompletion(
-      queued.request.recoveryRequest,
-      result: result,
-      explicitFallback: explicitCancellationFallback
+      queued.request.recoveryRequest, result: result, explicitFallback: explicitCancellationFallback
     )
     let recoveryTransfer = transferredNativeFocusRecovery(
-      carried: carriedFocusRecovery,
-      request: recoveryRequest,
-      result: result,
-      generationCurrent: generationCurrent
+      carried: carriedFocusRecovery, request: recoveryRequest,
+      result: result, generationCurrent: generationCurrent
     )
     carriedFocusRecovery = recoveryTransfer.carried
-    queued.completion(
-      NativeFocusCompletion(
-        result: result,
-        recoveryRequest: recoveryTransfer.recovery
-      )
-    )
+    queued.completion(NativeFocusCompletion(result: result, recoveryRequest: recoveryTransfer.recovery))
   }
 
   private func isCurrent(_ generation: UInt64) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return latestGeneration == generation
+    lock.withLock { latestGeneration == generation }
   }
 
   private func isCurrent(_ queued: QueuedFocusRequest) -> Bool {
-    lock.lock()
-    let explicitlyCancelled = explicitlyCancelledGenerations.contains(
-      queued.generation
-    )
-    lock.unlock()
-    guard !explicitlyCancelled, isCurrent(queued.generation) else {
-      return false
-    }
-    return inputGuardIsCurrent(queued.request)
+    lock.withLock { !explicitlyCancelledGenerations.contains(queued.generation) && latestGeneration == queued.generation }
+      && inputGuardIsCurrent(queued.request)
   }
 
   private func isExplicitlyCancelled(_ generation: UInt64) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return explicitlyCancelledGenerations.contains(generation)
+    lock.withLock { explicitlyCancelledGenerations.contains(generation) }
   }
 
   private func inputGuardIsCurrent(_ request: AsyncFocusRequest) -> Bool {
@@ -324,22 +227,17 @@ extension AXFocusWriter {
     )
   }
 
-  private func activationRequirement(
-    requested: Bool,
-    generation: UInt64
-  ) -> Bool? {
-    lock.lock()
-    defer { lock.unlock() }
-    guard latestGeneration == generation else { return nil }
-    let required = requested || needsRecoveryActivation
-    needsRecoveryActivation = false
-    return required
+  private func activationRequirement(requested: Bool, generation: UInt64) -> Bool? {
+    lock.withLock {
+      guard latestGeneration == generation else { return nil }
+      let required = requested || needsRecoveryActivation
+      needsRecoveryActivation = false
+      return required
+    }
   }
 
   private func markRecoveryActivationNeeded() {
-    lock.lock()
-    needsRecoveryActivation = true
-    lock.unlock()
+    lock.withLock { needsRecoveryActivation = true }
   }
 
 }

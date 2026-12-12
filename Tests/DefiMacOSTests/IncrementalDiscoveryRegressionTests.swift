@@ -9,7 +9,7 @@ import Testing
 
 struct IncrementalDiscoveryRegressionTests {
   @MainActor private func fixture() -> (MacOSPlatform, DiscoveryReadFixture, Window, AXUIElement) {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     let reads = DiscoveryReadFixture()
     reads.revealsNewWindow = false
@@ -20,15 +20,11 @@ struct IncrementalDiscoveryRegressionTests {
     reads.windowLists = [41: [element]]
     reads.windowsByHash = [CFHash(element): window]
     engine.discoveryMeasurementAccess = reads.access()
-    engine.applications = [41: AXUIElementCreateApplication(-41)]
-    engine.applicationIDsByProcess = [41: "measurement"]
-    engine.enhancedUIByProcess = [41: false]
-    engine.hasCompletedWindowSnapshot = true
+    engine.primeCachedWindows(
+      processIDs: [41], appID: { _ in "measurement" }, windows: [window],
+      elementsByID: [window.id: element], applicationWindows: [41: [element]]
+    )
     engine.overviewPresentationActive = true
-    engine.elements = [window.id: element]
-    engine.processIDs = [window.id: 41]
-    engine.lastApplicationWindowElements = [41: [element]]
-    engine.lastSnapshotWindows = [window]
     engine.retainedWindowDeadlines = [window.id: 1]
     return (platform, reads, window, element)
   }
@@ -47,12 +43,13 @@ struct IncrementalDiscoveryRegressionTests {
     engine.discoveryMeasurementAccess = access
     let prepared = preparedFullRead ? engine.prepareWindowAttributes(processIDs: [41])
       : (attributes: [:], owners: [:], applications: [:])
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
-      incrementalProcessIDs: [41], forceWindowListRefresh: true, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
+    let result = engine.testDiscoverWindows(
+      config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
+      incrementalProcessIDs: [41], forceWindowListRefresh: true,
       preparedWindowAttributes: prepared.attributes, preparedTransientOwnerWindowIDs: prepared.owners,
-      preparedApplicationWindows: prepared.applications, explicitlyDestroyedWindowIDs: [],
-      publicCGWindows: { [CGWindowRecord(id: 4101, processID: 41, layer: 0, title: window.title, frame: window.frame, isOnscreen: true)] })
+      preparedApplicationWindows: prepared.applications,
+      publicCGWindows: { [.test(id: 4101, processID: 41, title: window.title, frame: window.frame)] }
+    )
     #expect(reads.state.withLock { $0.listCalls[41] } == 1)
     #expect(reads.state.withLock { $0.attributeCalls } == 1)
     #expect(result.windows.map(\.id) == [window.id])
@@ -65,10 +62,7 @@ struct IncrementalDiscoveryRegressionTests {
     let engine = platform.snapshotEngine
     defer { withExtendedLifetime(platform) {} }
     reads.windowLists = [41: []]
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [41],
-      forceWindowListRefresh: true, forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-      topologyProcessIDs: [], createdElements: [:], preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:],
-      preparedApplicationWindows: [:], explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] })
+    let result = engine.testDiscoverWindows(incrementalProcessIDs: [41], forceWindowListRefresh: true)
     #expect(reads.state.withLock { $0.listCalls[41] } == 1)
     #expect(reads.state.withLock { $0.attributeCalls } == 0)
     #expect(result.windows.isEmpty)
@@ -109,12 +103,11 @@ struct IncrementalDiscoveryRegressionTests {
         role: attributes.role, subrole: attributes.subrole, modal: true)
     }
     engine.discoveryMeasurementAccess = access
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
-      incrementalProcessIDs: [41], forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], frameRefreshWindowIDs: [window.id],
-      publicCGWindows: { [CGWindowRecord(id: 4101, processID: 41, layer: 0, title: window.title, frame: window.frame)] })
+    let result = engine.testDiscoverWindows(
+      config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
+      incrementalProcessIDs: [41], frameRefreshWindowIDs: [window.id],
+      publicCGWindows: { [.test(id: 4101, processID: 41, title: window.title, frame: window.frame)] }
+    )
     #expect(result.windows.map(\.id) == [window.id])
     #expect(reads.state.withLock { $0.attributeCalls } == 1)
     #expect(reads.state.withLock { $0.relationshipCalls } == 1)
@@ -131,12 +124,13 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(reads.state.withLock { $0.attributeCalls } == 0)
     #expect(reads.state.withLock { $0.relationshipCalls } == 1)
     #expect(reads.state.withLock { $0.listCalls[41] } == 1)
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
-      incrementalProcessIDs: [41], forceWindowListRefresh: true, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
+    let result = engine.testDiscoverWindows(
+      config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
+      incrementalProcessIDs: [41], forceWindowListRefresh: true,
       preparedWindowAttributes: prepared.attributes, preparedTransientOwnerWindowIDs: prepared.owners,
-      preparedApplicationWindows: prepared.applications, explicitlyDestroyedWindowIDs: [],
-      publicCGWindows: { [CGWindowRecord(id: 4101, processID: 41, layer: 0, title: window.title, frame: window.frame)] })
+      preparedApplicationWindows: prepared.applications,
+      publicCGWindows: { [.test(id: 4101, processID: 41, title: window.title, frame: window.frame)] }
+    )
     #expect(result.windows.map(\.id) == [window.id])
     #expect(reads.state.withLock { $0.attributeCalls } == 1)
     #expect(reads.state.withLock { $0.relationshipCalls } == 1)
@@ -153,11 +147,9 @@ struct IncrementalDiscoveryRegressionTests {
     let eligible: (pid_t) -> Bool = { _ in admissions += 1; return false }
     if fullPreparation { _ = engine.prepareWindowAttributes(processIDs: [41], shouldReadProcess: eligible) }
     else {
-      let result = engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [41],
-        forceWindowListRefresh: true, forceApplicationInventoryRefresh: false,
-        capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-        preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-        explicitlyDestroyedWindowIDs: [], shouldReadProcess: eligible, publicCGWindows: { [] })
+      let result = engine.testDiscoverWindows(
+        incrementalProcessIDs: [41], forceWindowListRefresh: true, shouldReadProcess: eligible
+      )
       #expect(result.windows.map(\.id) == [window.id])
     }
     #expect(admissions == 1)
@@ -210,7 +202,7 @@ struct IncrementalDiscoveryRegressionTests {
 
   @MainActor @Test func inventoryRefreshReadsCachedProcessOnce() {
     let processID: pid_t = 61_003
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     defer { withExtendedLifetime(platform) {} }
     let reads = DiscoveryReadFixture()
@@ -224,20 +216,16 @@ struct IncrementalDiscoveryRegressionTests {
     var access = reads.access()
     access.runningProcessIDs = { [processID] }
     engine.discoveryMeasurementAccess = access
+    engine.primeCachedWindows(
+      processIDs: [processID], appID: { _ in "measurement" }, windows: [window],
+      elementsByID: [window.id: element], applicationWindows: [processID: [element]]
+    )
     engine.applications = [processID: AXUIElementCreateApplication(processID)]
-    engine.applicationIDsByProcess = [processID: "measurement"]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
     engine.overviewPresentationActive = true
-    engine.elements = [window.id: element]
-    engine.processIDs = [window.id: processID]
-    engine.lastApplicationWindowElements = [processID: [element]]
-    engine.lastSnapshotWindows = [window]
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: true, capturedTopologyRequiresFullSnapshot: false,
-      topologyProcessIDs: [], createdElements: [:], preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:],
-      preparedApplicationWindows: [:], explicitlyDestroyedWindowIDs: [],
-      publicCGWindows: { [CGWindowRecord(id: 4102, processID: processID, layer: 0, title: window.title, frame: window.frame, isOnscreen: true)] })
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [], forceApplicationInventoryRefresh: true,
+      publicCGWindows: { [.test(id: 4102, processID: processID, title: window.title, frame: window.frame)] }
+    )
     #expect(result.windows.map(\.id) == [window.id])
     #expect(reads.state.withLock { $0.listCalls[processID] } == 1)
   }

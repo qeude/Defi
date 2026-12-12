@@ -229,29 +229,12 @@ final class Daemon {
   var ignoredRedundantNativeFocusCount = 0
   var pendingWindowRemovalFocusGuard: WindowRemovalFocusGuard?
   var preservedWindowRemovalFocusCount = 0
-  var pendingAnimatedFocus: PendingAnimatedFocus? { focus.pendingAnimatedFocus }
-  var submittedCommandFocus: PendingAnimatedFocus? { focus.submittedCommandFocus }
-  var pendingWorkspaceFocus: PendingWorkspaceFocus? { focus.pendingWorkspaceFocus }
-  var submittedWorkspaceFocusGeneration: UInt64? { focus.submittedWorkspaceFocusGeneration }
-  var submittedWorkspaceFocusRequestID: NativeFocusRequestID?
-  var submittedWorkspaceFocusRequestTimestamp: TimeInterval?
-  var submittedWorkspaceFocusRecoveryGeneration: UInt64?
-  var nextWorkspaceFocusRecoveryGeneration: UInt64 = 0
-  var displacedPointerFocusRecovery: DisplacedPointerFocusRecovery? {
-    focus.displacedPointerFocusRecovery
-  }
   var lastPointerWindowID: WindowID? { focus.lastPointerWindowID }
-  var pendingPointerFocus: PendingPointerFocus? { focus.pendingPointerFocus }
+  var submittedCommandFocusSlot = SubmittedFocusSlot()
+  var submittedWorkspaceFocusSlot = SubmittedFocusSlot()
+  var submittedPointerFocusRecoverySlot = SubmittedFocusSlot()
   var submittedPointerFocusRequestID: NativeFocusRequestID?
   var submittedPointerFocusTimestamp: TimeInterval?
-  var submittedPointerFocusRecoveryRequestID: NativeFocusRequestID?
-  var submittedPointerFocusRecoveryTimestamp: TimeInterval?
-  var submittedPointerFocusRecoveryGeneration: UInt64?
-  var nextPointerFocusRecoveryGeneration: UInt64 = 0
-  var submittedCommandFocusRequestID: NativeFocusRequestID?
-  var submittedCommandFocusRequestTimestamp: TimeInterval?
-  var submittedCommandFocusRecoveryGeneration: UInt64?
-  var nextCommandFocusRecoveryGeneration: UInt64 = 0
   var lastRawPointerWindowID: WindowID?
   var pointerFocusObservedCount = 0
   var pointerFocusAppliedCount = 0
@@ -503,11 +486,11 @@ final class Daemon {
       && (liveBorderGesture || activelyResizedWindowID != nil)
     let nativeFocusSyncPending = platform.hasPendingNativeFocusEvent
     let pendingCommandFocusInputTimestamp = [
-      pendingAnimatedFocus?.focusInputTimestamp,
-      submittedCommandFocus?.focusInputTimestamp,
-      pendingWorkspaceFocus?.focusInputTimestamp,
-      submittedCommandFocusRequestTimestamp,
-      submittedWorkspaceFocusRequestTimestamp,
+      focus.pendingAnimatedFocus?.focusInputTimestamp,
+      focus.submittedCommandFocus?.focusInputTimestamp,
+      focus.pendingWorkspaceFocus?.focusInputTimestamp,
+      submittedCommandFocusSlot.timestamp,
+      submittedWorkspaceFocusSlot.timestamp,
     ].compactMap { $0 }.max()
     let latestFocusIntentTimestamp = max(
       platform.userInputTracker.snapshot.latestFocusIntent?.timestamp ?? 0,
@@ -536,9 +519,9 @@ final class Daemon {
         needsDesktopSync
         || mouseGestureSettlement != nil
         || !pendingDisplaySyncDeadlines.isEmpty
-        || pendingAnimatedFocus != nil
-        || pendingWorkspaceFocus != nil
-        || pendingPointerFocus != nil
+        || focus.pendingAnimatedFocus != nil
+        || focus.pendingWorkspaceFocus != nil
+        || focus.pendingPointerFocus != nil
         || platform.hasPendingFocusWrite
         || platform.hasPendingFrameWrites
         || platform.hasPendingFrameDebt
@@ -546,10 +529,10 @@ final class Daemon {
       // A single stuck slow-app write must not pin the timer at 60 Hz:
       // decay while the pending set is unchanged, reset on any movement.
       if followUpPending {
-        let focusPending = pendingAnimatedFocus != nil || pendingWorkspaceFocus != nil
-          || pendingPointerFocus != nil || platform.hasPendingFocusWrite
+        let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
+          || focus.pendingPointerFocus != nil || platform.hasPendingFocusWrite
         let signature =
-          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(pendingAnimatedFocus != nil)|\(pendingWorkspaceFocus != nil)|\(pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
+          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
         if signature == followUpTickSignature {
           followUpBackoffSteps = min(followUpBackoffSteps + 1, 2)
         } else {

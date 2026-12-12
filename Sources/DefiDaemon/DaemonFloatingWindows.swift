@@ -161,14 +161,6 @@ func updateFloatingWindowFrames(
       )
     )
   }
-
-  func horizontalIntersection(_ frame: Rect, _ viewport: Rect) -> Double {
-    max(
-      min(frame.x + frame.width, viewport.x + viewport.width)
-        - max(frame.x, viewport.x),
-      0
-    )
-  }
 }
 
 func floatingWindowIDsForWorkspaceMutation(

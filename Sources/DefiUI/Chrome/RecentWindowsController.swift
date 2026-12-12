@@ -53,10 +53,7 @@ public final class RecentWindowsController {
   }
 
   private func build(_ entries: [RecentWindowsEntry], on monitorID: MonitorID?, previews: Bool) {
-    guard let screen = NSScreen.screens.first(where: {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
-        .uint64Value == monitorID?.rawValue
-    }) ?? NSScreen.main else { return }
+    guard let screen = screenForMonitor(monitorID) ?? NSScreen.main else { return }
     shown = (entries, monitorID, previews)
     let cards = entries.map { RecentWindowCard(entry: $0, previews: previews) }
     let bounds = screen.visibleFrame
@@ -74,20 +71,14 @@ public final class RecentWindowsController {
   }
 
   private func makePanel() -> NSPanel {
-    let panel = RecentWindowsPanel(
-      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.title = Self.panelTitle
-    panel.setAccessibilityLabel("Recent windows")
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
     // Liquid Glass draws its own shadow; a window shadow would double it.
-    if #available(macOS 26, *) { panel.hasShadow = false } else { panel.hasShadow = true }
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
-    panel.animationBehavior = .none
-    panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    let hasShadow: Bool
+    if #available(macOS 26, *) { hasShadow = false } else { hasShadow = true }
+    let panel = ChromeHUDPanel(
+      title: Self.panelTitle,
+      accessibilityLabel: "Recent windows",
+      hasShadow: hasShadow
+    )
     let hosting = NSHostingView(rootView: RecentWindowsView(cards: [], selection: selection))
     hosting.sizingOptions = []
     panel.contentView = hosting
@@ -101,11 +92,6 @@ public final class RecentWindowsController {
 @MainActor @Observable
 final class RecentWindowsSelection {
   var index = 0
-}
-
-private final class RecentWindowsPanel: NSPanel {
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
 }
 
 struct RecentWindowCard {

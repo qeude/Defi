@@ -26,63 +26,47 @@ final class DeferredCommandReply: @unchecked Sendable {
   private var executing = false
   private var response: CommandResponse?
 
-  var wasDeferred: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return deferred
-  }
-
-  func deferResponse() {
-    lock.lock()
-    deferred = true
-    lock.unlock()
-  }
+  var wasDeferred: Bool { lock.withLock { deferred } }
+  func deferResponse() { lock.withLock { deferred = true } }
 
   @NavigationActor func perform(_ command: () -> CommandResponse) {
-    lock.lock()
-    guard response == nil, !executing else { lock.unlock(); return }
-    executing = true
-    lock.unlock()
+    let canRun = lock.withLock {
+      guard response == nil, !executing else { return false }
+      executing = true
+      return true
+    }
+    guard canRun else { return }
     let result = command()
-    lock.lock()
-    response = result
-    executing = false
-    lock.unlock()
+    lock.withLock {
+      response = result
+      executing = false
+    }
     ready.signal()
   }
 
   func fail(_ message: String) {
-    lock.lock()
-    guard response == nil, !executing else { lock.unlock(); return }
-    response = .failure(message)
-    lock.unlock()
-    ready.signal()
+    let failed = lock.withLock {
+      guard response == nil, !executing else { return false }
+      response = .failure(message)
+      return true
+    }
+    if failed { ready.signal() }
   }
 
   /// Answers before the client's socket read gives up, so a deferred command reports its
   /// own timeout instead of the socket's.
-  func wait(
-    timeout: DispatchTime = .now() + ipcResponseTimeoutSeconds - 0.5
-  ) -> CommandResponse {
+  func wait(timeout: DispatchTime = .now() + ipcResponseTimeoutSeconds - 0.5) -> CommandResponse {
     if ready.wait(timeout: timeout) == .timedOut {
       fail("window geometry read timed out; command was not applied")
-      lock.lock()
-      let stillExecuting = executing
-      lock.unlock()
-      if stillExecuting { ready.wait() }
+      if lock.withLock({ executing }) { ready.wait() }
     }
-    lock.lock()
-    defer { lock.unlock() }
-    return response ?? .failure("window geometry response unavailable")
+    return lock.withLock { response ?? .failure("window geometry response unavailable") }
   }
 }
 
 private func ipcEventHandler(
-  server: UnixSocketServer,
-  clientQueue: DispatchQueue,
-  daemon: Daemon,
-  readResponseCache: DaemonReadResponseCache,
-  eventStreamHub: EventStreamHub
+  server: UnixSocketServer, clientQueue: DispatchQueue, daemon: Daemon,
+  readResponseCache: DaemonReadResponseCache, eventStreamHub: EventStreamHub
 ) -> @Sendable () -> Void {
   { [weak daemon] in
     do {
@@ -95,10 +79,7 @@ private func ipcEventHandler(
             }
             let cacheKey = verbCacheKey(request.command)
             if let cacheKey,
-              let cached = readResponseCache.response(
-                for: cacheKey,
-                now: ProcessInfo.processInfo.systemUptime
-              )
+              let cached = readResponseCache.response(for: cacheKey, now: ProcessInfo.processInfo.systemUptime)
             {
               return cached
             }
@@ -106,20 +87,14 @@ private func ipcEventHandler(
             let deferred = DeferredCommandReply()
             let response = NavigationActor.shared.queue.sync {
               NavigationActor.assumeIsolated {
-                guard let daemon else {
-                  return CommandResponse.failure("daemon unavailable")
-                }
+                guard let daemon else { return CommandResponse.failure("daemon unavailable") }
                 let response = daemon.handle(
-                  request.command,
-                  monitorIndex: request.monitorIndex,
-                  receivedAt: receivedAt,
-                  deferredResponse: deferred
+                  request.command, monitorIndex: request.monitorIndex,
+                  receivedAt: receivedAt, deferredResponse: deferred
                 )
                 if let cacheKey, response.ok {
                   readResponseCache.store(
-                    message: response.message,
-                    for: cacheKey,
-                    now: ProcessInfo.processInfo.systemUptime
+                    message: response.message, for: cacheKey, now: ProcessInfo.processInfo.systemUptime
                   )
                 }
                 return response
@@ -143,9 +118,7 @@ private func ipcEventHandler(
       }
     } catch {
       let message = "IPC error: \(error)"
-      NavigationActor.enqueue { [weak daemon] in
-        daemon?.log(message)
-      }
+      NavigationActor.enqueue { [weak daemon] in daemon?.log(message) }
     }
   }
 }
@@ -248,57 +221,32 @@ func workspaceTransitionIntent(
 }
 
 func commandDiagnosticMetadata(
-  command: String,
-  generation: UInt64,
-  inputTimestamp: TimeInterval,
-  monitorID: MonitorID?,
-  selectedWindowID: WindowID?,
-  state: RuntimeState,
+  command: String, generation: UInt64, inputTimestamp: TimeInterval,
+  monitorID: MonitorID?, selectedWindowID: WindowID?, state: RuntimeState,
   commandStartedAt: TimeInterval? = nil
 ) -> CommandDiagnosticMetadata {
-  let monitor = monitorID.flatMap { id in
-    state.monitors.first(where: { $0.id == id })
-  }
+  let monitor = monitorID.flatMap { id in state.monitors.first(where: { $0.id == id }) }
   let window = selectedWindowID.flatMap { state.windows[$0] }
-  let queueWaitMS = commandStartedAt.map { startedAt in
-    max(startedAt - inputTimestamp, 0) * 1_000
-  }
   return CommandDiagnosticMetadata(
-    timestamp: Date(),
-    inputTimestamp: inputTimestamp,
-    command: command,
-    generation: generation,
-    monitorID: monitorID,
-    workspaceID: monitor?.activeWorkspace,
-    windowID: selectedWindowID,
-    applicationID: window?.appID,
-    processID: window?.processID,
-    queueWaitMS: queueWaitMS
+    timestamp: Date(), inputTimestamp: inputTimestamp, command: command, generation: generation,
+    monitorID: monitorID, workspaceID: monitor?.activeWorkspace, windowID: selectedWindowID,
+    applicationID: window?.appID, processID: window?.processID,
+    queueWaitMS: commandStartedAt.map { max($0 - inputTimestamp, 0) * 1_000 }
   )
 }
 
 @NavigationActor
 extension Daemon {
   func installIPCSource() {
-    let server = server
-    let clientQueue = DispatchQueue(
-      label: "com.qeude.defi.ipc.clients",
-      qos: .userInitiated,
-      attributes: .concurrent
-    )
+    let clientQueue = DispatchQueue(label: "com.qeude.defi.ipc.clients", qos: .userInitiated, attributes: .concurrent)
     let source = DispatchSource.makeReadSource(
       fileDescriptor: server.listeningFileDescriptor,
       queue: DispatchQueue(label: "com.qeude.defi.ipc.accept", qos: .userInitiated)
     )
-    source.setEventHandler(
-      handler: ipcEventHandler(
-        server: server,
-        clientQueue: clientQueue,
-        daemon: self,
-        readResponseCache: readResponseCache,
-        eventStreamHub: eventStreamHub
-      )
-    )
+    source.setEventHandler(handler: ipcEventHandler(
+      server: server, clientQueue: clientQueue, daemon: self,
+      readResponseCache: readResponseCache, eventStreamHub: eventStreamHub
+    ))
     source.resume()
     ipcSource = source
   }
@@ -555,21 +503,12 @@ extension Daemon {
       let commandViewports = viewportsByMonitor
       if case .focusMonitor(let direction) = command {
         guard let sourceMonitorID = commandMonitorID,
-          let targetMonitorID = spatialMonitor(
-            from: sourceMonitorID,
-            toward: direction,
-            frames: routingMonitorFrames
-          )
+          let targetMonitorID = spatialMonitor(from: sourceMonitorID, toward: direction, frames: routingMonitorFrames)
         else { return .success() }
         commandGeneration &+= 1
-        latestCommandInputTimestamp = max(
-          latestCommandInputTimestamp,
-          commandInputTimestamp
-        )
+        latestCommandInputTimestamp = max(latestCommandInputTimestamp, commandInputTimestamp)
         suppressNativeFocusUntil = commandStartedAt + 0.25
-        invalidatePointerFocusIntent(
-          recoveringTo: state.selectedWindowID(on: targetMonitorID)
-        )
+        invalidatePointerFocusIntent(recoveringTo: state.selectedWindowID(on: targetMonitorID))
         focus.queueCommand(nil)
         invalidateSubmittedCommandFocus()
         invalidateSubmittedWorkspaceFocus()
@@ -577,29 +516,16 @@ extension Daemon {
         preemptMouseGesture()
         activeMonitorID = targetMonitorID
         if let windowID = state.selectedWindowID(on: targetMonitorID) {
-          _ = platform.focus(
-            windowID,
-            unlessUserInputAfter: commandInputTimestamp
-          )
+          _ = platform.focus(windowID, unlessUserInputAfter: commandInputTimestamp)
         }
         updateMenuBar()
         return .success()
       }
-      let intendedWorkspaceID = workspaceTargetID(
-        for: command,
-        on: commandMonitorID,
-        state: state
-      )
-      let verticalTransitionIntent = workspaceTransitionIntent(
-        targetWorkspaceID: intendedWorkspaceID,
-        state: state
-      )
+      let intendedWorkspaceID = workspaceTargetID(for: command, on: commandMonitorID, state: state)
+      let verticalTransitionIntent = workspaceTransitionIntent(targetWorkspaceID: intendedWorkspaceID, state: state)
       let validationState = try changedState(
-        after: command,
-        on: commandMonitorID,
-        from: state,
-        monitorFrames: routingMonitorFrames,
-        viewports: commandViewports
+        after: command, on: commandMonitorID, from: state,
+        monitorFrames: routingMonitorFrames, viewports: commandViewports
       )
       let workspaceFocusMonitorID = intendedWorkspaceID.flatMap { id in
         state.workspaceLocation(for: id).map { state.monitors[$0.monitorIndex].id }
@@ -614,29 +540,18 @@ extension Daemon {
           .map { platform.isWindowNativelyFocused($0) }
       ) {
         preserveFocusIntentAfterNoOp(at: commandInputTimestamp)
-        let refusal = resizeRefusal(
-          command, on: commandMonitorID, state: state, viewports: commandViewports)
-        if refusal != nil,
-          let windowID = commandMonitorID.flatMap({ state.selectedWindowID(on: $0) })
-        {
+        let refusal = resizeRefusal(command, on: commandMonitorID, state: state, viewports: commandViewports)
+        if refusal != nil, let windowID = commandMonitorID.flatMap({ state.selectedWindowID(on: $0) }) {
           platform.showResizeRefusal(on: windowID)
         }
-        lastCommandDurationMS =
-          (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
+        lastCommandDurationMS = (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
         diagnostics.recordNoOp(
           commandDiagnosticMetadata(
-            command: rawCommand,
-            generation: commandGeneration,
-            inputTimestamp: commandInputTimestamp,
-            monitorID: commandMonitorID,
-            selectedWindowID: commandMonitorID.flatMap {
-              state.selectedWindowID(on: $0)
-            },
-            state: state,
-            commandStartedAt: commandStartedAt
+            command: rawCommand, generation: commandGeneration, inputTimestamp: commandInputTimestamp,
+            monitorID: commandMonitorID, selectedWindowID: commandMonitorID.flatMap { state.selectedWindowID(on: $0) },
+            state: state, commandStartedAt: commandStartedAt
           ),
-          durationMS: lastCommandDurationMS,
-          refusal: refusal?.rawValue
+          durationMS: lastCommandDurationMS, refusal: refusal?.rawValue
         )
         platform.recordPerformanceTrace(
           "command-no-op command=\(rawCommand) ms=\(String(format: "%.2f", lastCommandDurationMS))"
@@ -644,38 +559,29 @@ extension Daemon {
         updateOverviewIfOpen()
         return .success(refusal?.rawValue ?? "ok")
       }
-      let previouslySelectedWindowID = commandMonitorID.flatMap {
-        state.selectedWindowID(on: $0)
-      }
+      let previouslySelectedWindowID = commandMonitorID.flatMap { state.selectedWindowID(on: $0) }
       cancelScrollPan()
       commandGeneration &+= 1
       let currentCommandGeneration = commandGeneration
-      let validationMS =
-        (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
+      let validationMS = (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
       platform.recordPerformanceTrace(
         "command-start cg=\(currentCommandGeneration) command=\(rawCommand) source=\(receivedAt != nil ? "ipc" : inputTimestamp != nil ? "hotkey" : "internal") validationMs=\(String(format: "%.2f", validationMS))"
       )
       focus.discardDisplacedFocus()
-      if isSpeculativeRibbonNavigation(command) {
-        platform.supersedeFocusRecovery()
-      }
+      if isSpeculativeRibbonNavigation(command) { platform.supersedeFocusRecovery() }
       invalidatePointerFocusIntent(recoveringTo: previouslySelectedWindowID)
       let focusInputTimestamp = commandFocusInputTimestamp(
-        capturedInputTimestamp: inputTimestamp,
-        commandHandledAt: commandStartedAt
+        capturedInputTimestamp: inputTimestamp, commandHandledAt: commandStartedAt
       )
       let commandPerformance = CommandPerformanceContext(
-        generation: currentCommandGeneration,
-        inputTimestamp: focusInputTimestamp
+        generation: currentCommandGeneration, inputTimestamp: focusInputTimestamp
       )
       platform.beginCommandPerformance(commandPerformance)
       let cursorWarpInputTimestamp = keyboardCursorWarpTimestamp(
-        mouseFollowsFocus: config.input.mouseFollowsFocus,
-        capturedInputTimestamp: inputTimestamp
+        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: inputTimestamp
       )
       latestCommandInputTimestamp = resolvedLatestCommandInputTimestamp(
-        previousTimestamp: latestCommandInputTimestamp,
-        capturedInputTimestamp: inputTimestamp,
+        previousTimestamp: latestCommandInputTimestamp, capturedInputTimestamp: inputTimestamp,
         commandHandledAt: commandStartedAt
       )
       pendingWindowRemovalFocusGuard = nil
@@ -688,22 +594,14 @@ extension Daemon {
         || animatesManagedLayout || speculativeRibbonNavigation
       {
         rearmPointerFocusTransition()
-      }
-      if switchesWorkspace || mutatesWorkspaceWindows || movesAcrossMonitors
-        || animatesManagedLayout
-        || speculativeRibbonNavigation
-      {
         preemptMouseGesture()
       }
       let animatedManagedLayout = animatesManagedLayout && animationsEnabled
       let previousWorkspaceID = commandMonitorID.flatMap { monitorID in
-        let activationMonitorID =
-          intendedWorkspaceID.flatMap {
-            state.workspaceLocation(for: $0).map { state.monitors[$0.monitorIndex].id }
-          } ?? monitorID
-        return state.monitors.first(where: {
-          $0.id == activationMonitorID
-        })?.activeWorkspace
+        let activationMonitorID = intendedWorkspaceID.flatMap {
+          state.workspaceLocation(for: $0).map { state.monitors[$0.monitorIndex].id }
+        } ?? monitorID
+        return state.monitors.first(where: { $0.id == activationMonitorID })?.activeWorkspace
       }
       let preCommandWindowMonitorIDs = state.windowLocationMap()
       let preCommandScratchpadWindowIDs = Set(state.scratchpadWindowIDs)
@@ -715,29 +613,18 @@ extension Daemon {
         invalidateSubmittedWorkspaceFocus()
         focus.queueWorkspace(nil)
       }
-      let previousWindowMonitorIDs =
-        movesAcrossMonitors
-        ? monitorIDsByWindow(preCommandWindowMonitorIDs)
-        : [:]
-      if let validationState {
-        state = validationState
-      }
+      let previousWindowMonitorIDs = movesAcrossMonitors ? preCommandWindowMonitorIDs.mapValues(\.monitorID) : [:]
+      if let validationState { state = validationState }
       let nextWindowMonitorIDsMap = state.windowLocationMap()
       let resultMonitorID =
         intendedWorkspaceID.flatMap {
           state.workspaceLocation(for: $0).map { state.monitors[$0.monitorIndex].id }
         }
         ?? (movesAcrossMonitors && command.followsWindowMove
-          ? previouslySelectedWindowID.flatMap { nextWindowMonitorIDsMap[$0]?.monitorID }
-            ?? commandMonitorID
+          ? previouslySelectedWindowID.flatMap { nextWindowMonitorIDsMap[$0]?.monitorID } ?? commandMonitorID
           : commandMonitorID)
-      let nextWindowMonitorIDs =
-        movesAcrossMonitors
-        ? monitorIDsByWindow(nextWindowMonitorIDsMap)
-        : [:]
-      let movedBetweenMonitors = previousWindowMonitorIDs.contains {
-        nextWindowMonitorIDs[$0.key] != $0.value
-      }
+      let nextWindowMonitorIDs = movesAcrossMonitors ? nextWindowMonitorIDsMap.mapValues(\.monitorID) : [:]
+      let movedBetweenMonitors = previousWindowMonitorIDs.contains { nextWindowMonitorIDs[$0.key] != $0.value }
       let focusBearingMonitorMove = movedBetweenMonitors && command.followsWindowMove
       let movedFloatingWindowIDs = floatingWindowIDsMovedBetweenMonitors(
         previousWindowMonitorIDs: previousWindowMonitorIDs,
@@ -746,17 +633,13 @@ extension Daemon {
       )
       if movesAcrossMonitors {
         rebaseFloatingWindowFrames(
-          previousViewports: commandViewports,
-          nextViewports: commandViewports,
-          previousMonitorIDs: previousWindowMonitorIDs,
-          windowIDs: movedFloatingWindowIDs
+          previousViewports: commandViewports, nextViewports: commandViewports,
+          previousMonitorIDs: previousWindowMonitorIDs, windowIDs: movedFloatingWindowIDs
         )
         for (windowID, window) in state.windows where window.floating {
           guard let nextMonitorID = nextWindowMonitorIDsMap[windowID]?.monitorID,
             previousWindowMonitorIDs[windowID] != nextMonitorID
-          else {
-            continue
-          }
+          else { continue }
           if let frame = floatingWindowFrames[windowID] {
             state.updateWindowFrame(frame, for: windowID)
           } else {
@@ -776,44 +659,26 @@ extension Daemon {
       let commandTransfersFocus: Bool
       if switchesWorkspace {
         commandTransfersFocus = true
-      } else if let resultMonitorID,
-        let selectedWindowID = state.selectedWindowID(on: resultMonitorID)
-      {
+      } else if let resultMonitorID, let selectedWindowID = state.selectedWindowID(on: resultMonitorID) {
         commandTransfersFocus = commandShouldFocusWindow(
-          command,
-          previousSelectedWindowID: previouslySelectedWindowID,
-          selectedWindowID: selectedWindowID,
-          selectedFloatingWindowID: state.selectedFloatingWindowID(
-            on: resultMonitorID
-          ),
+          command, previousSelectedWindowID: previouslySelectedWindowID, selectedWindowID: selectedWindowID,
+          selectedFloatingWindowID: state.selectedFloatingWindowID(on: resultMonitorID),
           movesAcrossMonitors: focusBearingMonitorMove
         )
       } else {
         commandTransfersFocus = false
       }
-      platform.recordCommandFocusExpectation(
-        commandPerformance,
-        expectsFocus: commandTransfersFocus
-      )
+      platform.recordCommandFocusExpectation(commandPerformance, expectsFocus: commandTransfersFocus)
       let diagnosticMonitorID = resultMonitorID ?? commandMonitorID
-      diagnostics.beginCommand(
-        commandDiagnosticMetadata(
-          command: rawCommand,
-          generation: currentCommandGeneration,
-          inputTimestamp: commandInputTimestamp,
-          monitorID: diagnosticMonitorID,
-          selectedWindowID: diagnosticMonitorID.flatMap {
-            state.selectedWindowID(on: $0)
-          } ?? previouslySelectedWindowID,
-          state: state,
-          commandStartedAt: commandStartedAt
-        )
-      )
-      if commandTransfersFocus {
-        activeMonitorID = resultMonitorID
-      }
+      diagnostics.beginCommand(commandDiagnosticMetadata(
+        command: rawCommand, generation: currentCommandGeneration, inputTimestamp: commandInputTimestamp,
+        monitorID: diagnosticMonitorID,
+        selectedWindowID: diagnosticMonitorID.flatMap { state.selectedWindowID(on: $0) } ?? previouslySelectedWindowID,
+        state: state, commandStartedAt: commandStartedAt
+      ))
+      if commandTransfersFocus { activeMonitorID = resultMonitorID }
       if !switchesWorkspace,
-        let submittedCommandFocus,
+        let submittedCommandFocus = focus.submittedCommandFocus,
         let resultMonitorID,
         let selectedWindowID = state.selectedWindowID(on: resultMonitorID),
         !commandFocusIsPreserved(
@@ -886,7 +751,7 @@ extension Daemon {
           focusInputTimestamp: focusInputTimestamp,
           cursorWarpInputTimestamp: cursorWarpInputTimestamp
         )
-      } else if let pending = pendingWorkspaceFocus,
+      } else if let pending = focus.pendingWorkspaceFocus,
         pendingWorkspaceFocusIsPreserved(
           pendingMonitorID: pending.monitorID,
           commandMonitorID: commandMonitorID,
@@ -938,11 +803,9 @@ extension Daemon {
             guard let self,
               self.focus.workspaceCompletionIsCurrent(workspaceFocusRequest, submission: submission)
             else { return }
-            self.submittedWorkspaceFocusRequestID = requestID
-            self.submittedWorkspaceFocusRequestTimestamp =
-              requestID == nil
-              ? nil
-              : workspaceFocusRequest.focusInputTimestamp
+            self.submittedWorkspaceFocusSlot.record(
+              requestID, timestamp: workspaceFocusRequest.focusInputTimestamp
+            )
           }
         } else {
           focusCompletionAfterCommit = nil
@@ -1019,24 +882,21 @@ extension Daemon {
         }
       } else if !switchesWorkspace,
         let monitorID = resultMonitorID ?? state.monitors.first?.id,
-        let sourceWorkspaceID = pendingAnimatedFocus?.sourceWorkspaceID
-          ?? submittedCommandFocus?.sourceWorkspaceID
+        let sourceWorkspaceID = focus.pendingAnimatedFocus?.sourceWorkspaceID
+          ?? focus.submittedCommandFocus?.sourceWorkspaceID
           ?? previousWorkspaceID,
         let selected = state.selectedWindowID(on: monitorID),
         commandFocusIsPreserved(
-          pendingWindowID: pendingAnimatedFocus?.windowID,
-          submittedWindowID: submittedCommandFocus?.windowID,
+          pendingWindowID: focus.pendingAnimatedFocus?.windowID,
+          submittedWindowID: focus.submittedCommandFocus?.windowID,
           selectedWindowID: selected
         )
       {
-        let previousCommandFocus =
-          pendingAnimatedFocus
-          ?? submittedCommandFocus
+        let previousCommandFocus = focus.pendingAnimatedFocus ?? focus.submittedCommandFocus
         focus.queueCommand(
           PendingAnimatedFocus(
             windowID: selected,
-            previousSelectedWindowID:
-              previousCommandFocus?.previousSelectedWindowID,
+            previousSelectedWindowID: previousCommandFocus?.previousSelectedWindowID,
             monitorID: monitorID,
             sourceWorkspaceID: sourceWorkspaceID,
             commandGeneration: currentCommandGeneration,
@@ -1055,8 +915,8 @@ extension Daemon {
       }
       persistTopology()
       updateMenuBar()
-      if platform.hasPendingFrameWrites || pendingAnimatedFocus != nil
-        || pendingWorkspaceFocus != nil
+      if platform.hasPendingFrameWrites || focus.pendingAnimatedFocus != nil
+        || focus.pendingWorkspaceFocus != nil
       {
         setTimerFrequency(60)
       }
@@ -1164,17 +1024,6 @@ extension Daemon {
       }
     }
   }
-}
-
-private func monitorIDsByWindow(
-  _ locations: WindowLocationMap
-) -> [WindowID: MonitorID] {
-  var monitorIDs: [WindowID: MonitorID] = [:]
-  monitorIDs.reserveCapacity(locations.count)
-  for (windowID, location) in locations {
-    monitorIDs[windowID] = location.monitorID
-  }
-  return monitorIDs
 }
 
 /// Runs a `spawn-sh` command line without waiting for it, as Niri does.

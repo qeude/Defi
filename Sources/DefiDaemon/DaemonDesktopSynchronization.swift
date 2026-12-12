@@ -65,12 +65,10 @@ func nativeFocusAnimationMonitorID(
 }
 
 func validatedNativeActivationTimestamp(
-  snapshot: DesktopSnapshot,
-  resolvedActivation: UserInputTracker.ApplicationActivation?,
+  snapshot: DesktopSnapshot, resolvedActivation: UserInputTracker.ApplicationActivation?,
   input: UserInputTracker.Snapshot
 ) -> TimeInterval? {
-  guard let resolvedActivation,
-    input.applicationActivation == resolvedActivation,
+  guard let resolvedActivation, input.applicationActivation == resolvedActivation,
     snapshot.nativeFocusIsApplicationActivation,
     resolvedActivation.processID == snapshot.frontmostProcessID,
     resolvedActivation.timestamp == snapshot.applicationActivationTimestamp
@@ -79,48 +77,34 @@ func validatedNativeActivationTimestamp(
 }
 
 func shouldCloseOverviewAfterNativeFocusChange(
-  nativeFocusChanged: Bool,
-  overviewOpenedAt: TimeInterval?,
-  mouseFocusIntentTimestamp: TimeInterval?,
-  keyboardFocusIntentTimestamp: TimeInterval?
+  nativeFocusChanged: Bool, overviewOpenedAt: TimeInterval?,
+  mouseFocusIntentTimestamp: TimeInterval?, keyboardFocusIntentTimestamp: TimeInterval?
 ) -> Bool {
   guard nativeFocusChanged else { return false }
   guard let overviewOpenedAt else { return true }
-  return max(mouseFocusIntentTimestamp ?? 0, keyboardFocusIntentTimestamp ?? 0)
-    > overviewOpenedAt
+  return max(mouseFocusIntentTimestamp ?? 0, keyboardFocusIntentTimestamp ?? 0) > overviewOpenedAt
 }
 
 @NavigationActor
 extension Daemon {
   func synchronizeDesktop(
-    forceFullWindowRefresh: Bool = false,
-    forceWindowListRefresh: Bool = false,
-    forceApplicationInventoryRefresh: Bool = false,
-    targetedWindowRetryRefresh: Bool = false,
+    forceFullWindowRefresh: Bool = false, forceWindowListRefresh: Bool = false,
+    forceApplicationInventoryRefresh: Bool = false, targetedWindowRetryRefresh: Bool = false,
     consumePeriodicWindowRefresh: Bool = false
   ) {
     guard windowManagementStarted, desktopSessionActive,
       !shouldShutdown, !restorationInFlight else { return }
-    let (forceFullWindowRefresh, forceWindowListRefresh,
-      forceApplicationInventoryRefresh, targetedWindowRetryRefresh,
-      consumePeriodicWindowRefresh) = coalescedDesktopSnapshotRequest(
-        (forceFullWindowRefresh, forceWindowListRefresh,
-          forceApplicationInventoryRefresh, targetedWindowRetryRefresh,
-          consumePeriodicWindowRefresh),
-        pending: supersededDesktopSnapshotRequest
-      )
-    // Both an in-flight snapshot and display reconciliation can defer this request.
-    supersededDesktopSnapshotRequest = (
-      forceFullWindowRefresh, forceWindowListRefresh,
-      forceApplicationInventoryRefresh, targetedWindowRetryRefresh,
-      consumePeriodicWindowRefresh
+    let request = coalescedDesktopSnapshotRequest(
+      (forceFullWindowRefresh, forceWindowListRefresh, forceApplicationInventoryRefresh,
+        targetedWindowRetryRefresh, consumePeriodicWindowRefresh),
+      pending: supersededDesktopSnapshotRequest
     )
+    // Both an in-flight snapshot and display reconciliation can defer this request.
+    supersededDesktopSnapshotRequest = request
     let sessionGeneration = desktopSessionGeneration
     let requestedConfigGeneration = configGeneration
     let nativeFocusWasPending = platform.hasPendingNativeFocusEvent
-    if desktopSnapshotInFlight {
-      return
-    }
+    if desktopSnapshotInFlight { return }
     // Cheap flag first: isEnabled queries the event tap and can block this actor for tens of ms.
     if displayReconciliationPending, hotKeys?.isEnabled == true {
       reconcileDisplays()
@@ -129,10 +113,9 @@ extension Daemon {
     supersededDesktopSnapshotRequest = nil
     desktopSnapshotInFlight = true
     platform.beginSnapshot(
-      config: config,
-      forceFullWindowRefresh: forceFullWindowRefresh,
-      forceWindowListRefresh: forceWindowListRefresh,
-      forceApplicationInventoryRefresh: forceApplicationInventoryRefresh
+      config: config, forceFullWindowRefresh: request.forceFullWindowRefresh,
+      forceWindowListRefresh: request.forceWindowListRefresh,
+      forceApplicationInventoryRefresh: request.forceApplicationInventoryRefresh
     ) { [weak self] snapshot in
       guard let self else { return }
       guard !shouldShutdown, !restorationInFlight, desktopSessionActive,
@@ -143,32 +126,26 @@ extension Daemon {
         supersededDesktopSnapshotRequest = nil
         if desktopSessionActive {
           synchronizeDesktop(
-            forceFullWindowRefresh: true,
-            forceWindowListRefresh: true,
-            forceApplicationInventoryRefresh: true
+            forceFullWindowRefresh: true, forceWindowListRefresh: true, forceApplicationInventoryRefresh: true
           )
         }
         return
       }
       applyDesktopSnapshot(
-        snapshot,
-        nativeFocusWasPending: nativeFocusWasPending,
-        forceFullWindowRefresh: forceFullWindowRefresh,
-        forceWindowListRefresh: forceWindowListRefresh,
-        forceApplicationInventoryRefresh: forceApplicationInventoryRefresh,
-        targetedWindowRetryRefresh: targetedWindowRetryRefresh,
-        consumePeriodicWindowRefresh: consumePeriodicWindowRefresh
+        snapshot, nativeFocusWasPending: nativeFocusWasPending,
+        forceFullWindowRefresh: request.forceFullWindowRefresh,
+        forceWindowListRefresh: request.forceWindowListRefresh,
+        forceApplicationInventoryRefresh: request.forceApplicationInventoryRefresh,
+        targetedWindowRetryRefresh: request.targetedWindowRetryRefresh,
+        consumePeriodicWindowRefresh: request.consumePeriodicWindowRefresh
       )
     }
   }
 
   func applyDesktopSnapshot(
-    _ snapshot: DesktopSnapshot,
-    nativeFocusWasPending: Bool,
-    forceFullWindowRefresh: Bool,
-    forceWindowListRefresh: Bool,
-    forceApplicationInventoryRefresh: Bool,
-    targetedWindowRetryRefresh: Bool,
+    _ snapshot: DesktopSnapshot, nativeFocusWasPending: Bool,
+    forceFullWindowRefresh: Bool, forceWindowListRefresh: Bool,
+    forceApplicationInventoryRefresh: Bool, targetedWindowRetryRefresh: Bool,
     consumePeriodicWindowRefresh: Bool
   ) {
     defer {
@@ -184,9 +161,7 @@ extension Daemon {
           targetedWindowRetryRefresh: pending.targetedWindowRetryRefresh,
           consumePeriodicWindowRefresh: pending.consumePeriodicWindowRefresh
         )
-      } else if platform.hasDeferredFreshWindowReads
-        || platform.hasChunkedFullRefreshPending
-      {
+      } else if platform.hasDeferredFreshWindowReads || platform.hasChunkedFullRefreshPending {
         // Continue when the preceding chunk completes, never by spinning ticks
         // that can only supersede a snapshot still waiting on Accessibility.
         needsDesktopSync = true
@@ -195,43 +170,28 @@ extension Daemon {
     }
     let snapshotCompletedAt = ProcessInfo.processInfo.systemUptime
     if shouldCloseOverviewAfterNativeFocusChange(
-      nativeFocusChanged: snapshot.nativeFocusChanged,
-      overviewOpenedAt: overviewOpenedAt,
+      nativeFocusChanged: snapshot.nativeFocusChanged, overviewOpenedAt: overviewOpenedAt,
       mouseFocusIntentTimestamp: snapshot.mouseFocusIntentTimestamp,
       keyboardFocusIntentTimestamp: snapshot.keyboardFocusIntentTimestamp
     ) {
       closeOverview()
     }
     nextPeriodicWindowRefreshAt = boundedSnapshotRefreshDeadline(
-      current: nextPeriodicWindowRefreshAt,
-      now: snapshotCompletedAt,
-      interval: reliableObservationRefreshInterval(
-        reliableObservation: platform.hasReliableDesktopObservation
-      ),
+      current: nextPeriodicWindowRefreshAt, now: snapshotCompletedAt,
+      interval: reliableObservationRefreshInterval(reliableObservation: platform.hasReliableDesktopObservation),
       reset: forceFullWindowRefresh || consumePeriodicWindowRefresh
     )
     nextWindowListRefreshAt = windowDiscoveryGlobalDeadline(
-      current: nextWindowListRefreshAt,
-      now: snapshotCompletedAt,
+      current: nextWindowListRefreshAt, now: snapshotCompletedAt,
       interval: platform.recommendedGlobalWindowListRefreshInterval,
       globalRefresh: forceWindowListRefresh, targetedRefresh: targetedWindowRetryRefresh
     )
-    let applicationInventoryInterval =
-      platform.recommendedApplicationInventoryRefreshInterval
-    if forceApplicationInventoryRefresh {
-      nextApplicationInventoryRefreshAt =
-        snapshotCompletedAt + applicationInventoryInterval
-    } else {
-      nextApplicationInventoryRefreshAt = min(
-        nextApplicationInventoryRefreshAt,
-        snapshotCompletedAt + applicationInventoryInterval
-      )
-    }
+    let nextInventoryAt = snapshotCompletedAt + platform.recommendedApplicationInventoryRefreshInterval
+    nextApplicationInventoryRefreshAt = forceApplicationInventoryRefresh
+      ? nextInventoryAt : min(nextApplicationInventoryRefreshAt, nextInventoryAt)
     let previousObservedWindowFrames = state.windows.mapValues(\.frame)
     let tracesWindowCreation = platform.hasNewlyDiscoveredWindows
-    if tracesWindowCreation {
-      platform.recordPerformanceTrace("sync-snapshot-return")
-    }
+    if tracesWindowCreation { platform.recordPerformanceTrace("sync-snapshot-return") }
     let previousViewports = viewportsByMonitor
     let previousActiveMonitorID = activeMonitorID
     let previousActiveWorkspaceID = previousActiveMonitorID.flatMap { monitorID in
@@ -243,20 +203,14 @@ extension Daemon {
     // A settling release already ended: later snapshots advance its settlement.
     let mouseGestureEnded = !snapshot.leftMouseButtonDown && mouseGestureSettlement == nil
       && (snapshot.mouseResizeGestureObserved || mouseGestureChangedWindowFrame)
-    let mouseInteractionEnded =
-      mouseGestureEnded || snapshot.mouseFocusReleaseObserved
+    let mouseInteractionEnded = mouseGestureEnded || snapshot.mouseFocusReleaseObserved
     let previousFloatingMonitorIDs: [WindowID: MonitorID] = Dictionary(
       uniqueKeysWithValues: state.windows.keys.compactMap { windowID in
         guard state.windows[windowID]?.floating == true else { return nil }
-        return state.monitorID(containing: windowID).map {
-          (windowID, $0)
-        }
+        return state.monitorID(containing: windowID).map { (windowID, $0) }
       }
     )
-    let displayGeometryChanged = monitorGeometryChanged(
-      from: latestMonitors,
-      to: snapshot.monitors
-    )
+    let displayGeometryChanged = monitorGeometryChanged(from: latestMonitors, to: snapshot.monitors)
     var preservedCommandFocus: PendingAnimatedFocus?
     var preservedWorkspaceFocus: PendingWorkspaceFocus?
     var preservedDisplacedFocus: DisplacedPointerFocusRecovery?
@@ -266,9 +220,9 @@ extension Daemon {
       displayLogger.info(
         "geometry changed previous=\(previous, privacy: .public) next=\(next, privacy: .public)"
       )
-      preservedCommandFocus = pendingAnimatedFocus ?? submittedCommandFocus
-      preservedWorkspaceFocus = pendingWorkspaceFocus
-      preservedDisplacedFocus = displacedPointerFocusRecovery
+      preservedCommandFocus = focus.pendingAnimatedFocus ?? focus.submittedCommandFocus
+      preservedWorkspaceFocus = focus.pendingWorkspaceFocus
+      preservedDisplacedFocus = focus.displacedPointerFocusRecovery
       let preservedLogicalFocusWindowID = activeMonitorID.flatMap {
         state.selectedWindowID(on: $0)
       }
@@ -350,14 +304,10 @@ extension Daemon {
       activeWindowIDs: snapshot.activeNativeFullscreenWindowIDs
     )
     rebindFocusRequests(using: snapshot.windowIDReplacements)
-    if pendingAnimatedFocus.map({
-      enteringNativeFullscreenWindowIDs.contains($0.windowID)
-    }) == true {
+    if focus.pendingAnimatedFocus.map({ enteringNativeFullscreenWindowIDs.contains($0.windowID) }) == true {
       focus.queueCommand(nil)
     }
-    if submittedCommandFocus.map({
-      enteringNativeFullscreenWindowIDs.contains($0.windowID)
-    }) == true {
+    if focus.submittedCommandFocus.map({ enteringNativeFullscreenWindowIDs.contains($0.windowID) }) == true {
       invalidateSubmittedCommandFocus()
     }
     let lateTitleRuleCandidateIDs = Set(state.lateTitleRuleCandidates.keys)
@@ -474,85 +424,55 @@ extension Daemon {
     // Without previous geometry (the first snapshot), frames restored at a restart stay as saved.
     if displayGeometryChanged, !previousViewports.isEmpty {
       rebaseFloatingWindowFrames(
-        previousViewports: previousViewports,
-        nextViewports: viewportsByMonitor,
+        previousViewports: previousViewports, nextViewports: viewportsByMonitor,
         previousMonitorIDs: previousFloatingMonitorIDs
       )
     }
-    if mouseGestureSettlement?.generation != mouseGestureGeneration {
-      mouseGestureSettlement = nil
-    }
+    if mouseGestureSettlement?.generation != mouseGestureGeneration { mouseGestureSettlement = nil }
     let postReleaseMouseGestureActive = mouseGestureSettlement != nil
-    var mouseResizeGestureActive =
-      !mouseGesturePreempted
-      && (snapshot.leftMouseButtonDown
-        || mouseGestureEnded
-        || snapshot.mouseResizeGestureObserved
-        || postReleaseMouseGestureActive)
+    var mouseResizeGestureActive = !mouseGesturePreempted
+      && (snapshot.leftMouseButtonDown || mouseGestureEnded
+        || snapshot.mouseResizeGestureObserved || postReleaseMouseGestureActive)
     let reassignedFloatingMonitorIDs = updateFloatingWindowFrames(
-      from: snapshot.windows,
-      externallyChangedFrames: snapshot.externallyChangedFrames,
-      displayGeometryChanged: displayGeometryChanged,
-      mouseResizeGestureActive: mouseResizeGestureActive
+      from: snapshot.windows, externallyChangedFrames: snapshot.externallyChangedFrames,
+      displayGeometryChanged: displayGeometryChanged, mouseResizeGestureActive: mouseResizeGestureActive
     )
     if !relocatedFloatingWindowIDs.isEmpty {
       rebaseFloatingWindowFrames(
-        previousViewports: previousViewports,
-        nextViewports: viewportsByMonitor,
-        previousMonitorIDs: previousFloatingMonitorIDs,
-        windowIDs: relocatedFloatingWindowIDs
+        previousViewports: previousViewports, nextViewports: viewportsByMonitor,
+        previousMonitorIDs: previousFloatingMonitorIDs, windowIDs: relocatedFloatingWindowIDs
       )
     }
     if !ruleRelocatedFloatingMonitorIDs.isEmpty {
       displayMovedFloatingWindowIDs.formUnion(ruleRelocatedFloatingMonitorIDs.keys)
       rebaseFloatingWindowFrames(
-        previousViewports: viewportsByMonitor,
-        nextViewports: viewportsByMonitor,
-        previousMonitorIDs: ruleRelocatedFloatingMonitorIDs,
-        windowIDs: Set(ruleRelocatedFloatingMonitorIDs.keys)
+        previousViewports: viewportsByMonitor, nextViewports: viewportsByMonitor,
+        previousMonitorIDs: ruleRelocatedFloatingMonitorIDs, windowIDs: Set(ruleRelocatedFloatingMonitorIDs.keys)
       )
     }
-    let reassignedMonitorID =
-      snapshot.focusedWindowID.flatMap {
-        reassignedFloatingMonitorIDs[$0]
-      }
-      ?? previousSelectedWindowID.flatMap {
-        reassignedFloatingMonitorIDs[$0]
-      }
+    let reassignedMonitorID = snapshot.focusedWindowID.flatMap { reassignedFloatingMonitorIDs[$0] }
+      ?? previousSelectedWindowID.flatMap { reassignedFloatingMonitorIDs[$0] }
     if let reassignedMonitorID {
       activeMonitorID = reassignedMonitorID
       nativelyFocusedMonitorID = reassignedMonitorID
     }
-    let newRemovalFocusGuard: WindowRemovalFocusGuard?
-    if displayGeometryChanged {
-      newRemovalFocusGuard = nil
-    } else {
-      newRemovalFocusGuard = windowRemovalFocusGuard(
-        previousMonitorID: previousActiveMonitorID,
-        previousWorkspaceID: previousActiveWorkspaceID,
-        previousSelectedWindowID: previousSelectedWindowID,
-        removedWindowIDs: snapshot.removedWindowIDs,
-        userInputAfterWindowTopology: snapshot.userInputAfterWindowTopology,
-        latestUserInputTimestamp: snapshot.latestUserInputTimestamp
-      )
-    }
-    if let newRemovalFocusGuard {
-      pendingWindowRemovalFocusGuard = newRemovalFocusGuard
-    }
+    let newRemovalFocusGuard = displayGeometryChanged ? nil : windowRemovalFocusGuard(
+      previousMonitorID: previousActiveMonitorID, previousWorkspaceID: previousActiveWorkspaceID,
+      previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
+      userInputAfterWindowTopology: snapshot.userInputAfterWindowTopology,
+      latestUserInputTimestamp: snapshot.latestUserInputTimestamp
+    )
+    if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
     var preservesSelectionOverNativeFocus = false
     var guardedRemovalFocus: GuardedWindowRemovalFocusAction?
     if let focusGuard = pendingWindowRemovalFocusGuard {
       let decision = windowRemovalFocusDecision(
-        guard: focusGuard,
-        nativeFocusedWindowID: snapshot.focusedWindowID,
+        guard: focusGuard, nativeFocusedWindowID: snapshot.focusedWindowID,
         nativeFocusChanged: snapshot.nativeFocusChanged,
-        latestUserInputTimestamp: snapshot.latestUserInputTimestamp,
-        state: state
+        latestUserInputTimestamp: snapshot.latestUserInputTimestamp, state: state
       )
       guardedRemovalFocus = guardedWindowRemovalFocusAction(
-        decision: decision,
-        focusGuard: focusGuard,
-        newlyCreated: newRemovalFocusGuard != nil
+        decision: decision, focusGuard: focusGuard, newlyCreated: newRemovalFocusGuard != nil
       )
       if let guardedRemovalFocus {
         nativelyFocusedMonitorID = guardedRemovalFocus.monitorID
@@ -563,10 +483,8 @@ extension Daemon {
         )
       }
       switch decision {
-      case .accept:
-        pendingWindowRemovalFocusGuard = nil
-      case .wait:
-        break
+      case .accept: pendingWindowRemovalFocusGuard = nil
+      case .wait: break
       case .preserve(let localFallback):
         preservesSelectionOverNativeFocus = true
         pendingWindowRemovalFocusGuard = nil
@@ -961,14 +879,10 @@ extension Daemon {
           finishMouseGestureTracking()
         }
       }
-      if !mouseReordered, !mouseGestureDroppedOnOverlay,
-        let gestureWindowID,
+      if !mouseReordered, !mouseGestureDroppedOnOverlay, let gestureWindowID,
         let widthLearningFrame = mouseGestureWidthLearningFrame(
-          externallyChangedFrame: snapshot.externallyChangedFrames[
-            gestureWindowID
-          ],
-          actualFrame: actualFrame,
-          postReleaseSettlementActive: postReleaseMouseGestureActive,
+          externallyChangedFrame: snapshot.externallyChangedFrames[gestureWindowID],
+          actualFrame: actualFrame, postReleaseSettlementActive: postReleaseMouseGestureActive,
           actualFrameMatchesRecentDefiWrite: actualFrame.map {
             platform.frameMatchesPendingInternalWrite(windowID: gestureWindowID, actual: $0)
           } ?? false,
@@ -977,19 +891,13 @@ extension Daemon {
         )
       {
         let learned = learnTiledWindowWidth(
-          gestureWindowID,
-          actualFrame: widthLearningFrame,
-          state: &state,
-          viewports: viewportsByMonitor
+          gestureWindowID, actualFrame: widthLearningFrame, state: &state, viewports: viewportsByMonitor
         )
         // Only a gesture that changed the height carries one: a width drag of an app that
         // snaps its height to rows would otherwise read the snap as a dragged edge.
         if gestureStartFrame.map({ abs($0.height - widthLearningFrame.height) >= 1 }) ?? false {
           learnStackedWindowHeight(
-            gestureWindowID,
-            actualFrame: widthLearningFrame,
-            state: &state,
-            viewports: viewportsByMonitor
+            gestureWindowID, actualFrame: widthLearningFrame, state: &state, viewports: viewportsByMonitor
           )
         }
         // The learned scroll keeps a released left edge in place; the anchor would undo it.
@@ -999,10 +907,8 @@ extension Daemon {
       finishMouseGestureTracking()
       acceptSettledTiledSizeClamps(targetMismatches)
       learnPersistentWidthConstraints(
-        targetMismatches,
-        previous: previousTargetMismatches,
-        observedSince: targetMismatchObservationState.observedSince,
-        now: snapshotCompletedAt
+        targetMismatches, previous: previousTargetMismatches,
+        observedSince: targetMismatchObservationState.observedSince, now: snapshotCompletedAt
       )
     }
     synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
@@ -1017,29 +923,21 @@ extension Daemon {
       }
       mouseGestureScrollAnchor = nil
     }
-    if let mouseGestureScrollAnchor {
-      restoreWorkspaceScroll(mouseGestureScrollAnchor, state: &state)
-    }
-    let focusedWindowIDForAlignment =
-      guardedRemovalFocus?.windowID ?? snapshot.focusedWindowID
-    if tracesWindowCreation {
-      platform.recordPerformanceTrace("sync-before-layout")
-    }
+    if let mouseGestureScrollAnchor { restoreWorkspaceScroll(mouseGestureScrollAnchor, state: &state) }
+    let focusedWindowIDForAlignment = guardedRemovalFocus?.windowID ?? snapshot.focusedWindowID
+    if tracesWindowCreation { platform.recordPerformanceTrace("sync-before-layout") }
     let nativeAnimationMonitorID = nativeFocusAnimationMonitorID(
       focusedMonitorID: nativelyFocusedMonitorID,
       floating: focusedWindowIDForAlignment.flatMap { state.windows[$0]?.floating } == true,
-      activatedWorkspace: nativelyActivatedWorkspace,
-      overviewOpen: overviewState.isOpen,
-      mouseGestureActive: mouseResizeGestureActive,
-      displayGeometryChanged: displayGeometryChanged
+      activatedWorkspace: nativelyActivatedWorkspace, overviewOpen: overviewState.isOpen,
+      mouseGestureActive: mouseResizeGestureActive, displayGeometryChanged: displayGeometryChanged
     )
     let nativeFocusRequiresMovement = nativeAnimationMonitorID.flatMap { id in
       state.monitors.first { $0.id == id }
     }.flatMap { monitor in
       monitor.workspaces.first { $0.id == monitor.activeWorkspace }
     }.map { abs($0.scrollOffset - $0.targetScrollOffset) >= 0.000_1 } == true
-    let animatesNativeFocus = nativeAnimationMonitorID != nil
-      && nativeFocusRequiresMovement && animationsEnabled
+    let animatesNativeFocus = nativeAnimationMonitorID != nil && nativeFocusRequiresMovement && animationsEnabled
     // Opened and closed windows reflow their neighbours on the overlay.
     let animatesLifecycle = !animatesNativeFocus
       && !nativelyActivatedWorkspace && !snapshot.leftMouseButtonDown && animationsEnabled
@@ -1057,11 +955,8 @@ extension Daemon {
       // A focus event retired by this snapshot without a native focus change no longer gates writes.
       nativeFocusWasPending: nativeFocusWasPending
         && (platform.hasPendingNativeFocusEvent || snapshot.nativeFocusChanged),
-      animatesLifecycle: animatesLifecycle,
-      focusMonitorID: nativeFocusFrameMonitorID,
-      windowMonitorIDs: Dictionary(uniqueKeysWithValues: state.windows.keys.map {
-        ($0, windowLocations[$0]?.monitorID)
-      }),
+      animatesLifecycle: animatesLifecycle, focusMonitorID: nativeFocusFrameMonitorID,
+      windowMonitorIDs: Dictionary(uniqueKeysWithValues: state.windows.keys.map { ($0, windowLocations[$0]?.monitorID) }),
       previouslyManagedWindowIDs: previouslyManagedWindowIDs,
       parkedWindowIDs: Set(state.windows.keys.filter { windowID in
         windowLocations[windowID].map { !activeWorkspaceIDs.contains($0.workspaceID) } == true
@@ -1070,31 +965,27 @@ extension Daemon {
     )
     // The Space change that ends the slide brings a fresh snapshot, which writes them unseen.
     let desktopWindowIDs = Set(state.windows.keys).subtracting(state.nativeFullscreenWindowIDs)
+    func desktopWindows(on monitorIDs: Set<MonitorID>) -> Set<WindowID> {
+      monitorIDs.isEmpty ? [] : desktopWindowIDs.filter {
+        state.monitorID(containing: $0).map(monitorIDs.contains) == true
+      }
+    }
     let slidingMonitorIDs = Set(snapshot.nativeFullscreenWindowIDs.compactMap(state.monitorID(containing:)))
     let slidingDesktopWindowIDs = snapshotCompletedAt < nativeFullscreenEntrySlideDeadline
-      && platform.anyWindowOnScreen(desktopWindowIDs) ? desktopWindowIDs.filter {
-        state.monitorID(containing: $0).map(slidingMonitorIDs.contains) == true
-      } : []
+      && platform.anyWindowOnScreen(desktopWindowIDs) ? desktopWindows(on: slidingMonitorIDs) : []
     // Behind a full-screen Space the desk stays as the user left it, so the exit slide
     // shows it unchanged and the window lands back in its slot without a move.
-    let fullscreenMonitorIDs = Set(platform.activeNativeFullscreenWindowIDs.compactMap(state.monitorID(containing:)))
-    let frozenDesktopWindowIDs = fullscreenMonitorIDs.isEmpty ? [] : desktopWindowIDs.filter {
-      state.monitorID(containing: $0).map(fullscreenMonitorIDs.contains) == true
-    }
-    let nativeCursorWarpIsCurrentAfterCommit: (@NavigationActor @Sendable () -> Bool)?
-    if let nativeCursorWarpWindowID {
+    let frozenDesktopWindowIDs = desktopWindows(
+      on: Set(platform.activeNativeFullscreenWindowIDs.compactMap(state.monitorID(containing:)))
+    )
+    var nativeCursorWarpIsCurrentAfterCommit: (@NavigationActor @Sendable () -> Bool)?
+    if let windowID = nativeCursorWarpWindowID {
       nativeCursorWarpIsCurrentAfterCommit = { [weak self] in
-        guard let self,
-          let monitorID = self.state.monitorID(
-            containing: nativeCursorWarpWindowID
-          ),
+        guard let self, let monitorID = self.state.monitorID(containing: windowID),
           !self.platform.hasPendingNativeFocusEvent
         else { return false }
-        return self.state.selectedWindowID(on: monitorID)
-          == nativeCursorWarpWindowID
+        return self.state.selectedWindowID(on: monitorID) == windowID
       }
-    } else {
-      nativeCursorWarpIsCurrentAfterCommit = nil
     }
     applyCurrentLayout(
       monitorIDs: animatesNativeFocus ? nativeAnimationMonitorID.map { [$0] } : nil,

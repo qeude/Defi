@@ -5,360 +5,181 @@ import Testing
 @testable import DefiRuntime
 
 struct FloatingWindowTests {
-  private let monitorID = MonitorID(rawValue: 1)
+  private let monitorID = mid(1)
+  private let tools = WorkspaceID(rawValue: "tools")
 
   @Test
   func `Floating layer activation and cycling wrap`() throws {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    let tiled = window(40)
-    let floaters = [window(41, floating: true), window(42, floating: true)]
-    try discoverWindow(tiled, decision: RuleDecision(), state: &state)
-    for floater in floaters {
-      try discoverWindow(floater, decision: RuleDecision(), state: &state)
-    }
-
-    #expect(state.selectedWindowID(on: monitorID) == tiled.id)
+    var state = try makeState([window(40), window(41, floating: true), window(42, floating: true)])
+    #expect(state.selectedWindowID(on: monitorID) == wid(40))
     try reduce(.activateFloating, on: monitorID, state: &state)
-    #expect(state.selectedWindowID(on: monitorID) == floaters[0].id)
+    #expect(state.selectedWindowID(on: monitorID) == wid(41))
     try reduce(.focusFloating(.previous), on: monitorID, state: &state)
-    #expect(state.selectedWindowID(on: monitorID) == floaters[1].id)
+    #expect(state.selectedWindowID(on: monitorID) == wid(42))
     try reduce(.focusFloating(.next), on: monitorID, state: &state)
-    #expect(state.selectedWindowID(on: monitorID) == floaters[0].id)
+    #expect(state.selectedWindowID(on: monitorID) == wid(41))
   }
 
-  @Test(arguments: [
-    Command.focusColumn(.next),
-    .focusWindow(.next),
-    .cycleWidth(.next),
-    .maximizeColumn,
-  ])
-  func `Tiled commands preserve focused floater without columns`(
-    command: Command
-  ) throws {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    let floaters = [window(43, floating: true), window(44, floating: true)]
-    for floater in floaters {
-      try discoverWindow(floater, decision: RuleDecision(), state: &state)
-    }
+  @Test(arguments: [Command.focusColumn(.next), .focusWindow(.next), .cycleWidth(.next), .maximizeColumn])
+  func `Tiled commands preserve focused floater without columns`(command: Command) throws {
+    var state = try makeState([window(43, floating: true), window(44, floating: true)])
     try reduce(.activateFloating, on: monitorID, state: &state)
     try reduce(.focusFloating(.next), on: monitorID, state: &state)
-
     try reduce(command, on: monitorID, state: &state)
-
-    #expect(state.selectedWindowID(on: monitorID) == floaters[1].id)
-    #expect(state.monitors[0].workspaces[0].focusedLayer == .floating)
+    #expect(state.selectedWindowID(on: monitorID) == wid(44) && state.monitors[0].workspaces[0].focusedLayer == .floating)
   }
 
   @Test
-  func `Toggle floating uses fallback selected floater without columns`() throws {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    let floaters = [window(50, floating: true), window(51, floating: true)]
-    for floater in floaters {
-      try discoverWindow(floater, decision: RuleDecision(), state: &state)
-    }
+  func `Toggle floating uses fallback selected floater and clamps remaining selection`() throws {
+    var state = try makeState([window(50, floating: true), window(51, floating: true)])
     state.monitors[0].workspaces[0].focusedLayer = .tiled
     state.monitors[0].workspaces[0].focusedFloatingWindow = 1
-
     try reduce(.toggleFloating, on: monitorID, state: &state)
+    #expect(state.monitors[0].workspaces[0].floatingWindows == [wid(50)])
+    #expect(state.monitors[0].workspaces[0].columns[0].windows == [wid(51)])
+    #expect(state.windows[wid(51)]?.floatingOrigin == .user)
 
-    #expect(state.monitors[0].workspaces[0].floatingWindows == [floaters[0].id])
-    #expect(state.monitors[0].workspaces[0].columns[0].windows == [floaters[1].id])
-    #expect(state.windows[floaters[1].id]?.floatingOrigin == .user)
-  }
-
-  @Test
-  func `Tiling last focused floater clamps remaining selection`() throws {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    let floaters = [window(52, floating: true), window(53, floating: true)]
-    for floater in floaters {
-      try discoverWindow(floater, decision: RuleDecision(), state: &state)
-    }
-    try reduce(.activateFloating, on: monitorID, state: &state)
-    try reduce(.focusFloating(.next), on: monitorID, state: &state)
-
-    try reduce(.toggleFloating, on: monitorID, state: &state)
-    try reduce(.activateFloating, on: monitorID, state: &state)
-
-    #expect(state.monitors[0].workspaces[0].focusedFloatingWindow == 0)
-    #expect(state.selectedWindowID(on: monitorID) == floaters[0].id)
+    var clamp = try makeState([window(52, floating: true), window(53, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &clamp)
+    try reduce(.focusFloating(.next), on: monitorID, state: &clamp)
+    try reduce(.toggleFloating, on: monitorID, state: &clamp)
+    try reduce(.activateFloating, on: monitorID, state: &clamp)
+    #expect(clamp.monitors[0].workspaces[0].focusedFloatingWindow == 0 && clamp.selectedWindowID(on: monitorID) == wid(52))
   }
 
   @Test
   func `Floating focus command requires valid floating selection`() {
-    let tiled = WindowID(rawValue: 70)
-    let floating = WindowID(rawValue: 71)
-
-    #expect(
-      commandShouldFocusWindow(
-        .activateFloating,
-        previousSelectedWindowID: tiled,
-        selectedWindowID: tiled,
-        selectedFloatingWindowID: nil
-      ) == false)
-    #expect(
-      commandShouldFocusWindow(
-        .focusFloating(.next),
-        previousSelectedWindowID: floating,
-        selectedWindowID: floating,
-        selectedFloatingWindowID: floating
-      ))
+    #expect(!commandShouldFocusWindow(
+      .activateFloating, previousSelectedWindowID: wid(70), selectedWindowID: wid(70), selectedFloatingWindowID: nil))
+    #expect(commandShouldFocusWindow(
+      .focusFloating(.next), previousSelectedWindowID: wid(71), selectedWindowID: wid(71), selectedFloatingWindowID: wid(71)))
   }
 
   @Test
   func `Native floating focus activates its workspace`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let floater = window(60, floating: true)
-    try discoverWindow(
-      floater,
-      decision: RuleDecision(workspace: tools),
-      state: &state
-    )
-
-    #expect(focusWindow(floater.id, state: &state))
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.selectedWindowID(on: monitorID) == floater.id)
+    var state = makeToolsState()
+    try discoverWindow(window(60, floating: true), decision: RuleDecision(workspace: tools), state: &state)
+    #expect(focusWindow(wid(60), state: &state))
+    #expect(state.monitors[0].activeWorkspace == tools && state.selectedWindowID(on: monitorID) == wid(60))
   }
 
   @Test
-  func `Move focused floater preserves layer`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let floater = window(61, floating: true)
-    try discoverWindow(floater, decision: RuleDecision(), state: &state)
+  func `Move focused floater preserves layer and clears suspended placement`() throws {
+    var state = try makeState([window(61, floating: true)], config: toolsConfig)
     try reduce(.activateFloating, on: monitorID, state: &state)
-    state.suspendedTiledPlacements[floater.id] = SuspendedTiledPlacement(
-      monitorID: monitorID,
-      workspaceID: state.monitors[0].activeWorkspace,
-      columnIndex: 0,
-      windowIndex: 0,
-      column: Column(window: floater.id, width: .pixels(900))
-    )
-
+    state.suspendedTiledPlacements[wid(61)] = SuspendedTiledPlacement(
+      monitorID: monitorID, workspaceID: state.monitors[0].activeWorkspace,
+      columnIndex: 0, windowIndex: 0, column: Column(window: wid(61), width: .pixels(900)))
     try reduce(.moveWindowToWorkspace(tools), on: monitorID, state: &state)
-
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.monitors[0].workspaces[1].floatingWindows == [floater.id])
-    #expect(state.selectedWindowID(on: monitorID) == floater.id)
-    #expect(state.suspendedTiledPlacements[floater.id] == nil)
+    #expect(state.monitors[0].activeWorkspace == tools && state.monitors[0].workspaces[1].floatingWindows == [wid(61)])
+    #expect(state.selectedWindowID(on: monitorID) == wid(61) && state.suspendedTiledPlacements[wid(61)] == nil)
   }
 
   @Test
   func `Column move carries the focused floater and leaves the strip`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let tile = window(65)
-    let floater = window(66, floating: true)
-    try discoverWindow(tile, decision: RuleDecision(), state: &state)
-    try discoverWindow(floater, decision: RuleDecision(), state: &state)
+    var state = try makeState([window(65), window(66, floating: true)], config: toolsConfig)
     try reduce(.activateFloating, on: monitorID, state: &state)
-
     try reduce(.moveColumnToWorkspace(.named(tools.rawValue), follow: true), on: monitorID, state: &state)
-
-    #expect(state.monitors[0].workspaces[0].columns.flatMap(\.windows) == [tile.id])
-    #expect(state.monitors[0].workspaces[1].floatingWindows == [floater.id])
-    #expect(state.selectedWindowID(on: monitorID) == floater.id)
+    #expect(state.monitors[0].workspaces[0].columns.flatMap(\.windows) == [wid(65)])
+    #expect(state.monitors[0].workspaces[1].floatingWindows == [wid(66)] && state.selectedWindowID(on: monitorID) == wid(66))
   }
 
   @Test
   func `Move focused tile selects tiled layer in target workspace`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let tile = window(68)
-    let floater = window(69, floating: true)
-    try discoverWindow(tile, decision: RuleDecision(), state: &state)
+    var state = try makeState([window(68)], config: toolsConfig)
     try discoverWindow(
-      floater,
-      decision: RuleDecision(workspace: tools, followFocus: true),
-      isNativelyFocused: true,
-      state: &state
-    )
+      window(69, floating: true), decision: RuleDecision(workspace: tools, followFocus: true),
+      isNativelyFocused: true, state: &state)
     try reduce(.switchWorkspace(WorkspaceID(rawValue: "dev")), on: monitorID, state: &state)
-
     try reduce(.moveWindowToWorkspace(tools), on: monitorID, state: &state)
-
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.monitors[0].workspaces[1].focusedLayer == .tiled)
-    #expect(state.selectedWindowID(on: monitorID) == tile.id)
+    #expect(state.monitors[0].activeWorkspace == tools && state.monitors[0].workspaces[1].focusedLayer == .tiled)
+    #expect(state.selectedWindowID(on: monitorID) == wid(68))
   }
 
   @Test
   func `Move fallback selected floater without columns`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let floater = window(62, floating: true)
-    try discoverWindow(floater, decision: RuleDecision(), state: &state)
+    var state = try makeState([window(62, floating: true)], config: toolsConfig)
     #expect(state.monitors[0].workspaces[0].focusedLayer == .tiled)
-
     try reduce(.moveWindowToWorkspace(tools), on: monitorID, state: &state)
-
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
-    #expect(state.monitors[0].workspaces[1].floatingWindows == [floater.id])
-    #expect(state.selectedWindowID(on: monitorID) == floater.id)
+    #expect(state.monitors[0].activeWorkspace == tools && state.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(state.monitors[0].workspaces[1].floatingWindows == [wid(62)] && state.selectedWindowID(on: monitorID) == wid(62))
   }
 
   @Test
-  func `Follow focus selects new floating window`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let first = window(63, floating: true)
-    let followed = window(64, floating: true)
+  func `Follow focus selects new floating or tiled window`() throws {
+    var floatState = makeToolsState()
+    try discoverWindow(window(63, floating: true), decision: RuleDecision(workspace: tools), state: &floatState)
     try discoverWindow(
-      first,
-      decision: RuleDecision(workspace: tools),
-      state: &state
-    )
+      window(64, floating: true), decision: RuleDecision(workspace: tools, followFocus: true),
+      isNativelyFocused: true, state: &floatState)
+    #expect(floatState.monitors[0].activeWorkspace == tools && floatState.monitors[0].workspaces[1].focusedLayer == .floating)
+    #expect(floatState.selectedWindowID(on: monitorID) == wid(64))
 
+    var tileState = makeToolsState()
     try discoverWindow(
-      followed,
-      decision: RuleDecision(workspace: tools, followFocus: true),
-      isNativelyFocused: true,
-      state: &state
-    )
-
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.monitors[0].workspaces[1].focusedLayer == .floating)
-    #expect(state.selectedWindowID(on: monitorID) == followed.id)
-  }
-
-  @Test
-  func `Follow focus selects new tiled window from floating layer`() throws {
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue]))
-    )
-    state.attachMonitor(monitorID)
-    let floater = window(65, floating: true)
+      window(65, floating: true), decision: RuleDecision(workspace: tools, followFocus: true),
+      isNativelyFocused: true, state: &tileState)
     try discoverWindow(
-      floater,
-      decision: RuleDecision(workspace: tools, followFocus: true),
-      isNativelyFocused: true,
-      state: &state
-    )
-
-    let followed = window(66)
-    try discoverWindow(
-      followed,
-      decision: RuleDecision(workspace: tools, followFocus: true),
-      isNativelyFocused: true,
-      state: &state
-    )
-
-    #expect(state.monitors[0].activeWorkspace == tools)
-    #expect(state.monitors[0].workspaces[1].focusedLayer == .tiled)
-    #expect(state.selectedWindowID(on: monitorID) == followed.id)
+      window(66), decision: RuleDecision(workspace: tools, followFocus: true), isNativelyFocused: true, state: &tileState)
+    #expect(tileState.monitors[0].activeWorkspace == tools && tileState.monitors[0].workspaces[1].focusedLayer == .tiled)
+    #expect(tileState.selectedWindowID(on: monitorID) == wid(66))
   }
 
   @Test(arguments: [false, true])
-  func `Automatic floater reclassifies as tiled without stealing focus`(
-    automaticWasFocused: Bool
-  ) throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
+  func `Automatic floater reclassifies as tiled without stealing focus`(automaticWasFocused: Bool) throws {
     let selectedTile = window(72)
-    var automatic = window(73, floating: true)
-    automatic.floatingOrigin = .automatic
-    try discoverWindow(selectedTile, decision: RuleDecision(), state: &state)
-    try discoverWindow(automatic, decision: RuleDecision(), state: &state)
-    if automaticWasFocused {
-      focusWindow(automatic.id, state: &state)
-    }
-    var observed = automatic
-    observed.floating = false
-    observed.floatingOrigin = nil
-
-    reconcileWindows([selectedTile, observed], config: config, state: &state)
-
-    let workspace = state.monitors[0].workspaces[0]
-    #expect(workspace.floatingWindows.isEmpty)
-    #expect(workspace.columns.flatMap(\.windows) == [selectedTile.id, automatic.id])
-    #expect(state.windows[automatic.id]?.floating == false)
-    #expect(state.windows[automatic.id]?.floatingOrigin == nil)
-    #expect(workspace.focusedLayer == .tiled)
-    #expect(
-      state.selectedWindowID(on: monitorID)
-        == (automaticWasFocused ? automatic.id : selectedTile.id)
-    )
+    var automatic = window(73, floating: true); automatic.floatingOrigin = .automatic
+    var state = try makeState([selectedTile, automatic])
+    if automaticWasFocused { focusWindow(automatic.id, state: &state) }
+    var observed = automatic; observed.floating = false; observed.floatingOrigin = nil
+    reconcileWindows([selectedTile, observed], config: Config(), state: &state)
+    let ws = state.monitors[0].workspaces[0]
+    #expect(ws.floatingWindows.isEmpty && ws.columns.flatMap(\.windows) == [selectedTile.id, automatic.id])
+    #expect(state.windows[automatic.id]?.floating == false && state.windows[automatic.id]?.floatingOrigin == nil)
+    #expect(ws.focusedLayer == .tiled && state.selectedWindowID(on: monitorID) == (automaticWasFocused ? automatic.id : selectedTile.id))
   }
 
   @Test(arguments: [false, true])
   func `A tile becoming modal turns into an automatic floater and keeps the selection`(modalFocused: Bool) throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
     let selectedTile = window(77), modalTile = window(78)
-    try discoverWindow(selectedTile, decision: RuleDecision(), state: &state)
-    try discoverWindow(modalTile, decision: RuleDecision(), state: &state)
+    var state = try makeState([selectedTile, modalTile])
     focusWindow(modalFocused ? modalTile.id : selectedTile.id, state: &state)
-    reconcileWindows([selectedTile, automaticFloater(modalTile)], config: config, state: &state)
-    let workspace = state.monitors[0].workspaces[0]
-    #expect(workspace.floatingWindows == [modalTile.id])
-    #expect(workspace.columns.flatMap(\.windows) == [selectedTile.id])
+    reconcileWindows([selectedTile, automaticFloater(modalTile)], config: Config(), state: &state)
+    let ws = state.monitors[0].workspaces[0]
+    #expect(ws.floatingWindows == [modalTile.id] && ws.columns.flatMap(\.windows) == [selectedTile.id])
     #expect(state.windows[modalTile.id]?.floatingOrigin == .automatic)
-    #expect(workspace.focusedLayer == (modalFocused ? .floating : .tiled))
+    #expect(ws.focusedLayer == (modalFocused ? .floating : .tiled))
     #expect(state.selectedWindowID(on: monitorID) == (modalFocused ? modalTile.id : selectedTile.id))
   }
 
   @Test
   func `Temporary modals restore their stack, order, and width without undoing sibling edits`() throws {
     let config = Config()
-    func state(_ windows: [Window], columns: [Column]) throws -> RuntimeState {
-      var state = RuntimeState(config: config)
-      state.attachMonitor(monitorID)
-      for window in windows { try discoverWindow(window, decision: RuleDecision(), state: &state) }
-      state.monitors[0].workspaces[0].columns = columns
-      return state
-    }
     let sibling = window(82), modal = window(83)
-    var stacked = try state([sibling, modal], columns: [Column(windows: [sibling.id, modal.id], focusedWindow: 0,
-      width: .pixels(913), preMaximizedWidth: .fraction(0.7))])
+    var stacked = try makeState([sibling, modal])
+    let origCol = Column(windows: [sibling.id, modal.id], focusedWindow: 0, width: .pixels(913), preMaximizedWidth: .fraction(0.7))
+    stacked.monitors[0].workspaces[0].columns = [origCol]
     reconcileWindows([sibling, automaticFloater(modal)], config: config, state: &stacked)
     var edited = stacked
     reconcileWindows([sibling, modal], config: config, state: &stacked)
-    #expect(stacked.monitors[0].workspaces[0].columns == [Column(windows: [sibling.id, modal.id], focusedWindow: 0,
-      width: .pixels(913), preMaximizedWidth: .fraction(0.7))])
+    #expect(stacked.monitors[0].workspaces[0].columns == [origCol])
     edited.monitors[0].workspaces[0].columns[0].width = .pixels(950)
     reconcileWindows([sibling, modal], config: config, state: &edited)
     #expect(edited.monitors[0].workspaces[0].columns[0].width == .pixels(950), "a sibling width edit survives")
 
     let three = [window(90), window(91), window(92)]
-    var concurrent = try state(three, columns: [Column(windows: three.map(\.id), focusedWindow: 0,
-      width: .fraction(0.8))])
+    var concurrent = try makeState(three)
+    concurrent.monitors[0].workspaces[0].columns = [Column(windows: three.map(\.id), focusedWindow: 0, width: .fraction(0.8))]
     reconcileWindows([automaticFloater(three[0]), three[1], three[2]], config: config, state: &concurrent)
-    reconcileWindows([automaticFloater(three[0]), automaticFloater(three[1]), three[2]], config: config,
-      state: &concurrent)
+    reconcileWindows([automaticFloater(three[0]), automaticFloater(three[1]), three[2]], config: config, state: &concurrent)
     reconcileWindows([three[0], automaticFloater(three[1]), three[2]], config: config, state: &concurrent)
     reconcileWindows(three, config: config, state: &concurrent)
     #expect(concurrent.monitors[0].workspaces[0].columns[0].windows == three.map(\.id))
 
     let standalone = [window(94), window(95), window(96)]
-    var columns = try state(standalone, columns: standalone.map { Column(window: $0.id, width: .pixels(900)) })
-    reconcileWindows([automaticFloater(standalone[0]), automaticFloater(standalone[1]), standalone[2]],
-      config: config, state: &columns)
+    var columns = try makeState(standalone)
+    columns.monitors[0].workspaces[0].columns = standalone.map { Column(window: $0.id, width: .pixels(900)) }
+    reconcileWindows([automaticFloater(standalone[0]), automaticFloater(standalone[1]), standalone[2]], config: config, state: &columns)
     reconcileWindows([standalone[0], automaticFloater(standalone[1]), standalone[2]], config: config, state: &columns)
     reconcileWindows(standalone, config: config, state: &columns)
     #expect(columns.monitors[0].workspaces[0].columns.map(\.windows) == standalone.map { [$0.id] })
@@ -367,28 +188,23 @@ struct FloatingWindowTests {
   @Test
   func `A restored modal keeps the focus that is current when it returns`() throws {
     let config = Config()
-    func state(_ windows: [Window]) throws -> RuntimeState {
-      var state = RuntimeState(config: config)
-      state.attachMonitor(monitorID)
-      for window in windows { try discoverWindow(window, decision: RuleDecision(), state: &state) }
-      return state
-    }
     let inactive = [window(97), window(98), window(99)]
-    var inactiveColumn = try state(inactive)
-    inactiveColumn.monitors[0].workspaces[0].columns = [Column(window: inactive[0].id, width: .pixels(900)),
-      Column(windows: [inactive[1].id, inactive[2].id], focusedWindow: 1, width: .pixels(900))]
-    inactiveColumn.monitors[0].workspaces[0].focusedColumn = 0
+    var inactiveCol = try makeState(inactive)
+    inactiveCol.monitors[0].workspaces[0].columns = [
+      Column(window: inactive[0].id, width: .pixels(900)),
+      Column(windows: [inactive[1].id, inactive[2].id], focusedWindow: 1, width: .pixels(900)),
+    ]
+    inactiveCol.monitors[0].workspaces[0].focusedColumn = 0
     var modal = automaticFloater(inactive[2])
-    reconcileWindows([inactive[0], inactive[1], modal], config: config, state: &inactiveColumn)
+    reconcileWindows([inactive[0], inactive[1], modal], config: config, state: &inactiveCol)
     modal.floating = false
-    reconcileWindows([inactive[0], inactive[1], modal], config: config, state: &inactiveColumn)
-    #expect(inactiveColumn.monitors[0].workspaces[0].columns[1].focusedWindow == 1)
-    #expect(inactiveColumn.selectedWindowID(on: monitorID) == inactive[0].id)
+    reconcileWindows([inactive[0], inactive[1], modal], config: config, state: &inactiveCol)
+    #expect(inactiveCol.monitors[0].workspaces[0].columns[1].focusedWindow == 1)
+    #expect(inactiveCol.selectedWindowID(on: monitorID) == inactive[0].id)
 
     let stack = [window(100), window(101), window(102)]
-    var newer = try state(stack)
-    newer.monitors[0].workspaces[0].columns = [Column(windows: stack.map(\.id), focusedWindow: 0,
-      width: .pixels(900))]
+    var newer = try makeState(stack)
+    newer.monitors[0].workspaces[0].columns = [Column(windows: stack.map(\.id), focusedWindow: 0, width: .pixels(900))]
     newer.monitors[0].workspaces[0].focusedColumn = 0
     reconcileWindows([automaticFloater(stack[0]), stack[1], stack[2]], config: config, state: &newer)
     newer.monitors[0].workspaces[0].focusedLayer = .tiled
@@ -398,7 +214,7 @@ struct FloatingWindowTests {
     #expect(newer.selectedWindowID(on: monitorID) == stack[2].id)
 
     let shifted = window(86), selected = window(87)
-    var shift = try state([shifted, selected])
+    var shift = try makeState([shifted, selected])
     focusWindow(selected.id, state: &shift)
     reconcileWindows([automaticFloater(shifted), selected], config: config, state: &shift)
     reconcileWindows([shifted, selected], config: config, state: &shift)
@@ -408,142 +224,76 @@ struct FloatingWindowTests {
 
   @Test
   func `Manual tiling clears suspended modal placement`() throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    var modal = window(93, floating: true)
-    modal.floatingOrigin = .automatic
-    try discoverWindow(modal, decision: RuleDecision(), state: &state)
+    var modal = window(93, floating: true); modal.floatingOrigin = .automatic
+    var state = try makeState([modal])
     state.suspendedTiledPlacements[modal.id] = SuspendedTiledPlacement(
-      monitorID: monitorID,
-      workspaceID: state.monitors[0].activeWorkspace,
-      columnIndex: 0,
-      windowIndex: 0,
-      column: Column(window: modal.id, width: .pixels(900))
-    )
-
+      monitorID: monitorID, workspaceID: state.monitors[0].activeWorkspace,
+      columnIndex: 0, windowIndex: 0, column: Column(window: modal.id, width: .pixels(900)))
     try reduce(.toggleFloating, on: monitorID, state: &state)
-
-    #expect(state.suspendedTiledPlacements[modal.id] == nil)
-    #expect(state.windows[modal.id]?.floatingOrigin == .user)
+    #expect(state.suspendedTiledPlacements[modal.id] == nil && state.windows[modal.id]?.floatingOrigin == .user)
   }
 
   @Test
-  func `Manual tile override survives automatic floating observation`() throws {
+  func `Manual tile, forced tile, and user floating overrides survive opposite observations`() throws {
     let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    var manualTile = window(80)
-    manualTile.floatingOrigin = .user
-    try discoverWindow(manualTile, decision: RuleDecision(), state: &state)
-    var observed = manualTile
-    observed.floating = true
-    observed.floatingOrigin = .automatic
+    var manualTile = window(80); manualTile.floatingOrigin = .user
+    var s1 = try makeState([manualTile])
+    reconcileWindows([automaticFloater(manualTile)], config: config, state: &s1)
+    #expect(s1.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(s1.monitors[0].workspaces[0].columns.flatMap(\.windows) == [manualTile.id])
+    #expect(s1.windows[manualTile.id]?.floating == false && s1.windows[manualTile.id]?.floatingOrigin == .user)
 
-    reconcileWindows([observed], config: config, state: &state)
+    var forcedTile = window(81); forcedTile.forceTiling = true
+    var s2 = makeSingleMonitorState(monitorID, config: config)
+    try discoverWindow(forcedTile, decision: RuleDecision(forceTiling: true), state: &s2)
+    reconcileWindows([automaticFloater(forcedTile)], config: config, state: &s2)
+    #expect(s2.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(s2.monitors[0].workspaces[0].columns.flatMap(\.windows) == [forcedTile.id])
+    #expect(s2.windows[forcedTile.id]?.floating == false && s2.windows[forcedTile.id]?.forceTiling == true)
 
-    let workspace = state.monitors[0].workspaces[0]
-    #expect(workspace.floatingWindows.isEmpty)
-    #expect(workspace.columns.flatMap(\.windows) == [manualTile.id])
-    #expect(state.windows[manualTile.id]?.floating == false)
-    #expect(state.windows[manualTile.id]?.floatingOrigin == .user)
-  }
-
-  @Test
-  func `Forced tile survives automatic floating observation`() throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    var forcedTile = window(81)
-    forcedTile.forceTiling = true
-    try discoverWindow(
-      forcedTile,
-      decision: RuleDecision(forceTiling: true),
-      state: &state
-    )
-    var observed = forcedTile
-    observed.floating = true
-    observed.floatingOrigin = .automatic
-
-    reconcileWindows([observed], config: config, state: &state)
-
-    let workspace = state.monitors[0].workspaces[0]
-    #expect(workspace.floatingWindows.isEmpty)
-    #expect(workspace.columns.flatMap(\.windows) == [forcedTile.id])
-    #expect(state.windows[forcedTile.id]?.floating == false)
-    #expect(state.windows[forcedTile.id]?.forceTiling == true)
-  }
-
-  @Test
-  func `User floating override survives tiled observation`() throws {
-    let config = Config()
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    var userFloater = window(76, floating: true)
-    userFloater.floatingOrigin = .user
-    try discoverWindow(userFloater, decision: RuleDecision(), state: &state)
-    var observed = userFloater
-    observed.floating = false
-    observed.floatingOrigin = nil
-
-    reconcileWindows([observed], config: config, state: &state)
-
-    #expect(state.monitors[0].workspaces[0].floatingWindows == [userFloater.id])
-    #expect(state.windows[userFloater.id]?.floating == true)
-    #expect(state.windows[userFloater.id]?.floatingOrigin == .user)
+    var userFloater = window(76, floating: true); userFloater.floatingOrigin = .user
+    var s3 = try makeState([userFloater])
+    var tiledObs = userFloater; tiledObs.floating = false; tiledObs.floatingOrigin = nil
+    reconcileWindows([tiledObs], config: config, state: &s3)
+    #expect(s3.monitors[0].workspaces[0].floatingWindows == [userFloater.id])
+    #expect(s3.windows[userFloater.id]?.floating == true && s3.windows[userFloater.id]?.floatingOrigin == .user)
   }
 
   @Test
   func `Dragged floater moves to target monitor active workspace`() throws {
-    let externalMonitorID = MonitorID(rawValue: 2)
-    let tools = WorkspaceID(rawValue: "tools")
-    var state = RuntimeState(
-      config: Config(
-        workspaces: WorkspacesConfig(
-          names: ["dev", tools.rawValue],
-          monitors: [tools.rawValue: 2]
-        )
-      )
-    )
-    state.attachMonitor(monitorID)
-    state.attachMonitor(externalMonitorID)
+    let external = mid(2)
+    var state = makeTwoMonitorState(
+      sourceID: monitorID, targetID: external,
+      config: Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue], monitors: [tools.rawValue: 2])))
     state.monitors[1].activeWorkspace = tools
     let floater = window(67, floating: true)
     try discoverWindow(floater, decision: RuleDecision(), state: &state)
     state.suspendedTiledPlacements[floater.id] = SuspendedTiledPlacement(
-      monitorID: monitorID,
-      workspaceID: state.monitors[0].activeWorkspace,
-      columnIndex: 0,
-      windowIndex: 0,
-      column: Column(window: floater.id, width: .pixels(900))
-    )
-
-    #expect(moveFloatingWindow(floater.id, to: externalMonitorID, state: &state))
-
-    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
-    #expect(state.monitors[0].workspaces[0].focusedLayer == .tiled)
-    #expect(state.monitors[1].workspaces[0].floatingWindows == [floater.id])
-    #expect(state.monitors[1].workspaces[0].focusedLayer == .floating)
-    #expect(state.selectedWindowID(on: externalMonitorID) == floater.id)
-    #expect(state.windows[floater.id]?.monitorID == externalMonitorID)
+      monitorID: monitorID, workspaceID: state.monitors[0].activeWorkspace,
+      columnIndex: 0, windowIndex: 0, column: Column(window: floater.id, width: .pixels(900)))
+    #expect(moveFloatingWindow(floater.id, to: external, state: &state))
+    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty && state.monitors[0].workspaces[0].focusedLayer == .tiled)
+    #expect(state.monitors[1].workspaces[0].floatingWindows == [floater.id] && state.monitors[1].workspaces[0].focusedLayer == .floating)
+    #expect(state.selectedWindowID(on: external) == floater.id && state.windows[floater.id]?.monitorID == external)
     #expect(state.suspendedTiledPlacements[floater.id] == nil)
   }
 
-  private func automaticFloater(_ window: Window) -> Window {
-    var observed = window
-    observed.floating = true
-    observed.floatingOrigin = .automatic
-    return observed
+  private var toolsConfig: Config { Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue])) }
+  private func makeToolsState() -> RuntimeState { makeSingleMonitorState(monitorID, config: toolsConfig) }
+
+  private func makeState(_ windows: [Window], config: Config = Config()) throws -> RuntimeState {
+    var state = makeSingleMonitorState(monitorID, config: config)
+    for w in windows { try discoverWindow(w, decision: RuleDecision(), state: &state) }
+    return state
+  }
+
+  private func automaticFloater(_ w: Window) -> Window {
+    var o = w; o.floating = true; o.floatingOrigin = .automatic; return o
   }
 
   private func window(_ rawValue: UInt64, floating: Bool = false) -> Window {
-    Window(
-      id: WindowID(rawValue: rawValue),
-      appID: "app-\(rawValue)",
-      title: "Window \(rawValue)",
-      frame: Rect(x: 100, y: 100, width: 500, height: 300),
-      monitorID: monitorID,
-      floating: floating
-    )
+    testWindow(
+      rawValue, appID: "app-\(rawValue)", frame: Rect(x: 100, y: 100, width: 500, height: 300),
+      monitorID: monitorID, floating: floating)
   }
 }

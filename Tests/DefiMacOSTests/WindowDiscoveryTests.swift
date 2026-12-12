@@ -35,53 +35,19 @@ struct WindowDiscoveryTests {
   @Test
   func `Transient window omission expires after grace period`() {
     let windowID = WindowID(rawValue: 42)
-    let first = retainedWindowIDsWithinGracePeriod(
-      [windowID],
-      previousDeadlines: [:],
-      now: 10,
-      gracePeriod: 0.75
-    )
-    #expect(first.windowIDs == [windowID])
-    #expect(first.deadlines[windowID] == 10.75)
-
-    let pending = retainedWindowIDsWithinGracePeriod(
-      [windowID],
-      previousDeadlines: first.deadlines,
-      now: 10.7,
-      gracePeriod: 0.75
-    )
-    #expect(pending.windowIDs == [windowID])
-
-    let expired = retainedWindowIDsWithinGracePeriod(
-      [windowID],
-      previousDeadlines: first.deadlines,
-      now: 10.75,
-      gracePeriod: 0.75
-    )
-    #expect(expired.windowIDs.isEmpty)
-    #expect(expired.deadlines.isEmpty)
+    let first = retainedWindowIDsWithinGracePeriod([windowID], previousDeadlines: [:], now: 10, gracePeriod: 0.75)
+    #expect(first.windowIDs == [windowID] && first.deadlines[windowID] == 10.75)
+    #expect(retainedWindowIDsWithinGracePeriod([windowID], previousDeadlines: first.deadlines, now: 10.7, gracePeriod: 0.75).windowIDs == [windowID])
+    let expired = retainedWindowIDsWithinGracePeriod([windowID], previousDeadlines: first.deadlines, now: 10.75, gracePeriod: 0.75)
+    #expect(expired.windowIDs.isEmpty && expired.deadlines.isEmpty)
   }
 
-  @Test(
-    arguments: [
-      (pid_t?(42), pid_t?(7), pid_t?(nil), pid_t?(nil)),
-      (7, 42, 42, 42),
-      (42, nil, nil, 42),
-      (42, 42, nil, 42),
-    ] as [(pid_t?, pid_t?, pid_t?, pid_t?)]
-  )
+  @Test(arguments: [(pid_t?(42), pid_t?(7), pid_t?(nil), pid_t?(nil)), (7, 42, 42, 42), (42, nil, nil, 42), (42, 42, nil, 42)] as [(pid_t?, pid_t?, pid_t?, pid_t?)])
   func `Focused process resolves only from agreeing or verified sources`(
-    accessibilityProcessID: pid_t?,
-    frontmostProcessID: pid_t?,
-    verifiedNativeFocusProcessID: pid_t?,
-    expected: pid_t?
+    accessibilityProcessID: pid_t?, frontmostProcessID: pid_t?, verifiedNativeFocusProcessID: pid_t?, expected: pid_t?
   ) {
-    #expect(
-      consistentFocusedProcessID(
-        accessibilityProcessID: accessibilityProcessID,
-        frontmostProcessID: frontmostProcessID,
-        verifiedNativeFocusProcessID: verifiedNativeFocusProcessID
-      ) == expected)
+    #expect(consistentFocusedProcessID(accessibilityProcessID: accessibilityProcessID,
+      frontmostProcessID: frontmostProcessID, verifiedNativeFocusProcessID: verifiedNativeFocusProcessID) == expected)
   }
 
   @NavigationActor
@@ -167,46 +133,19 @@ struct WindowDiscoveryTests {
   }
 
   static let focusRecoveryCases: [FocusRecoveryCase] = {
-    let mainFrame = Rect(x: 4, y: 34, width: 2_554, height: 1_354)
-    let auxiliaryFrame = Rect(x: 400, y: 300, width: 500, height: 300)
+    let main = Rect(x: 4, y: 34, width: 2_554, height: 1_354), aux = Rect(x: 400, y: 300, width: 500, height: 300)
     return [
-      FocusRecoveryCase(
-        name: "matches unmanaged auxiliary window by frame",
-        target: (auxiliaryFrame, "Preferences"),
-        candidates: [(mainFrame, "Main"), (auxiliaryFrame, "Preferences")],
-        expectedIndex: 1
-      ),
-      FocusRecoveryCase(
-        name: "searches beyond first 32 candidates",
-        target: (auxiliaryFrame, "Preferences"),
-        candidates: Array(
-          repeating: (Rect(x: 0, y: 0, width: 100, height: 100), "Other"),
-          count: 32
-        ) + [(auxiliaryFrame, "Preferences")],
-        expectedIndex: 32
-      ),
-      FocusRecoveryCase(
-        name: "rejects distant accessibility window",
-        target: (auxiliaryFrame, "Preferences"),
-        candidates: [(mainFrame, "Main")],
-        expectedIndex: nil
-      ),
-      FocusRecoveryCase(
-        name: "uses title to break geometry tie",
-        target: (auxiliaryFrame, "Preferences"),
-        candidates: [(auxiliaryFrame, "Main"), (auxiliaryFrame, "Preferences")],
-        expectedIndex: 1
-      ),
+      FocusRecoveryCase(name: "matches unmanaged auxiliary window by frame", target: (aux, "Preferences"), candidates: [(main, "Main"), (aux, "Preferences")], expectedIndex: 1),
+      FocusRecoveryCase(name: "searches beyond first 32 candidates", target: (aux, "Preferences"),
+        candidates: Array(repeating: (Rect(x: 0, y: 0, width: 100, height: 100), "Other"), count: 32) + [(aux, "Preferences")], expectedIndex: 32),
+      FocusRecoveryCase(name: "rejects distant accessibility window", target: (aux, "Preferences"), candidates: [(main, "Main")], expectedIndex: nil),
+      FocusRecoveryCase(name: "uses title to break geometry tie", target: (aux, "Preferences"), candidates: [(aux, "Main"), (aux, "Preferences")], expectedIndex: 1),
     ]
   }()
 
   @Test(arguments: focusRecoveryCases)
   func `Focus recovery selects the closest accessibility window`(_ scenario: FocusRecoveryCase) {
-    #expect(
-      closestFocusRecoveryWindowIndex(
-        target: scenario.target,
-        candidates: scenario.candidates
-      ) == scenario.expectedIndex)
+    #expect(closestFocusRecoveryWindowIndex(target: scenario.target, candidates: scenario.candidates) == scenario.expectedIndex)
   }
 
   @Test
@@ -233,49 +172,19 @@ struct WindowDiscoveryTests {
   }
 
   @Test(arguments: [
-    (kAXWindowRole, Optional("AXDialog"), false, true),
-    (kAXWindowRole, Optional("AXFloatingWindow"), false, true),
-    (kAXWindowRole, Optional("AXSystemDialog"), false, true),
-    (kAXWindowRole, Optional("AXSystemFloatingWindow"), false, true),
-    (kAXSheetRole, nil, false, true),
-    (kAXWindowRole, Optional(kAXStandardWindowSubrole), false, false),
+    (kAXWindowRole, Optional("AXDialog"), false, true), (kAXWindowRole, Optional("AXFloatingWindow"), false, true),
+    (kAXWindowRole, Optional("AXSystemDialog"), false, true), (kAXWindowRole, Optional("AXSystemFloatingWindow"), false, true),
+    (kAXSheetRole, nil, false, true), (kAXWindowRole, Optional(kAXStandardWindowSubrole), false, false),
     (kAXWindowRole, Optional(kAXUnknownSubrole), true, true),
   ])
   func `Window roles select eligible window server layers`(
-    testCase: (
-      role: String,
-      subrole: String?,
-      allowsConfiguredNonzeroLayer: Bool,
-      includesPanel: Bool
-    )
+    testCase: (role: String, subrole: String?, allowsConfiguredNonzeroLayer: Bool, includesPanel: Bool)
   ) {
-    let normal = CGWindowRecord(
-      id: 1,
-      processID: processID,
-      layer: 0,
-      title: "Main",
-      frame: frame
-    )
-    let panel = CGWindowRecord(
-      id: 2,
-      processID: processID,
-      layer: 3,
-      title: "Utility",
-      frame: frame
-    )
-
-    let expected =
-      testCase.includesPanel
-      ? [normal.id, panel.id]
-      : [normal.id]
-
-    #expect(
-      eligibleCGWindowRecords(
-        role: testCase.role,
-        for: testCase.subrole,
-        allowsConfiguredNonzeroLayer: testCase.allowsConfiguredNonzeroLayer,
-        in: [normal, panel]
-      ).map(\.id) == expected)
+    let normal = CGWindowRecord.test(id: 1, processID: processID, title: "Main", frame: frame)
+    let panel = CGWindowRecord.test(id: 2, processID: processID, layer: 3, title: "Utility", frame: frame)
+    #expect(eligibleCGWindowRecords(role: testCase.role, for: testCase.subrole,
+      allowsConfiguredNonzeroLayer: testCase.allowsConfiguredNonzeroLayer, in: [normal, panel]).map(\.id)
+      == (testCase.includesPanel ? [normal.id, panel.id] : [normal.id]))
   }
 
   @Test(arguments: windowClassificationFixtureNames)
@@ -300,75 +209,34 @@ struct WindowDiscoveryTests {
   }
 
   @Test(
-    arguments: [
-      (AXError.cannotComplete, AXError.success),
-      (AXError.success, AXError.cannotComplete),
-    ],
-    [
-      (Optional<WindowDisposition>.none, WindowDisposition.unavailable),
-      (WindowDisposition.tiled, .tiled),
-      (WindowDisposition.floating, .floating),
-    ])
+    arguments: [(AXError.cannotComplete, AXError.success), (AXError.success, AXError.cannotComplete)],
+    [(Optional<WindowDisposition>.none, WindowDisposition.unavailable), (.tiled, .tiled), (.floating, .floating)]
+  )
   func `Transient metadata failure preserves previous disposition`(
-    errors: (closeButton: AXError, sizeSettable: AXError),
-    dispositions: (previous: WindowDisposition?, expected: WindowDisposition)
+    errors: (closeButton: AXError, sizeSettable: AXError), dispositions: (previous: WindowDisposition?, expected: WindowDisposition)
   ) {
-    #expect(
-      fallbackDispositionForTransientWindowMetadata(
-        role: kAXWindowRole,
-        subrole: kAXStandardWindowSubrole,
-        closeButtonError: errors.closeButton,
-        sizeSettableError: errors.sizeSettable,
-        previousDisposition: dispositions.previous
-      ) == dispositions.expected)
+    #expect(fallbackDispositionForTransientWindowMetadata(role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
+      closeButtonError: errors.closeButton, sizeSettableError: errors.sizeSettable,
+      previousDisposition: dispositions.previous) == dispositions.expected)
   }
 
   @Test
   func `Successful metadata does not need a fallback disposition`() {
-    #expect(
-      fallbackDispositionForTransientWindowMetadata(
-        role: kAXWindowRole,
-        subrole: kAXStandardWindowSubrole,
-        closeButtonError: .success,
-        sizeSettableError: .success,
-        previousDisposition: .floating
-      ) == nil)
+    #expect(fallbackDispositionForTransientWindowMetadata(role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
+      closeButtonError: .success, sizeSettableError: .success, previousDisposition: .floating) == nil)
   }
 
   @Test
   func `Unsupported size attribute means fixed size`() {
-    #expect(
-      windowCanResize(
-        sizeSettableError: .attributeUnsupported,
-        isSettable: false
-      ) == false)
-    #expect(
-      windowCanResize(
-        sizeSettableError: .cannotComplete,
-        isSettable: false
-      ))
+    #expect(!windowCanResize(sizeSettableError: .attributeUnsupported, isSettable: false))
+    #expect(windowCanResize(sizeSettableError: .cannotComplete, isSettable: false))
   }
 
   @Test
   func `Transient modal read preserves cached value`() {
-    #expect(
-      resolvedWindowModalState(
-        error: .cannotComplete,
-        observedValue: nil,
-        cachedValue: true
-      ) == true)
-    #expect(
-      resolvedWindowModalState(
-        error: .cannotComplete,
-        observedValue: nil,
-        cachedValue: nil
-      ) == nil)
-    #expect(
-      resolvedWindowModalState(
-        error: .attributeUnsupported,
-        observedValue: nil,
-        cachedValue: true
-      ) == false)
+    #expect(resolvedWindowModalState(error: .cannotComplete, observedValue: nil, cachedValue: true) == true)
+    #expect(resolvedWindowModalState(error: .cannotComplete, observedValue: nil, cachedValue: nil) == nil)
+    #expect(resolvedWindowModalState(error: .attributeUnsupported, observedValue: nil, cachedValue: true) == false)
   }
 
   @Test(arguments: [(true, true, true), (true, false, false), (false, true, false)])
@@ -520,24 +388,9 @@ struct NativeWindowTabDiscoveryTests {
 
   @Test
   func `Only a title bar tab group is treated as native window tabs`() {
-    #expect(
-      nativeTabGroupFrameIsInWindowChrome(
-        Rect(x: 100, y: 72, width: 1_200, height: 28),
-        windowFrame: frame
-      )
-    )
-    #expect(
-      nativeTabGroupFrameIsInWindowChrome(
-        Rect(x: 243, y: 92, width: 1_057, height: 28),
-        windowFrame: frame
-      )
-    )
-    #expect(
-      nativeTabGroupFrameIsInWindowChrome(
-        Rect(x: 140, y: 240, width: 600, height: 40),
-        windowFrame: frame
-      ) == false
-    )
+    #expect(nativeTabGroupFrameIsInWindowChrome(Rect(x: 100, y: 72, width: 1_200, height: 28), windowFrame: frame))
+    #expect(nativeTabGroupFrameIsInWindowChrome(Rect(x: 243, y: 92, width: 1_057, height: 28), windowFrame: frame))
+    #expect(!nativeTabGroupFrameIsInWindowChrome(Rect(x: 140, y: 240, width: 600, height: 40), windowFrame: frame))
   }
 }
 

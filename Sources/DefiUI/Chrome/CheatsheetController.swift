@@ -24,10 +24,7 @@ public final class CheatsheetController {
   }
 
   public func show(on monitorID: MonitorID?) {
-    guard let screen = NSScreen.screens.first(where: {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
-        .uint64Value == monitorID?.rawValue
-    }) ?? NSScreen.main else { return }
+    guard let screen = screenForMonitor(monitorID) ?? NSScreen.main else { return }
     panel?.close()
     panel = nil
     let bounds = screen.visibleFrame
@@ -63,23 +60,11 @@ public final class CheatsheetController {
     }
     idle?.panel.close()
     idle = nil
-    // With a screen, the content rect is relative to that screen's origin.
-    let panel = CheatsheetPanel(
-      contentRect: frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false, screen: screen
+    let panel = ChromeHUDPanel(
+      contentRect: frame,
+      title: "Defi keyboard shortcuts",
+      accessibilityLabel: "Defi keyboard shortcuts"
     )
-    panel.title = "Defi keyboard shortcuts"
-    panel.setAccessibilityLabel(panel.title)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
-    panel.animationBehavior = .none
-    panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     self.panel = panel
     // Building the SwiftUI panel is the opening's main cost; the probe names it.
     let hosting = MotionSignpost.cause("chrome") {
@@ -181,11 +166,6 @@ public final class CheatsheetController {
   private var animates: Bool {
     config.animation.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
-}
-
-private final class CheatsheetPanel: NSPanel {
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
 }
 
 struct ShortcutGroup: Equatable {

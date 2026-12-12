@@ -46,7 +46,7 @@ extension Daemon {
       platform.cursorWarpFrameIsReady(for: windowID)
       ? cursorWarpInputTimestamp
       : nil
-    submittedCommandFocusRequestID = platform.focus(
+    let requestID = platform.focus(
       windowID,
       unlessUserInputAfter: focusInputTimestamp,
       cursorWarpUnlessPointerMovedAfter: committedCursorWarpInputTimestamp,
@@ -96,9 +96,7 @@ extension Daemon {
           ),
           result: result
         )
-        self.submittedCommandFocusRequestID = nil
-        self.submittedCommandFocusRequestTimestamp = nil
-        self.submittedCommandFocusRecoveryGeneration = nil
+        self.submittedCommandFocusSlot.clear()
         if case .selectionChanged(let monitorID) = effect {
           self.activeMonitorID = monitorID
           self.needsDesktopSync = true
@@ -106,9 +104,7 @@ extension Daemon {
         }
       }
     )
-    submittedCommandFocusRequestTimestamp =
-      submittedCommandFocusRequestID == nil ? nil : focusInputTimestamp
-    submittedCommandFocusRecoveryGeneration = nil
+    submittedCommandFocusSlot.record(requestID, timestamp: focusInputTimestamp)
   }
 
   func commitWorkspaceCommandFocus(
@@ -134,9 +130,7 @@ extension Daemon {
       ),
       result: result
     )
-    submittedWorkspaceFocusRequestID = nil
-    submittedWorkspaceFocusRequestTimestamp = nil
-    submittedWorkspaceFocusRecoveryGeneration = nil
+    submittedWorkspaceFocusSlot.clear()
     guard case .selectionChanged = effect else { return }
     activeMonitorID = request.monitorID
     updateMenuBar()

@@ -66,9 +66,7 @@ struct FrameSettlementVerificationTests {
     reads.revealsNewWindow = false
     reads.failsProcess = nil
     let coordinator = AXFrameCoordinator(accessibilityWriter: accessibilityWriter(reads: reads, timeout: timeout))
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: coordinator) }
-    }
+    let platform = makeTestPlatform(frameCoordinator: coordinator)
     let engine = platform.snapshotEngine
     let start = ProcessInfo.processInfo.systemUptime
     reads.state.withLock { $0.now = start }
@@ -119,10 +117,30 @@ struct FrameSettlementVerificationTests {
     }
   }
 
-  @MainActor private func apply(_ frame: Rect, id: WindowID, platform: MacOSPlatform) async {
+  private func setNow(_ now: Double, reads: DiscoveryReadFixture) {
+    reads.state.withLock { $0.now = now }
+  }
+
+  private func frame(of id: WindowID, in reads: DiscoveryReadFixture) -> Rect? {
+    reads.windowsByHash.values.first { $0.id == id }?.frame
+  }
+
+  private func snap(_ engine: SnapshotEngine, force: Bool = false) -> DesktopSnapshot {
+    engine.snapshot(config: Config(), forceFullWindowRefresh: force)
+  }
+
+  @MainActor private func apply(
+    _ assignments: [FrameAssignment], platform: MacOSPlatform,
+    positionsOnly: Bool = true, hiddenWindowIDs: Set<WindowID> = [], drain: Bool = true
+  ) async {
     platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: id, frame: frame)], positionsOnly: true, updateVisibility: false)
-    platform.frameCoordinator.drain()
+    await platform.apply(assignments, hiddenWindowIDs: hiddenWindowIDs,
+      positionsOnly: positionsOnly, updateVisibility: false)
+    if drain { platform.frameCoordinator.drain() }
+  }
+
+  @MainActor private func apply(_ frame: Rect, id: WindowID, platform: MacOSPlatform) async {
+    await apply([FrameAssignment(windowID: id, frame: frame)], platform: platform)
   }
 
   @MainActor @Test(arguments: [false, true])
@@ -130,33 +148,28 @@ struct FrameSettlementVerificationTests {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
     let engine = platform.snapshotEngine
-    reads.state.withLock { $0.now = start + 0.2 }
+    setNow(start + 0.2, reads: reads)
     setFrame(earlyMatch ? target : rollback, id: id, reads: reads)
     engine.recordObservation(.frame, processID: 41, windowID: id)
-    let early = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let early = snap(engine)
     #expect(early.windows.first { $0.id == id }?.frame == (earlyMatch ? target : rollback))
-    #expect(early.targetMismatches.isEmpty)
-    #expect(platform.nextFrameCommitVerificationAt == start + 0.8)
+    #expect(early.targetMismatches.isEmpty && platform.nextFrameCommitVerificationAt == start + 0.8)
     setFrame(rollback, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 0.9 }
+    setNow(start + 0.9, reads: reads)
     #expect(platform.requestDueFrameCommitVerification(now: start + 0.9))
     #expect(!platform.requestDueFrameCommitVerification(now: start + 0.9))
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(final.freshFrameObservationIDs.contains(id))
+    let final = snap(engine)
+    #expect(final.freshFrameObservationIDs.contains(id) && final.externallyChangedFrames.isEmpty)
     #expect(final.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
     #expect(engine.pendingFrameCorrections[id] == rollback)
-    #expect(final.externallyChangedFrames.isEmpty)
-    let cached = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let cached = snap(engine)
     #expect(cached.windows.first { $0.id == id }?.frame == rollback)
-    #expect(engine.pendingFrameCorrections[id] == rollback)
-    #expect(engine.pendingFrameDebtWindowIDs.contains(id))
+    #expect(engine.pendingFrameCorrections[id] == rollback && engine.pendingFrameDebtWindowIDs.contains(id))
     await apply(target, id: id, platform: platform)
-    reads.state.withLock { $0.now = start + 1.8 }
-    let verified = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(verified.windows.first { $0.id == id }?.frame == Rect(x: 2, y: 37, width: 752, height: 902))
-    #expect(verified.targetMismatches.isEmpty)
-    #expect(engine.frameCommitExpectations[id] == nil)
-    #expect(!engine.pendingFrameDebtWindowIDs.contains(id))
+    setNow(start + 1.8, reads: reads)
+    let verified = snap(engine)
+    #expect(verified.windows.first { $0.id == id }?.frame == target && verified.targetMismatches.isEmpty)
+    #expect(engine.frameCommitExpectations[id] == nil && !engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
   @MainActor @Test func writtenWindowIsVerifiedBeforeQuarantineAndAgainAtDeadline() async throws {
@@ -165,53 +178,41 @@ struct FrameSettlementVerificationTests {
     let engine = platform.snapshotEngine
     let early = try #require(platform.nextFrameCommitVerificationAt)
     #expect(early < start + 0.8)
-    reads.state.withLock { $0.now = early }
-    let verified = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(verified.freshFrameObservationIDs.contains(id))
-    #expect(engine.observedFrameCommitCount == 1)
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0)
+    setNow(early, reads: reads)
+    #expect(snap(engine).freshFrameObservationIDs.contains(id))
+    #expect(engine.observedFrameCommitCount == 1 && engine.frameCommitExpectations[id]?.verificationAttempts == 0)
     #expect(platform.nextFrameCommitVerificationAt == start + 0.8)
   }
 
   @MainActor @Test func widthChangeAndSilentSiblingRollbackConvergeTogether() async {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let engine = platform.snapshotEngine
-    let sibling = WindowID(rawValue: 4102)
+    let engine = platform.snapshotEngine, sibling = WindowID(rawValue: 4102)
     let resized = Rect(x: 2, y: 37, width: 600, height: 902)
     let siblingTarget = Rect(x: 618, y: 37, width: 752, height: 902)
     let siblingRollback = Rect(x: 641, y: 37, width: 752, height: 902)
     let assignments = [FrameAssignment(windowID: id, frame: resized),
       FrameAssignment(windowID: sibling, frame: siblingTarget)]
-    reads.state.withLock { $0.now = start + 0.1 }
-    platform.frameCoordinator.running = true
-    await platform.apply(assignments, updateVisibility: false)
-    platform.frameCoordinator.drain()
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == resized)
-    #expect(reads.windowsByHash.values.first { $0.id == sibling }?.frame == siblingTarget)
+    setNow(start + 0.1, reads: reads)
+    await apply(assignments, platform: platform, positionsOnly: false)
+    #expect(frame(of: id, in: reads) == resized && frame(of: sibling, in: reads) == siblingTarget)
     setFrame(siblingRollback, id: sibling, reads: reads)
-    reads.state.withLock { $0.now = start + 0.3 }
+    setNow(start + 0.3, reads: reads)
     engine.recordObservation(.frame, processID: 41, windowID: sibling)
-    let early = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(early.windows.first { $0.id == sibling }?.frame == siblingRollback)
-    #expect(early.targetMismatches.isEmpty)
-    reads.state.withLock { $0.now = start + 1 }
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let early = snap(engine)
+    #expect(early.windows.first { $0.id == sibling }?.frame == siblingRollback && early.targetMismatches.isEmpty)
+    setNow(start + 1, reads: reads)
+    let final = snap(engine)
     #expect(final.windows.first { $0.id == id }?.frame == resized)
     #expect(final.targetMismatches == [FrameMismatch(windowID: sibling, actual: siblingRollback, target: siblingTarget)])
-    #expect(engine.pendingFrameCorrections == [sibling: siblingRollback])
-    #expect(engine.pendingFrameDebtWindowIDs == [sibling])
-    platform.frameCoordinator.running = true
-    await platform.apply(assignments, updateVisibility: false)
-    platform.frameCoordinator.drain()
-    reads.state.withLock { $0.now = start + 2 }
-    let corrected = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    #expect(engine.pendingFrameCorrections == [sibling: siblingRollback] && engine.pendingFrameDebtWindowIDs == [sibling])
+    await apply(assignments, platform: platform, positionsOnly: false)
+    setNow(start + 2, reads: reads)
+    let corrected = snap(engine)
     #expect(corrected.windows.first { $0.id == id }?.frame == resized)
     #expect(corrected.windows.first { $0.id == sibling }?.frame == siblingTarget)
-    #expect(corrected.targetMismatches.isEmpty)
-    #expect(engine.pendingFrameCorrections.isEmpty)
-    #expect(engine.pendingFrameDebtWindowIDs.isEmpty)
-    #expect(engine.frameCommitExpectations.isEmpty)
+    #expect(corrected.targetMismatches.isEmpty && engine.pendingFrameCorrections.isEmpty)
+    #expect(engine.pendingFrameDebtWindowIDs.isEmpty && engine.frameCommitExpectations.isEmpty)
   }
 
   @MainActor @Test(arguments: [true, false])
@@ -220,20 +221,15 @@ struct FrameSettlementVerificationTests {
     defer { withExtendedLifetime(platform) {} }
     let engine = platform.snapshotEngine
     if earlyObservation {
-      reads.state.withLock { $0.now = start + 0.2 }
+      setNow(start + 0.2, reads: reads)
       engine.recordObservation(.frame, processID: 41, windowID: id)
-      let early = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-      #expect(early.windows.first { $0.id == id }?.frame == target)
-      #expect(engine.frameCommitExpectations[id] != nil)
+      #expect(snap(engine).windows.first { $0.id == id }?.frame == target && engine.frameCommitExpectations[id] != nil)
     }
-    reads.state.withLock { $0.now = start + 0.9 }
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(final.windows.first { $0.id == id }?.frame == target)
-    #expect(final.freshFrameObservationIDs == [id])
-    #expect(final.targetMismatches.isEmpty)
-    #expect(engine.observedFrameCommitCount == 1)
-    #expect(engine.frameCommitExpectations[id] == nil)
-    #expect(!engine.pendingFrameDebtWindowIDs.contains(id))
+    setNow(start + 0.9, reads: reads)
+    let final = snap(engine)
+    #expect(final.windows.first { $0.id == id }?.frame == target && final.freshFrameObservationIDs == [id])
+    #expect(final.targetMismatches.isEmpty && engine.observedFrameCommitCount == 1)
+    #expect(engine.frameCommitExpectations[id] == nil && !engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
   @MainActor @Test func readStartingBeforeDeadlineCannotVerifyAfterDeadline() async {
@@ -250,14 +246,11 @@ struct FrameSettlementVerificationTests {
       return result
     }
     engine.discoveryMeasurementAccess = access
-    reads.state.withLock { $0.now = start + 0.7 }
+    setNow(start + 0.7, reads: reads)
     engine.recordObservation(.frame, processID: 41, windowID: id)
-    let crossing = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(crossing.windows.first { $0.id == id }?.frame == target)
-    #expect(engine.frameCommitExpectations[id] != nil)
+    #expect(snap(engine).windows.first { $0.id == id }?.frame == target && engine.frameCommitExpectations[id] != nil)
     setFrame(rollback, id: id, reads: reads)
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(final.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
+    #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
   }
 
   /// Chromium can omit an on-screen window from its AX list or fail its attribute reads.
@@ -271,18 +264,15 @@ struct FrameSettlementVerificationTests {
       reads.windowLists[41]?.removeAll { CFEqual($0, element) }
     } else {
       var failedAccess = engine.discoveryMeasurementAccess!
-      failedAccess.windowAttributes = { _, _ in
-        AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)
-      }
+      failedAccess.windowAttributes = { _, _ in AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil) }
       engine.discoveryMeasurementAccess = failedAccess
     }
     if !moved { setFrame(rollback, id: id, reads: reads) }
-    reads.state.withLock { $0.now = start + 0.9 }
+    setNow(start + 0.9, reads: reads)
     engine.recordObservation(.windows, processID: 41)
-    let retained = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let retained = snap(engine)
     #expect(retained.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
-    #expect(!retained.freshFrameObservationIDs.contains(id))
-    #expect(engine.frameCommitExpectations[id] == nil)
+    #expect(!retained.freshFrameObservationIDs.contains(id) && engine.frameCommitExpectations[id] == nil)
     #expect(engine.pendingFrameCorrections[id] == (moved ? nil : rollback))
     #expect(engine.pendingFrameDebtWindowIDs.contains(id) == !moved)
   }
@@ -296,13 +286,11 @@ struct FrameSettlementVerificationTests {
       let read = try #require(engine.captureFrameCommitReads()[id])
       engine.finishFrameCommitReads([id: read], attemptedWindowIDs: [], now: start + time)
     }
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0)
-    #expect(platform.nextFrameCommitVerificationAt != nil)
+    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0 && platform.nextFrameCommitVerificationAt != nil)
     #expect(engine.requestDueFrameCommitVerification(now: start + 5))
     let late = try #require(engine.captureFrameCommitReads()[id])
     engine.finishFrameCommitReads([id: late], attemptedWindowIDs: [], now: start + 5)
-    #expect(engine.frameCommitExpectations[id]?.verification == .watchdog)
-    #expect(platform.nextFrameCommitVerificationAt == nil)
+    #expect(engine.frameCommitExpectations[id]?.verification == .watchdog && platform.nextFrameCommitVerificationAt == nil)
   }
 
   @MainActor @Test func exhaustedVerificationDoesNotForceUnrelatedSnapshots() async throws {
@@ -314,23 +302,20 @@ struct FrameSettlementVerificationTests {
       let read = try #require(engine.captureFrameCommitReads()[id])
       engine.finishFrameCommitReads([id: read], attemptedWindowIDs: [id], now: start + time)
     }
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 3)
-    #expect(platform.nextFrameCommitVerificationAt == nil)
+    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 3 && platform.nextFrameCommitVerificationAt == nil)
     #expect(engine.retainedWindowIDs.isEmpty)
     setFrame(rollback, id: id, reads: reads)
     let calls = reads.state.withLock { $0.attributeCalls }
-    reads.state.withLock { $0.now = start + 2.3 }
-    let cached = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    setNow(start + 2.3, reads: reads)
+    let cached = snap(engine)
     #expect(cached.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
-    #expect(cached.freshFrameObservationIDs.isEmpty)
-    #expect(reads.state.withLock { $0.attributeCalls } == calls)
+    #expect(cached.freshFrameObservationIDs.isEmpty && reads.state.withLock { $0.attributeCalls } == calls)
     #expect(engine.frameCommitExpectations[id]?.verification == .watchdog)
-    reads.state.withLock { $0.now = start + 30 }
-    let watchdog = engine.snapshot(config: Config(), forceFullWindowRefresh: true)
+    setNow(start + 30, reads: reads)
+    let watchdog = snap(engine, force: true)
     #expect(watchdog.windows.first { $0.id == id }?.frame == rollback)
     #expect(watchdog.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
-    #expect(engine.pendingFrameCorrections[id] == rollback)
-    #expect(engine.pendingFrameDebtWindowIDs.contains(id))
+    #expect(engine.pendingFrameCorrections[id] == rollback && engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
   @MainActor @Test func deferredReadDoesNotSpendVerificationAttempts() async {
@@ -338,39 +323,33 @@ struct FrameSettlementVerificationTests {
     defer { withExtendedLifetime(platform) {} }
     let engine = platform.snapshotEngine
     setFrame(rollback, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 0.9 }
+    setNow(start + 0.9, reads: reads)
     let moving = Mutex(true)
     engine.overlayMoving = { moving.withLock { $0 } }
-    let deferred = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let deferred = snap(engine)
     #expect(deferred.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
     #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0)
     moving.withLock { $0 = false }
-    reads.state.withLock { $0.now = start + 1.2 }
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(final.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
+    setNow(start + 1.2, reads: reads)
+    #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
   }
 
   @MainActor @Test func reissuedTargetAgainstAMinimumWidthIsOnlyObservedAtItsDeadline() async {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let engine = platform.snapshotEngine
-    let clamped = Rect(x: 2, y: 37, width: 772, height: 902)
+    let engine = platform.snapshotEngine, clamped = Rect(x: 2, y: 37, width: 772, height: 902)
     setFrame(clamped, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 0.9 }
-    let first = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(first.targetMismatches == [FrameMismatch(windowID: id, actual: clamped, target: target)])
-    reads.state.withLock { $0.now = start + 1 }
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: id, frame: target)], updateVisibility: false)
-    platform.frameCoordinator.drain()
+    setNow(start + 0.9, reads: reads)
+    #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: clamped, target: target)])
+    setNow(start + 1, reads: reads)
+    await apply([FrameAssignment(windowID: id, frame: target)], platform: platform, positionsOnly: false)
     setFrame(clamped, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 1.2 }
+    setNow(start + 1.2, reads: reads)
     engine.recordObservation(.frame, processID: 41, windowID: id)
-    let early = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(early.targetMismatches == [])
-    #expect(early.freshFrameObservationIDs == [])
-    reads.state.withLock { $0.now = start + 1.9 }
-    let deadline = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    let early = snap(engine)
+    #expect(early.targetMismatches.isEmpty && early.freshFrameObservationIDs.isEmpty)
+    setNow(start + 1.9, reads: reads)
+    let deadline = snap(engine)
     #expect(deadline.freshFrameObservationIDs == [id])
     #expect(deadline.targetMismatches == [FrameMismatch(windowID: id, actual: clamped, target: target)])
   }
@@ -378,54 +357,46 @@ struct FrameSettlementVerificationTests {
   @MainActor @Test func anotherProcessCommitDoesNotCancelOrRefreshThisWindowsSibling() async {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let engine = platform.snapshotEngine
-    let other = WindowID(rawValue: 4103)
+    let engine = platform.snapshotEngine, other = WindowID(rawValue: 4103)
     let otherTarget = Rect(x: 3000, y: 37, width: 752, height: 902)
     engine.targetFrames[other] = otherTarget
     engine.registerFrameCommit(FrameCommitExpectation(commitID: 999, from: otherTarget,
       target: otherTarget, issuedAt: start + 0.1, deadline: start + 2, observedAt: nil), for: other)
     setFrame(rollback, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 0.9 }
-    let first = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    setNow(start + 0.9, reads: reads)
+    let first = snap(engine)
     #expect(first.freshFrameObservationIDs == [id])
     #expect(first.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: target)])
     #expect(engine.frameCommitExpectations[other]?.target == otherTarget)
     #expect(first.windows.first { $0.id.rawValue == 4102 }?.frame == Rect(x: 2000, y: 37, width: 752, height: 902))
-    reads.state.withLock { $0.now = start + 2.1 }
-    let second = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(second.freshFrameObservationIDs == [other])
-    #expect(second.windows.first { $0.id == other }?.frame == otherTarget)
-    #expect(engine.frameCommitExpectations[other] == nil)
-    #expect(engine.pendingFrameCorrections[id] == rollback)
+    setNow(start + 2.1, reads: reads)
+    let second = snap(engine)
+    #expect(second.freshFrameObservationIDs == [other] && second.windows.first { $0.id == other }?.frame == otherTarget)
+    #expect(engine.frameCommitExpectations[other] == nil && engine.pendingFrameCorrections[id] == rollback)
   }
 
   @MainActor @Test func pendingWriteDefersVerificationWithoutSpendingRetryAndSiblingStillSettles() async {
     let (platform, reads, id, start) = await fixture()
     defer { platform.frameCoordinator.drain() }
-    let engine = platform.snapshotEngine
-    let sibling = WindowID(rawValue: 4102)
+    let engine = platform.snapshotEngine, sibling = WindowID(rawValue: 4102)
     let siblingTarget = Rect(x: 2000, y: 37, width: 752, height: 902)
     let nextTarget = Rect(x: 8, y: 37, width: 752, height: 902)
-    reads.state.withLock { $0.now = start + 0.1 }
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: id, frame: nextTarget),
-      FrameAssignment(windowID: sibling, frame: siblingTarget)], positionsOnly: true, updateVisibility: false)
+    setNow(start + 0.1, reads: reads)
+    await apply([FrameAssignment(windowID: id, frame: nextTarget),
+      FrameAssignment(windowID: sibling, frame: siblingTarget)], platform: platform, drain: false)
     engine.registerFrameCommit(FrameCommitExpectation(commitID: 999, from: siblingTarget,
       target: siblingTarget, issuedAt: start, deadline: start + 0.8, observedAt: nil), for: sibling)
     #expect(platform.frameCoordinator.pendingWindowIDs == [id])
-    reads.state.withLock { $0.now = start + 1 }
-    let waiting = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(waiting.windows.first { $0.id == id }?.frame == target)
-    #expect(waiting.windows.first { $0.id == sibling }?.frame == siblingTarget)
-    #expect(waiting.targetMismatches.isEmpty)
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0)
+    setNow(start + 1, reads: reads)
+    let waiting = snap(engine)
+    #expect(waiting.windows.first { $0.id == id }?.frame == target && waiting.windows.first { $0.id == sibling }?.frame == siblingTarget)
+    #expect(waiting.targetMismatches.isEmpty && engine.frameCommitExpectations[id]?.verificationAttempts == 0)
     #expect(engine.frameCommitExpectations[sibling] == nil)
     platform.frameCoordinator.drain()
-    reads.state.withLock { $0.now = start + 1.5 }
-    let final = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
+    setNow(start + 1.5, reads: reads)
+    let final = snap(engine)
     #expect(final.windows.first { $0.id == id }?.frame == nextTarget)
-    #expect(engine.frameCommitExpectations[id] == nil)
-    #expect(!engine.pendingFrameDebtWindowIDs.contains(id))
+    #expect(engine.frameCommitExpectations[id] == nil && !engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
   /// A slow app moves its window after the write timed out: the next horizontal move must
@@ -434,8 +405,7 @@ struct FrameSettlementVerificationTests {
     let timeout = MessagingTimeout()
     let (platform, reads, id, _) = await fixture(timeout: timeout)
     defer { withExtendedLifetime(platform) {} }
-    let parked = Rect(x: 3999, y: 37, width: 752, height: 902)
-    let shown = Rect(x: 760, y: 37, width: 752, height: 902)
+    let parked = Rect(x: 3999, y: 37, width: 752, height: 902), shown = Rect(x: 760, y: 37, width: 752, height: 902)
     func move(_ frame: Rect) async {
       platform.frameCoordinator.running = true
       await platform.apply([FrameAssignment(windowID: id, frame: frame)],
@@ -444,12 +414,10 @@ struct FrameSettlementVerificationTests {
       platform.frameCoordinator.drain()
     }
     await move(parked)
-    timeout.active.withLock { $0 = true }
-    await move(shown)
-    timeout.active.withLock { $0 = false }
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == shown)
+    timeout.active.withLock { $0 = true }; await move(shown); timeout.active.withLock { $0 = false }
+    #expect(frame(of: id, in: reads) == shown)
     await move(parked)
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
+    #expect(frame(of: id, in: reads) == parked)
   }
 
   /// A slow app applies a superseded write after it timed out, and the layout parking the
@@ -459,50 +427,31 @@ struct FrameSettlementVerificationTests {
     let timeout = MessagingTimeout()
     let (platform, reads, sibling, _) = await fixture(timeout: timeout)
     defer { withExtendedLifetime(platform) {} }
-    let id = WindowID(rawValue: 4102)
-    let parked = Rect(x: 3999, y: 37, width: 752, height: 902)
-    let shown = Rect(x: 760, y: 37, width: 752, height: 902)
-    let siblingMoved = Rect(x: 1520, y: 37, width: 752, height: 902)
+    let id = WindowID(rawValue: 4102), parked = Rect(x: 3999, y: 37, width: 752, height: 902)
+    let shown = Rect(x: 760, y: 37, width: 752, height: 902), siblingMoved = Rect(x: 1520, y: 37, width: 752, height: 902)
     @Sendable func layout(_ siblingFrame: Rect, _ frame: Rect) {
-      NavigationActor.shared.queue.sync {
-        NavigationActor.assumeIsolated {
-          platform.apply([FrameAssignment(windowID: sibling, frame: siblingFrame),
-            FrameAssignment(windowID: id, frame: frame)],
-            hiddenWindowIDs: frame == parked ? [id] : [], positionsOnly: true, updateVisibility: false)
-        }
+      onNavigationActor {
+        platform.apply([FrameAssignment(windowID: sibling, frame: siblingFrame), FrameAssignment(windowID: id, frame: frame)],
+          hiddenWindowIDs: frame == parked ? [id] : [], positionsOnly: true, updateVisibility: false)
       }
     }
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: sibling, frame: target),
-      FrameAssignment(windowID: id, frame: parked)],
-      hiddenWindowIDs: [id], positionsOnly: true, updateVisibility: false)
-    platform.frameCoordinator.drain()
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
+    await apply([FrameAssignment(windowID: sibling, frame: target), FrameAssignment(windowID: id, frame: parked)],
+      platform: platform, hiddenWindowIDs: [id])
+    #expect(frame(of: id, in: reads) == parked)
 
     let planned = Mutex(Set<WindowID>())
     timeout.afterMove.withLock {
       $0 = { moved, point in
         guard planned.withLock({ $0.insert(moved).inserted }) else { return nil }
-        if moved == id, point.x == shown.x {
-          // While the window's write to `shown` is in flight, a layout parks it again.
-          layout(siblingMoved, parked)
-          return false
-        }
-        if moved == sibling, point.x == siblingMoved.x {
-          // That layout is superseded while writing the sibling, before reaching the window.
-          layout(siblingMoved, parked)
-          return true
-        }
+        if moved == id, point.x == shown.x { layout(siblingMoved, parked); return false }
+        if moved == sibling, point.x == siblingMoved.x { layout(siblingMoved, parked); return true }
         return nil
       }
     }
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: sibling, frame: target),
-      FrameAssignment(windowID: id, frame: shown)], positionsOnly: true, updateVisibility: false)
-    platform.frameCoordinator.drain()
+    await apply([FrameAssignment(windowID: sibling, frame: target), FrameAssignment(windowID: id, frame: shown)],
+      platform: platform)
     #expect(planned.withLock { $0 } == [id, sibling])
-    #expect(reads.windowsByHash.values.first { $0.id == sibling }?.frame == siblingMoved)
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == parked)
+    #expect(frame(of: sibling, in: reads) == siblingMoved && frame(of: id, in: reads) == parked)
   }
 
   /// A window entering the strip whose queued write a newer layout superseded keeps
@@ -510,59 +459,42 @@ struct FrameSettlementVerificationTests {
   @MainActor @Test func supersededWriteIsReissuedWhenTheNextLayoutKeepsItsTarget() async {
     let (platform, reads, id, _) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let sibling = WindowID(rawValue: 4102)
-    let entered = Rect(x: 760, y: 37, width: 752, height: 902)
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: id, frame: entered),
-      FrameAssignment(windowID: sibling, frame: Rect(x: 1520, y: 37, width: 752, height: 902))],
-      positionsOnly: true, updateVisibility: false)
-    await platform.apply([FrameAssignment(windowID: id, frame: entered),
-      FrameAssignment(windowID: sibling, frame: Rect(x: 1530, y: 37, width: 752, height: 902))],
-      positionsOnly: true, updateVisibility: false)
-    platform.frameCoordinator.drain()
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == entered)
+    let sibling = WindowID(rawValue: 4102), entered = Rect(x: 760, y: 37, width: 752, height: 902)
+    await apply([FrameAssignment(windowID: id, frame: entered),
+      FrameAssignment(windowID: sibling, frame: Rect(x: 1520, y: 37, width: 752, height: 902))], platform: platform, drain: false)
+    await apply([FrameAssignment(windowID: id, frame: entered),
+      FrameAssignment(windowID: sibling, frame: Rect(x: 1530, y: 37, width: 752, height: 902))], platform: platform)
+    #expect(frame(of: id, in: reads) == entered)
   }
 
   /// A layout turning back before the queued write ran must still write the target it returns to.
   @MainActor @Test func reversalBeforeAQueuedWriteRunsWritesTheReturnTarget() async {
     let (platform, reads, id, _) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let sibling = Rect(x: 1520, y: 37, width: 752, height: 902)
-    let shown = Rect(x: 760, y: 37, width: 752, height: 902)
+    let sibling = Rect(x: 1520, y: 37, width: 752, height: 902), shown = Rect(x: 760, y: 37, width: 752, height: 902)
     let away = Rect(x: 8, y: 37, width: 752, height: 902)
-    platform.frameCoordinator.running = true
-    await platform.apply([FrameAssignment(windowID: id, frame: shown),
-      FrameAssignment(windowID: WindowID(rawValue: 4102), frame: sibling)],
-      positionsOnly: true, updateVisibility: false)
-    platform.frameCoordinator.drain()
-    platform.frameCoordinator.running = true
-    for frame in [away, shown] {
-      await platform.apply([FrameAssignment(windowID: id, frame: frame),
-        FrameAssignment(windowID: WindowID(rawValue: 4102), frame: sibling)],
-        positionsOnly: true, updateVisibility: false)
+    await apply([FrameAssignment(windowID: id, frame: shown),
+      FrameAssignment(windowID: WindowID(rawValue: 4102), frame: sibling)], platform: platform)
+    for rect in [away, shown] {
+      await apply([FrameAssignment(windowID: id, frame: rect),
+        FrameAssignment(windowID: WindowID(rawValue: 4102), frame: sibling)], platform: platform, drain: false)
     }
     platform.frameCoordinator.drain()
-    #expect(reads.windowsByHash.values.first { $0.id == id }?.frame == shown)
+    #expect(frame(of: id, in: reads) == shown)
   }
 
   @MainActor @Test(arguments: ["input", "process-event", "same-target", "new-target"])
   func supersededReadCannotRetireOrCorrectCurrentCommit(cause: String) async throws {
     let (platform, reads, id, start) = await fixture()
     defer { withExtendedLifetime(platform) {} }
-    let engine = platform.snapshotEngine
-    let originalExpectation = try #require(engine.frameCommitExpectations[id])
+    let engine = platform.snapshotEngine, originalExpectation = try #require(engine.frameCommitExpectations[id])
     let nextTarget = cause == "new-target" ? Rect(x: 8, y: 37, width: 752, height: 902) : target
     let once = Mutex(false)
     var access = engine.discoveryMeasurementAccess!
     let attributes = access.windowAttributes
     access.windowAttributes = { @Sendable element, pid in
       let result = attributes(element, pid)
-      let first = once.withLock { value in
-        if value { return false }
-        value = true
-        return true
-      }
-      if first {
+      if once.withLock({ value in let first = !value; value = true; return first }) {
         switch cause {
         case "input": engine.userInputTracker.invalidate(at: start + 1)
         case "process-event": engine.recordObservation(.frame, processID: pid, windowID: id)
@@ -577,17 +509,12 @@ struct FrameSettlementVerificationTests {
     }
     engine.discoveryMeasurementAccess = access
     setFrame(rollback, id: id, reads: reads)
-    reads.state.withLock { $0.now = start + 0.9 }
-    let stale = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(stale.targetMismatches.isEmpty)
-    #expect(engine.pendingFrameCorrections[id] == nil)
-    #expect(engine.frameCommitExpectations[id]?.target == nextTarget)
-    #expect(engine.frameCommitExpectations[id]?.verificationAttempts == 0)
-    reads.state.withLock { $0.now = start + 1.8 }
-    let current = engine.snapshot(config: Config(), forceFullWindowRefresh: false)
-    #expect(current.targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: nextTarget)])
-    #expect(engine.pendingFrameCorrections[id] == rollback)
-    #expect(engine.pendingFrameDebtWindowIDs.contains(id))
+    setNow(start + 0.9, reads: reads)
+    #expect(snap(engine).targetMismatches.isEmpty && engine.pendingFrameCorrections[id] == nil)
+    #expect(engine.frameCommitExpectations[id]?.target == nextTarget && engine.frameCommitExpectations[id]?.verificationAttempts == 0)
+    setNow(start + 1.8, reads: reads)
+    #expect(snap(engine).targetMismatches == [FrameMismatch(windowID: id, actual: rollback, target: nextTarget)])
+    #expect(engine.pendingFrameCorrections[id] == rollback && engine.pendingFrameDebtWindowIDs.contains(id))
   }
 
   @MainActor @Test(arguments: ["withdraw", "element", "pid", "application", "hidden", "destroy", "terminate", "session", "display"])

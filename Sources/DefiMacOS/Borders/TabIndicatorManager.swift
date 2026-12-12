@@ -107,21 +107,10 @@ private final class TabIndicatorPanel {
   var isHovered: Bool { placement != nil && view.hovered != nil }
 
   init(onSelect: @escaping (WindowID) -> Void, onHover: @escaping (TabRailHover?) -> Void) {
-    panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false)
-    view = TabIndicatorView(onSelect: onSelect, onHover: onHover)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.level = .normal
     // Recordings and screen sharing show it, as they show the overlay that draws it in motion.
-    panel.sharingType = .readOnly
-    panel.collectionBehavior = [.ignoresCycle, .stationary, .transient]
-    panel.animationBehavior = .none
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
+    panel = makeOverlayPanel(ignoresMouseEvents: false)
     panel.becomesKeyOnlyIfNeeded = true
+    view = TabIndicatorView(onSelect: onSelect, onHover: onHover)
     panel.contentView = view
   }
 
@@ -227,11 +216,10 @@ private final class TabIndicatorView: NSView {
     let style = tabRailStyle(placement.indicator, focused: placement.focused, colors: colors, hovered: hovered)
     let from = tabRailCurrentStyle(rail)
     stopTransition()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     rail.frame = CGRect(x: tabRailHitPadding, y: tabRailHitPadding, width: tabIndicatorWidth,
       height: tabRailHeight(count: placement.indicator.tabs.count))
-    CATransaction.commit()
+    }
     let icons = placement.indicator.tabs.indices.map { index in
       placement.labels.indices.contains(index) ? placement.labels[index].processID.flatMap(applicationIcon) : nil
     }
@@ -368,10 +356,9 @@ private final class TabRailTransition: NSObject {
     current = done ? target : TabRailStyle(
       selection: nextSelection, selectionColor: nextColor, opacities: nextOpacities)
 
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     applyTabRailStyle(rail, current)
-    CATransaction.commit()
+    }
     if done {
       stop()
       onFinish()
@@ -416,20 +403,8 @@ private final class TabLabelPanel {
   private static let height = 28.0
 
   init() {
-    panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
     // A tooltip: at .normal the hovered app raising its window covered it.
-    panel.level = .popUpMenu
-    panel.ignoresMouseEvents = true
-    panel.sharingType = .readOnly
-    panel.collectionBehavior = [.ignoresCycle, .stationary, .transient]
-    panel.animationBehavior = .none
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
+    panel = makeOverlayPanel(level: .popUpMenu)
     title.font = .systemFont(ofSize: 13, weight: .medium)
     title.textColor = .labelColor
     title.lineBreakMode = .byTruncatingTail

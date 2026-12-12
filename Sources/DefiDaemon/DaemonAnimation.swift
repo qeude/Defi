@@ -256,7 +256,7 @@ extension Daemon {
 
   func finishPendingAnimatedFocusIfReady() {
     discardSupersededPendingFocus()
-    if let pendingAnimatedFocus,
+    if let pendingAnimatedFocus = focus.pendingAnimatedFocus,
       focusIsReady(pendingAnimatedFocus.windowID)
     {
       self.focus.queueCommand(nil)
@@ -275,48 +275,40 @@ extension Daemon {
   }
 
   func preserveFocusIntentAfterNoOp(at inputTimestamp: TimeInterval) {
-    let commandRequest = pendingAnimatedFocus ?? submittedCommandFocus
-    if let commandRequest {
-      if focusInputNeedsRefresh(
+    if let commandRequest = focus.pendingAnimatedFocus ?? focus.submittedCommandFocus,
+      focusInputNeedsRefresh(
         requestTimestamp: commandRequest.focusInputTimestamp,
         newInputTimestamp: inputTimestamp
-      ) {
-        if submittedCommandFocus != nil {
-          invalidateSubmittedCommandFocus(recoveringTo: commandRequest.windowID)
-        }
-        focus.queueCommand(
-          commandFocusAfterNoOp(commandRequest, inputTimestamp: inputTimestamp)
-        )
+      )
+    {
+      if focus.submittedCommandFocus != nil {
+        invalidateSubmittedCommandFocus(recoveringTo: commandRequest.windowID)
       }
+      focus.queueCommand(commandFocusAfterNoOp(commandRequest, inputTimestamp: inputTimestamp))
     }
 
-    if let workspaceRequest = pendingWorkspaceFocus {
-      if focusInputNeedsRefresh(
+    if let workspaceRequest = focus.pendingWorkspaceFocus,
+      focusInputNeedsRefresh(
         requestTimestamp: workspaceRequest.focusInputTimestamp,
         newInputTimestamp: inputTimestamp
-      ) {
-        if submittedWorkspaceFocusGeneration == workspaceRequest.commandGeneration {
-          invalidateSubmittedWorkspaceFocus(
-            recoveringTo: workspaceRequest.requestedWindowID
-          )
-        }
-        focus.queueWorkspace(
-          workspaceFocusAfterNoOp(workspaceRequest, inputTimestamp: inputTimestamp)
-        )
+      )
+    {
+      if focus.submittedWorkspaceFocusGeneration == workspaceRequest.commandGeneration {
+        invalidateSubmittedWorkspaceFocus(recoveringTo: workspaceRequest.requestedWindowID)
       }
+      focus.queueWorkspace(workspaceFocusAfterNoOp(workspaceRequest, inputTimestamp: inputTimestamp))
     }
   }
 
   func finishPendingWorkspaceFocusIfReady() {
     discardSupersededPendingFocus()
-    guard let request = pendingWorkspaceFocus,
-      submittedWorkspaceFocusGeneration != request.commandGeneration,
+    guard let request = focus.pendingWorkspaceFocus,
+      focus.submittedWorkspaceFocusGeneration != request.commandGeneration,
       focusIsReady(request.requestedWindowID)
     else { return }
 
     let submission = focus.submitWorkspace(request)
-    submittedWorkspaceFocusRecoveryGeneration = nil
-    submittedWorkspaceFocusRequestID = platform.focus(
+    let requestID = platform.focus(
       request.requestedWindowID,
       unlessUserInputAfter: request.focusInputTimestamp,
       cursorWarpUnlessPointerMovedAfter: request.cursorWarpInputTimestamp,
@@ -328,17 +320,14 @@ extension Daemon {
         self?.commitWorkspaceCommandFocus(result: result, request: request, submission: submission)
       }
     )
-    submittedWorkspaceFocusRequestTimestamp =
-      submittedWorkspaceFocusRequestID == nil
-      ? nil
-      : request.focusInputTimestamp
+    submittedWorkspaceFocusSlot.record(requestID, timestamp: request.focusInputTimestamp)
   }
 
   private func discardSupersededPendingFocus() {
-    if let request = pendingWorkspaceFocus,
+    if let request = focus.pendingWorkspaceFocus,
       workspaceFocusNeedsNativeCancellation(
         requestGeneration: request.commandGeneration,
-        submittedGeneration: submittedWorkspaceFocusGeneration,
+        submittedGeneration: focus.submittedWorkspaceFocusGeneration,
         currentGeneration: commandGeneration
       )
     {

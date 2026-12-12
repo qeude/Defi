@@ -99,8 +99,7 @@ func tabRailStyle(
 package func layoutTabRail(
   _ rail: CALayer, style: TabRailStyle, icons: [CGImage?], iconFrames: [CGRect]? = nil, colors: TabIndicatorColors
 ) {
-  CATransaction.begin()
-  CATransaction.setDisableActions(true)
+  withoutCAAnimation {
   let radius = min(rail.bounds.width, rail.bounds.height) / 2
   rail.backgroundColor = colors.fill
   rail.cornerRadius = radius
@@ -135,7 +134,7 @@ package func layoutTabRail(
     tab.backgroundColor = icon == nil ? colors.dot : nil
   }
   applyTabRailStyle(rail, style)
-  CATransaction.commit()
+  }
 }
 
 func tabRailIcons(_ rail: CALayer) -> [CALayer] { (rail.sublayers ?? []).filter { $0.name == "tab" } }

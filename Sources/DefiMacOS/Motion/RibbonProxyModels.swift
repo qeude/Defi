@@ -10,6 +10,14 @@ import ScreenCaptureKit
 import Synchronization
 import VideoToolbox
 
+@inline(__always)
+func withoutCAAnimation<T>(_ body: () throws -> T) rethrows -> T {
+  CATransaction.begin()
+  CATransaction.setDisableActions(true)
+  defer { CATransaction.commit() }
+  return try body()
+}
+
 
 struct RibbonProxyWindow {
   let id: WindowID
@@ -135,7 +143,6 @@ package struct RibbonProxyScreen: Sendable {
   package let refreshRate: Double
 
   package var frameInterval: CFTimeInterval { 1 / max(refreshRate, 1) }
-  package var frameRateRange: CAFrameRateRange { ribbonProxyFrameRateRange(refreshRate) }
 
   /// The overlay's surface: the whole screen below the menu bar. No window goes under the
   /// menu bar, and a surface there turned the transparent menu bar opaque.

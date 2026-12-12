@@ -55,10 +55,8 @@ final class PlatformEventMonitor {
   private let removeNotification: (AXObserver, AXUIElement, CFString) -> AXError
   private let messagingTimeoutAccess: AXMessagingTimeoutAccess
   private var workspaceTokens: [NSObjectProtocol] = []
-  private var ownActivationToken: NSObjectProtocol?
-  private var ownActivationPolicyToken: NSObjectProtocol?
   private var sessionTokens: [NSObjectProtocol] = []
-  private var screenTokens: [NSObjectProtocol] = []
+  private var defaultCenterTokens: [NSObjectProtocol] = []
   private var mouseMonitor: Any?
   private var mouseGestureNormalizer = MouseGestureEventNormalizer()
   private var activationGeneration: UInt64 = 0
@@ -112,63 +110,53 @@ final class PlatformEventMonitor {
 
   func start() {
     let center = NSWorkspace.shared.notificationCenter
-    workspaceTokens.append(
-      center.addObserver(
-        forName: NSWorkspace.didActivateApplicationNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] notification in
-        let application = notification.userInfo?[
-          NSWorkspace.applicationUserInfoKey
-        ] as? NSRunningApplication
+    let defaultCenter = NotificationCenter.default
+    func observe(
+      _ target: NotificationCenter, _ name: Notification.Name,
+      _ body: @escaping @MainActor (PlatformEventMonitor, NSRunningApplication?) -> Void
+    ) -> NSObjectProtocol {
+      target.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+        let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         MainActor.assumeIsolated {
           guard let self else { return }
-          self.activationGeneration &+= 1
-          let generation = self.activationGeneration
-          // The notification PID is authoritative. For an invalid PID, match
-          // the notification's bundle against CG or AX; AppKit's frontmost app
-          // may still describe the previous activation.
-          let notificationBundleID = application?.bundleIdentifier
-          let notificationProcessID = positiveProcessID(application?.processIdentifier)
-          self.userInputTracker.activeProcessID = notificationProcessID
-          if let processID = notificationProcessID {
-            self.userInputTracker.recordApplicationActivation(processID: processID)
-            self.handler(.focus, processID)
-            return
-          }
-          guard let notificationBundleID else {
-            self.handler(.focus, nil)
-            return
-          }
-          let timestamp = ProcessInfo.processInfo.systemUptime
-          Task.detached(priority: .userInitiated) { [weak self] in
-            let processID = currentFrontmostProcessID(
-              matchingBundleID: notificationBundleID
-            )
-            await MainActor.run {
-              guard let self, self.desktopSessionActive,
-                self.activationGeneration == generation,
-                delayedApplicationActivationIsCurrent(
-                  startedAt: timestamp,
-                  input: self.userInputTracker.snapshot
-                )
-              else { return }
-              self.userInputTracker.activeProcessID = processID
-              if let processID {
-                let resolvedAt = ProcessInfo.processInfo.systemUptime
-                self.userInputTracker.recordApplicationActivation(
-                  processID: processID, at: resolvedAt
-                )
-                guard self.userInputTracker.snapshot.applicationActivation
-                  == .init(processID: processID, timestamp: resolvedAt)
-                else { return }
-              }
-              self.handler(.focus, processID)
-            }
-          }
+          body(self, application)
         }
       }
-    )
+    }
+    workspaceTokens.append(observe(center, NSWorkspace.didActivateApplicationNotification) { monitor, application in
+      monitor.activationGeneration &+= 1
+      let generation = monitor.activationGeneration
+      // The notification PID is authoritative. For an invalid PID, match
+      // the notification's bundle against CG or AX; AppKit's frontmost app
+      // may still describe the previous activation.
+      let notificationBundleID = application?.bundleIdentifier
+      let notificationProcessID = positiveProcessID(application?.processIdentifier)
+      monitor.userInputTracker.activeProcessID = notificationProcessID
+      if let processID = notificationProcessID {
+        monitor.userInputTracker.recordApplicationActivation(processID: processID)
+        monitor.handler(.focus, processID)
+        return
+      }
+      guard let notificationBundleID else { monitor.handler(.focus, nil); return }
+      let timestamp = ProcessInfo.processInfo.systemUptime
+      Task.detached(priority: .userInitiated) { [weak monitor] in
+        let processID = currentFrontmostProcessID(matchingBundleID: notificationBundleID)
+        await MainActor.run {
+          guard let monitor, monitor.desktopSessionActive, monitor.activationGeneration == generation,
+            delayedApplicationActivationIsCurrent(startedAt: timestamp, input: monitor.userInputTracker.snapshot)
+          else { return }
+          monitor.userInputTracker.activeProcessID = processID
+          if let processID {
+            let resolvedAt = ProcessInfo.processInfo.systemUptime
+            monitor.userInputTracker.recordApplicationActivation(processID: processID, at: resolvedAt)
+            guard monitor.userInputTracker.snapshot.applicationActivation
+              == .init(processID: processID, timestamp: resolvedAt)
+            else { return }
+          }
+          monitor.handler(.focus, processID)
+        }
+      }
+    })
     for (name, event) in [
       (NSWorkspace.willSleepNotification, DesktopSessionEvent.willSleep),
       (NSWorkspace.didWakeNotification, .didWake),
@@ -177,131 +165,71 @@ final class PlatformEventMonitor {
       (NSWorkspace.sessionDidResignActiveNotification, .sessionDidResignActive),
       (NSWorkspace.sessionDidBecomeActiveNotification, .sessionDidBecomeActive),
     ] {
-      sessionTokens.append(
-        center.addObserver(forName: name, object: nil, queue: .main) {
-          [weak self] _ in
-          MainActor.assumeIsolated {
-            guard let self,
-              let change = self.desktopSessionNormalizer.consume(event)
-            else { return }
-            self.desktopSessionActive = change == .becameActive
-            if !self.desktopSessionActive {
-              self.activationGeneration &+= 1
-              self.userInputTracker.activeProcessID = nil
-              self.resetAccessibilityObservers()
-            }
-            self.desktopSessionHandler(change)
-          }
+      sessionTokens.append(observe(center, name) { monitor, _ in
+        guard let change = monitor.desktopSessionNormalizer.consume(event) else { return }
+        monitor.desktopSessionActive = change == .becameActive
+        if !monitor.desktopSessionActive {
+          monitor.activationGeneration &+= 1
+          monitor.userInputTracker.activeProcessID = nil
+          monitor.resetAccessibilityObservers()
         }
-      )
+        monitor.desktopSessionHandler(change)
+      })
     }
     let initialDesktopSessionState = desktopSessionStateProvider()
-    desktopSessionNormalizer = DesktopSessionEventNormalizer(
-      initialState: initialDesktopSessionState
-    )
+    desktopSessionNormalizer = DesktopSessionEventNormalizer(initialState: initialDesktopSessionState)
     desktopSessionActive = initialDesktopSessionState.isActive
     if !desktopSessionActive {
       resetAccessibilityObservers()
       desktopSessionHandler(.becameInactive)
     }
-    workspaceTokens.append(
-      center.addObserver(
-        forName: NSWorkspace.activeSpaceDidChangeNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.handler(.space, nil)
-        }
-      }
-    )
+    workspaceTokens.append(observe(center, NSWorkspace.activeSpaceDidChangeNotification) { monitor, _ in
+      monitor.handler(.space, nil)
+    })
     // NSWorkspace does not report Defi's own activation, as when its Settings window opens.
-    ownActivationToken = NotificationCenter.default.addObserver(
-      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, NSApplication.shared.activationPolicy() == .regular else { return }
-        self.activationGeneration &+= 1
-        let processID = ProcessInfo.processInfo.processIdentifier
-        self.userInputTracker.activeProcessID = processID
-        self.userInputTracker.recordApplicationActivation(processID: processID)
-        self.handler(.focus, processID)
-      }
-    }
+    defaultCenterTokens.append(observe(defaultCenter, NSApplication.didBecomeActiveNotification) { monitor, _ in
+      guard NSApplication.shared.activationPolicy() == .regular else { return }
+      monitor.activationGeneration &+= 1
+      let processID = ProcessInfo.processInfo.processIdentifier
+      monitor.userInputTracker.activeProcessID = processID
+      monitor.userInputTracker.recordApplicationActivation(processID: processID)
+      monitor.handler(.focus, processID)
+    })
     // Defi turns regular while its Settings window is open; read it at once, and drop it once closed.
-    ownActivationPolicyToken = NotificationCenter.default.addObserver(
-      forName: defiActivationPolicyDidChange, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.handler(.application, ProcessInfo.processInfo.processIdentifier) }
-    }
+    defaultCenterTokens.append(observe(defaultCenter, defiActivationPolicyDidChange) { monitor, _ in
+      monitor.handler(.application, ProcessInfo.processInfo.processIdentifier)
+    })
     for name in [
       NSWorkspace.didLaunchApplicationNotification,
       NSWorkspace.didHideApplicationNotification,
       NSWorkspace.didUnhideApplicationNotification,
     ] {
-      workspaceTokens.append(
-        center.addObserver(forName: name, object: nil, queue: .main) {
-          [weak self] notification in
-          let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-          let processID = application?.processIdentifier
-          let kind: PlatformEventKind = name == NSWorkspace.didLaunchApplicationNotification
-            ? .application : .applicationVisibility
-          // Helpers and XPC services launch by the dozen and never show a managed window;
-          // one turning regular later is read when it activates.
-          if kind == .application, application?.activationPolicy != .regular { return }
-          MainActor.assumeIsolated {
-            self?.handler(kind, processID)
-          }
-        }
-      )
+      workspaceTokens.append(observe(center, name) { monitor, application in
+        let kind: PlatformEventKind = name == NSWorkspace.didLaunchApplicationNotification
+          ? .application : .applicationVisibility
+        // Helpers and XPC services launch by the dozen and never show a managed window;
+        // one turning regular later is read when it activates.
+        if kind == .application, application?.activationPolicy != .regular { return }
+        monitor.handler(kind, application?.processIdentifier)
+      })
     }
-    workspaceTokens.append(
-      center.addObserver(
-        forName: NSWorkspace.didTerminateApplicationNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] notification in
-        let processID =
-          (notification.userInfo?[
-            NSWorkspace.applicationUserInfoKey
-          ] as? NSRunningApplication)?.processIdentifier
-        MainActor.assumeIsolated {
-          self?.userInputTracker.forgetActiveProcess(processID)
-          self?.handler(.applicationTerminated, processID)
-        }
-      }
-    )
-    screenTokens.append(
-      NotificationCenter.default.addObserver(
-        forName: NSApplication.didChangeScreenParametersNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.handler(.screens, nil)
-        }
-      }
-    )
-    let displayResult = CGDisplayRegisterReconfigurationCallback(
-      displayReconfigurationCallback,
-      Unmanaged.passUnretained(self).toOpaque()
-    )
-    displayCallbackRegistered = displayResult == .success
+    workspaceTokens.append(observe(center, NSWorkspace.didTerminateApplicationNotification) { monitor, application in
+      let processID = application?.processIdentifier
+      monitor.userInputTracker.forgetActiveProcess(processID)
+      monitor.handler(.applicationTerminated, processID)
+    })
+    defaultCenterTokens.append(observe(defaultCenter, NSApplication.didChangeScreenParametersNotification) { monitor, _ in
+      monitor.handler(.screens, nil)
+    })
+    displayCallbackRegistered = CGDisplayRegisterReconfigurationCallback(
+      displayReconfigurationCallback, Unmanaged.passUnretained(self).toOpaque()
+    ) == .success
 
     mouseMonitor = NSEvent.addGlobalMonitorForEvents(
-      matching: [
-        .leftMouseDown,
-        .leftMouseDragged,
-        .leftMouseUp,
-        .rightMouseDown,
-        .rightMouseUp,
-        .otherMouseDown,
-        .otherMouseUp,
-      ]
+      matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                 .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
     ) { [weak self] event in
-      MainActor.assumeIsolated {
-        self?.handleMouseEvent(event)
-      }
+      MainActor.assumeIsolated { self?.handleMouseEvent(event) }
     }
   }
 
@@ -514,41 +442,25 @@ final class PlatformEventMonitor {
     )
   }
 
-  func hasReliableWindowTopologyCoverage(
-    for processIDs: Set<pid_t>
-  ) -> Bool {
-    let requiredProcessIDs =
-      processIDs.subtracting(
-        incompatibleNotificationProcessIDs(for: .applicationTopology)
-      )
-    guard requiredProcessIDs.isSubset(of: topologyObservedProcessIDs) else {
-      return false
-    }
-    let incompatibleWindowProcessIDs = incompatibleNotificationProcessIDs(
-      for: .windowTopology
-    )
+  private func allCovered(_ windows: [AXUIElement], by observed: [AXUIElement]) -> Bool {
+    windows.allSatisfy { window in observed.contains { CFEqual($0, window) } }
+  }
+
+  func hasReliableWindowTopologyCoverage(for processIDs: Set<pid_t>) -> Bool {
+    let requiredProcessIDs = processIDs.subtracting(incompatibleNotificationProcessIDs(for: .applicationTopology))
+    guard requiredProcessIDs.isSubset(of: topologyObservedProcessIDs) else { return false }
+    let incompatibleWindowProcessIDs = incompatibleNotificationProcessIDs(for: .windowTopology)
     return topologyRequiredWindows.allSatisfy { processID, windows in
-      guard requiredProcessIDs.contains(processID),
-        !incompatibleWindowProcessIDs.contains(processID)
-      else { return true }
-      let topologyObserved = topologyObservedWindows[processID] ?? []
-      return windows.allSatisfy { window in
-        topologyObserved.contains(where: { CFEqual($0, window) })
-      }
+      guard requiredProcessIDs.contains(processID), !incompatibleWindowProcessIDs.contains(processID) else { return true }
+      return allCovered(windows, by: topologyObservedWindows[processID] ?? [])
     }
   }
 
-  func processIDsWithoutReliableTopologyCoverage(
-    activeProcessIDs: Set<pid_t>
-  ) -> Set<pid_t> {
+  func processIDsWithoutReliableTopologyCoverage(activeProcessIDs: Set<pid_t>) -> Set<pid_t> {
     var uncovered = activeProcessIDs.subtracting(topologyObservedProcessIDs)
-    for (processID, windows) in topologyRequiredWindows {
-      let observed = topologyObservedWindows[processID] ?? []
-      if !windows.allSatisfy({ window in
-        observed.contains(where: { CFEqual($0, window) })
-      }) {
-        uncovered.insert(processID)
-      }
+    for (processID, windows) in topologyRequiredWindows
+    where !allCovered(windows, by: topologyObservedWindows[processID] ?? []) {
+      uncovered.insert(processID)
     }
     return uncovered
   }
@@ -561,9 +473,7 @@ final class PlatformEventMonitor {
 
   var notificationObservationFailureCountsValue: NotificationObservationFailureCounts {
     notificationFailures.mapValues { failures in
-      failures.values.reduce(into: [pid_t: Int]()) {
-        $0[$1.processID, default: 0] += $1.attempts
-      }
+      failures.values.reduce(into: [pid_t: Int]()) { $0[$1.processID, default: 0] += $1.attempts }
     }.filter { !$0.value.isEmpty }
   }
 
@@ -574,17 +484,13 @@ final class PlatformEventMonitor {
   }
 
   private func notificationObservationIsDeferred(
-    _ kind: NotificationObservationKind,
-    processID: pid_t,
-    element: AXUIElement? = nil
+    _ kind: NotificationObservationKind, processID: pid_t, element: AXUIElement? = nil
   ) -> Bool {
     let element = element ?? AXUIElementCreateApplication(processID)
     return notificationFailures[kind]?[element].map { now() < $0.retryAfter } ?? false
   }
 
-  private func incompatibleNotificationProcessIDs(
-    for kind: NotificationObservationKind
-  ) -> Set<pid_t> {
+  private func incompatibleNotificationProcessIDs(for kind: NotificationObservationKind) -> Set<pid_t> {
     Set((notificationFailures[kind] ?? [:]).values.compactMap {
       $0.attempts >= notificationObservationMaxAttempts(for: kind) ? $0.processID : nil
     })
@@ -592,46 +498,25 @@ final class PlatformEventMonitor {
 
   func hasReliableFrameCoverage() -> Bool {
     guard frameNotificationsEnabled else { return false }
-    return frameRequiredWindows.allSatisfy { processID, windows in
-      let frameObserved = frameObservedWindows[processID] ?? []
-      return windows.allSatisfy { window in
-        frameObserved.contains(where: { CFEqual($0, window) })
-      }
-    }
+    return frameRequiredWindows.allSatisfy { allCovered($0.value, by: frameObservedWindows[$0.key] ?? []) }
   }
 
   var processIDsWithoutReliableFrameCoverage: Set<pid_t> {
-    Set(
-      frameRequiredWindows.compactMap { processID, windows in
-        let observed = frameObservedWindows[processID] ?? []
-        return windows.allSatisfy { window in
-          observed.contains(where: { CFEqual($0, window) })
-        } ? nil : processID
-      })
+    Set(frameRequiredWindows.compactMap { processID, windows in
+      allCovered(windows, by: frameObservedWindows[processID] ?? []) ? nil : processID
+    })
   }
 
-  var observationCoverage:
+  var observationCoverage: (
+    applicationObservers: Int, applications: Int,
+    topologyWindows: Int, requiredTopologyWindows: Int,
+    frameWindows: Int, requiredFrameWindows: Int
+  ) {
     (
-      applicationObservers: Int,
-      applications: Int,
-      topologyWindows: Int,
-      requiredTopologyWindows: Int,
-      frameWindows: Int,
-      requiredFrameWindows: Int
-    )
-  {
-    (
-      topologyObservedProcessIDs.count,
-      observers.count,
-      observedWindowCount(
-        topologyRequiredWindows,
-        coveredBy: topologyObservedWindows
-      ),
+      topologyObservedProcessIDs.count, observers.count,
+      observedWindowCount(topologyRequiredWindows, coveredBy: topologyObservedWindows),
       topologyRequiredWindows.values.reduce(0) { $0 + $1.count },
-      observedWindowCount(
-        frameRequiredWindows,
-        coveredBy: frameObservedWindows
-      ),
+      observedWindowCount(frameRequiredWindows, coveredBy: frameObservedWindows),
       frameRequiredWindows.values.reduce(0) { $0 + $1.count }
     )
   }
@@ -806,29 +691,15 @@ final class PlatformEventMonitor {
     activationGeneration &+= 1
     userInputTracker.activeProcessID = nil
     if displayCallbackRegistered {
-      CGDisplayRemoveReconfigurationCallback(
-        displayReconfigurationCallback,
-        Unmanaged.passUnretained(self).toOpaque()
-      )
+      CGDisplayRemoveReconfigurationCallback(displayReconfigurationCallback, Unmanaged.passUnretained(self).toOpaque())
       displayCallbackRegistered = false
     }
     let center = NSWorkspace.shared.notificationCenter
-    for token in workspaceTokens {
-      center.removeObserver(token)
-    }
+    for token in workspaceTokens + sessionTokens { center.removeObserver(token) }
     workspaceTokens.removeAll()
-    ownActivationToken.map(NotificationCenter.default.removeObserver)
-    ownActivationToken = nil
-    ownActivationPolicyToken.map(NotificationCenter.default.removeObserver)
-    ownActivationPolicyToken = nil
-    for token in sessionTokens {
-      center.removeObserver(token)
-    }
     sessionTokens.removeAll()
-    for token in screenTokens {
-      NotificationCenter.default.removeObserver(token)
-    }
-    screenTokens.removeAll()
+    for token in defaultCenterTokens { NotificationCenter.default.removeObserver(token) }
+    defaultCenterTokens.removeAll()
     if let mouseMonitor {
       NSEvent.removeMonitor(mouseMonitor)
       self.mouseMonitor = nil

@@ -5,252 +5,144 @@ import Testing
 @testable import DefiRuntime
 
 struct NativeFocusTests {
+  private let monitorID = mid(1)
+  private let viewport = Rect(x: 0, y: 0, width: 1_000, height: 700)
+
   @Test func defiOwnActivationCannotUndoTheNextWorkspaceSwitch() {
-    // Hotkey at 10, Defi's focus recovery activates the previous workspace's window at 10.2.
-    #expect(nativeActivationLacksHumanIntent(applicationActivation: true, switchesWorkspace: true,
-      latestUserInputTimestamp: 10, latestCommandInputTimestamp: 10))
-    // Command-Tab or a Dock click is newer human input: the switch follows it.
-    #expect(!nativeActivationLacksHumanIntent(applicationActivation: true, switchesWorkspace: true,
-      latestUserInputTimestamp: 10.1, latestCommandInputTimestamp: 10))
-    // Within the active workspace an activation never needs this guard.
-    #expect(!nativeActivationLacksHumanIntent(applicationActivation: true, switchesWorkspace: false,
-      latestUserInputTimestamp: 10, latestCommandInputTimestamp: 10))
+    #expect(nativeActivationLacksHumanIntent(
+      applicationActivation: true, switchesWorkspace: true, latestUserInputTimestamp: 10, latestCommandInputTimestamp: 10))
+    #expect(!nativeActivationLacksHumanIntent(
+      applicationActivation: true, switchesWorkspace: true, latestUserInputTimestamp: 10.1, latestCommandInputTimestamp: 10))
+    #expect(!nativeActivationLacksHumanIntent(
+      applicationActivation: true, switchesWorkspace: false, latestUserInputTimestamp: 10, latestCommandInputTimestamp: 10))
   }
 
   @Test(arguments: [false, true])
   func consumedClickCannotAuthorizeLaterFocus(applicationActivation: Bool) {
     let deferred = updatedDeferredMouseFocusIntent(
-      current: nil,
-      consumedMouseFocusIntentTimestamp: 12,
-      mouseFocusIntentWindowID: WindowID(rawValue: 1),
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: WindowID(rawValue: 2),
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      nativeFocusEventAfterMouseRelease: true
-    )
+      current: nil, consumedMouseFocusIntentTimestamp: 12, mouseFocusIntentWindowID: wid(1),
+      mouseFocusIntentTimestamp: 12, focusedWindowID: wid(2), nativeFocusChanged: true,
+      mouseInteractionEnded: false, nativeFocusEventAfterMouseRelease: true)
     #expect(deferred == nil)
-    #expect(nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      deferredMouseFocusPending: deferred != nil,
-      deferredMouseFocusReady: deferred?.mouseInteractionEnded == true,
-      mouseReleaseFocusIntentCurrent: deferred?.windowID == WindowID(rawValue: 2),
-      keyboardFocusIntentCurrent: false,
-      applicationActivationTimestamp: applicationActivation ? 13 : nil
+    #expect(mutationReady(
+      changed: true, deferredPending: deferred != nil, deferredReady: deferred?.mouseInteractionEnded == true,
+      mouseRelease: deferred?.windowID == wid(2), appActivation: applicationActivation ? 13 : nil
     ) == applicationActivation)
   }
 
   @Test(arguments: [false, true])
   func confirmedActivationRevealsWorkspaceWithoutClickButNeverOverridesNewerCommand(newerCommand: Bool) throws {
     var fixture = try makeRemovalFixture()
-    let accepted = nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false,
-      nativeFocusSuppressed: true,
-      applicationActivationTimestamp: 10,
-      latestCommandInputTimestamp: newerCommand ? 11 : 9
-    )
+    let accepted = mutationReady(
+      changed: true, suppressed: true, appActivation: 10, latestCommand: newerCommand ? 11 : 9)
     #expect(accepted == !newerCommand)
     if accepted { #expect(focusWindow(fixture.external.id, state: &fixture.state)) }
-    #expect(fixture.state.selectedWindowID(on: monitorID)
-      == (newerCommand ? fixture.selected.id : fixture.external.id))
-    #expect(fixture.state.monitors[0].activeWorkspace
-      == (newerCommand ? fixture.devWorkspace : WorkspaceID(rawValue: "web")))
+    #expect(fixture.state.selectedWindowID(on: monitorID) == (newerCommand ? fixture.selected.id : fixture.external.id))
+    #expect(fixture.state.monitors[0].activeWorkspace == (newerCommand ? fixture.devWorkspace : WorkspaceID(rawValue: "web")))
   }
 
   @Test
   func newerCapturedCommandRejectsActivationAndEarlierKeyboardIntent() {
-    let latestCommandInputTimestamp = 11.0
-    let keyboardFocusIntentCurrent = keyboardFocusIntentIsCurrent(
-      keyboardFocusIntentTimestamp: 10,
-      latestCommandInputTimestamp: latestCommandInputTimestamp
-    )
-    #expect(!keyboardFocusIntentCurrent)
-    #expect(!nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: keyboardFocusIntentCurrent,
-      applicationActivationTimestamp: 10,
-      latestCommandInputTimestamp: latestCommandInputTimestamp
-    ))
+    let kbd = keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 10, latestCommandInputTimestamp: 11)
+    #expect(!kbd)
+    #expect(!mutationReady(changed: true, keyboard: kbd, appActivation: 10, latestCommand: 11))
   }
 
   @Test(arguments: [false, true])
   func externalActivationRequiresConfirmationAndMouseRelease(mouseHeld: Bool) {
-    #expect(nativeFocusMutationIsReady(
-      nativeFocusChanged: mouseHeld,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: mouseHeld,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false,
-      applicationActivationTimestamp: 10,
-      latestCommandInputTimestamp: 9
-    ) == false)
+    #expect(!mutationReady(changed: mouseHeld, mouseDown: mouseHeld, appActivation: 10, latestCommand: 9))
   }
-
-  private let monitorID = MonitorID(rawValue: 1)
 
   @Test
   func currentCommandFocusRetriesOnceWhileSelectionMatches() {
-    let windowID = WindowID(rawValue: 2)
-
-    #expect(
-      nextCommandFocusRetryCount(
-        currentRetryCount: 0,
-        maximumRetryCount: 1,
-        requestGeneration: 4,
-        currentGeneration: 4,
-        requestedWindowID: windowID,
-        selectedWindowID: windowID
-      ) == 1
-    )
-    #expect(
-      nextCommandFocusRetryCount(
-        currentRetryCount: 1,
-        maximumRetryCount: 1,
-        requestGeneration: 4,
-        currentGeneration: 4,
-        requestedWindowID: windowID,
-        selectedWindowID: windowID
-      ) == nil
-    )
+    #expect(nextCommandFocusRetryCount(
+      currentRetryCount: 0, maximumRetryCount: 1, requestGeneration: 4, currentGeneration: 4,
+      requestedWindowID: wid(2), selectedWindowID: wid(2)) == 1)
+    #expect(nextCommandFocusRetryCount(
+      currentRetryCount: 1, maximumRetryCount: 1, requestGeneration: 4, currentGeneration: 4,
+      requestedWindowID: wid(2), selectedWindowID: wid(2)) == nil)
   }
 
   @Test
   func redundantNativeFocusOnTheSelectedWindowChangesNothing() throws {
     var state = try makeState()
-    let selected = WindowID(rawValue: 1)
-    #expect(focusWindow(selected, state: &state) == false)
-    #expect(!nativeFocusChangesSelection(selected, activeMonitorID: monitorID, state: state))
-    #expect(nativeFocusChangesSelection(WindowID(rawValue: 2), activeMonitorID: monitorID, state: state))
-    #expect(nativeFocusChangesSelection(selected, activeMonitorID: MonitorID(rawValue: 2), state: state),
+    #expect(!focusWindow(wid(1), state: &state))
+    #expect(!nativeFocusChangesSelection(wid(1), activeMonitorID: monitorID, state: state))
+    #expect(nativeFocusChangesSelection(wid(2), activeMonitorID: monitorID, state: state))
+    #expect(nativeFocusChangesSelection(wid(1), activeMonitorID: mid(2), state: state),
       "the same window on another active monitor is a monitor change")
   }
 
   @Test
   func aClickFocusesOnlyAfterReleaseAndOnlyWhileNoNewerCommandExists() throws {
     var state = try makeState()
-    focusWindow(WindowID(rawValue: 1), state: &state)
-    let clicked = WindowID(rawValue: 2)
-    func apply(_ ready: Bool) {
-      if ready { _ = focusWindow(clicked, state: &state) }
-    }
-    apply(nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: false,
-      leftMouseButtonDown: true, mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: false))
-    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 1), "the press does not move focus")
-    let staleRelease = mouseReleaseFocusIntentIsCurrent(focusedWindowID: clicked, mouseFocusIntentWindowID: clicked,
+    focusWindow(wid(1), state: &state)
+    func apply(_ ready: Bool) { if ready { _ = focusWindow(wid(2), state: &state) } }
+    apply(mutationReady(changed: true, mouseDown: true))
+    #expect(state.selectedWindowID(on: monitorID) == wid(1), "the press does not move focus")
+    let staleRelease = mouseReleaseFocusIntentIsCurrent(
+      focusedWindowID: wid(2), mouseFocusIntentWindowID: wid(2),
       mouseFocusIntentTimestamp: 10, latestCommandInputTimestamp: 11, nativeFocusChanged: true)
     #expect(!staleRelease)
-    apply(nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: true, leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: staleRelease, keyboardFocusIntentCurrent: false))
-    apply(nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: false, leftMouseButtonDown: false,
-      deferredMouseFocusPending: true, deferredMouseFocusReady: true, mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false))
-    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 1), "a newer command wins over the release")
-    apply(nativeFocusMutationIsReady(nativeFocusChanged: false, mouseInteractionEnded: true,
-      leftMouseButtonDown: false, mouseReleaseFocusIntentCurrent: true, keyboardFocusIntentCurrent: false))
-    #expect(state.selectedWindowID(on: monitorID) == clicked)
+    apply(mutationReady(changed: true, ended: true, mouseRelease: staleRelease))
+    apply(mutationReady(changed: true, deferredPending: true, deferredReady: true))
+    #expect(state.selectedWindowID(on: monitorID) == wid(1), "a newer command wins over the release")
+    apply(mutationReady(ended: true, mouseRelease: true))
+    #expect(state.selectedWindowID(on: monitorID) == wid(2))
   }
 
   @Test
   func currentKeyboardFocusMutatesAndPreemptsAHeldOrSettlingMouseGesture() {
     #expect(keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 12, latestCommandInputTimestamp: 11))
     #expect(!keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 10, latestCommandInputTimestamp: 11))
-    #expect(nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: false,
-      leftMouseButtonDown: true, mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: true))
-    // accepted, mouse held, settlement active -> preempts
-    for (accepted, held, settling, preempts) in [(true, true, false, true), (false, true, false, false),
-      (true, false, true, true), (true, false, false, false)] {
-      #expect(keyboardFocusPreemptsMouseGesture(nativeFocusAccepted: accepted, keyboardFocusIntentCurrent: true,
+    #expect(mutationReady(changed: true, mouseDown: true, keyboard: true))
+    for (accepted, held, settling, preempts) in [
+      (true, true, false, true), (false, true, false, false), (true, false, true, true), (true, false, false, false),
+    ] {
+      #expect(keyboardFocusPreemptsMouseGesture(
+        nativeFocusAccepted: accepted, keyboardFocusIntentCurrent: true,
         leftMouseButtonDown: held, postReleaseSettlementActive: settling) == preempts)
     }
   }
 
   @Test
   func dockClickWaitsForObservedManagedFocusAfterRelease() {
-    #expect(mouseReleaseFocusIntentIsCurrent(focusedWindowID: WindowID(rawValue: 2), mouseFocusIntentWindowID: nil,
+    #expect(mouseReleaseFocusIntentIsCurrent(
+      focusedWindowID: wid(2), mouseFocusIntentWindowID: nil,
       mouseFocusIntentTimestamp: 12, latestCommandInputTimestamp: 11, nativeFocusChanged: true),
       "a current release accepts observed focus without a window hint")
-    let focusedWindowID = WindowID(rawValue: 2)
     let released = updatedDeferredMouseFocusIntent(
-      current: nil,
-      mouseFocusIntentWindowID: nil,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: WindowID(rawValue: 1),
-      nativeFocusChanged: false,
-      mouseInteractionEnded: true
-    )
-    #expect(released?.mouseInteractionEnded == true)
-    #expect(released?.focusObserved == false)
-
+      current: nil, mouseFocusIntentWindowID: nil, mouseFocusIntentTimestamp: 12,
+      focusedWindowID: wid(1), nativeFocusChanged: false, mouseInteractionEnded: true)
+    #expect(released?.mouseInteractionEnded == true && released?.focusObserved == false)
     let observed = updatedDeferredMouseFocusIntent(
-      current: released,
-      mouseFocusIntentWindowID: nil,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: focusedWindowID,
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false
-    )
-    #expect(observed?.windowID == focusedWindowID)
-    #expect(observed?.focusObserved == true)
-    #expect(
-      mouseReleaseFocusIntentIsCurrent(
-        focusedWindowID: focusedWindowID,
-        mouseFocusIntentWindowID: observed?.windowID,
-        mouseFocusIntentTimestamp: observed?.timestamp,
-        latestCommandInputTimestamp: 11,
-        nativeFocusChanged: observed?.focusObserved == true
-      )
-    )
-    #expect(
-      nativeFocusMutationIsReady(
-        nativeFocusChanged: false,
-        mouseInteractionEnded: true,
-        leftMouseButtonDown: false,
-        deferredMouseFocusPending: true,
-        deferredMouseFocusReady: true,
-        mouseReleaseFocusIntentCurrent: true,
-        keyboardFocusIntentCurrent: false,
-        nativeFocusSuppressed: true
-      )
-    )
-    #expect(
-      nativeFocusMutationIsReady(
-        nativeFocusChanged: true,
-        mouseInteractionEnded: false,
-        leftMouseButtonDown: false,
-        mouseReleaseFocusIntentCurrent: false,
-        keyboardFocusIntentCurrent: false,
-        nativeFocusSuppressed: true
-      ) == false)
+      current: released, mouseFocusIntentWindowID: nil, mouseFocusIntentTimestamp: 12,
+      focusedWindowID: wid(2), nativeFocusChanged: true, mouseInteractionEnded: false)
+    #expect(observed?.windowID == wid(2) && observed?.focusObserved == true)
+    #expect(mouseReleaseFocusIntentIsCurrent(
+      focusedWindowID: wid(2), mouseFocusIntentWindowID: observed?.windowID,
+      mouseFocusIntentTimestamp: observed?.timestamp, latestCommandInputTimestamp: 11,
+      nativeFocusChanged: observed?.focusObserved == true))
+    #expect(mutationReady(ended: true, deferredPending: true, deferredReady: true, mouseRelease: true, suppressed: true))
+    #expect(!mutationReady(changed: true, suppressed: true))
   }
 
   // current intent window, consumed, focused window, released, new target, event after release -> window, observed
   @Test(arguments: [
-    // a consumed intent is not recreated by a periodic snapshot
     (nil, true, 2, false, false, false, nil, nil),
-    // a link activation rebinds the intent to the native target
     (1, false, 2, true, true, false, 2, true),
-    // a current redirect to an existing window rebinds after release
     (1, false, 2, true, false, true, 2, true),
-    // stale native focus keeps the explicit click target, after release and during the interaction
     (2, false, 1, true, false, false, 2, false),
     (2, false, 1, false, false, false, 2, false),
   ] as [(UInt64?, Bool, UInt64, Bool, Bool, Bool, UInt64?, Bool?)])
-  func deferredMouseIntentRebindsOnlyToACurrentNativeTarget(current: UInt64?, consumed: Bool, focused: UInt64,
-    released: Bool, targetIsNew: Bool, eventAfterRelease: Bool, window: UInt64?, observed: Bool?) {
-    let intentWindow = WindowID(rawValue: current ?? focused)
+  func deferredMouseIntentRebindsOnlyToACurrentNativeTarget(
+    current: UInt64?, consumed: Bool, focused: UInt64,
+    released: Bool, targetIsNew: Bool, eventAfterRelease: Bool, window: UInt64?, observed: Bool?
+  ) {
     let intent = updatedDeferredMouseFocusIntent(
-      current: current.map { DeferredMouseFocusIntent(timestamp: 12, windowID: WindowID(rawValue: $0)) },
-      consumedMouseFocusIntentTimestamp: consumed ? 12 : 0, mouseFocusIntentWindowID: intentWindow,
-      mouseFocusIntentTimestamp: 12, focusedWindowID: WindowID(rawValue: focused), nativeFocusChanged: !consumed,
+      current: current.map { DeferredMouseFocusIntent(timestamp: 12, windowID: wid($0)) },
+      consumedMouseFocusIntentTimestamp: consumed ? 12 : 0, mouseFocusIntentWindowID: wid(current ?? focused),
+      mouseFocusIntentTimestamp: 12, focusedWindowID: wid(focused), nativeFocusChanged: !consumed,
       mouseInteractionEnded: released, nativeFocusTargetIsNew: targetIsNew,
       nativeFocusEventAfterMouseRelease: eventAfterRelease)
     #expect(intent?.windowID.map(\.rawValue) == window)
@@ -259,488 +151,174 @@ struct NativeFocusTests {
 
   @Test
   func activationBeforeReleaseDoesNotRebindUnfinishedSourceClick() throws {
-    let source = WindowID(rawValue: 1)
-    let target = WindowID(rawValue: 2)
     let pressed = updatedDeferredMouseFocusIntent(
-      current: nil,
-      mouseFocusIntentWindowID: source,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: target,
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false
-    )
+      current: nil, mouseFocusIntentWindowID: wid(1), mouseFocusIntentTimestamp: 12,
+      focusedWindowID: wid(2), nativeFocusChanged: true, mouseInteractionEnded: false)
     let released = try #require(updatedDeferredMouseFocusIntent(
-      current: pressed,
-      mouseFocusIntentWindowID: source,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: target,
-      nativeFocusChanged: false,
-      mouseInteractionEnded: true
-    ))
-    #expect(released.windowID == source)
-    #expect(!released.focusObserved)
-    #expect(nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: true,
-      leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false,
-      applicationActivationTimestamp: 13
-    ))
+      current: pressed, mouseFocusIntentWindowID: wid(1), mouseFocusIntentTimestamp: 12,
+      focusedWindowID: wid(2), nativeFocusChanged: false, mouseInteractionEnded: true))
+    #expect(released.windowID == wid(1) && !released.focusObserved)
+    #expect(mutationReady(changed: true, ended: true, appActivation: 13))
   }
 
   @Test
   func delayedLinkActivationSurvivesConsumedSourceClick() throws {
-    let source = WindowID(rawValue: 1)
-    let target = WindowID(rawValue: 2)
     let released = try #require(updatedDeferredMouseFocusIntent(
-      current: nil,
-      mouseFocusIntentWindowID: source,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: source,
-      nativeFocusChanged: false,
-      mouseInteractionEnded: true
-    ))
+      current: nil, mouseFocusIntentWindowID: wid(1), mouseFocusIntentTimestamp: 12,
+      focusedWindowID: wid(1), nativeFocusChanged: false, mouseInteractionEnded: true))
     let redirected = updatedDeferredMouseFocusIntent(
-      current: nil,
-      consumedMouseFocusIntentTimestamp: released.timestamp,
-      mouseFocusIntentWindowID: source,
-      mouseFocusIntentTimestamp: 12,
-      focusedWindowID: target,
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false
-    )
+      current: nil, consumedMouseFocusIntentTimestamp: released.timestamp, mouseFocusIntentWindowID: wid(1),
+      mouseFocusIntentTimestamp: 12, focusedWindowID: wid(2), nativeFocusChanged: true, mouseInteractionEnded: false)
     #expect(redirected == nil)
-    #expect(nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      deferredMouseFocusPending: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false,
-      applicationActivationTimestamp: 13,
-      latestCommandInputTimestamp: 12
-    ))
+    #expect(mutationReady(changed: true, deferredPending: false, appActivation: 13, latestCommand: 12))
   }
 
   @Test
   func queuedHotKeyKeepsCapturedInputOrder() {
-    #expect(
-      resolvedLatestCommandInputTimestamp(
-        previousTimestamp: 0,
-        capturedInputTimestamp: 10,
-        commandHandledAt: 12
-      ) == 10
-    )
-    #expect(
-      resolvedLatestCommandInputTimestamp(
-        previousTimestamp: 11,
-        capturedInputTimestamp: 10,
-        commandHandledAt: 12
-      ) == 11
-    )
-    #expect(
-      resolvedLatestCommandInputTimestamp(
-        previousTimestamp: 11,
-        capturedInputTimestamp: nil,
-        commandHandledAt: 12
-      ) == 12
-    )
+    #expect(resolvedLatestCommandInputTimestamp(previousTimestamp: 0, capturedInputTimestamp: 10, commandHandledAt: 12) == 10)
+    #expect(resolvedLatestCommandInputTimestamp(previousTimestamp: 11, capturedInputTimestamp: 10, commandHandledAt: 12) == 11)
+    #expect(resolvedLatestCommandInputTimestamp(previousTimestamp: 11, capturedInputTimestamp: nil, commandHandledAt: 12) == 12)
   }
 
-  struct CommandCancellationCase: CustomTestStringConvertible, Sendable {
-    let name: String
-    let cancelledBeforeMutation: Bool
-    var rollbackAfterMutation = false
-    var requestGeneration: UInt64 = 4
-    var previousSelectedWindowWorkspaceID = WorkspaceID(rawValue: "dev")
-    let fallback: WindowID?
-
-    var testDescription: String { name }
-  }
-
-  static let commandCancellationCases = [
-    CommandCancellationCase(
-      name: "current unmutated cancellation restores previous selection",
-      cancelledBeforeMutation: true,
-      fallback: WindowID(rawValue: 1)
-    ),
-    CommandCancellationCase(
-      name: "current mutated input cancellation restores previous selection",
-      cancelledBeforeMutation: false,
-      rollbackAfterMutation: true,
-      fallback: WindowID(rawValue: 1)
-    ),
-    CommandCancellationCase(
-      name: "stale cancellation cannot restore old selection",
-      cancelledBeforeMutation: true,
-      requestGeneration: 3,
-      fallback: nil
-    ),
-    CommandCancellationCase(
-      name: "mutated cancellation without rollback cannot restore old selection",
-      cancelledBeforeMutation: false,
-      fallback: nil
-    ),
-    CommandCancellationCase(
-      name: "cancellation cannot restore selection from another workspace",
-      cancelledBeforeMutation: true,
-      previousSelectedWindowWorkspaceID: WorkspaceID(rawValue: "web"),
-      fallback: nil
-    ),
-  ]
-
-  @Test(arguments: commandCancellationCases)
+  @Test(arguments: [
+    (true, false, 4, "dev", wid(1)),
+    (false, true, 4, "dev", wid(1)),
+    (true, false, 3, "dev", nil),
+    (false, false, 4, "dev", nil),
+    (true, false, 4, "web", nil),
+  ] as [(Bool, Bool, UInt64, String, WindowID?)])
   func commandFocusCancellationRestoresPreviousSelectionOnlyWhenCurrent(
-    _ scenario: CommandCancellationCase
+    cancelledBefore: Bool, rollback: Bool, gen: UInt64, prevWS: String, fallback: WindowID?
   ) {
-    #expect(
-      commandFocusCancellationFallback(
-        cancelledBeforeMutation: scenario.cancelledBeforeMutation,
-        rollbackAfterMutation: scenario.rollbackAfterMutation,
-        requestGeneration: scenario.requestGeneration,
-        currentGeneration: 4,
-        requestedWindowID: WindowID(rawValue: 2),
-        selectedWindowID: WindowID(rawValue: 2),
-        previousSelectedWindowID: WindowID(rawValue: 1),
-        sourceWorkspaceID: WorkspaceID(rawValue: "dev"),
-        previousSelectedWindowWorkspaceID: scenario.previousSelectedWindowWorkspaceID
-      ) == scenario.fallback
-    )
+    #expect(commandFocusCancellationFallback(
+      cancelledBeforeMutation: cancelledBefore, rollbackAfterMutation: rollback,
+      requestGeneration: gen, currentGeneration: 4, requestedWindowID: wid(2), selectedWindowID: wid(2),
+      previousSelectedWindowID: wid(1), sourceWorkspaceID: WorkspaceID(rawValue: "dev"),
+      previousSelectedWindowWorkspaceID: WorkspaceID(rawValue: prevWS)) == fallback)
   }
 
   @Test
   func newerClickOnRequestedWindowPreventsCancellationRollback() {
-    let requestedWindowID = WindowID(rawValue: 2)
-
-    #expect(
-      cancelledFocusTargetsRequestedWindow(
-        requestedWindowID: requestedWindowID,
-        requestedWindowIsNativelyFocused: false,
-        cancellingFocusTargetWindowID: requestedWindowID
-      )
-    )
-    #expect(
-      cancelledFocusTargetsRequestedWindow(
-        requestedWindowID: requestedWindowID,
-        requestedWindowIsNativelyFocused: true,
-        cancellingFocusTargetWindowID: nil
-      )
-    )
-    #expect(
-      cancelledFocusTargetsRequestedWindow(
-        requestedWindowID: requestedWindowID,
-        requestedWindowIsNativelyFocused: false,
-        cancellingFocusTargetWindowID: WindowID(rawValue: 3)
-      ) == false)
-    #expect(
-      cancelledFocusTargetsRequestedWindow(
-        requestedWindowID: requestedWindowID,
-        requestedWindowIsNativelyFocused: false,
-        cancellingFocusTargetWindowID: nil,
-        commandCapturedAfterRequest: true
-      ),
+    #expect(cancelledFocusTargetsRequestedWindow(
+      requestedWindowID: wid(2), requestedWindowIsNativelyFocused: false, cancellingFocusTargetWindowID: wid(2)))
+    #expect(cancelledFocusTargetsRequestedWindow(
+      requestedWindowID: wid(2), requestedWindowIsNativelyFocused: true, cancellingFocusTargetWindowID: nil))
+    #expect(!cancelledFocusTargetsRequestedWindow(
+      requestedWindowID: wid(2), requestedWindowIsNativelyFocused: false, cancellingFocusTargetWindowID: wid(3)))
+    #expect(cancelledFocusTargetsRequestedWindow(
+      requestedWindowID: wid(2), requestedWindowIsNativelyFocused: false,
+      cancellingFocusTargetWindowID: nil, commandCapturedAfterRequest: true),
       "The next key press of a burst supersedes the focus it cancelled")
   }
 
-  struct WorkspaceCancellationCase: CustomTestStringConvertible, Sendable {
-    let name: String
-    var requestGeneration: UInt64 = 4
-    var activeWorkspaceID = WorkspaceID(rawValue: "web")
-    var restoresPreviousWorkspace = true
-    let fallback: WorkspaceID?
-
-    var testDescription: String { name }
-  }
-
-  static let workspaceCancellationCases = [
-    WorkspaceCancellationCase(
-      name: "current cancellation restores previous workspace",
-      fallback: WorkspaceID(rawValue: "dev")
-    ),
-    WorkspaceCancellationCase(
-      name: "stale cancellation cannot rollback newer state",
-      requestGeneration: 3,
-      fallback: nil
-    ),
-    WorkspaceCancellationCase(
-      name: "cancellation cannot rollback after the requested workspace left",
-      activeWorkspaceID: WorkspaceID(rawValue: "dev"),
-      fallback: nil
-    ),
-    WorkspaceCancellationCase(
-      name: "moved window keeps command atomic",
-      restoresPreviousWorkspace: false,
-      fallback: nil
-    ),
-  ]
-
-  @Test(arguments: workspaceCancellationCases)
+  @Test(arguments: [
+    (4, "web", true, WorkspaceID(rawValue: "dev")),
+    (3, "web", true, nil),
+    (4, "dev", true, nil),
+    (4, "web", false, nil),
+  ] as [(UInt64, String, Bool, WorkspaceID?)])
   func workspaceFocusCancellationRestoresPreviousWorkspaceOnlyWhenCurrent(
-    _ scenario: WorkspaceCancellationCase
+    gen: UInt64, activeWS: String, restoresPrev: Bool, fallback: WorkspaceID?
   ) {
-    let requestedWindowID = WindowID(rawValue: 2)
-
-    #expect(
-      workspaceFocusCancellationFallback(
-        cancelledBeforeMutation: true,
-        requestGeneration: scenario.requestGeneration,
-        currentGeneration: 4,
-        requestedWorkspaceID: WorkspaceID(rawValue: "web"),
-        activeWorkspaceID: scenario.activeWorkspaceID,
-        previousWorkspaceID: WorkspaceID(rawValue: "dev"),
-        requestedWindowID: requestedWindowID,
-        selectedWindowID: requestedWindowID,
-        restoresPreviousWorkspace: scenario.restoresPreviousWorkspace
-      ) == scenario.fallback
-    )
+    #expect(workspaceFocusCancellationFallback(
+      cancelledBeforeMutation: true, requestGeneration: gen, currentGeneration: 4,
+      requestedWorkspaceID: WorkspaceID(rawValue: "web"), activeWorkspaceID: WorkspaceID(rawValue: activeWS),
+      previousWorkspaceID: WorkspaceID(rawValue: "dev"), requestedWindowID: wid(2), selectedWindowID: wid(2),
+      restoresPreviousWorkspace: restoresPrev) == fallback)
   }
 
   @Test
   func pendingWorkspaceFocusRefreshRequiresSameMonitorWorkspaceAndSelection() {
-    let monitor = MonitorID(rawValue: 1)
-    let workspace = WorkspaceID(rawValue: "web")
-    let window = WindowID(rawValue: 2)
-
-    #expect(
-      pendingWorkspaceFocusIsPreserved(
-        pendingMonitorID: monitor,
-        commandMonitorID: monitor,
-        requestedWorkspaceID: workspace,
-        activeWorkspaceID: workspace,
-        requestedWindowID: window,
-        selectedWindowID: window
-      )
-    )
-    #expect(
-      pendingWorkspaceFocusIsPreserved(
-        pendingMonitorID: monitor,
-        commandMonitorID: MonitorID(rawValue: 2),
-        requestedWorkspaceID: workspace,
-        activeWorkspaceID: workspace,
-        requestedWindowID: window,
-        selectedWindowID: window
-      ) == false)
-    #expect(
-      pendingWorkspaceFocusIsPreserved(
-        pendingMonitorID: monitor,
-        commandMonitorID: monitor,
-        requestedWorkspaceID: workspace,
-        activeWorkspaceID: workspace,
-        requestedWindowID: window,
-        selectedWindowID: WindowID(rawValue: 3)
-      ) == false)
+    let ws = WorkspaceID(rawValue: "web")
+    for (cmdMon, sel, expected) in [(mid(1), wid(2), true), (mid(2), wid(2), false), (mid(1), wid(3), false)] {
+      #expect(pendingWorkspaceFocusIsPreserved(
+        pendingMonitorID: mid(1), commandMonitorID: cmdMon, requestedWorkspaceID: ws,
+        activeWorkspaceID: ws, requestedWindowID: wid(2), selectedWindowID: sel) == expected)
+    }
   }
 
   @Test
   func acceptedNativeSelectionCarriesCursorWarpGuard() {
-    #expect(
-      nativeFocusCursorWarpTimestamp(
-        mouseFollowsFocus: true,
-        nativeFocusAccepted: true,
-        keyboardFocusIntentCurrent: true,
-        keyboardFocusIntentTimestamp: 12
-      ) == 12
-    )
-    #expect(
-      nativeFocusCursorWarpTimestamp(
-        mouseFollowsFocus: true,
-        nativeFocusAccepted: true,
-        keyboardFocusIntentCurrent: false,
-        keyboardFocusIntentTimestamp: 12
-      ) == nil
-    )
-    #expect(
-      nativeFocusCursorWarpTimestamp(
-        mouseFollowsFocus: false,
-        nativeFocusAccepted: true,
-        keyboardFocusIntentCurrent: true,
-        keyboardFocusIntentTimestamp: 12
-      ) == nil
-    )
-    #expect(
-      nativeFocusCursorWarpTimestamp(
-        mouseFollowsFocus: true,
-        nativeFocusAccepted: false,
-        keyboardFocusIntentCurrent: true,
-        keyboardFocusIntentTimestamp: 12
-      ) == nil
-    )
-    #expect(
-      nativeFocusCursorWarpTimestamp(
-        mouseFollowsFocus: true,
-        nativeFocusAccepted: true,
-        keyboardFocusIntentCurrent: true,
-        keyboardFocusIntentTimestamp: nil
-      ) == nil
-    )
+    let cases: [(Bool, Bool, Bool, Double?, Double?)] = [
+      (true, true, true, 12, 12), (true, true, false, 12, nil), (false, true, true, 12, nil),
+      (true, false, true, 12, nil), (true, true, true, nil, nil),
+    ]
+    for (mff, accepted, kbd, ts, expected) in cases {
+      #expect(nativeFocusCursorWarpTimestamp(
+        mouseFollowsFocus: mff, nativeFocusAccepted: accepted,
+        keyboardFocusIntentCurrent: kbd, keyboardFocusIntentTimestamp: ts) == expected)
+    }
   }
 
   @Test
   func selectedRemovalKeepsFocusLocalUntilNewerInput() throws {
     var fixture = try makeRemovalFixture()
-    let guardToken = try removeSelectedWindow(
-      keeping: [fixture.localFallback, fixture.external],
-      from: &fixture
-    )
-    func decision(nativeFocus: Window?, latestUserInputTimestamp: Double) -> WindowRemovalFocusDecision {
+    let guardToken = try removeSelectedWindow(keeping: [fixture.localFallback, fixture.external], from: &fixture)
+    func decision(nativeFocus: Window?, ts: Double) -> WindowRemovalFocusDecision {
       windowRemovalFocusDecision(
-        guard: guardToken,
-        nativeFocusedWindowID: nativeFocus?.id,
-        nativeFocusChanged: nativeFocus != nil,
-        latestUserInputTimestamp: latestUserInputTimestamp,
-        state: fixture.state
-      )
+        guard: guardToken, nativeFocusedWindowID: nativeFocus?.id, nativeFocusChanged: nativeFocus != nil,
+        latestUserInputTimestamp: ts, state: fixture.state)
     }
-
-    #expect(
-      decision(nativeFocus: fixture.external, latestUserInputTimestamp: 10)
-        == .preserve(localFallback: fixture.localFallback.id),
+    #expect(decision(nativeFocus: fixture.external, ts: 10) == .preserve(localFallback: fixture.localFallback.id),
       "automatic external focus cannot take the workspace")
-    #expect(
-      decision(nativeFocus: fixture.external, latestUserInputTimestamp: 11) == .accept,
-      "input after the removal accepts external focus")
-    #expect(
-      windowRemovalFocusGuard(
-        previousMonitorID: monitorID,
-        previousWorkspaceID: fixture.devWorkspace,
-        previousSelectedWindowID: fixture.selected.id,
-        removedWindowIDs: [fixture.selected.id],
-        userInputAfterWindowTopology: true,
-        latestUserInputTimestamp: 11
-      ) == nil
-    )
-    #expect(decision(nativeFocus: fixture.localFallback, latestUserInputTimestamp: 10) == .accept)
-
-    let delayed = decision(nativeFocus: nil, latestUserInputTimestamp: 10)
-    #expect(
-      guardedWindowRemovalFocusAction(
-        decision: delayed,
-        focusGuard: guardToken,
-        newlyCreated: true
-      )
-        == GuardedWindowRemovalFocusAction(
-          windowID: fixture.localFallback.id,
-          monitorID: monitorID,
-          inputTimestamp: 10
-        ),
-      "the delayed fallback carries its monitor for viewport alignment"
-    )
-    #expect(
-      guardedWindowRemovalFocusAction(
-        decision: delayed,
-        focusGuard: guardToken,
-        newlyCreated: false
-      ) == nil
-    )
+    #expect(decision(nativeFocus: fixture.external, ts: 11) == .accept, "input after the removal accepts external focus")
+    #expect(windowRemovalFocusGuard(
+      previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
+      previousSelectedWindowID: fixture.selected.id, removedWindowIDs: [fixture.selected.id],
+      userInputAfterWindowTopology: true, latestUserInputTimestamp: 11) == nil)
+    #expect(decision(nativeFocus: fixture.localFallback, ts: 10) == .accept)
+    let delayed = decision(nativeFocus: nil, ts: 10)
+    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: true)
+      == GuardedWindowRemovalFocusAction(windowID: fixture.localFallback.id, monitorID: monitorID, inputTimestamp: 10),
+      "the delayed fallback carries its monitor for viewport alignment")
+    #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: false) == nil)
   }
 
   @Test
   func consecutiveSameApplicationClosuresRetargetLatestFallback() throws {
-    let workspaceID = WorkspaceID(rawValue: "dev")
-    let config = Config(workspaces: WorkspacesConfig(names: [workspaceID.rawValue]))
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    let windows = (1...3).map { rawID in
-      Window(
-        id: WindowID(rawValue: UInt64(rawID)),
-        appID: "terminal",
-        title: "Terminal \(rawID)",
-        frame: Rect(x: 0, y: 0, width: 800, height: 700),
-        monitorID: monitorID
-      )
+    let wsID = WorkspaceID(rawValue: "dev")
+    let config = Config(workspaces: WorkspacesConfig(names: [wsID.rawValue]))
+    var state = makeSingleMonitorState(monitorID, config: config)
+    let windows = (1...3 as ClosedRange<UInt64>).map {
+      testWindow($0, appID: "terminal", title: "Terminal \($0)", frame: Rect(x: 0, y: 0, width: 800, height: 700), monitorID: monitorID)
     }
-    for window in windows {
-      try discoverWindow(window, decision: RuleDecision(), state: &state)
-    }
+    for w in windows { try discoverWindow(w, decision: RuleDecision(), state: &state) }
     focusWindow(windows[0].id, state: &state)
-
     reconcileWindows(Array(windows.dropFirst()), config: config, state: &state)
     let firstFallback = try #require(state.selectedWindowID(on: monitorID))
-    let firstGuard = try #require(
-      windowRemovalFocusGuard(
-        previousMonitorID: monitorID,
-        previousWorkspaceID: workspaceID,
-        previousSelectedWindowID: windows[0].id,
-        removedWindowIDs: [windows[0].id],
-        userInputAfterWindowTopology: false,
-        latestUserInputTimestamp: 10
-      )
-    )
-    let finalWindow = try #require(
-      windows.dropFirst().first(where: { $0.id != firstFallback })
-    )
+    let firstGuard = try #require(windowRemovalFocusGuard(
+      previousMonitorID: monitorID, previousWorkspaceID: wsID, previousSelectedWindowID: windows[0].id,
+      removedWindowIDs: [windows[0].id], userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
+    let finalWindow = try #require(windows.dropFirst().first { $0.id != firstFallback })
     reconcileWindows([finalWindow], config: config, state: &state)
-    let secondGuard = try #require(
-      windowRemovalFocusGuard(
-        previousMonitorID: monitorID,
-        previousWorkspaceID: workspaceID,
-        previousSelectedWindowID: firstFallback,
-        removedWindowIDs: [firstFallback],
-        userInputAfterWindowTopology: false,
-        latestUserInputTimestamp: 10
-      )
-    )
+    let secondGuard = try #require(windowRemovalFocusGuard(
+      previousMonitorID: monitorID, previousWorkspaceID: wsID, previousSelectedWindowID: firstFallback,
+      removedWindowIDs: [firstFallback], userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
     let secondDecision = windowRemovalFocusDecision(
-      guard: secondGuard,
-      nativeFocusedWindowID: nil,
-      nativeFocusChanged: false,
-      latestUserInputTimestamp: 10,
-      state: state
-    )
-
-    #expect(
-      guardedWindowRemovalFocusAction(
-        decision: secondDecision,
-        focusGuard: secondGuard,
-        newlyCreated: true
-      )
-        == GuardedWindowRemovalFocusAction(
-          windowID: finalWindow.id,
-          monitorID: monitorID,
-          inputTimestamp: 10
-        )
-    )
+      guard: secondGuard, nativeFocusedWindowID: nil, nativeFocusChanged: false, latestUserInputTimestamp: 10, state: state)
+    #expect(guardedWindowRemovalFocusAction(decision: secondDecision, focusGuard: secondGuard, newlyCreated: true)
+      == GuardedWindowRemovalFocusAction(windowID: finalWindow.id, monitorID: monitorID, inputTimestamp: 10))
     #expect(firstGuard.monitorID == secondGuard.monitorID)
   }
 
   @Test
   func nonSelectedRemovalDoesNotCreateFocusGuard() throws {
     let fixture = try makeRemovalFixture()
-
-    #expect(
-      windowRemovalFocusGuard(
-        previousMonitorID: monitorID,
-        previousWorkspaceID: fixture.devWorkspace,
-        previousSelectedWindowID: fixture.selected.id,
-        removedWindowIDs: [fixture.localFallback.id],
-        userInputAfterWindowTopology: false,
-        latestUserInputTimestamp: 10
-      ) == nil
-    )
+    #expect(windowRemovalFocusGuard(
+      previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
+      previousSelectedWindowID: fixture.selected.id, removedWindowIDs: [fixture.localFallback.id],
+      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10) == nil)
   }
 
   @Test
   func emptyWorkspaceStaysActiveWithoutInventingFallback() throws {
     var fixture = try makeRemovalFixture()
     let guardToken = try removeSelectedWindow(
-      keeping: [fixture.external],
-      removedWindowIDs: [fixture.selected.id, fixture.localFallback.id],
-      from: &fixture
-    )
-
-    #expect(
-      windowRemovalFocusDecision(
-        guard: guardToken,
-        nativeFocusedWindowID: fixture.external.id,
-        nativeFocusChanged: true,
-        latestUserInputTimestamp: 10,
-        state: fixture.state
-      ) == .preserve(localFallback: nil)
-    )
-    #expect(
-      fixture.state.monitors[0].activeWorkspace == fixture.devWorkspace
-    )
+      keeping: [fixture.external], removedWindowIDs: [fixture.selected.id, fixture.localFallback.id], from: &fixture)
+    #expect(windowRemovalFocusDecision(
+      guard: guardToken, nativeFocusedWindowID: fixture.external.id, nativeFocusChanged: true,
+      latestUserInputTimestamp: 10, state: fixture.state) == .preserve(localFallback: nil))
+    #expect(fixture.state.monitors[0].activeWorkspace == fixture.devWorkspace)
   }
 
   @Test(arguments: [(2, UInt64(2), 0.0, 0.0), (4, UInt64(3), 0.5, 0.5), (4, UInt64(4), 0.0, 1.0)])
@@ -749,12 +327,9 @@ struct NativeFocusTests {
   ) throws {
     var state = try makeState(windowCount: windowCount)
     setColumnWidths(.fraction(0.5), state: &state)
-    focusWindow(WindowID(rawValue: focusedWindow), state: &state)
+    focusWindow(wid(focusedWindow), state: &state)
     state.monitors[0].workspaces[0].scrollOffset = scrollOffset
-    synchronizeScrollOffsets(
-      state: &state,
-      viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-    )
+    synchronizeScrollOffsets(state: &state, viewports: [monitorID: viewport])
     #expect(state.monitors[0].workspaces[0].targetScrollOffset == expectedOffset)
   }
 
@@ -768,26 +343,18 @@ struct NativeFocusTests {
   func nativeAndShortcutFocusRespectConfiguredScroll(
     centering: CenterFocusedColumn, focusedWindow: UInt64, expectedOffset: Double
   ) throws {
-    var native = try makeState(
-      windowCount: 4,
-      config: Config(layout: LayoutConfig(centerFocusedColumn: centering, gaps: 0))
-    )
+    var native = try makeState(windowCount: 4, config: Config(layout: LayoutConfig(centerFocusedColumn: centering, gaps: 0)))
     setColumnWidths(.fraction(0.5), state: &native)
-    let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-    focusWindow(WindowID(rawValue: 1), state: &native)
-    synchronizeScrollOffsets(state: &native, viewports: viewports)
+    let vps = [monitorID: viewport]
+    focusWindow(wid(1), state: &native)
+    synchronizeScrollOffsets(state: &native, viewports: vps)
     native.monitors[0].workspaces[0].scrollOffset = 0
     native.monitors[0].workspaces[0].targetScrollOffset = 0
     var shortcut = native
-
-    for _ in 1..<focusedWindow {
-      try reduce(.focusColumn(.right), on: monitorID, state: &shortcut)
-    }
-    synchronizeScrollOffsets(state: &shortcut, viewports: viewports)
-
-    focusWindow(WindowID(rawValue: focusedWindow), state: &native)
-    synchronizeScrollOffsets(state: &native, viewports: viewports)
-
+    for _ in 1..<focusedWindow { try reduce(.focusColumn(.right), on: monitorID, state: &shortcut) }
+    synchronizeScrollOffsets(state: &shortcut, viewports: vps)
+    focusWindow(wid(focusedWindow), state: &native)
+    synchronizeScrollOffsets(state: &native, viewports: vps)
     #expect(shortcut.monitors[0].workspaces[0].targetScrollOffset == expectedOffset)
     #expect(native.monitors[0].workspaces[0].targetScrollOffset == expectedOffset)
     #expect(native.monitors[0].workspaces[0].focusedColumn == Int(focusedWindow - 1))
@@ -796,69 +363,49 @@ struct NativeFocusTests {
 
   @Test
   func onOverflowDecisionHoldsUntilSelectionChanges() throws {
-    var state = try makeState(
-      windowCount: 4,
-      config: Config(layout: LayoutConfig(centerFocusedColumn: .onOverflow, gaps: 0))
-    )
+    var state = try makeState(windowCount: 4, config: Config(layout: LayoutConfig(centerFocusedColumn: .onOverflow, gaps: 0)))
     setColumnWidths(.fraction(0.5), state: &state)
-    let viewports = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)]
-    focusWindow(WindowID(rawValue: 1), state: &state)
-    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    let vps = [monitorID: viewport]
+    focusWindow(wid(1), state: &state)
+    synchronizeScrollOffsets(state: &state, viewports: vps)
     state.monitors[0].workspaces[0].scrollOffset = 0
     var targets: [Double] = []
     func settle() {
-      synchronizeScrollOffsets(state: &state, viewports: viewports)
-      state.monitors[0].workspaces[0].scrollOffset =
-        state.monitors[0].workspaces[0].targetScrollOffset
+      synchronizeScrollOffsets(state: &state, viewports: vps)
+      state.monitors[0].workspaces[0].scrollOffset = state.monitors[0].workspaces[0].targetScrollOffset
       targets.append(state.monitors[0].workspaces[0].targetScrollOffset)
     }
-
-    try reduce(.focusColumn(.right), on: monitorID, state: &state)
-    settle()
-    try reduce(.focusColumn(.right), on: monitorID, state: &state)
-    settle()
-    focusWindow(WindowID(rawValue: 3), state: &state)
-    settle()
-    focusWindow(WindowID(rawValue: 1), state: &state)
-    settle()
-    focusWindow(WindowID(rawValue: 3), state: &state)
-    settle()
-    state.monitors[0].workspaces[0].scrollOffset = 0.5
-    settle()
-
-    focusWindow(WindowID(rawValue: 1), state: &state)
-    settle()
-    focusWindow(WindowID(rawValue: 2), state: &state)
-    settle()
-    try reduce(.moveColumn(.right), on: monitorID, state: &state)
-    settle()
-
+    try reduce(.focusColumn(.right), on: monitorID, state: &state); settle()
+    try reduce(.focusColumn(.right), on: monitorID, state: &state); settle()
+    focusWindow(wid(3), state: &state); settle()
+    focusWindow(wid(1), state: &state); settle()
+    focusWindow(wid(3), state: &state); settle()
+    state.monitors[0].workspaces[0].scrollOffset = 0.5; settle()
+    focusWindow(wid(1), state: &state); settle()
+    focusWindow(wid(2), state: &state); settle()
+    try reduce(.moveColumn(.right), on: monitorID, state: &state); settle()
     #expect(targets == [0, 0.5, 0.5, 0, 0.75, 0.75, 0, 0, 0.5])
-    #expect(
-      state.monitors[0].workspaces[0].scrollFocus
-        == ScrollFocus(windowID: WindowID(rawValue: 2), centered: false)
-    )
+    #expect(state.monitors[0].workspaces[0].scrollFocus == ScrollFocus(windowID: wid(2), centered: false))
+  }
+
+  private func mutationReady(
+    changed: Bool = false, ended: Bool = false, mouseDown: Bool = false,
+    deferredPending: Bool? = nil, deferredReady: Bool? = nil, mouseRelease: Bool = false,
+    keyboard: Bool = false, suppressed: Bool = false,
+    appActivation: Double? = nil, latestCommand: Double = 0
+  ) -> Bool {
+    nativeFocusMutationIsReady(
+      nativeFocusChanged: changed, mouseInteractionEnded: ended, leftMouseButtonDown: mouseDown,
+      deferredMouseFocusPending: deferredPending, deferredMouseFocusReady: deferredReady,
+      mouseReleaseFocusIntentCurrent: mouseRelease, keyboardFocusIntentCurrent: keyboard,
+      nativeFocusSuppressed: suppressed, applicationActivationTimestamp: appActivation,
+      latestCommandInputTimestamp: latestCommand)
   }
 
   private func makeState(windowCount: Int = 2, config: Config = Config()) throws -> RuntimeState {
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    for id in 1...windowCount {
-      let window = Window(
-        id: WindowID(rawValue: UInt64(id)),
-        appID: "app-\(id)",
-        title: "Window \(id)",
-        frame: Rect(x: 0, y: 0, width: 800, height: 700),
-        monitorID: monitorID
-      )
-      try discoverWindow(
-        window,
-        decision: RuleDecision(followFocus: true),
-        isNativelyFocused: true,
-        state: &state
-      )
-    }
-    return state
+    try makeRuntimeState(
+      windowCount: windowCount, monitorID: monitorID, config: config,
+      appID: { "app-\($0)" }, windowFrame: Rect(x: 0, y: 0, width: 800, height: 700))
   }
 
   private struct RemovalFixture {
@@ -871,73 +418,31 @@ struct NativeFocusTests {
   }
 
   private func makeRemovalFixture() throws -> RemovalFixture {
-    let devWorkspace = WorkspaceID(rawValue: "dev")
-    let webWorkspace = WorkspaceID(rawValue: "web")
-    let config = Config(
-      workspaces: WorkspacesConfig(names: ["dev", "web"])
-    )
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    let selected = Window(
-      id: WindowID(rawValue: 1),
-      appID: "selected",
-      title: "Selected",
-      frame: Rect(x: 0, y: 0, width: 800, height: 700),
-      monitorID: monitorID
-    )
-    let localFallback = Window(
-      id: WindowID(rawValue: 2),
-      appID: "fallback",
-      title: "Fallback",
-      frame: Rect(x: 0, y: 0, width: 800, height: 700),
-      monitorID: monitorID
-    )
-    let external = Window(
-      id: WindowID(rawValue: 3),
-      appID: "external",
-      title: "External",
-      frame: Rect(x: 0, y: 0, width: 800, height: 700),
-      monitorID: monitorID
-    )
+    let dev = WorkspaceID(rawValue: "dev"), web = WorkspaceID(rawValue: "web")
+    let config = Config(workspaces: WorkspacesConfig(names: ["dev", "web"]))
+    var state = makeSingleMonitorState(monitorID, config: config)
+    let frame = Rect(x: 0, y: 0, width: 800, height: 700)
+    let selected = testWindow(1, appID: "selected", title: "Selected", frame: frame, monitorID: monitorID)
+    let fallback = testWindow(2, appID: "fallback", title: "Fallback", frame: frame, monitorID: monitorID)
+    let external = testWindow(3, appID: "external", title: "External", frame: frame, monitorID: monitorID)
     try discoverWindow(selected, decision: RuleDecision(), state: &state)
-    try discoverWindow(localFallback, decision: RuleDecision(), state: &state)
-    try discoverWindow(
-      external,
-      decision: RuleDecision(workspace: webWorkspace),
-      state: &state
-    )
+    try discoverWindow(fallback, decision: RuleDecision(), state: &state)
+    try discoverWindow(external, decision: RuleDecision(workspace: web), state: &state)
     focusWindow(selected.id, state: &state)
-    return RemovalFixture(
-      state: state,
-      config: config,
-      devWorkspace: devWorkspace,
-      selected: selected,
-      localFallback: localFallback,
-      external: external
-    )
+    return RemovalFixture(state: state, config: config, devWorkspace: dev, selected: selected, localFallback: fallback, external: external)
   }
 
   private func removeSelectedWindow(
-    keeping windows: [Window],
-    removedWindowIDs: Set<WindowID>? = nil,
-    from fixture: inout RemovalFixture
+    keeping windows: [Window], removedWindowIDs: Set<WindowID>? = nil, from fixture: inout RemovalFixture
   ) throws -> WindowRemovalFocusGuard {
     reconcileWindows(windows, config: fixture.config, state: &fixture.state)
-    return try #require(
-      windowRemovalFocusGuard(
-        previousMonitorID: monitorID,
-        previousWorkspaceID: fixture.devWorkspace,
-        previousSelectedWindowID: fixture.selected.id,
-        removedWindowIDs: removedWindowIDs ?? [fixture.selected.id],
-        userInputAfterWindowTopology: false,
-        latestUserInputTimestamp: 10
-      )
-    )
+    return try #require(windowRemovalFocusGuard(
+      previousMonitorID: monitorID, previousWorkspaceID: fixture.devWorkspace,
+      previousSelectedWindowID: fixture.selected.id, removedWindowIDs: removedWindowIDs ?? [fixture.selected.id],
+      userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
   }
 
   private func setColumnWidths(_ width: ColumnWidth, state: inout RuntimeState) {
-    for index in state.monitors[0].workspaces[0].columns.indices {
-      state.monitors[0].workspaces[0].columns[index].width = width
-    }
+    for i in state.monitors[0].workspaces[0].columns.indices { state.monitors[0].workspaces[0].columns[i].width = width }
   }
 }

@@ -14,7 +14,7 @@ struct PointerSettingsView: View {
     let input = model.config.input
     Form {
       Section("Pointer", symbol: "cursorarrow", color: .blue) {
-        Toggle(isOn: boolBinding("input", "focus_follows_mouse", input.focusFollowsMouse)) {
+        Toggle(isOn: boolBinding(model, table: "input", key: "focus_follows_mouse", value: input.focusFollowsMouse)) {
           SettingsInfoLabel(SettingsOption.focusFollowsPointer.title,
             "Moving the pointer onto a window focuses it, without a click.")
         }
@@ -37,7 +37,7 @@ struct PointerSettingsView: View {
           )
             .settingsSearchTarget(.pointerFocusScroll)
         }
-        Toggle(isOn: boolBinding("input", "mouse_follows_focus", input.mouseFollowsFocus)) {
+        Toggle(isOn: boolBinding(model, table: "input", key: "mouse_follows_focus", value: input.mouseFollowsFocus)) {
           SettingsInfoLabel(SettingsOption.pointerFollowsFocus.title,
             "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside.")
         }
@@ -56,7 +56,7 @@ struct PointerSettingsView: View {
           )
             .settingsSearchTarget(.scrollGestureSpeed)
             .onHover { if $0 { gestureDemo = .swipe } }
-          Toggle(isOn: boolBinding("input", "scroll_gesture_snap", input.scrollGestureSnap)) {
+          Toggle(isOn: boolBinding(model, table: "input", key: "scroll_gesture_snap", value: input.scrollGestureSnap)) {
             SettingsInfoLabel(SettingsOption.scrollGestureSnap.title, input.scrollGestureSnap
               ? "The strip lands on the nearest column."
               : "The strip stops where you let go. The column in the middle gets focus.")
@@ -64,7 +64,7 @@ struct PointerSettingsView: View {
             .settingsSearchTarget(.scrollGestureSnap)
             .onHover { if $0 { gestureDemo = .swipe } }
         }
-        Toggle(isOn: boolBinding("input", "haptics", input.haptics)) {
+        Toggle(isOn: boolBinding(model, table: "input", key: "haptics", value: input.haptics)) {
           SettingsInfoLabel(SettingsOption.haptics.title,
             "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit.")
         }
@@ -78,10 +78,6 @@ struct PointerSettingsView: View {
     .animation(.smooth(duration: 0.3), value: input.focusFollowsMouse)
     .animation(.smooth(duration: 0.3), value: input.scrollGestures)
     .modifier(SettingsRevealModifier(request: request))
-  }
-
-  private func boolBinding(_ table: String, _ key: String, _ value: Bool) -> Binding<Bool> {
-    Binding(get: { value }, set: { model.set(table: table, key: key, value: $0 ? "true" : "false") })
   }
 }
 

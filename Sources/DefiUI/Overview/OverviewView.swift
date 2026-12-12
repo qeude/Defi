@@ -78,32 +78,9 @@ final class OverviewView: NSView {
   private var springsBack = false
   private var iconCache: [String: NSImage] = [:]
   private let titleScrimImage = overviewLabelBitmap(size: CGSize(width: 1, height: 128), scale: 1) {
-      NSGradient(
-        colorsAndLocations:
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0, opacity: 1)
-          ), 0),
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0.25, opacity: 1)
-          ), 0.25),
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0.5, opacity: 1)
-          ), 0.5),
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0.75, opacity: 1)
-          ), 0.75),
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0.9, opacity: 1)
-          ), 0.9),
-          (NSColor.black.withAlphaComponent(
-            overviewTitleScrimAlpha(progress: 0.97, opacity: 1)
-          ), 0.97),
-          (NSColor.clear, 1)
-      )?.draw(
-        from: NSPoint(x: 0.5, y: 0),
-        to: NSPoint(x: 0.5, y: 128),
-        options: []
-      )
+    let stop: (CGFloat) -> (NSColor, CGFloat) = { (NSColor.black.withAlphaComponent(overviewTitleScrimAlpha(progress: $0, opacity: 1)), $0) }
+    NSGradient(colorsAndLocations: stop(0), stop(0.25), stop(0.5), stop(0.75), stop(0.9), stop(0.97), (.clear, 1))?
+      .draw(from: NSPoint(x: 0.5, y: 0), to: NSPoint(x: 0.5, y: 128), options: [])
   }
   private let titleCache = OverviewTitleCache()
   /// Each tab icon on a card, which names its window on hover.
@@ -471,12 +448,8 @@ final class OverviewView: NSView {
       let blurred = blurredPreviews[card.windowID]
       if blurred != nil, layers.blur.contents == nil, opacity >= 1 {
         for (layer, from, to) in [(layers.blur, 0.0, 1.0), (layers.scrim, 1.0, 0.0)] {
-          let reveal = CABasicAnimation(keyPath: "opacity")
-          reveal.fromValue = from
-          reveal.toValue = to
-          reveal.duration = 0.2
-          reveal.preferredFrameRateRange = overviewAnimationFrameRate
-          layer.add(reveal, forKey: "reveal")
+          addOverviewAnimation(overviewBasicAnimation("opacity", from: from, to: to),
+            to: layer, key: "reveal", duration: 0.2)
         }
       }
       show(layers.blur, blurred, in: band,
@@ -496,10 +469,7 @@ final class OverviewView: NSView {
     let label = titleCache.label(for: card.windowID, text: title, fontSize: fontSize,
       maximumWidth: overviewTitleMaximumWidth, scale: windowBackingScale)
     let titleLayout = overviewWindowTitleLayout(
-      cardFrame: bounds,
-      iconSize: iconSize,
-      titleSize: label?.intrinsicSize ?? .zero,
-      blurHeight: titleBandHeight
+      cardFrame: bounds, iconSize: iconSize, titleSize: label?.intrinsicSize ?? .zero, blurHeight: titleBandHeight
     )
     show(layers.icon, icon(for: window), in: titleLayout.iconFrame)
     if let label {
@@ -520,43 +490,28 @@ final class OverviewView: NSView {
     }
   }
 
-  private func renderBorder(
-    _ card: OverviewWindowProjection,
-    scale: Double,
-    layer: CALayer,
-    origin: CGPoint
-  ) {
+  private func renderBorder(_ card: OverviewWindowProjection, scale: Double, layer: CALayer, origin: CGPoint) {
     let selected = selection?.windowID == card.windowID && selection?.location.monitorID == monitorID
     // The ring moves between cards at a key press: it dissolves over the card's motion.
     if let wasSelected = layer.value(forKey: "selected") as? Bool, wasSelected != selected,
       animatesSelection, !AccessibilityDisplayOptions.shared.reduceMotion {
       let transition = CATransition()
       transition.type = .fade
-      transition.duration = overviewSelectionFadeDuration
-      transition.preferredFrameRateRange = overviewAnimationFrameRate
-      layer.add(transition, forKey: "selection")
+      addOverviewAnimation(transition, to: layer, key: "selection", duration: overviewSelectionFadeDuration)
     }
     layer.setValue(selected, forKey: "selected")
     setFilterOpacity(layer, dimmed: filter.dimmedWindowIDs.contains(card.windowID))
-    guard let border = overviewWindowBorderAppearance(
-      isSelected: selected,
-      style: borderStyle,
-      scale: scale
-    ) else {
+    guard let border = overviewWindowBorderAppearance(isSelected: selected, style: borderStyle, scale: scale) else {
       layer.isHidden = true
       return
     }
     let geometry = overviewWindowBorderGeometry(
-      cardFrame: card.frame,
-      cardRadius: windowCornerRadius,
-      width: border.width,
-      placement: borderStyle.placement
+      cardFrame: card.frame, cardRadius: windowCornerRadius, width: border.width, placement: borderStyle.placement
     )
     // A layer border lies inside its bounds; widen it by half so it covers the
     // same band as a stroke centred on the border path.
     let half = border.width / 2
-    setFrame(layer, cgRect(geometry.frame).insetBy(dx: -half, dy: -half)
-      .offsetBy(dx: -origin.x, dy: -origin.y))
+    setFrame(layer, cgRect(geometry.frame).insetBy(dx: -half, dy: -half).offsetBy(dx: -origin.x, dy: -origin.y))
     layer.cornerRadius = geometry.radius + half
     layer.borderWidth = border.width
     layer.borderColor = overviewBorderColor(border.color)
@@ -583,27 +538,19 @@ final class OverviewView: NSView {
     let opacity = dimmed ? overviewFilterDimmedOpacity : 1
     guard layer.opacity != opacity else { return }
     if animatesSelection, !AccessibilityDisplayOptions.shared.reduceMotion {
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
-      fade.duration = overviewTransitionDuration
-      fade.timingFunction = overviewEaseOut
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      layer.add(fade, forKey: "filter")
+      addOverviewAnimation(
+        overviewBasicAnimation("opacity", from: layer.presentation()?.opacity ?? layer.opacity),
+        to: layer, key: "filter", duration: overviewTransitionDuration, timing: overviewEaseOut
+      )
     }
     layer.opacity = opacity
   }
 
-  private func renderOverflowIndicator(
-    _ layer: CALayer,
-    count: Int,
-    leading: Bool,
-    in frame: CGRect
-  ) {
+  private func renderOverflowIndicator(_ layer: CALayer, count: Int, leading: Bool, in frame: CGRect) {
     let indicatorFrame = horizontalOverflowIndicatorFrame(leading: leading, in: frame)
     guard count > 0, let image = labelImage(
       leading ? "\u{2190} \(count)" : "\(count) \u{2192}",
-      size: indicatorFrame.insetBy(dx: 8, dy: 6).size,
-      attributes: overflowAttributes
+      size: indicatorFrame.insetBy(dx: 8, dy: 6).size, attributes: overflowAttributes
     ) else {
       layer.isHidden = true
       return
@@ -615,17 +562,13 @@ final class OverviewView: NSView {
   }
 
   private func renderDraggedCard(snapshot: OverviewSnapshot, colors: OverviewLayerColors) {
-    guard let drag, let point = drag.localPoint,
-      let window = snapshot.windows[drag.windowID]
-    else {
+    guard let drag, let point = drag.localPoint, let window = snapshot.windows[drag.windowID] else {
       dragLayer.isHidden = true
       return
     }
     let frame = CGRect(
-      x: point.x - drag.cardSize.width / 2,
-      y: point.y - drag.cardSize.height / 2,
-      width: drag.cardSize.width,
-      height: drag.cardSize.height
+      x: point.x - drag.cardSize.width / 2, y: point.y - drag.cardSize.height / 2,
+      width: drag.cardSize.width, height: drag.cardSize.height
     )
     setFrame(dragLayer, frame)
     dragLayer.cornerRadius = windowCornerRadius
@@ -814,13 +757,11 @@ final class OverviewView: NSView {
   private var windowBackingScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
   private func fadeIn(_ layer: CALayer, from opacity: Double) {
-    let fade = CABasicAnimation(keyPath: "opacity")
-    fade.fromValue = opacity
-    fade.toValue = 1
-    fade.duration = overviewPreviewFadeDuration * (1 - opacity)
-    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    fade.preferredFrameRateRange = overviewAnimationFrameRate
-    layer.add(fade, forKey: "previewFade")
+    addOverviewAnimation(
+      overviewBasicAnimation("opacity", from: opacity, to: 1),
+      to: layer, key: "previewFade", duration: overviewPreviewFadeDuration * (1 - opacity),
+      timing: CAMediaTimingFunction(name: .easeInEaseOut)
+    )
   }
 
   // Built once: each was created per card and per frame of every zoom.
@@ -847,13 +788,10 @@ final class OverviewView: NSView {
     let point = convert(event.locationInWindow, from: nil)
     mouseDownPoint = point
     mouseDownOverflow = horizontalOverflowAction(at: point)
-    if mouseDownOverflow == nil {
-      mouseDownWindowID = projection?.hitTest(
-        OverviewPoint(x: point.x, y: point.y)
-      ).flatMap { hit in
-        if case .window(let windowID, _, _) = hit { return windowID }
-        return nil
-      }
+    if mouseDownOverflow == nil,
+      case .window(let windowID, _, _) = projection?.hitTest(OverviewPoint(x: point.x, y: point.y))
+    {
+      mouseDownWindowID = windowID
     } else {
       mouseDownWindowID = nil
     }
@@ -868,26 +806,17 @@ final class OverviewView: NSView {
       leftDragStarted = true
       delegate?.overviewView(self, beganDragging: windowID, at: screenPoint)
     }
-    if leftDragStarted {
-      delegate?.overviewView(self, draggedTo: screenPoint)
-    }
+    if leftDragStarted { delegate?.overviewView(self, draggedTo: screenPoint) }
   }
 
   override func mouseUp(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     if leftDragStarted {
-      let screenPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? .zero
-      delegate?.overviewView(self, endedDraggingAt: screenPoint)
-    } else if let pressed = mouseDownOverflow,
-      let released = horizontalOverflowAction(at: point),
-      pressed.workspaceID == released.workspaceID,
-      pressed.direction == released.direction
+      delegate?.overviewView(self, endedDraggingAt: window?.convertPoint(toScreen: event.locationInWindow) ?? .zero)
+    } else if let pressed = mouseDownOverflow, let released = horizontalOverflowAction(at: point),
+      pressed.workspaceID == released.workspaceID, pressed.direction == released.direction
     {
-      delegate?.overviewView(
-        self,
-        pageWorkspace: released.workspaceID,
-        direction: released.direction
-      )
+      delegate?.overviewView(self, pageWorkspace: released.workspaceID, direction: released.direction)
     } else {
       delegate?.overviewView(self, clickedAt: point)
     }
@@ -908,9 +837,7 @@ final class OverviewView: NSView {
     rightDragPoint = point
   }
 
-  override func rightMouseUp(with event: NSEvent) {
-    rightDragPoint = nil
-  }
+  override func rightMouseUp(with event: NSEvent) { rightDragPoint = nil }
 
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -921,11 +848,8 @@ final class OverviewView: NSView {
     // A view springing back from past the windows drops the fling, as a bounce would.
     if springsBack, !event.momentumPhase.isEmpty { return }
     delegate?.overviewView(
-      self,
-      scrolled: NSPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
-      hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
-      scrollsStrip: scrollsStrip,
-      at: point
+      self, scrolled: NSPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
+      hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas, scrollsStrip: scrollsStrip, at: point
     )
     if event.phase == .ended || event.phase == .cancelled {
       springsBack = delegate?.overviewViewEndedScroll(self) ?? false
@@ -938,37 +862,22 @@ final class OverviewView: NSView {
     CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
   }
 
-  private func horizontalOverflowAction(
-    at point: NSPoint
-  ) -> (workspaceID: WorkspaceID, direction: Int)? {
+  private func horizontalOverflowAction(at point: NSPoint) -> (workspaceID: WorkspaceID, direction: Int)? {
     guard let projection else { return nil }
     for workspace in projection.workspaces.reversed() {
       let frame = cgRect(workspace.frame)
       if workspace.hiddenTiledWindowCountBefore > 0,
-        horizontalOverflowIndicatorFrame(leading: true, in: frame).contains(point)
-      {
-        return (workspace.workspaceID, -1)
-      }
+        horizontalOverflowIndicatorFrame(leading: true, in: frame).contains(point) { return (workspace.workspaceID, -1) }
       if workspace.hiddenTiledWindowCountAfter > 0,
-        horizontalOverflowIndicatorFrame(leading: false, in: frame).contains(point)
-      {
-        return (workspace.workspaceID, 1)
-      }
+        horizontalOverflowIndicatorFrame(leading: false, in: frame).contains(point) { return (workspace.workspaceID, 1) }
     }
     return nil
   }
 
-  private func horizontalOverflowIndicatorFrame(
-    leading: Bool,
-    in frame: NSRect
-  ) -> NSRect {
+  private func horizontalOverflowIndicatorFrame(leading: Bool, in frame: NSRect) -> NSRect {
     let size = NSSize(width: 46, height: 30)
-    return NSRect(
-      x: leading ? frame.minX + 12 : frame.maxX - size.width - 12,
-      y: frame.midY - size.height / 2,
-      width: size.width,
-      height: size.height
-    )
+    return NSRect(x: leading ? frame.minX + 12 : frame.maxX - size.width - 12,
+      y: frame.midY - size.height / 2, width: size.width, height: size.height)
   }
 }
 
@@ -1043,28 +952,15 @@ func overviewTitleScrimAlpha(progress: CGFloat, opacity: CGFloat) -> CGFloat {
 let overviewTitleMaximumWidth: CGFloat = 1_200
 
 func overviewWindowTitleLayout(
-  cardFrame: CGRect,
-  iconSize: CGFloat,
-  titleSize: CGSize,
-  blurHeight: CGFloat
+  cardFrame: CGRect, iconSize: CGFloat, titleSize: CGSize, blurHeight: CGFloat
 ) -> (iconFrame: CGRect, titleFrame: CGRect) {
   let spacing = 8.0
   let titleWidth = min(titleSize.width, max(cardFrame.width - iconSize - spacing - 20, 1))
   let iconX = cardFrame.minX + 10
   let centerY = cardFrame.minY + blurHeight / 2
   return (
-    CGRect(
-      x: iconX,
-      y: centerY - iconSize / 2,
-      width: iconSize,
-      height: iconSize
-    ),
-    CGRect(
-      x: iconX + iconSize + spacing,
-      y: centerY - titleSize.height / 2,
-      width: titleWidth,
-      height: titleSize.height
-    )
+    CGRect(x: iconX, y: centerY - iconSize / 2, width: iconSize, height: iconSize),
+    CGRect(x: iconX + iconSize + spacing, y: centerY - titleSize.height / 2, width: titleWidth, height: titleSize.height)
   )
 }
 
