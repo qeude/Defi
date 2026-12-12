@@ -65,6 +65,27 @@ func ribbonProxyLanded(native: [WindowID: Rect], targets: [WindowID: Rect]) -> B
   }
 }
 
+/// Every visible native window is at its target position and has applied any requested size change
+/// (even if clamped to its own min/max, e.g. Safari's 504 pt minimum width). A window still at its
+/// pre-motion size while a resize is pending keeps waiting so slow apps do not land early and pop.
+func ribbonProxyPositioned(native: [WindowID: Rect], targets: [WindowID: Rect],
+  starts: [WindowID: Rect] = [:]) -> Bool {
+  targets.allSatisfy { id, target in
+    guard let frame = native[id] else { return true }
+    guard abs(frame.x - target.x) < 3 && abs(frame.y - target.y) < 12 else { return false }
+    guard let start = starts[id] else { return true }
+    let wantsWidth = abs(target.width - start.width) >= 2
+    let wantsHeight = abs(target.height - start.height) >= 2
+    if wantsWidth, abs(frame.width - target.width) >= 3, abs(frame.width - start.width) < 2 {
+      return false
+    }
+    if wantsHeight, abs(frame.height - target.height) >= 12, abs(frame.height - start.height) < 2 {
+      return false
+    }
+    return true
+  }
+}
+
 /// The native targets a landing waits for. A target showing at most a sliver (an
 /// offscreen column's anchor) is out of view like a leaving window, and macOS may keep
 /// it a title bar higher than asked.
