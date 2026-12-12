@@ -16,7 +16,9 @@ final class SettingsSearchViewTests: XCTestCase {
     let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 920, height: 680),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: DefiSettingsView(configURL: configURL))
+    window.contentView = NSHostingView(
+      rootView: DefiSettingsView(configURL: configURL, managesActivationPolicy: false)
+    )
     return (window, directory)
   }
 
@@ -49,12 +51,10 @@ final class SettingsSearchViewTests: XCTestCase {
   }
 
   func testCancelAfterKeyboardSelectionRestoresPages() throws {
-    // The settings view switches the activation policy of the shared test process.
     let policy = NSApplication.shared.activationPolicy()
     let (window, directory) = try hostSettings()
     defer {
       window.close()
-      NSApplication.shared.setActivationPolicy(policy)
       try? FileManager.default.removeItem(at: directory)
     }
     let sidebarRowCount = SettingsPage.allCases.count + SettingsPage.sidebarGroups.filter { $0.title != nil }.count
@@ -91,14 +91,13 @@ final class SettingsSearchViewTests: XCTestCase {
     XCTAssertTrue(search.currentEditor() === focusedEditor, "Typing must retain search focus")
     cancel.performClick(search)
     XCTAssertTrue(converge { rows() == sidebarRowCount }, "Cancel must also restore pages while search remains focused")
+    XCTAssertEqual(NSApplication.shared.activationPolicy(), policy)
   }
 
   func testTypingInTheShortcutSearchKeepsFocus() throws {
-    let policy = NSApplication.shared.activationPolicy()
     let (window, directory) = try hostSettings()
     defer {
       window.close()
-      NSApplication.shared.setActivationPolicy(policy)
       try? FileManager.default.removeItem(at: directory)
     }
     let sidebar = try XCTUnwrap({ () -> NSTableView? in
@@ -123,11 +122,9 @@ final class SettingsSearchViewTests: XCTestCase {
   }
 
   func testKeyboardShortcutsResultScrollsTheShortcutListBackToItsSection() throws {
-    let policy = NSApplication.shared.activationPolicy()
     let (window, directory) = try hostSettings()
     defer {
       window.close()
-      NSApplication.shared.setActivationPolicy(policy)
       try? FileManager.default.removeItem(at: directory)
     }
     func rows() -> Int? { descendants(window).compactMap { $0 as? NSTableView }.first?.numberOfRows }
