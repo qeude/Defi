@@ -570,7 +570,6 @@ final class RibbonProxyPresenter {
       }
       // Mid-flight windows retarget at once: holding them still would stall their motion.
       let start = current == nil && carried == nil ? motionStart : now
-      let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
       if deferResize {
         layer.frame = from
         layer.opacity = 1
@@ -583,6 +582,7 @@ final class RibbonProxyPresenter {
           ribbonProxyVisualStop(travel: hypot(to.midX - from.midX, to.midY - from.midY), spring: motionSpring),
           ribbonProxyVisualStop(travel: abs(to.width - from.width) + abs(to.height - from.height), spring: motionSpring)))
       } else {
+        let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
         let launched = ribbonProxyMove(layer, from: from, to: to, velocity: velocity, sizeVelocity: sizeVelocity,
           spring: motionSpring, at: start)
         slides[window.id] = (from, to, start, launched.position, launched.size)
@@ -793,6 +793,7 @@ final class RibbonProxyPresenter {
     if held { landedNative = [:]; return true }
     let deferredPlan = deferResize ? deferredMoves : []
     let deferredResizing = deferResize ? resizingWindows : []
+    let startFrames = Dictionary(windows.map { ($0.id, $0.from) }) { a, _ in a }
     Task.detached(priority: .userInitiated) {
       if !deferredPlan.isEmpty {
         // Niri wait-for-commit: briefly hold the pre-resize frame (up to 130 ms) while the app
@@ -863,7 +864,7 @@ final class RibbonProxyPresenter {
         }
         // An app clamping to its own min/max size (e.g. Safari 504 pt) is already in place:
         // once its frame stays stable for ~40 ms at the target position, land without a 900 ms stall.
-        if allCleared, ribbonProxyPositioned(native: native, targets: expected) {
+        if allCleared, ribbonProxyPositioned(native: native, targets: expected, starts: startFrames) {
           let now = CACurrentMediaTime()
           if stableNative == native {
             if now - stableSince >= 0.04 {
@@ -2263,8 +2264,8 @@ func ribbonProxyVisualStop(travel: Double, velocity: Double = 0, spring: Animati
 }
 
 private func ribbonProxySpring(_ layer: CALayer, _ key: String, _ from: Any, _ to: Any,
-  spring: AnimationConfig? = nil, at start: CFTimeInterval? = nil) {
-  let animation = ribbonProxySpringAnimation(key, spring: spring)
+  at start: CFTimeInterval? = nil) {
+  let animation = ribbonProxySpringAnimation(key)
   animation.fromValue = from; animation.toValue = to
   ribbonProxyStartNow(animation, on: layer, at: start)
 }

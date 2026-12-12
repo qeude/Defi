@@ -751,7 +751,7 @@ extension Daemon {
           } else if mouseFrameWasResized(from: mouseGestureInitialFrame, to: actualFrame) {
             mouseGestureChangedWindowFrame = true
             // Only horizontal width drags enter the overlay's horizontal stretch mode;
-            // vertical edge drags on stacked windows resize natively and settle on release.
+            // vertical edge drags on stacked windows resize natively while siblings absorb live.
             if abs(actualFrame.width - mouseGestureInitialFrame.width) > 2 {
               platform.carryWindowProxy(gestureWindowID, stretches: true)
             }

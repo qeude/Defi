@@ -77,11 +77,14 @@ struct RibbonProxyTests {
     #expect(!ribbonProxyLanded(native: [a: Rect(x: 14, y: 40, width: 800, height: 900)],
       targets: [a: targets[a]!]))
     // An app clamping to its minimum width (e.g. Safari at 504 pt when asked for 492 pt)
-    // is already positioned even though its width differs from the target.
+    // is positioned once its width actually moved from its start size; a slow app still at
+    // its pre-resize size keeps waiting so it does not land early and pop.
     #expect(!ribbonProxyLanded(native: [a: Rect(x: 10, y: 40, width: 812, height: 900)],
       targets: [a: targets[a]!]))
     #expect(ribbonProxyPositioned(native: [a: Rect(x: 10, y: 40, width: 812, height: 900)],
-      targets: [a: targets[a]!]))
+      targets: [a: targets[a]!], starts: [a: Rect(x: 10, y: 40, width: 1000, height: 900)]))
+    #expect(!ribbonProxyPositioned(native: [a: Rect(x: 10, y: 40, width: 600, height: 900)],
+      targets: [a: targets[a]!], starts: [a: Rect(x: 10, y: 40, width: 600, height: 900)]))
     #expect(!ribbonProxyPositioned(native: [a: Rect(x: 24, y: 40, width: 812, height: 900)],
       targets: [a: targets[a]!]))
   }
