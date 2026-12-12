@@ -35,7 +35,7 @@ the release notes list every configuration change.
 
 ## Features
 
-- **Scrolling columns**: automatic tiling, vertical stacks, adjustable widths.
+- **Scrolling columns**: automatic tiling, vertical stacks, tabbed columns, adjustable widths.
 - **Workspaces**: each display keeps its own, with an empty one always ready.
   The Overview shows them all.
 - **Smooth motion**: windows glide on an overlay, then move once underneath.
