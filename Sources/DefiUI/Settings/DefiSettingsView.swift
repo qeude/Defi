@@ -7,6 +7,7 @@ import DefiMacOS
 @MainActor
 public struct DefiSettingsView: View {
   private let configURL: URL
+  private let managesActivationPolicy: Bool
   @State private var holder = Holder()
 
   /// Built once, when the window first shows: the menu bar's App body rebuilds this view value
@@ -15,31 +16,37 @@ public struct DefiSettingsView: View {
     var model: DefiSettingsModel?
   }
 
-  public init(configURL: URL = Config.defaultURL) {
+  public init(configURL: URL = Config.defaultURL, managesActivationPolicy: Bool = true) {
     self.configURL = configURL
+    self.managesActivationPolicy = managesActivationPolicy
   }
 
   public var body: some View {
-    DefiSettingsPane(model: holder.model ?? {
-      let model = DefiSettingsModel(configURL: configURL)
-      model.followKeyboardLayout()
-      holder.model = model
-      return model
-    }())
+    DefiSettingsPane(
+      model: holder.model ?? {
+        let model = DefiSettingsModel(configURL: configURL)
+        model.followKeyboardLayout()
+        holder.model = model
+        return model
+      }(),
+      managesActivationPolicy: managesActivationPolicy
+    )
   }
 }
 
 @MainActor
 private struct DefiSettingsPane: View {
   @State private var model: DefiSettingsModel
+  private let managesActivationPolicy: Bool
   @State private var selection = SettingsRevealRequest(destination: .page(.general))
   @State private var sidebarQuery = ""
   /// What the results show; follows the field a beat later, so a keystroke draws before the list changes.
   @State private var appliedQuery = ""
   @FocusState private var resultsFocused: Bool
 
-  init(model: DefiSettingsModel) {
+  init(model: DefiSettingsModel, managesActivationPolicy: Bool) {
     _model = State(initialValue: model)
+    self.managesActivationPolicy = managesActivationPolicy
   }
 
   var body: some View {
@@ -142,12 +149,14 @@ private struct DefiSettingsPane: View {
       model.startWatching()
     }
     .onAppear {
+      guard managesActivationPolicy else { return }
       NSApplication.shared.setActivationPolicy(.regular)
       NotificationCenter.default.post(name: defiActivationPolicyDidChange, object: nil)
       NSApplication.shared.activate()
     }
     .onDisappear {
       model.stopWatching()
+      guard managesActivationPolicy else { return }
       NSApplication.shared.setActivationPolicy(.accessory)
       NotificationCenter.default.post(name: defiActivationPolicyDidChange, object: nil)
     }
