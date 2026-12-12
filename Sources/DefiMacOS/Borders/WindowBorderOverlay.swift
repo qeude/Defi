@@ -463,26 +463,14 @@ private final class BorderSegment {
   init(targetWindowNumber: Int, now: @escaping () -> TimeInterval, fills: Bool = false) {
     self.targetWindowNumber = targetWindowNumber
     self.now = now
-    panel = NSPanel(
-      contentRect: .zero,
+    // On the desktop Space only, so borders and dims slide with it and stay off fullscreen Spaces.
+    // AppKit fades a panel ordered back in on the desktop after a Space switch.
+    panel = makeOverlayPanel(
       styleMask: [.nonactivatingPanel],
-      backing: .buffered,
-      defer: false
+      sharingType: .none,
+      collectionBehavior: Self.behavior
     )
     rootView = NSView(frame: .zero)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.ignoresMouseEvents = true
-    panel.hasShadow = false
-    panel.sharingType = .none
-    panel.level = .normal
-    // On the desktop Space only, so borders and dims slide with it and stay off fullscreen Spaces.
-    panel.collectionBehavior = Self.behavior
-    // AppKit fades a panel ordered back in on the desktop after a Space switch.
-    panel.animationBehavior = .none
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
     panel.alphaValue = 0
     rootView.wantsLayer = true
     rootView.layer?.masksToBounds = true
@@ -553,8 +541,7 @@ private final class BorderSegment {
     }
 
     if drawingChanged || previousFrame == nil || sizeChanged || scaleChanged {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
+      withoutCAAnimation {
       rootView.layer?.contentsScale = scale
       if previousFrame == nil || sizeChanged {
         rootView.frame = localBounds
@@ -572,7 +559,7 @@ private final class BorderSegment {
         width: windowFrame.width, height: windowFrame.height)
       ringLayer.borderWidth = width
       ringLayer.cornerRadius = radius
-      CATransaction.commit()
+      }
     }
     finishSync(geometry: geometry, captureEnabled: captureEnabled, scale: scale)
   }
@@ -586,10 +573,9 @@ private final class BorderSegment {
   }
 
   func setColor(_ value: UInt32) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     ringLayer.borderColor = opaqueColor(value)
-    CATransaction.commit()
+    }
   }
 
   private var flashLayer: CALayer?
@@ -599,15 +585,14 @@ private final class BorderSegment {
   func flash(_ value: UInt32, duration: CFTimeInterval) {
     guard fillLayer == nil, frame != nil, let bounds = rootView.layer?.bounds else { return }
     let flash = flashLayer ?? makeFlashLayer()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     flash.frame = ringLayer.frame
     flash.borderWidth = ringLayer.borderWidth
     flash.cornerRadius = ringLayer.cornerRadius
     flash.borderColor = opaqueColor(value)
     // The fade spans this segment, not the whole ring it is cut from.
     flash.mask?.frame = bounds.offsetBy(dx: -ringLayer.frame.minX, dy: -ringLayer.frame.minY)
-    CATransaction.commit()
+    }
     let animation = CAKeyframeAnimation(keyPath: "opacity")
     animation.values = [0, 1, 0]
     animation.keyTimes = [0, 0.2, 1]
@@ -630,22 +615,16 @@ private final class BorderSegment {
   }
 
   private func opaqueColor(_ value: UInt32) -> CGColor {
-    NSColor(
-      srgbRed: CGFloat((value >> 16) & 0xff) / 255,
-      green: CGFloat((value >> 8) & 0xff) / 255,
-      blue: CGFloat(value & 0xff) / 255,
-      alpha: 1
-    ).cgColor
+    srgbCGColor(argb: value, alpha: 1)
   }
 
   func setOpacityImmediately(_ opacity: Float) {
     // An unfinished fade would otherwise keep drawing its old target.
     stopFade()
     guard drawnLayer.opacity != opacity else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     drawnLayer.opacity = opacity
-    CATransaction.commit()
+    }
   }
 
   private var fade: BorderOpacityFade?
@@ -730,8 +709,7 @@ private final class BorderSegment {
     // waits for a WindowServer transaction, tens of milliseconds on the main thread.
     makeTransparent()
     let compactBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     stopFade()
     drawnLayer.opacity = 0
     rootView.frame = compactBounds
@@ -739,7 +717,7 @@ private final class BorderSegment {
     ringLayer.frame = compactBounds
     ringLayer.borderWidth = 0
     fillLayer?.frame = compactBounds
-    CATransaction.commit()
+    }
     if rootView.isHidden {
       pendingPanelFrame = compactBounds
     } else {
@@ -846,10 +824,9 @@ private final class BorderOpacityFade {
   func apply(at time: CFTimeInterval) {
     let t = Float(min(max((time - start) / duration, 0), 1))
     let eased = t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) / 2
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
+    withoutCAAnimation {
     layer.opacity = from + (to - from) * eased
-    CATransaction.commit()
+    }
     if t >= 1 { stop() }
   }
 

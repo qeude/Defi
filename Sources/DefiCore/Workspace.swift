@@ -236,20 +236,14 @@ public func cycleWidth(
     max(min(preset, maximumFraction ?? preset), minimumFraction ?? 0)
   }
   if column.preMaximizedWidth != nil {
+    let matches: (Double) -> Bool = {
+      abs($0 - 1) >= .ulpOfOne && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
+    }
     let boundaryIndex: Int?
     switch direction {
-    case .next, .right, .first:
-      boundaryIndex = presets.firstIndex {
-        abs($0 - 1) >= .ulpOfOne
-          && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
-      }
-    case .previous, .left, .last:
-      boundaryIndex = presets.lastIndex {
-        abs($0 - 1) >= .ulpOfOne
-          && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
-      }
-    case .up, .down:
-      boundaryIndex = nil
+    case .next, .right, .first: boundaryIndex = presets.firstIndex(where: matches)
+    case .previous, .left, .last: boundaryIndex = presets.lastIndex(where: matches)
+    case .up, .down: boundaryIndex = nil
     }
     guard let boundaryIndex else { return }
     column.width = .fraction(presets[boundaryIndex])
@@ -426,25 +420,19 @@ public func joinFocusedWindow(
   let windowID = workspace.columns[sourceColumnIndex].windows.remove(at: sourceWindowIndex)
   workspace.columns[sourceColumnIndex].windowHeights?[windowID] = nil
 
+  let targetIndex: Int
   if workspace.columns[sourceColumnIndex].windows.isEmpty {
     workspace.columns.remove(at: sourceColumnIndex)
-    let adjustedTarget =
-      sourceColumnIndex < targetColumnIndex
-      ? targetColumnIndex - 1
-      : targetColumnIndex
-    workspace.columns[adjustedTarget].windows.append(windowID)
-    workspace.columns[adjustedTarget].focusedWindow =
-      workspace.columns[adjustedTarget].windows.count - 1
-    workspace.focusedColumn = adjustedTarget
+    targetIndex = sourceColumnIndex < targetColumnIndex ? targetColumnIndex - 1 : targetColumnIndex
   } else {
     workspace.columns[sourceColumnIndex].focusedWindow = min(
       sourceWindowIndex, workspace.columns[sourceColumnIndex].windows.count - 1
     )
-    workspace.columns[targetColumnIndex].windows.append(windowID)
-    workspace.columns[targetColumnIndex].focusedWindow =
-      workspace.columns[targetColumnIndex].windows.count - 1
-    workspace.focusedColumn = targetColumnIndex
+    targetIndex = targetColumnIndex
   }
+  workspace.columns[targetIndex].windows.append(windowID)
+  workspace.columns[targetIndex].focusedWindow = workspace.columns[targetIndex].windows.count - 1
+  workspace.focusedColumn = targetIndex
 
   repairWorkspaceScroll(&workspace, settings: settings)
 }

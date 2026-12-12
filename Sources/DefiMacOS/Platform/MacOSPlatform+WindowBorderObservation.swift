@@ -1000,15 +1000,13 @@ private func floatsAtCreation(_ number: CGWindowID?, processID: pid_t) -> Bool {
 }
 
 func windowFloatsAboveRibbon(_ number: CGWindowID) -> Bool {
-  (ribbonProxyWindowDescriptions([number]).first?[kCGWindowLayer as String] as? Int).map { $0 > 0 } ?? false
+  (ribbonProxyWindowDescriptions([number]).first?.cgWindowLayer).map { $0 > 0 } ?? false
 }
 
 private func windowShownOnRibbon(_ number: CGWindowID) -> Bool {
   guard let info = ribbonProxyWindowDescriptions([number]).first,
-    (info[kCGWindowIsOnscreen as String] as? Bool) == true,
-    (info[kCGWindowLayer as String] as? Int) == 0,
-    let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-    let rect = CGRect(dictionaryRepresentation: bounds)
+    info.cgWindowIsOnscreen, info.cgWindowLayer == 0,
+    let rect = info.cgWindowBounds
   else { return false }
   return rect.width > 100 && rect.height > 100
 }
@@ -1051,9 +1049,7 @@ func createdWindowSummary(_ element: AXUIElement, number: CGWindowID?) -> String
 }
 
 private func isStandardWindow(_ element: AXUIElement) -> Bool {
-  var subrole: CFTypeRef?
-  return AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success
-    && subrole as? String == kAXStandardWindowSubrole
+  copyAXAttribute(element, name: kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
 }
 
 extension MacOSPlatform {

@@ -15,17 +15,17 @@ extension SnapshotEngine {
     owners: [WindowID: WindowID],
     applications: [pid_t: PreparedAXApplicationWindows]
   ) {
-    let revisions = preparedWindowReadRevisions
+    let revisions = self.preparedWindowReadRevisions
     let inputTracker = userInputTracker
     let inputTimestamp = inputTracker.latestEventTimestamp
     let readIsCurrent: @Sendable (pid_t) -> Bool = { [self] processID in
       inputTracker.latestEventTimestamp == inputTimestamp
-        && !preparedWindowReadRevisions.invalidatedProcessIDs(
+        && !self.preparedWindowReadRevisions.invalidatedProcessIDs(
           since: revisions, candidates: [processID]
         ).contains(processID)
     }
     let windowProcessIDs = processIDs
-    let batchSupport = multipleAttributeReadsSupportedByProcess
+    let batchSupport = self.multipleAttributeReadsSupportedByProcess
     let candidates = elements.compactMap { windowID, element -> PreparedAXWindowElement? in
       guard let processID = windowProcessIDs[windowID],
         refreshingProcessIDs.contains(processID)
@@ -131,7 +131,7 @@ extension SnapshotEngine {
     )
     guard inputTimestamp == inputTracker.latestEventTimestamp
     else { return ([:], [:], [:]) }
-    let invalidated = preparedWindowReadRevisions.invalidatedProcessIDs(
+    let invalidated = self.preparedWindowReadRevisions.invalidatedProcessIDs(
       since: revisions, candidates: refreshingProcessIDs
     )
     func isValid(_ windowID: WindowID) -> Bool {

@@ -29,8 +29,7 @@ final class OverviewPreviewClosingScene {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID })
     else { return nil }
     self.cornerRadius = max(cornerRadius, 0)
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    let origin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
+    let origin = overviewScreenOrigin(screen)
     let viewport = CGRect(origin: origin, size: screen.frame.size)
     let desired = Dictionary(uniqueKeysWithValues: targets.map { assignment in
       (assignment.windowID, CGRect(x: assignment.frame.x, y: assignment.frame.y,
@@ -62,16 +61,7 @@ final class OverviewPreviewClosingScene {
       return
     }
     guard !desired.isEmpty else { return nil }
-    let infos = ribbonProxyWindowDescriptions(desired.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
-    var observed: [WindowID: CGRect] = [:]
-    for info in infos {
-      guard let number = info[kCGWindowNumber as String] as? NSNumber,
-        let owner = info[kCGWindowOwnerPID as String] as? NSNumber,
-        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
-      let id = WindowID(rawValue: number.uint64Value)
-      if windows[id]?.processID == owner.int32Value { observed[id] = rect }
-    }
+    let observed = observedOverviewWindowFrames(for: desired.keys, expectedOwner: { windows[$0]?.processID }).frames
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -126,64 +116,34 @@ final class OverviewPreviewClosingScene {
   func animate(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
     let timing = CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut)
     func add(_ animation: CAAnimation, to layer: CALayer) {
-      if lead > 0 {
-        animation.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
-        animation.fillMode = .backwards
-      }
-      layer.add(animation, forKey: "overview-preview-close")
+      addOverviewAnimation(animation, to: layer, key: "overview-preview-close",
+        duration: duration, timing: timing, lead: lead)
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (item, source, target) in entries {
       item.position = target.origin
       item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
-      let radius = CABasicAnimation(keyPath: "cornerRadius")
-      radius.fromValue = cornerRadius
       item.cornerRadius = endsSquare ? 0 : cornerRadius * source.width / target.width
-      radius.toValue = item.cornerRadius
-      let position = CABasicAnimation(keyPath: "position")
-      position.fromValue = NSValue(point: source.origin)
-      position.toValue = NSValue(point: target.origin)
-      let transform = CABasicAnimation(keyPath: "transform")
-      transform.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-      transform.toValue = NSValue(caTransform3D: item.transform)
-      let animation = CAAnimationGroup()
-      animation.animations = [position, transform, radius]
-      animation.duration = duration
-      animation.timingFunction = timing
-      animation.preferredFrameRateRange = overviewAnimationFrameRate
-      add(animation, to: item)
+      let radius = overviewBasicAnimation("cornerRadius", from: cornerRadius, to: item.cornerRadius)
+      let position = overviewBasicAnimation("position", from: NSValue(point: source.origin), to: NSValue(point: target.origin))
+      let transform = overviewBasicAnimation("transform",
+        from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: item.transform))
+      add(overviewAnimationGroup([position, transform, radius]), to: item)
       if let ring, ring.item === item {
         ring.layer.position = target.origin
         ring.layer.transform = item.transform
         ring.layer.opacity = 1
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        let rides = CAAnimationGroup()
-        rides.animations = [position, transform, fade]
-        rides.duration = duration
-        rides.timingFunction = timing
-        rides.preferredFrameRateRange = overviewAnimationFrameRate
-        add(rides, to: ring.layer)
+        add(overviewAnimationGroup([position, transform, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
       }
     }
     if let dim {
       dim.opacity = 0
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 1
-      fade.duration = duration
-      fade.timingFunction = timing
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      add(fade, to: dim)
+      add(overviewBasicAnimation("opacity", from: 1), to: dim)
     }
     for (shade, opacity) in arrivingDims {
       shade.opacity = opacity
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 0
-      fade.duration = duration
-      fade.timingFunction = timing
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      add(fade, to: shade)
+      add(overviewBasicAnimation("opacity", from: 0), to: shade)
     }
     CATransaction.commit()
   }

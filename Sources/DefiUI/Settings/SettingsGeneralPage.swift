@@ -182,5 +182,3 @@ func writeTriageLauncher(cli: URL, directory: URL) throws -> URL {
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
   return url
 }
-
-/// A rule's display as Settings shows it, marked when no connected display matches.

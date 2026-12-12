@@ -24,7 +24,8 @@ struct LayoutSettingsView: View {
         Picker(
           SettingsOption.focusedColumn.title,
           selection: stringBinding(
-            "layout", "center_focused_column", model.config.layout.centerFocusedColumn.rawValue)
+            model, table: "layout", key: "center_focused_column",
+            value: model.config.layout.centerFocusedColumn.rawValue)
         ) {
           Text("Reveal as needed").tag(CenterFocusedColumn.never.rawValue)
           Text("Always center").tag(CenterFocusedColumn.always.rawValue)
@@ -39,7 +40,8 @@ struct LayoutSettingsView: View {
         Picker(
           SettingsOption.newColumns.title,
           selection: stringBinding(
-            "layout", "default_column_display", model.config.layout.defaultColumnDisplay.rawValue)
+            model, table: "layout", key: "default_column_display",
+            value: model.config.layout.defaultColumnDisplay.rawValue)
         ) {
           Text("Stack windows").tag(ColumnDisplay.normal.rawValue)
           Text("Show as tabs").tag(ColumnDisplay.tabbed.rawValue)
@@ -75,10 +77,6 @@ struct LayoutSettingsView: View {
     .formStyle(.settingsCards)
     .modifier(SettingsRevealModifier(request: request))
     .settingsSubpage(item: $editingDisplay, title: \.id) { DisplayLayoutEditor(model: model, name: $0.id) }
-  }
-
-  private func stringBinding(_ table: String, _ key: String, _ value: String) -> Binding<String> {
-    Binding(get: { value }, set: { model.set(table: table, key: key, value: tomlString($0)) })
   }
 }
 

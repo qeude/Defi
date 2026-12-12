@@ -60,18 +60,51 @@ func windowBorderFrameSnapshot(
   )
 }
 
-// Bounds reads share a locked state across frame lanes and presentation.
-// Constraint reads share another; library handles/symbols are immutable.
-final class WindowServerBoundsProvider: @unchecked Sendable {
-  private typealias MainConnectionIDFunc = @convention(c) () -> Int32
-  private typealias GetWindowBoundsFunc =
-    @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
+enum SkyLight {
+  typealias MainConnectionIDFunc = @convention(c) () -> Int32
   private typealias WindowQueryFunc =
     @convention(c) (Int32, UnsafeRawPointer?, UInt32) -> UnsafeMutableRawPointer?
   private typealias QueryCopyWindowsFunc =
     @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
   private typealias IteratorCountFunc = @convention(c) (UnsafeRawPointer?) -> Int32
   private typealias IteratorAdvanceFunc = @convention(c) (UnsafeRawPointer?) -> Bool
+
+  nonisolated(unsafe) static let handle: UnsafeMutableRawPointer? = dlopen(
+    "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+    RTLD_LAZY | RTLD_LOCAL
+  )
+
+  static func symbol<T>(_ names: String..., as _: T.Type = T.self) -> T? {
+    guard let handle, let pointer = names.lazy.compactMap({ dlsym(handle, $0) }).first else { return nil }
+    return unsafeBitCast(pointer, to: T.self)
+  }
+
+  static let mainConnectionID: MainConnectionIDFunc? = symbol("SLSMainConnectionID", "CGSMainConnectionID")
+  private static let windowQuery: WindowQueryFunc? = symbol("SLSWindowQueryWindows")
+  private static let queryCopyWindows: QueryCopyWindowsFunc? = symbol("SLSWindowQueryResultCopyWindows")
+  private static let iteratorCount: IteratorCountFunc? = symbol("SLSWindowIteratorGetCount")
+  private static let iteratorAdvance: IteratorAdvanceFunc? = symbol("SLSWindowIteratorAdvance")
+
+  static func withWindowIterator<T>(for rawWindowID: UInt32, _ body: (UnsafeRawPointer) -> T?) -> T? {
+    guard let mainConnectionID, let windowQuery, let queryCopyWindows,
+      let iteratorCount, let iteratorAdvance
+    else { return nil }
+    let windowIDs = NSArray(object: NSNumber(value: rawWindowID))
+    guard let query = windowQuery(mainConnectionID(), Unmanaged.passUnretained(windowIDs).toOpaque(), 0)
+    else { return nil }
+    defer { Unmanaged<AnyObject>.fromOpaque(query).release() }
+    guard let iterator = queryCopyWindows(query) else { return nil }
+    defer { Unmanaged<AnyObject>.fromOpaque(iterator).release() }
+    guard iteratorCount(iterator) > 0, iteratorAdvance(iterator) else { return nil }
+    return body(iterator)
+  }
+}
+
+// Bounds reads share a locked state across frame lanes and presentation.
+// Constraint reads share another; library handles/symbols are immutable.
+final class WindowServerBoundsProvider: @unchecked Sendable {
+  private typealias GetWindowBoundsFunc =
+    @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
   private typealias IteratorWindowIDFunc = @convention(c) (UnsafeRawPointer?) -> UInt32
   private typealias IteratorConstraintsFunc =
     @convention(c) (
@@ -81,15 +114,9 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
       UnsafeMutablePointer<CGSize>
     ) -> Void
 
-  private let libraryHandle: UnsafeMutableRawPointer?
-  private let mainConnectionID: MainConnectionIDFunc?
-  private let getWindowBounds: GetWindowBoundsFunc?
-  private let windowQuery: WindowQueryFunc?
-  private let queryCopyWindows: QueryCopyWindowsFunc?
-  private let iteratorCount: IteratorCountFunc?
-  private let iteratorAdvance: IteratorAdvanceFunc?
-  private let iteratorWindowID: IteratorWindowIDFunc?
-  private let iteratorConstraints: IteratorConstraintsFunc?
+  private let getWindowBounds: GetWindowBoundsFunc? = SkyLight.symbol("SLSGetWindowBounds")
+  private let iteratorWindowID: IteratorWindowIDFunc? = SkyLight.symbol("SLSWindowIteratorGetWindowID")
+  private let iteratorConstraints: IteratorConstraintsFunc? = SkyLight.symbol("SLSWindowIteratorGetConstraints")
   private struct BoundsState {
     var successfulLookupCount = 0
     var failureCount = 0
@@ -126,9 +153,7 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
       // AppKit allocates IDs before committing an owned panel's geometry.
       // An empty surface is not evidence that the optional API is unavailable.
       if let bounds, bounds.width == 0 || bounds.height == 0 { return }
-      if let bounds,
-        normalizedWindowBorderFrame(bounds) != nil
-      {
+      if let bounds, normalizedWindowBorderFrame(bounds) != nil {
         state.probeSucceeded = true
       } else {
         state.disabled = true
@@ -154,43 +179,6 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
   ) {
     self.boundsReader = boundsReader
     self.windowExists = windowExists
-    let handle = dlopen(
-      "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
-      RTLD_LAZY | RTLD_LOCAL
-    )
-    libraryHandle = handle
-
-    func resolve<T>(_ symbol: String, as _: T.Type) -> T? {
-      guard let handle, let pointer = dlsym(handle, symbol) else { return nil }
-      return unsafeBitCast(pointer, to: T.self)
-    }
-
-    mainConnectionID = resolve("SLSMainConnectionID", as: MainConnectionIDFunc.self)
-    getWindowBounds = resolve("SLSGetWindowBounds", as: GetWindowBoundsFunc.self)
-    windowQuery = resolve("SLSWindowQueryWindows", as: WindowQueryFunc.self)
-    queryCopyWindows = resolve(
-      "SLSWindowQueryResultCopyWindows",
-      as: QueryCopyWindowsFunc.self
-    )
-    iteratorCount = resolve("SLSWindowIteratorGetCount", as: IteratorCountFunc.self)
-    iteratorAdvance = resolve(
-      "SLSWindowIteratorAdvance",
-      as: IteratorAdvanceFunc.self
-    )
-    iteratorWindowID = resolve(
-      "SLSWindowIteratorGetWindowID",
-      as: IteratorWindowIDFunc.self
-    )
-    iteratorConstraints = resolve(
-      "SLSWindowIteratorGetConstraints",
-      as: IteratorConstraintsFunc.self
-    )
-  }
-
-  deinit {
-    if let libraryHandle {
-      dlclose(libraryHandle)
-    }
   }
 
   func frame(for windowID: WindowID) -> Rect? {
@@ -213,7 +201,7 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
 
   private func readBounds(_ windowID: UInt32) -> CGRect? {
     if let boundsReader { return boundsReader(windowID) }
-    guard let mainConnectionID, let getWindowBounds else { return nil }
+    guard let mainConnectionID = SkyLight.mainConnectionID, let getWindowBounds else { return nil }
     var bounds = CGRect.zero
     return getWindowBounds(mainConnectionID(), windowID, &bounds) == 0 ? bounds : nil
   }
@@ -224,7 +212,7 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
       return nil
     }
     guard let rawWindowID = UInt32(exactly: windowID.rawValue),
-      let (minimum, maximum, _) = rawConstraints(for: rawWindowID)
+      let (minimum, maximum) = rawConstraints(for: rawWindowID)
     else {
       // A window that closed between its event and this read is not a backend failure.
       let disables = UInt32(exactly: windowID.rawValue).map(windowExists) ?? false
@@ -234,44 +222,21 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
       }
       return nil
     }
-    let constraints = normalizedWindowSizeConstraints(
-      minimum: minimum,
-      maximum: maximum
-    )
+    let constraints = normalizedWindowSizeConstraints(minimum: minimum, maximum: maximum)
     constraintState.withLock { $0.successfulLookupCount += 1 }
     return constraints
   }
 
-  private func rawConstraints(
-    for rawWindowID: UInt32
-  ) -> (CGSize, CGSize, CGSize)? {
-    guard let mainConnectionID,
-      let windowQuery,
-      let queryCopyWindows,
-      let iteratorCount,
-      let iteratorAdvance,
-      let iteratorWindowID,
-      let iteratorConstraints
-    else { return nil }
-    let windowIDs = NSArray(object: NSNumber(value: rawWindowID))
-    let query = windowQuery(
-      mainConnectionID(),
-      Unmanaged.passUnretained(windowIDs).toOpaque(),
-      0
-    )
-    guard let query else { return nil }
-    defer { Unmanaged<AnyObject>.fromOpaque(query).release() }
-    guard let iterator = queryCopyWindows(query) else { return nil }
-    defer { Unmanaged<AnyObject>.fromOpaque(iterator).release() }
-    guard iteratorCount(iterator) > 0,
-      iteratorAdvance(iterator),
-      iteratorWindowID(iterator) == rawWindowID
-    else { return nil }
-    var minimum = CGSize.zero
-    var maximum = CGSize.zero
-    var current = CGSize.zero
-    iteratorConstraints(iterator, &minimum, &maximum, &current)
-    return (minimum, maximum, current)
+  private func rawConstraints(for rawWindowID: UInt32) -> (CGSize, CGSize)? {
+    guard let iteratorWindowID, let iteratorConstraints else { return nil }
+    return SkyLight.withWindowIterator(for: rawWindowID) { iterator in
+      guard iteratorWindowID(iterator) == rawWindowID else { return nil }
+      var minimum = CGSize.zero
+      var maximum = CGSize.zero
+      var current = CGSize.zero
+      iteratorConstraints(iterator, &minimum, &maximum, &current)
+      return (minimum, maximum)
+    }
   }
 
   var isAvailable: Bool {
@@ -284,59 +249,11 @@ final class WindowServerBoundsProvider: @unchecked Sendable {
 }
 
 final class WindowCornerRadiusProvider {
-  private typealias MainConnectionIDFunc = @convention(c) () -> Int32
-  private typealias WindowQueryFunc =
-    @convention(c) (Int32, UnsafeRawPointer?, UInt32) -> UnsafeMutableRawPointer?
-  private typealias QueryCopyWindowsFunc =
-    @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
-  private typealias IteratorCountFunc = @convention(c) (UnsafeRawPointer?) -> Int32
-  private typealias IteratorAdvanceFunc = @convention(c) (UnsafeRawPointer?) -> Bool
   private typealias IteratorCornerRadiiFunc =
     @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
 
-  private let libraryHandle: UnsafeMutableRawPointer?
-  private let mainConnectionID: MainConnectionIDFunc?
-  private let windowQuery: WindowQueryFunc?
-  private let queryCopyWindows: QueryCopyWindowsFunc?
-  private let iteratorCount: IteratorCountFunc?
-  private let iteratorAdvance: IteratorAdvanceFunc?
-  private let iteratorCornerRadii: IteratorCornerRadiiFunc?
+  private let iteratorCornerRadii: IteratorCornerRadiiFunc? = SkyLight.symbol("SLSWindowIteratorGetCornerRadii")
   private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
-
-  init() {
-    let handle = dlopen(
-      "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
-      RTLD_LAZY | RTLD_LOCAL
-    )
-    libraryHandle = handle
-
-    func resolve<T>(_ symbol: String, as _: T.Type) -> T? {
-      guard let handle, let pointer = dlsym(handle, symbol) else { return nil }
-      return unsafeBitCast(pointer, to: T.self)
-    }
-
-    mainConnectionID = resolve("SLSMainConnectionID", as: MainConnectionIDFunc.self)
-    windowQuery = resolve("SLSWindowQueryWindows", as: WindowQueryFunc.self)
-    queryCopyWindows = resolve(
-      "SLSWindowQueryResultCopyWindows",
-      as: QueryCopyWindowsFunc.self
-    )
-    iteratorCount = resolve("SLSWindowIteratorGetCount", as: IteratorCountFunc.self)
-    iteratorAdvance = resolve(
-      "SLSWindowIteratorAdvance",
-      as: IteratorAdvanceFunc.self
-    )
-    iteratorCornerRadii = resolve(
-      "SLSWindowIteratorGetCornerRadii",
-      as: IteratorCornerRadiiFunc.self
-    )
-  }
-
-  deinit {
-    if let libraryHandle {
-      dlclose(libraryHandle)
-    }
-  }
 
   /// Windows of another workspace come back: their radius outlives tracking for a while.
   func retain(windowIDs: Set<WindowID>) {
@@ -347,45 +264,27 @@ final class WindowCornerRadiusProvider {
 
   func radius(for windowID: WindowID) -> Double {
     if let cached = cache[windowID] { return cached.radius }
-    let radius = resolvedWindowBorderRadius(
-      nativeRadius: readRadius(for: windowID)
-    )
+    let radius = resolvedWindowBorderRadius(nativeRadius: readRadius(for: windowID))
     cache[windowID] = (radius, ProcessInfo.processInfo.systemUptime)
     return radius
   }
 
   private func readRadius(for windowID: WindowID) -> Double? {
-    guard let rawWindowID = UInt32(exactly: windowID.rawValue),
-      let mainConnectionID,
-      let windowQuery,
-      let queryCopyWindows,
-      let iteratorCount,
-      let iteratorAdvance,
-      let iteratorCornerRadii
-    else {
+    guard let rawWindowID = UInt32(exactly: windowID.rawValue), let iteratorCornerRadii else {
       return nil
     }
-    let windowIDs = NSArray(object: NSNumber(value: rawWindowID))
-    let windowIDsPointer = Unmanaged.passUnretained(windowIDs).toOpaque()
-    guard let query = windowQuery(mainConnectionID(), windowIDsPointer, 0) else {
-      return nil
+    return SkyLight.withWindowIterator(for: rawWindowID) { iterator in
+      guard let radii = iteratorCornerRadii(iterator) else { return nil }
+      defer { Unmanaged<AnyObject>.fromOpaque(radii).release() }
+      let values = Unmanaged<CFArray>.fromOpaque(radii).takeUnretainedValue()
+      guard CFArrayGetCount(values) > 0, let rawValue = CFArrayGetValueAtIndex(values, 0) else {
+        return nil
+      }
+      let value = Unmanaged<NSNumber>.fromOpaque(
+        UnsafeMutableRawPointer(mutating: rawValue)
+      ).takeUnretainedValue().doubleValue
+      return value > 0 && value.isFinite ? value : nil
     }
-    defer { Unmanaged<AnyObject>.fromOpaque(query).release() }
-    guard let iterator = queryCopyWindows(query) else { return nil }
-    defer { Unmanaged<AnyObject>.fromOpaque(iterator).release() }
-    guard iteratorCount(iterator) > 0, iteratorAdvance(iterator) else { return nil }
-    guard let radii = iteratorCornerRadii(iterator) else { return nil }
-    defer { Unmanaged<AnyObject>.fromOpaque(radii).release() }
-    let values = Unmanaged<CFArray>.fromOpaque(radii).takeUnretainedValue()
-    guard CFArrayGetCount(values) > 0,
-      let rawValue = CFArrayGetValueAtIndex(values, 0)
-    else {
-      return nil
-    }
-    let value = Unmanaged<NSNumber>.fromOpaque(
-      UnsafeMutableRawPointer(mutating: rawValue)
-    ).takeUnretainedValue().doubleValue
-    return value > 0 && value.isFinite ? value : nil
   }
 }
 

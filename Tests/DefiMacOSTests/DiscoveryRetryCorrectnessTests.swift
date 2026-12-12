@@ -10,16 +10,10 @@ import Testing
 extension DiscoveryRetryPerformanceTests {
   @MainActor
   private func retryPlatform(_ fixture: DiscoveryReadFixture, pids: Set<pid_t> = [41]) -> MacOSPlatform {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     engine.discoveryMeasurementAccess = fixture.access()
-    engine.applications = Dictionary(uniqueKeysWithValues: pids.map { ($0, AXUIElementCreateApplication(-$0)) })
-    engine.applicationIDsByProcess = Dictionary(uniqueKeysWithValues: pids.map { ($0, "app-\($0)") })
-    engine.enhancedUIByProcess = Dictionary(uniqueKeysWithValues: pids.map { ($0, false) })
-    engine.lastApplicationWindowElements = Dictionary(uniqueKeysWithValues: pids.map { ($0, []) })
-    engine.hasCompletedWindowSnapshot = true
+    engine.primeCachedWindows(processIDs: pids)
     return platform
   }
 
@@ -28,17 +22,11 @@ extension DiscoveryRetryPerformanceTests {
     pids: Set<pid_t> = [41], global: Bool = false, shouldRead: (pid_t) -> Bool = { _ in true }
   ) -> SnapshotWindowDiscoveryResult {
     fixture.state.withLock { $0.now = now }
-    let result = engine.discoverSnapshotWindows(monitors: [], config: Config(),
+    let result = engine.testDiscoverWindows(
       incrementalProcessIDs: global ? nil : pids, forceWindowListRefresh: global,
-      forceWindowListRefreshProcessIDs: pids, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], shouldReadProcess: shouldRead, publicCGWindows: { [] })
-    engine.elements = result.nextElements
-    engine.processIDs = result.nextProcessIDs
-    engine.lastSnapshotWindows = result.windows
-    engine.lastApplicationWindowElements = result.applicationWindows
-    engine.retainedWindowIDs = result.nextRetainedWindowIDs
+      forceWindowListRefreshProcessIDs: pids, shouldReadProcess: shouldRead
+    )
+    engine.applyDiscoveryResult(result)
     return result
   }
 

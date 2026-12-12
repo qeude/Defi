@@ -345,21 +345,15 @@ final class AXWindowIDProvider {
     }
     guard NSApp != nil else { return }
     if probePanel == nil {
-      let panel = NSPanel(
-        contentRect: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
+      let panel = makeOverlayPanel(
+        frame: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
         styleMask: [.nonactivatingPanel],
-        backing: .buffered,
-        defer: false
+        sharingType: .none,
+        collectionBehavior: []
       )
       panel.title = "Defi AX probe \(UUID().uuidString)"
       panel.titleVisibility = .visible
-      panel.isOpaque = false
-      panel.backgroundColor = .clear
       panel.alphaValue = 0
-      panel.ignoresMouseEvents = true
-      panel.hasShadow = false
-      panel.sharingType = .none
-      panel.isExcludedFromWindowsMenu = true
       panel.orderFrontRegardless()
       probePanel = panel
     }

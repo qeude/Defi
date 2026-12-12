@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct DelayedObservationCampaignRegressionTests {
   @Test func finishedCampaignsDeliverBeforeRetiringTheirIdentities() {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let clock = VirtualObservationClock()
     clock.attach(platform)
     let campaigns = platform.delayedObservationCampaigns
@@ -35,7 +35,7 @@ struct DelayedObservationCampaignRegressionTests {
 
   @Test(arguments: [false, true])
   func replacedCampaignRejectsOldDeliveryAndOldRetirement(retireBeforeRestart: Bool) {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let clock = VirtualObservationClock()
     clock.attach(platform)
     let campaigns = platform.delayedObservationCampaigns

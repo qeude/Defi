@@ -44,16 +44,13 @@ struct AXTimeoutBatchTests {
     coordinator = AXFrameCoordinator(accessibilityWriter: writer, messagingTimeoutAccess: access)
     coordinator.latestGeneration = 1
     let writes = Dictionary(uniqueKeysWithValues: (1...2).map { index in
-      (WindowID(rawValue: UInt64(index)), AsyncPositionWrite(
-        element: AXUIElementCreateApplication(-100 - Int32(index)), application: application.value, processID: 42,
+      (WindowID(rawValue: UInt64(index)), AsyncPositionWrite.test(
+        element: AXUIElementCreateApplication(-100 - Int32(index)), application: application.value,
         fromPoint: CGPoint(x: 0, y: 40), point: CGPoint(x: -1000, y: 40),
         fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 800, height: 700),
-        positionChanged: true, sizeChanged: false,
-        synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false,
-        timeoutSeconds: mixed && index == 1 ? 0.006 : 0.025,
-        isParked: false, requiresVerifiedOffscreenWrite: false))
+        timeoutSeconds: mixed && index == 1 ? 0.006 : 0.025))
     })
-    let frame = QueuedPositionFrame(generation: 1, source: "test", writes: writes, stagesVisibleBeforeParking: false, completion: nil)
+    let frame = QueuedPositionFrame.test(writes: writes)
     let batch = ProcessWriteBatch(processID: 42, writes: writes.sorted { $0.key.rawValue < $1.key.rawValue })
     let result = coordinator.applyBatch(batch, frame: frame)
     let observed = transitions.withLock { $0 }

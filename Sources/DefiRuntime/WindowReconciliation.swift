@@ -500,14 +500,10 @@ private func applyWindowIDReplacements(
 
     for monitorIndex in state.monitors.indices {
       for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
-        for columnIndex in state.monitors[monitorIndex].workspaces[workspaceIndex]
-          .columns.indices
-        {
-          state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex]
-            .windows = state.monitors[monitorIndex].workspaces[workspaceIndex]
-            .columns[columnIndex].windows.map {
-              $0 == previousID ? replacementID : $0
-            }
+        func mapIDs(_ ids: [WindowID]) -> [WindowID] { ids.map { $0 == previousID ? replacementID : $0 } }
+        for columnIndex in state.monitors[monitorIndex].workspaces[workspaceIndex].columns.indices {
+          state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].windows =
+            mapIDs(state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].windows)
           if let height = state.monitors[monitorIndex].workspaces[workspaceIndex]
             .columns[columnIndex].windowHeights?.removeValue(forKey: previousID)
           {
@@ -516,43 +512,20 @@ private func applyWindowIDReplacements(
           }
         }
         state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows =
-          state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.map {
-            $0 == previousID ? replacementID : $0
-          }
+          mapIDs(state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows)
         state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows =
-          state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows?.map {
-            $0 == previousID ? replacementID : $0
-          }
+          state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows.map(mapIDs)
       }
     }
-    state.scratchpadWindowIDs = state.scratchpadWindowIDs.map {
-      $0 == previousID ? replacementID : $0
-    }
-    for windowID in state.windows.keys
-    where state.windows[windowID]?.transientOwnerID == previousID {
+    state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
+    for windowID in state.windows.keys where state.windows[windowID]?.transientOwnerID == previousID {
       state.windows[windowID]?.transientOwnerID = replacementID
     }
     replace(previousID, with: replacementID, in: &state.nativeFullscreenWindowIDs)
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.nativeFullscreenFloatingWindowIDs
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.pendingNativeFullscreenWidthResetWindowIDs
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.nativeFullscreenTiledPlacements
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.suspendedTiledPlacements
-    )
+    replace(previousID, with: replacementID, in: &state.nativeFullscreenFloatingWindowIDs)
+    replace(previousID, with: replacementID, in: &state.pendingNativeFullscreenWidthResetWindowIDs)
+    replace(previousID, with: replacementID, in: &state.nativeFullscreenTiledPlacements)
+    replace(previousID, with: replacementID, in: &state.suspendedTiledPlacements)
   }
 }
 

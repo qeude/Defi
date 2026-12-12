@@ -40,19 +40,13 @@ struct ClampedFrameWriteTests {
     )
     let coordinator = AXFrameCoordinator(accessibilityWriter: writer)
     coordinator.latestGeneration = 1
-    let id = WindowID(rawValue: 1), element = AXUIElementCreateApplication(-1)
-    let write = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: state.point, point: CGPoint(x: 0, y: 40),
+    let id = WindowID(rawValue: 1)
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: state.point, point: CGPoint(x: 0, y: 40),
       fromSize: state.size, size: CGSize(width: 1200, height: 700),
-      positionChanged: true, sizeChanged: true,
-      synchronousSizeWriteSucceeded: false, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: false,
-      requiresVerifiedOffscreenWrite: false
+      sizeChanged: true, synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016
     )
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "command-layout-animation", writes: [id: write], monitorFrames: [display], stagesVisibleBeforeParking: false, completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "command-layout-animation", writes: [id: write], monitorFrames: [display])
     coordinator.recordCompletedPosition(state.point, windowID: id)
     for _ in 1...4 {
       _ = coordinator.applyBatch(
@@ -87,21 +81,13 @@ struct ClampedFrameWriteTests {
     )
     let coordinator = AXFrameCoordinator(accessibilityWriter: writer)
     coordinator.latestGeneration = 1
-    let id = WindowID(rawValue: 1), element = AXUIElementCreateApplication(-1)
-    let target = CGPoint(x: moves ? 500 : 595, y: 40)
-    let write = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: state.point, point: target,
+    let id = WindowID(rawValue: 1), target = CGPoint(x: moves ? 500 : 595, y: 40)
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: state.point, point: target,
       fromSize: state.size, size: CGSize(width: 567, height: 700),
-      positionChanged: moves, sizeChanged: true,
-      synchronousSizeWriteSucceeded: false, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: false,
-      requiresVerifiedOffscreenWrite: false
+      positionChanged: moves, sizeChanged: true, synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016
     )
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "command-layout-animation", writes: [id: write], monitorFrames: [display],
-      stagesVisibleBeforeParking: false, completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "command-layout-animation", writes: [id: write], monitorFrames: [display])
     coordinator.recordCompletedPosition(state.point, windowID: id)
     _ = coordinator.applyBatch(ProcessWriteBatch(processID: -1, writes: [(id, write)]), frame: frame)
     #expect(state.point == target)
@@ -136,20 +122,13 @@ struct ClampedFrameWriteTests {
     )
     let coordinator = AXFrameCoordinator(accessibilityWriter: writer)
     coordinator.latestGeneration = 1
-    let id = WindowID(rawValue: 1), element = AXUIElementCreateApplication(-1)
-    let write = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: state.point, point: CGPoint(x: 0, y: 30),
+    let id = WindowID(rawValue: 1)
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: state.point, point: CGPoint(x: 0, y: 30),
       fromSize: state.size, size: CGSize(width: 640, height: 970),
-      positionChanged: true, sizeChanged: true,
-      synchronousSizeWriteSucceeded: false, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: false,
-      requiresVerifiedOffscreenWrite: false
+      sizeChanged: true, synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016
     )
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "test-monitor-height", writes: [id: write], monitorFrames: [small, tall],
-      stagesVisibleBeforeParking: false, completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "test-monitor-height", writes: [id: write], monitorFrames: [small, tall])
     coordinator.recordCompletedPosition(state.point, windowID: id)
     _ = coordinator.applyBatch(ProcessWriteBatch(processID: -1, writes: [(id, write)]), frame: frame)
     if let point = pendingPoint { state.point = point }

@@ -99,9 +99,9 @@ struct AsyncPositionWrite: @unchecked Sendable {
   let element: AXUIElement
   let application: AXUIElement
   let processID: pid_t
-  let fromPoint: CGPoint
+  var fromPoint: CGPoint
   let point: CGPoint
-  let fromSize: CGSize
+  var fromSize: CGSize
   let size: CGSize
   let positionChanged: Bool
   let sizeChanged: Bool
@@ -231,7 +231,7 @@ struct InitialSettlementTarget: @unchecked Sendable {
 struct QueuedPositionFrame: @unchecked Sendable {
   let generation: UInt64
   let source: String
-  let writes: [WindowID: AsyncPositionWrite]
+  var writes: [WindowID: AsyncPositionWrite]
   let monitorFrames: [Rect]
   let stagesVisibleBeforeParking: Bool
   let successfulWrite: (@Sendable (WindowID, TimeInterval) -> Void)?
@@ -386,26 +386,18 @@ final class FrameResultAccumulator: @unchecked Sendable {
   private var stale = 0
   private var processLatencySamplesMS: [pid_t: Double] = [:]
 
-  func add(
-    applied: Int,
-    stale: Int,
-    processID: pid_t,
-    processLatencyMS: Double,
-    attempted: Bool
-  ) {
-    lock.lock()
-    self.applied += applied
-    self.stale += stale
-    if attempted {
-      // Phases of one frame each sample the app; the slower one counts.
-      processLatencySamplesMS[processID] = max(processLatencySamplesMS[processID] ?? 0, processLatencyMS)
+  func add(applied: Int, stale: Int, processID: pid_t, processLatencyMS: Double, attempted: Bool) {
+    lock.withLock {
+      self.applied += applied
+      self.stale += stale
+      if attempted {
+        // Phases of one frame each sample the app; the slower one counts.
+        processLatencySamplesMS[processID] = max(processLatencySamplesMS[processID] ?? 0, processLatencyMS)
+      }
     }
-    lock.unlock()
   }
 
   var result: (applied: Int, stale: Int, processLatencySamplesMS: [pid_t: Double]) {
-    lock.lock()
-    defer { lock.unlock() }
-    return (applied, stale, processLatencySamplesMS)
+    lock.withLock { (applied, stale, processLatencySamplesMS) }
   }
 }

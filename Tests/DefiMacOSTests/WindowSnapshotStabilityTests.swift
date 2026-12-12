@@ -10,23 +10,19 @@ import Synchronization
 @testable import DefiUI
 
 struct WindowSnapshotStabilityTests {
+  private func makeEngine() -> SnapshotEngine {
+    SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+  }
+
   @MainActor
   @Test(arguments: [(nil, Optional(kAXStandardWindowSubrole)), (Optional(kAXWindowRole), nil)])
   func missingRoleMetadataPreservesMaximizedColumn(metadata: (String?, String?)) throws {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
-    let window = makeWindow(id: 42)
-    let element = AXUIElementCreateApplication(-1)
-    engine.elements = [window.id: element]
-    engine.processIDs = [window.id: processID]
+    let window = makeWindow(id: 42), element = AXUIElementCreateApplication(-1)
+    engine.primeCachedWindows(processIDs: [processID], appID: { _ in window.appID }, windows: [window],
+      elementsByID: [window.id: element], applicationWindows: [processID: [element]])
     engine.applications = [processID: element]
-    engine.applicationIDsByProcess = [processID: window.appID]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
-    engine.lastSnapshotWindows = [window]
-    engine.lastApplicationWindowElements = [processID: [element]]
     var config = Config()
     config.layout.defaultColumnWidth = 0.5
     var state = RuntimeState(config: config)
@@ -34,17 +30,12 @@ struct WindowSnapshotStabilityTests {
     state.attachMonitor(monitorID)
     reconcileWindows([window], config: config, state: &state)
     try reduce(.maximizeColumn, on: monitorID, state: &state)
-
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: config, incrementalProcessIDs: [processID],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
+    let result = engine.testDiscoverWindows(
+      config: config, incrementalProcessIDs: [processID],
       preparedWindowAttributes: [window.id: AXWindowAttributes(
-        minimized: false, frame: frame, title: window.title,
-        role: metadata.0, subrole: metadata.1
+        minimized: false, frame: frame, title: window.title, role: metadata.0, subrole: metadata.1
       )],
-      preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], publicCGWindows: { [makeCGWindow(id: 42)] }
+      publicCGWindows: { [makeCGWindow(id: 42)] }
     )
     #expect(result.nextRetainedWindowIDs == [window.id])
     #expect(result.ignoredWindowReasonsByID[window.id] == nil)
@@ -56,7 +47,7 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [PlatformEventKind.windows, .focus, .frame, .mouseRelease])
   func preparedReadsSurviveAnUnrelatedProcessObservation(kind: PlatformEventKind) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let captured = engine.preparedWindowReadRevisions
     let inventoryGeneration = engine.windowSnapshotObservationGeneration
     engine.recordObservation(kind, processID: 42)
@@ -71,7 +62,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func concurrentObservedFrameWritesKeepEveryKey() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let frame = Rect(x: 0, y: 0, width: 1, height: 1)
     DispatchQueue.concurrentPerform(iterations: 2) { lane in
       for key in 0..<10_000 {
@@ -88,7 +79,7 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [false, true])
   func preparedFrameRefreshInvalidationKeepsItsScope(full: Bool) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let captured = engine.preparedWindowReadRevisions
     engine.recordFrameRefresh(windowIDs: [], processIDs: [42], requiresFullSnapshot: full)
     #expect(engine.preparedWindowReadRevisions.invalidatedProcessIDs(
@@ -98,7 +89,7 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [PlatformEventKind.frame, .mouse, .mouseRelease])
   func unscopedMotionObservationsPreservePreparedReads(kind: PlatformEventKind) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let captured = engine.preparedWindowReadRevisions
     let inventoryGeneration = engine.windowSnapshotObservationGeneration
 
@@ -112,7 +103,7 @@ struct WindowSnapshotStabilityTests {
 
   @Test
   func unknownWindowAndAccessibilityResetInvalidateAllPreparedReads() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     var captured = engine.preparedWindowReadRevisions
     engine.recordFrameRefresh(
       windowIDs: [WindowID(rawValue: 99)], processIDs: [42], requiresFullSnapshot: false
@@ -192,79 +183,55 @@ struct WindowSnapshotStabilityTests {
 
   @Test
   func cachedDiscoveryOnlyDefersAnExplicitlyRequestedProcess() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let requested = makeWindow(id: 42)
     var omitted = makeWindow(id: 43)
     omitted.processID = 43
-    let requestedElement = AXUIElementCreateApplication(-1)
-    let omittedElement = AXUIElementCreateApplication(-2)
-    engine.elements = [requested.id: requestedElement, omitted.id: omittedElement]
-    engine.processIDs = [requested.id: 42, omitted.id: 43]
-    engine.applications = [42: requestedElement, 43: omittedElement]
-    engine.applicationIDsByProcess = [42: requested.appID, 43: omitted.appID]
-    engine.enhancedUIByProcess = [42: false, 43: false]
-    engine.multipleAttributeReadsSupportedByProcess = [42: false, 43: false]
-    engine.hasCompletedWindowSnapshot = true
-    engine.lastSnapshotWindows = [requested, omitted]
-    engine.lastApplicationWindowElements = [42: [requestedElement], 43: [omittedElement]]
-    var visited: [pid_t] = []
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: [42],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:],
-      preparedApplicationWindows: [:], explicitlyDestroyedWindowIDs: [],
-      shouldReadProcess: { pid in
-        visited.append(pid)
-        return false
-      },
-      publicCGWindows: { [requested, omitted].map {
-        CGWindowRecord(id: CGWindowID($0.id.rawValue), processID: $0.processID!, layer: 0,
-                       title: $0.title, frame: $0.frame, isOnscreen: true)
-      } }
+    let requestedElement = AXUIElementCreateApplication(-1), omittedElement = AXUIElementCreateApplication(-2)
+    engine.primeCachedWindows(
+      processIDs: [42, 43], appID: { _ in requested.appID }, windows: [requested, omitted],
+      elementsByID: [requested.id: requestedElement, omitted.id: omittedElement],
+      applicationWindows: [42: [requestedElement], 43: [omittedElement]]
     )
-
+    engine.applications = [42: requestedElement, 43: omittedElement]
+    engine.multipleAttributeReadsSupportedByProcess = [42: false, 43: false]
+    var visited: [pid_t] = []
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [42],
+      shouldReadProcess: { pid in visited.append(pid); return false },
+      publicCGWindows: { [requested, omitted].map { .test(id: CGWindowID($0.id.rawValue), processID: $0.processID!, title: $0.title, frame: $0.frame) } }
+    )
     #expect(visited == [42])
     #expect(result.cachedSnapshotWindowIDs == [requested.id, omitted.id])
-    #expect(result.windows.contains(requested))
-    #expect(result.windows.contains(omitted))
+    #expect(result.windows.contains(requested) && result.windows.contains(omitted))
     #expect(result.applicationWindows[43] == [omittedElement])
     let expired = budgetedFreshReadPartition(
       requestedProcessIDs: [], deferredProcessIDs: [42], eventPendingProcessIDs: [],
       predictedLatencyMS: { _ in 100 }, budgetMS: 1, defersBackgroundReads: true,
-      maximumDeferredAgeSeconds: 0.5, deferredSince: 10, now: 10.5
-    )
+      maximumDeferredAgeSeconds: 0.5, deferredSince: 10, now: 10.5)
     #expect(expired.allowedNow == [42])
   }
 
   @Test(arguments: [false, true], [false, true])
   func targetedFrameRefreshDoesNotReadUnaffectedSiblings(targeted: Bool, refreshList: Bool) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let first = makeWindow(id: 42), second = makeWindow(id: 43)
     // Invalid handles count real discovery attempts without touching user windows.
     let firstElement = AXUIElementCreateApplication(-1), secondElement = AXUIElementCreateApplication(-2)
-    engine.elements = [first.id: firstElement, second.id: secondElement]
-    engine.processIDs = [first.id: processID, second.id: processID]
+    engine.primeCachedWindows(
+      processIDs: [processID], appID: { _ in first.appID }, windows: [first, second],
+      elementsByID: [first.id: firstElement, second.id: secondElement],
+      applicationWindows: [processID: [firstElement, secondElement]]
+    )
     engine.applications = [processID: firstElement]
-    engine.applicationIDsByProcess = [processID: first.appID]
-    engine.enhancedUIByProcess = [processID: false]
     engine.multipleAttributeReadsSupportedByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
     // A native transition can leave duplicate observations in the previous cache.
     engine.lastSnapshotWindows = [first, second, second]
-    engine.lastApplicationWindowElements = [processID: [firstElement, secondElement]]
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: [processID],
-      forceWindowListRefresh: refreshList, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:],
-      preparedApplicationWindows: [processID: PreparedAXApplicationWindows(
-        elements: [firstElement, secondElement], durationMS: 0
-      )], explicitlyDestroyedWindowIDs: [], frameRefreshWindowIDs: targeted ? [first.id] : nil,
-      publicCGWindows: { [first, second].map {
-        CGWindowRecord(id: CGWindowID($0.id.rawValue), processID: processID, layer: 0,
-                       title: $0.title, frame: $0.frame, isOnscreen: true)
-      } }
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID], forceWindowListRefresh: refreshList,
+      preparedApplicationWindows: [processID: PreparedAXApplicationWindows(elements: [firstElement, secondElement], durationMS: 0)],
+      frameRefreshWindowIDs: targeted ? [first.id] : nil,
+      publicCGWindows: { [first, second].map { .test(id: CGWindowID($0.id.rawValue), processID: processID, title: $0.title, frame: $0.frame) } }
     )
     let reusesSibling = targeted && !refreshList
     #expect(engine.fallbackWindowAttributeReadCount == (reusesSibling ? 1 : 2))
@@ -274,24 +241,16 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func createdWindowBypassesLaggingApplicationWindowList() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
-    let processID: pid_t = 42
-    let created = AXUIElementCreateApplication(-2)
+    let engine = makeEngine()
+    let processID: pid_t = 42, created = AXUIElementCreateApplication(-2)
+    engine.primeCachedWindows(processIDs: [processID], appID: { _ in "test" })
     engine.applications = [processID: AXUIElementCreateApplication(-1)]
-    engine.applicationIDsByProcess = [processID: "test"]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.lastApplicationWindowElements = [processID: []]
-    engine.hasCompletedWindowSnapshot = true
     engine.recordObservation(.windowCreated, processID: processID, createdElement: created)
     let observations = engine.consumeObservations()
     engine.recordObservation(.windowCreated, processID: processID, createdElement: created)
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: [processID],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: observations.topologyProcessIDs,
-      createdElements: observations.createdElements, preparedWindowAttributes: [:],
-      preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] }
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID], topologyProcessIDs: observations.topologyProcessIDs,
+      createdElements: observations.createdElements
     )
     #expect(engine.applicationWindowListReadCount == 0)
     #expect(result.applicationWindows[processID] == [created])
@@ -301,43 +260,24 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: 0...3, [false, true])
   func cachelessUnrequestedApplicationDoesNotTriggerAnotherWindowListRead(attempts: Int, fullRefresh: Bool) {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     engine.applications = [processID: AXUIElementCreateApplication(-1)]
     engine.applicationIDsByProcess = [processID: "com.example"]
     engine.enhancedUIByProcess = [processID: false]
     engine.windowListReadRetryAttemptsByProcess = [processID: attempts]
     engine.hasCompletedWindowSnapshot = true
-
-    func discover(
-      processIDs: Set<pid_t>?, forceReadProcessIDs: Set<pid_t> = [], forceFullRead: Bool = false
-    ) -> SnapshotWindowDiscoveryResult {
-      engine.discoverSnapshotWindows(
-        monitors: [], config: Config(), incrementalProcessIDs: processIDs,
-        forceWindowListRefresh: forceFullRead,
-        forceWindowListRefreshProcessIDs: forceReadProcessIDs,
-        forceApplicationInventoryRefresh: false,
-        capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [],
-        createdElements: [:], preparedWindowAttributes: [:],
-        preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-        explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] }
-      )
-    }
-
-    let partialSnapshot = discover(processIDs: [99])
-
+    let partialSnapshot = engine.testDiscoverWindows(incrementalProcessIDs: [99])
     #expect(engine.applicationWindowListReadCount == 0)
     #expect(partialSnapshot.nextApplications[processID] != nil)
     #expect(engine.windowListReadRetryAttemptsByProcess[processID] == attempts)
-
     engine.applications = partialSnapshot.nextApplications
     engine.applicationIDsByProcess = partialSnapshot.nextApplicationIDs
     engine.lastApplicationWindowElements = partialSnapshot.applicationWindows
-    _ = discover(
-      processIDs: fullRefresh ? nil : [processID],
-      forceReadProcessIDs: fullRefresh ? [] : [processID], forceFullRead: fullRefresh
+    _ = engine.testDiscoverWindows(
+      incrementalProcessIDs: fullRefresh ? nil : [processID],
+      forceWindowListRefresh: fullRefresh,
+      forceWindowListRefreshProcessIDs: fullRefresh ? [] : [processID]
     )
     #expect(engine.applicationWindowListReadCount == 1)
     #expect(engine.windowListReadRetryAttemptsByProcess[processID] == min(attempts + 1, 3))
@@ -347,7 +287,7 @@ struct WindowSnapshotStabilityTests {
   private let frame = Rect(x: 4, y: 34, width: 1_200, height: 800)
 
   @Test func mouseReleaseRefreshesFramesWithoutADragNotification() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     engine.recordObservation(.mouseRelease, processID: processID)
     let observations = engine.consumeObservations()
 
@@ -358,7 +298,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func unknownFocusSourceRequestsFullInventoryUntilConsumed() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     engine.recordObservation(.focus, processID: nil)
     engine.recordObservation(.focus, processID: processID)
     #expect(engine.pendingObservations.topologyRequiresFullSnapshot)
@@ -367,7 +307,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func deferredUnmatchedWindowsExhaustRetriesAcrossFullSnapshotChunks() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let first = AXUIElementCreateApplication(41)
     let deferred = AXUIElementCreateApplication(42)
     engine.unmatchedWindowElementsByProcess = [41: [first], 42: [deferred]]
@@ -391,7 +331,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func snapshotPreparationDoesNotVisitDeferredApplications() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     // No host is attached: visiting a deferred application's observer would fail.
     let element = AXUIElementCreateApplication(processID)
     engine.applications = [processID: element]
@@ -404,7 +344,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func emptyApplicationInventoryDrainsPendingFullRefreshChunks() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let application = AXUIElementCreateApplication(processID)
     engine.applications = [processID: application]
     engine.chunkedFullRefreshRemainingProcessIDs = [processID]
@@ -421,7 +361,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func borderInventoryRejectsEventsDuringCaptureAndExpiredSnapshots() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let inventory = CGWindowInventory(records: [], generation: 0, capturedAt: 10)
     engine.publishCGWindowInventory(inventory)
     #expect(engine.borderStackingInventory(now: 10.01) != nil)
@@ -460,103 +400,51 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func frontmostProcessFallbackRequiresMatchingIdentity() {
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: 42, appKitBundleID: "com.example.one",
-      accessibilityProcessID: 99, accessibilityBundleID: "com.example.two"
-    ) == 42)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: -1, appKitBundleID: "com.apple.dt.Devices",
-      accessibilityProcessID: 7395, accessibilityBundleID: "com.apple.dt.Devices"
-    ) == 7395)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: -1, appKitBundleID: "com.apple.dt.Devices",
-      accessibilityProcessID: 99, accessibilityBundleID: "com.apple.dt.Xcode"
-    ) == nil)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: -1, appKitBundleID: "com.apple.dt.Devices",
-      accessibilityProcessID: nil, accessibilityBundleID: nil,
-      coreGraphicsProcessID: 7395, coreGraphicsBundleID: "com.apple.dt.Devices"
-    ) == 7395)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: 42, appKitBundleID: "com.example.previous",
-      expectedBundleID: "com.apple.dt.Devices",
-      accessibilityProcessID: nil, accessibilityBundleID: nil,
-      coreGraphicsProcessID: 7395, coreGraphicsBundleID: "com.apple.dt.Devices"
-    ) == 7395)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: nil, appKitBundleID: nil,
-      expectedBundleID: "com.apple.dt.Devices",
-      accessibilityProcessID: nil, accessibilityBundleID: nil,
-      coreGraphicsProcessID: 7395, coreGraphicsBundleID: "com.apple.dt.Devices"
-    ) == 7395)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: -1, appKitBundleID: nil,
-      accessibilityProcessID: 7395, accessibilityBundleID: "com.apple.dt.Devices",
-      coreGraphicsProcessID: 7395, coreGraphicsBundleID: "com.apple.dt.Devices"
-    ) == 7395)
-    #expect(resolvedFrontmostProcessID(
-      appKitProcessID: -1, appKitBundleID: nil,
-      accessibilityProcessID: 7395, accessibilityBundleID: "com.apple.dt.Devices",
-      coreGraphicsProcessID: 42, coreGraphicsBundleID: "com.example.previous"
-    ) == nil)
+    let cases: [(pid_t?, String?, String?, pid_t?, String?, pid_t?, String?, pid_t?)] = [
+      (42, "com.example.one", nil, 99, "com.example.two", nil, nil, 42),
+      (-1, "com.apple.dt.Devices", nil, 7395, "com.apple.dt.Devices", nil, nil, 7395),
+      (-1, "com.apple.dt.Devices", nil, 99, "com.apple.dt.Xcode", nil, nil, nil),
+      (-1, "com.apple.dt.Devices", nil, nil, nil, 7395, "com.apple.dt.Devices", 7395),
+      (42, "com.example.previous", "com.apple.dt.Devices", nil, nil, 7395, "com.apple.dt.Devices", 7395),
+      (nil, nil, "com.apple.dt.Devices", nil, nil, 7395, "com.apple.dt.Devices", 7395),
+      (-1, nil, nil, 7395, "com.apple.dt.Devices", 7395, "com.apple.dt.Devices", 7395),
+      (-1, nil, nil, 7395, "com.apple.dt.Devices", 42, "com.example.previous", nil),
+    ]
+    for (akPID, akBundle, expectedBundle, axPID, axBundle, cgPID, cgBundle, expected) in cases {
+      #expect(resolvedFrontmostProcessID(
+        appKitProcessID: akPID, appKitBundleID: akBundle, expectedBundleID: expectedBundle,
+        accessibilityProcessID: axPID, accessibilityBundleID: axBundle,
+        coreGraphicsProcessID: cgPID, coreGraphicsBundleID: cgBundle) == expected)
+    }
   }
 
   @Test func destroyedWindowsArrivingDuringSnapshotRemainPending() {
-    let engine = SnapshotEngine(
-      frameCoordinator: AXFrameCoordinator(),
-      userInputTracker: UserInputTracker()
-    )
-    let consumed = WindowID(rawValue: 1)
-    let arrivedDuringSnapshot = WindowID(rawValue: 2)
-
+    let engine = makeEngine()
+    let consumed = WindowID(rawValue: 1), arrivedDuringSnapshot = WindowID(rawValue: 2)
     engine.recordObservation(.windows, processID: 42, windowID: consumed)
     #expect(engine.consumeObservations().destroyedWindowIDs == [consumed])
     engine.recordObservation(.windows, processID: 42, windowID: arrivedDuringSnapshot)
-
     #expect(engine.pendingObservations.destroyedWindowIDs == [arrivedDuringSnapshot])
   }
 
   @Test func incompleteWindowReadKeepsMembershipUntilConfirmedDestroy() {
-    let engine = SnapshotEngine(
-      frameCoordinator: AXFrameCoordinator(),
-      userInputTracker: UserInputTracker()
+    let engine = makeEngine()
+    let window = makeWindow(id: 42), element = AXUIElementCreateApplication(processID)
+    engine.primeCachedWindows(
+      processIDs: [processID], appID: { _ in window.appID }, windows: [window],
+      elementsByID: [window.id: element], applicationWindows: [processID: [element]]
     )
-    let window = makeWindow(id: 42)
-    let element = AXUIElementCreateApplication(processID)
-    engine.elements = [window.id: element]
-    engine.processIDs = [window.id: processID]
     engine.applications = [processID: AXUIElementCreateApplication(processID)]
-    engine.applicationIDsByProcess = [processID: window.appID]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.lastSnapshotWindows = [window]
-    engine.lastApplicationWindowElements = [processID: [element]]
-    engine.hasCompletedWindowSnapshot = true
     engine.retainedWindowDeadlines = [window.id: ProcessInfo.processInfo.systemUptime + 60]
-
     var preparedFrame: Rect?
     var deliveredDestroyDuringSnapshot = false
     func discover(destroyedWindowIDs: Set<WindowID>) -> SnapshotWindowDiscoveryResult {
-      engine.discoverSnapshotWindows(
-        monitors: [],
-        config: Config(),
-        incrementalProcessIDs: [processID],
-        forceWindowListRefresh: true,
-        forceApplicationInventoryRefresh: false,
-        capturedTopologyRequiresFullSnapshot: false,
-        topologyProcessIDs: [processID],
-        createdElements: [:],
+      engine.testDiscoverWindows(
+        incrementalProcessIDs: [processID], forceWindowListRefresh: true, topologyProcessIDs: [processID],
         preparedWindowAttributes: [window.id: AXWindowAttributes(
-          minimized: nil,
-          frame: preparedFrame,
-          title: window.title,
-          role: kAXWindowRole,
-          subrole: kAXStandardWindowSubrole
+          minimized: nil, frame: preparedFrame, title: window.title, role: kAXWindowRole, subrole: kAXStandardWindowSubrole
         )],
-        preparedTransientOwnerWindowIDs: [:],
-        preparedApplicationWindows: [processID: PreparedAXApplicationWindows(
-          elements: [element],
-          durationMS: 0
-        )],
+        preparedApplicationWindows: [processID: PreparedAXApplicationWindows(elements: [element], durationMS: 0)],
         explicitlyDestroyedWindowIDs: destroyedWindowIDs,
         publicCGWindows: {
           if preparedFrame != nil && !deliveredDestroyDuringSnapshot {
@@ -567,33 +455,20 @@ struct WindowSnapshotStabilityTests {
         }
       )
     }
-
     let incomplete = discover(destroyedWindowIDs: [])
     #expect(incomplete.windows.map(\.id) == [window.id])
-    engine.elements = incomplete.nextElements
-    engine.processIDs = incomplete.nextProcessIDs
-    engine.lastSnapshotWindows = incomplete.windows
-    engine.lastApplicationWindowElements = incomplete.applicationWindows
-
+    engine.applyDiscoveryResult(incomplete)
     preparedFrame = frame
     let unmatched = discover(destroyedWindowIDs: [])
     #expect(unmatched.windows.map(\.id) == [window.id])
-    engine.elements = unmatched.nextElements
-    engine.processIDs = unmatched.nextProcessIDs
-    engine.lastSnapshotWindows = unmatched.windows
-    engine.lastApplicationWindowElements = unmatched.applicationWindows
-
+    engine.applyDiscoveryResult(unmatched)
     let confirmedDestroy = engine.consumeObservations()
     #expect(confirmedDestroy.destroyedWindowIDs == [window.id])
-    let closed = discover(destroyedWindowIDs: confirmedDestroy.destroyedWindowIDs)
-    #expect(closed.windows.isEmpty)
+    #expect(discover(destroyedWindowIDs: confirmedDestroy.destroyedWindowIDs).windows.isEmpty)
   }
 
   @Test func snapshotCompletionPreservesNewObservationsAndRetainedFrames() {
-    let engine = SnapshotEngine(
-      frameCoordinator: AXFrameCoordinator(),
-      userInputTracker: UserInputTracker()
-    )
+    let engine = makeEngine()
     let retained = WindowID(rawValue: 1)
     engine.recordObservation(.frame, processID: 42, windowID: retained)
     let first = engine.consumeObservations()
@@ -626,10 +501,7 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func normalizedWindowObservationsKeepTheirRefreshScope() {
-    let engine = SnapshotEngine(
-      frameCoordinator: AXFrameCoordinator(),
-      userInputTracker: UserInputTracker()
-    )
+    let engine = makeEngine()
     let windowID = WindowID(rawValue: 1)
     for processID: pid_t? in [42, nil] {
       engine.recordObservation(.frame, processID: processID, windowID: windowID)
@@ -958,32 +830,19 @@ struct WindowSnapshotStabilityTests {
       reused(cached: false, knownFrames: false, chunked: true),
       reused(cached: false, knownFrames: false), reused(cached: true, knownFrames: true, available: false)]
       == [true, true, true, false, false])
-    #expect(incrementalCGWindowInventoryUsesOnScreenOnly(
-      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
-      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
-    ))
-    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
-      hasCompletedSnapshot: false, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
-      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
-    ))
-    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
-      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: false,
-      hasCreatedElements: true, hasFallbackOrRetryProcesses: false
-    ))
-    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
-      hasCompletedSnapshot: true, forceFullWindowRefresh: false, forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false, eventRequiresFullSnapshot: true,
-      hasCreatedElements: false, hasFallbackOrRetryProcesses: false
-    ), "An unscoped mouse or frame event reads the full list")
-    #expect(!incrementalCGWindowInventoryUsesOnScreenOnly(
-      hasCompletedSnapshot: true, chunkedFullRefreshActive: true, forceFullWindowRefresh: false,
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      eventRequiresFullSnapshot: false, hasCreatedElements: false,
-      hasFallbackOrRetryProcesses: false
-    ), "A chunk of a full refresh that cannot reuse its inventory reads the full list")
+    func usesOnScreenOnly(
+      completed: Bool = true, chunked: Bool = false, fullEvent: Bool = false, created: Bool = false
+    ) -> Bool {
+      incrementalCGWindowInventoryUsesOnScreenOnly(
+        hasCompletedSnapshot: completed, chunkedFullRefreshActive: chunked,
+        forceFullWindowRefresh: false, forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
+        eventRequiresFullSnapshot: fullEvent, hasCreatedElements: created, hasFallbackOrRetryProcesses: false)
+    }
+    #expect(usesOnScreenOnly())
+    #expect(!usesOnScreenOnly(completed: false))
+    #expect(!usesOnScreenOnly(created: true))
+    #expect(!usesOnScreenOnly(fullEvent: true), "An unscoped mouse or frame event reads the full list")
+    #expect(!usesOnScreenOnly(chunked: true), "A chunk of a full refresh that cannot reuse its inventory reads the full list")
     #expect(!cgInventoryNeedsFullCopy(trackedFullscreenWindowIDs: [], onscreenWindowIDs: [1, 2]))
     #expect(!cgInventoryNeedsFullCopy(
       trackedFullscreenWindowIDs: [WindowID(rawValue: 1)], onscreenWindowIDs: [1, 2]),
@@ -1037,29 +896,17 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [true, false], ["", "Duplicate"])
   func ignoredKnownWindowDoesNotRequireUniqueTitle(minimized: Bool, title: String) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
-    let window = makeWindow(id: 42)
-    let element = AXUIElementCreateApplication(-1)
-    engine.elements = [window.id: element]
-    engine.processIDs = [window.id: processID]
+    let engine = makeEngine()
+    let window = makeWindow(id: 42), element = AXUIElementCreateApplication(-1)
+    engine.primeCachedWindows(processIDs: [processID], appID: { _ in window.appID }, windows: [window],
+      elementsByID: [window.id: element], applicationWindows: [processID: [element]])
     engine.applications = [processID: element]
-    engine.applicationIDsByProcess = [processID: window.appID]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
-    engine.lastSnapshotWindows = [window]
-    engine.lastApplicationWindowElements = [processID: [element]]
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: [processID],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID],
       preparedWindowAttributes: [window.id: AXWindowAttributes(
-        minimized: minimized, frame: Rect(x: 0, y: 0, width: 1, height: 1),
-        title: title, role: nil, subrole: nil
+        minimized: minimized, frame: Rect(x: 0, y: 0, width: 1, height: 1), title: title, role: nil, subrole: nil
       )],
-      preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], publicCGWindows: {
-        [42, 43].map { CGWindowRecord(id: $0, processID: processID, layer: 0, title: title, frame: frame) }
-      }
+      publicCGWindows: { [42, 43].map { .test(id: $0, processID: processID, title: title, frame: frame) } }
     )
     #expect(result.ignoredWindowReasonsByID[window.id] == (minimized ? "AX-minimized" : "frame-below-80x60"))
     #expect(result.minimizedWindowIDs == (minimized ? [window.id] : []))
@@ -1069,27 +916,21 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [false, true])
   func unresolvedDiagnosticsKeepAllProcessObservations(reverseOrder: Bool) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let first = makeWindow(id: 42), second = makeWindow(id: 43)
     let unavailable = AXUIElementCreateApplication(-1), unmatched = AXUIElementCreateApplication(-2)
-    engine.elements = [first.id: unavailable, second.id: unmatched]
-    engine.processIDs = [first.id: processID, second.id: processID]
+    engine.primeCachedWindows(
+      processIDs: [processID], appID: { _ in first.appID }, windows: [first, second],
+      elementsByID: [first.id: unavailable, second.id: unmatched],
+      applicationWindows: [processID: reverseOrder ? [unmatched, unavailable] : [unavailable, unmatched]]
+    )
     engine.applications = [processID: unavailable]
-    engine.applicationIDsByProcess = [processID: first.appID]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
-    engine.lastSnapshotWindows = [first, second]
-    engine.lastApplicationWindowElements = [processID: reverseOrder ? [unmatched, unavailable] : [unavailable, unmatched]]
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: [processID],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID],
       preparedWindowAttributes: [
         first.id: AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil),
         second.id: AXWindowAttributes(minimized: false, frame: frame, title: "", role: nil, subrole: nil),
-      ],
-      preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] }
+      ]
     )
     #expect(result.unresolvedOutcomesByProcess[processID] == ["AX-window-attributes-unavailable", "AX-candidate-unmatched"])
     #expect(result.unresolvedOutcome(for: processID)
@@ -1098,64 +939,32 @@ struct WindowSnapshotStabilityTests {
 
   @Test(arguments: [false, true])
   func missingApplicationFallbackRespectsRequestedProcesses(requested: Bool) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     engine.hasCompletedWindowSnapshot = true
     let missingPID = pid_t.max
-    let result = engine.discoverSnapshotWindows(
-      monitors: [], config: Config(), incrementalProcessIDs: requested ? [missingPID] : [],
-      forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], publicCGWindows: {
-        [CGWindowRecord(id: 42, processID: missingPID, layer: 0, title: "Window", frame: frame)]
-      }
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: requested ? [missingPID] : [],
+      publicCGWindows: { [.test(id: 42, processID: missingPID, title: "Window", frame: frame)] }
     )
     #expect(result.ignoredProcessReasonsByProcess[missingPID] == (requested ? "application-identity-unverified" : nil))
   }
 
   @Test(arguments: [true, false])
   func sessionRecoveryRetainsVisibleWindowsButExpiresHiddenOmissions(isOnscreen: Bool) {
-    let engine = SnapshotEngine(
-      frameCoordinator: AXFrameCoordinator(),
-      userInputTracker: UserInputTracker()
-    )
-    let window = makeWindow(id: 42)
-    let stale = AXUIElementCreateApplication(-1)
-    engine.elements = [window.id: stale]
-    engine.processIDs = [window.id: processID]
+    let engine = makeEngine()
+    let window = makeWindow(id: 42), stale = AXUIElementCreateApplication(-1)
+    engine.primeCachedWindows(processIDs: [processID], appID: { _ in window.appID }, windows: [window],
+      elementsByID: [window.id: stale], applicationWindows: [processID: [stale]])
     engine.applications = [processID: stale]
-    engine.applicationIDsByProcess = [processID: window.appID]
-    engine.enhancedUIByProcess = [processID: false]
-    engine.hasCompletedWindowSnapshot = true
-    engine.lastSnapshotWindows = [window]
-    engine.lastApplicationWindowElements = [processID: [stale]]
     engine.retainedWindowIDs = [window.id]
     engine.retainedWindowDeadlines = [window.id: 0]
-
     // AX still omits the window after wake, but WindowServer confirms it exists.
-    let result = engine.discoverSnapshotWindows(
-      monitors: [],
-      config: Config(),
+    let result = engine.testDiscoverWindows(
       incrementalProcessIDs: [processID],
-      forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false,
-      topologyProcessIDs: [],
-      createdElements: [:],
-      preparedWindowAttributes: [window.id: AXWindowAttributes(
-        minimized: nil, frame: nil, title: "", role: nil, subrole: nil
-      )],
-      preparedTransientOwnerWindowIDs: [:],
-      preparedApplicationWindows: [processID: PreparedAXApplicationWindows(
-        elements: [], durationMS: 0
-      )],
-      explicitlyDestroyedWindowIDs: [],
-      publicCGWindows: { [CGWindowRecord(
-        id: 42, processID: processID, layer: 0, title: "Window",
-        frame: frame, isOnscreen: isOnscreen
-      )] }
+      preparedWindowAttributes: [window.id: AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)],
+      preparedApplicationWindows: [processID: PreparedAXApplicationWindows(elements: [], durationMS: 0)],
+      publicCGWindows: { [.test(id: 42, processID: processID, title: "Window", frame: frame, isOnscreen: isOnscreen)] }
     )
-
     #expect(engine.applicationWindowListReadCount == 1)
     #expect(result.windows.map(\.id) == (isOnscreen ? [window.id] : []))
     #expect(result.nextRetainedWindowIDs == (isOnscreen ? [window.id] : []))
@@ -1214,88 +1023,31 @@ struct WindowSnapshotStabilityTests {
   }
 
   @Test func incrementalSnapshotCarriesOnlyLiveRetainedWindowStatus() {
-    let retainedWindow = makeWindow(id: 42)
-    let observedWindow = makeWindow(id: 43)
-    let closedRetainedWindowID = WindowID(rawValue: 44)
-
-    let carriedRetainedWindowIDs = retainedWindowIDsForCachedWindows(
-      [retainedWindow, observedWindow],
-      previousRetainedWindowIDs: [retainedWindow.id, closedRetainedWindowID]
-    )
-
-    #expect(carriedRetainedWindowIDs == [retainedWindow.id])
-    #expect(
-      freshWindowObservationIDs(
-        windows: [retainedWindow, observedWindow],
-        retainedWindowIDs: carriedRetainedWindowIDs
-      ) == [observedWindow.id]
-    )
-    #expect(
-      freshWindowObservationIDs(
-        windows: [retainedWindow, observedWindow],
-        retainedWindowIDs: [],
-        cachedWindowIDs: [retainedWindow.id]
-      ) == [observedWindow.id]
-    )
+    let retainedWindow = makeWindow(id: 42), observedWindow = makeWindow(id: 43), closed = WindowID(rawValue: 44)
+    let carried = retainedWindowIDsForCachedWindows([retainedWindow, observedWindow], previousRetainedWindowIDs: [retainedWindow.id, closed])
+    #expect(carried == [retainedWindow.id])
+    #expect(freshWindowObservationIDs(windows: [retainedWindow, observedWindow], retainedWindowIDs: carried) == [observedWindow.id])
+    #expect(freshWindowObservationIDs(windows: [retainedWindow, observedWindow], retainedWindowIDs: [], cachedWindowIDs: [retainedWindow.id]) == [observedWindow.id])
   }
 
   @Test func retainedWindowSchedulesImmediateProcessRefresh() {
-    let retainedWindowID = WindowID(rawValue: 42)
-    let unrelatedWindowID = WindowID(rawValue: 43)
-    let retryProcessIDs = retainedWindowRefreshProcessIDs(
-      retainedWindowIDs: [retainedWindowID],
-      processIDs: [
-        retainedWindowID: 101,
-        unrelatedWindowID: 202,
-      ]
-    )
-
-    #expect(retryProcessIDs == [101])
+    let retained = WindowID(rawValue: 42), unrelated = WindowID(rawValue: 43)
+    #expect(retainedWindowRefreshProcessIDs(retainedWindowIDs: [retained], processIDs: [retained: 101, unrelated: 202]) == [101])
   }
 
   @Test func externalFrameChangeTargetsOnlyEmittingWindow() {
-    let emittedWindowID = WindowID(rawValue: 42)
-    let siblingWindowID = WindowID(rawValue: 43)
-
-    #expect(
-      windowHasExternalFrameChange(
-        emittedWindowID,
-        pendingFrameWindowIDs: [emittedWindowID]
-      )
-    )
-    #expect(
-      windowHasExternalFrameChange(
-        siblingWindowID,
-        pendingFrameWindowIDs: [emittedWindowID]
-      ) == false
-    )
-    #expect(
-      windowHasExternalFrameChange(
-        emittedWindowID,
-        pendingFrameWindowIDs: [emittedWindowID],
-        matchesRecentInternalWrite: true
-      ) == false
-    )
+    let emitted = WindowID(rawValue: 42), sibling = WindowID(rawValue: 43)
+    #expect(windowHasExternalFrameChange(emitted, pendingFrameWindowIDs: [emitted]))
+    #expect(!windowHasExternalFrameChange(sibling, pendingFrameWindowIDs: [emitted]))
+    #expect(!windowHasExternalFrameChange(emitted, pendingFrameWindowIDs: [emitted], matchesRecentInternalWrite: true))
   }
 
   private func makeWindow(id: UInt64) -> Window {
-    Window(
-      id: WindowID(rawValue: id),
-      appID: "com.example.app",
-      title: "Window",
-      frame: frame,
-      processID: processID,
-      monitorID: MonitorID(rawValue: 1)
-    )
+    Window(id: WindowID(rawValue: id), appID: "com.example.app", title: "Window",
+      frame: frame, processID: processID, monitorID: MonitorID(rawValue: 1))
   }
 
   private func makeCGWindow(id: CGWindowID) -> CGWindowRecord {
-    CGWindowRecord(
-      id: id,
-      processID: processID,
-      layer: 0,
-      title: "Window",
-      frame: frame
-    )
+    .test(id: id, processID: processID, title: "Window", frame: frame)
   }
 }

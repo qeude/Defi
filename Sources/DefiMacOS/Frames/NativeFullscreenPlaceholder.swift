@@ -290,21 +290,16 @@ final class NativeFullscreenPlaceholderManager {
 /// Monitors whose active Space is one of these fullscreen windows' Spaces. Some apps show their
 /// fullscreen content in another window: with `matchingProcess`, one of theirs covering a display counts.
 func monitorsShowingFullscreenSpace(_ windows: [WindowID: pid_t], matchingProcess: Bool = true) -> Set<MonitorID> {
-  guard !windows.isEmpty,
-    let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [NSDictionary]
-  else { return [] }
+  guard !windows.isEmpty, let infos = cgWindowInfoList() else { return [] }
   let ids = Set(windows.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
   let processIDs = matchingProcess ? Set(windows.values) : []
   return Set(infos.compactMap { info -> MonitorID? in
-    guard let number = info[kCGWindowNumber as String] as? CGWindowID,
-      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-      let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+    guard let number = info.cgWindowID, let frame = info.cgWindowBounds else { return nil }
     var display: CGDirectDisplayID = 0, count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,
       count == 1 else { return nil }
-    let surface = (info[kCGWindowLayer as String] as? Int) == 0
-      && (info[kCGWindowOwnerPID as String] as? pid_t).map(processIDs.contains) == true
+    let surface = info.cgWindowLayer == 0
+      && info.cgWindowOwnerPID.map(processIDs.contains) == true
       && frame.integral == CGDisplayBounds(display).integral
     return ids.contains(number) || surface ? MonitorID(rawValue: UInt64(display)) : nil
   })
@@ -580,10 +575,7 @@ func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize
   let border = NSBezierPath(roundedRect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
     xRadius: 10 - borderWidth / 2, yRadius: 10 - borderWidth / 2)
   border.lineWidth = borderWidth
-  (selected
-    ? NSColor(srgbRed: CGFloat((accentColor >> 16) & 0xff) / 255, green: CGFloat((accentColor >> 8) & 0xff) / 255,
-      blue: CGFloat(accentColor & 0xff) / 255, alpha: 1)
-    : NSColor.white.withAlphaComponent(0.14)).setStroke()
+  (selected ? srgbNSColor(argb: accentColor, alpha: 1) : NSColor.white.withAlphaComponent(0.14)).setStroke()
   border.stroke()
 
   let identity = placeholderAppIdentity(appID)

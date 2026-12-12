@@ -52,12 +52,42 @@ struct OverviewPreviewTests {
     #expect(overviewZoomSource(native: parked, target: parkedTarget, screen: screen, anchor: nil) == nil)
   }
 
+  @MainActor
+  private func makeController(
+    idlePreparationRequested: (@MainActor () -> Void)? = nil,
+    notificationCenter: NotificationCenter = .default
+  ) -> OverviewController {
+    OverviewController(
+      focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
+      drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in },
+      idlePreparationRequested: idlePreparationRequested ?? {},
+      notificationCenter: notificationCenter, commitScrollOffsets: { _ in })
+  }
+
+  private func waitForQueued(_ limiter: OverviewCaptureLimiter) async {
+    for _ in 0..<1_000 {
+      if await limiter.waitingCount == 1 { break }
+      await Task.yield()
+    }
+  }
+
+  private func makeRGBImage(width: Int, height: Int, draw: ((CGContext) -> Void)? = nil) throws -> CGImage {
+    let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    draw?(context)
+    return try #require(context.makeImage())
+  }
+
+  private func refresh(_ id: WindowID, width: Double = 650, height: Double = 350) -> RibbonProxyRefresh {
+    RibbonProxyRefresh(id: id, appID: "app", processID: 42,
+      frame: Rect(x: 0, y: 0, width: width, height: height), distance: 0)
+  }
+
   @MainActor @Test func pressureRecoveryRequestsPreloadingWithoutAnotherOpening() {
     var preparations = 0
-    let controller = OverviewController(focusWindow: { _, _, _, _ in },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, idlePreparationRequested: { preparations += 1 },
-      notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+    let controller = makeController(idlePreparationRequested: { preparations += 1 },
+      notificationCenter: NotificationCenter())
     controller.handleMemoryPressure(.normal)
     #expect(preparations == 0)
     controller.handleMemoryPressure(.warning)
@@ -68,15 +98,11 @@ struct OverviewPreviewTests {
     #expect(preparations == 1)
   }
 
-  @Test
-  func deniedCaptureStopsAllQueuedAndFutureAttempts() async {
+  @Test func deniedCaptureStopsAllQueuedAndFutureAttempts() async {
     let limiter = OverviewCaptureLimiter(limit: 1)
     #expect(await limiter.acquire())
     let queued = Task { await limiter.acquire() }
-    for _ in 0..<1_000 {
-      if await limiter.waitingCount == 1 { break }
-      await Task.yield()
-    }
+    await waitForQueued(limiter)
     #expect(await limiter.waitingCount == 1)
     await limiter.release(error: NSError(domain: SCStreamErrorDomain, code: -3801))
     #expect(await queued.value == false)
@@ -84,15 +110,11 @@ struct OverviewPreviewTests {
     #expect(await limiter.acquire() == false)
   }
 
-  @Test
-  func cancelledWaiterFinishesWhileNativeCaptureIsStillPending() async {
+  @Test func cancelledWaiterFinishesWhileNativeCaptureIsStillPending() async {
     let limiter = OverviewCaptureLimiter(limit: 1)
     #expect(await limiter.acquire())
     let queued = Task { await limiter.acquire() }
-    for _ in 0..<1_000 {
-      if await limiter.waitingCount == 1 { break }
-      await Task.yield()
-    }
+    await waitForQueued(limiter)
     #expect(await limiter.waitingCount == 1)
     queued.cancel()
     #expect(await queued.value == false)
@@ -101,37 +123,27 @@ struct OverviewPreviewTests {
     await limiter.release()
   }
 
-  @MainActor @Test
-  func hungNativeCaptureFailsAtDeadlineInsteadOfHoldingTheSlot() async throws {
+  @MainActor @Test func hungNativeCaptureFailsAtDeadlineInsteadOfHoldingTheSlot() async throws {
     await #expect(throws: OverviewCaptureTimeoutError.self) {
       try await withOverviewCaptureTimeout(seconds: 0.05) {
         // real-time: a capture that never answers, cut by the timeout under test
-        try await Task.sleep(for: .seconds(60))
-        return 1
+        try await Task.sleep(for: .seconds(60)); return 1
       }
     }
-    let value = try await withOverviewCaptureTimeout(seconds: 5) { 7 }
-    #expect(value == 7)
+    #expect(try await withOverviewCaptureTimeout(seconds: 5) { 7 } == 7)
   }
 
-  @MainActor @Test
-  func timedOutCaptureReleasesTheLimiterSlotToQueuedCapture() async {
+  @MainActor @Test func timedOutCaptureReleasesTheLimiterSlotToQueuedCapture() async {
     let limiter = OverviewCaptureLimiter(limit: 1)
     #expect(await limiter.acquire())
     let queued = Task { await limiter.acquire() }
-    for _ in 0..<1_000 {
-      if await limiter.waitingCount == 1 { break }
-      await Task.yield()
-    }
+    await waitForQueued(limiter)
     do {
       _ = try await withOverviewCaptureTimeout(seconds: 0.05) {
         // real-time: a capture that never answers, cut by the timeout under test
-        try await Task.sleep(for: .seconds(60))
-        return 1
+        try await Task.sleep(for: .seconds(60)); return 1
       }
-    } catch {
-      await limiter.release(error: error as NSError)
-    }
+    } catch { await limiter.release(error: error as NSError) }
     #expect(await queued.value)
     #expect(await limiter.authorizationDeclined == false)
     await limiter.release()
@@ -167,21 +179,14 @@ struct OverviewPreviewTests {
 
   @Test @MainActor
   func unchangedOverviewPresentationDoesNotRequestAnotherDraw() {
-    let controller = OverviewController(
-      focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
-      drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, commitScrollOffsets: { _ in }
-    )
     let monitorID = MonitorID(rawValue: 1)
-    let view = OverviewView(monitorID: monitorID, delegate: controller)
+    let view = OverviewView(monitorID: monitorID, delegate: makeController())
     let snapshot = OverviewSnapshot(monitors: [], monitorFrames: [:], windows: [:])
     let projection = OverviewProjection(monitorID: monitorID, workspaces: [])
     func update(radius: Double) -> Bool {
-      view.update(
-        snapshot: snapshot, projection: projection, selection: nil, drag: nil,
+      view.update(snapshot: snapshot, projection: projection, selection: nil, drag: nil,
         borderStyle: WindowBorderStyle(config: BordersConfig()),
-        windowCornerRadius: radius, previews: [:], previewOpacities: [:]
-      )
+        windowCornerRadius: radius, previews: [:], previewOpacities: [:])
     }
     #expect(update(radius: 12))
     #expect(update(radius: 12) == false)
@@ -190,18 +195,12 @@ struct OverviewPreviewTests {
 
   @Test @MainActor
   func searchBarReservesABandOnlyWhenEnabled() {
-    let controller = OverviewController(
-      focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
-      drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, commitScrollOffsets: { _ in }
-    )
-    let view = OverviewView(monitorID: MonitorID(rawValue: 1), delegate: controller)
+    let view = OverviewView(monitorID: MonitorID(rawValue: 1), delegate: makeController())
     view.frame = NSRect(x: 0, y: 0, width: 1_200, height: 800)
     #expect(view.projectionBounds.minY > 0)
     #expect(!view.filterField.isHidden, "The bar invites typing before the first key")
     view.showsSearchBar = false
-    #expect(view.projectionBounds == view.bounds)
-    #expect(view.filterField.isHidden)
+    #expect(view.projectionBounds == view.bounds && view.filterField.isHidden)
     view.filter = OverviewFilterPresentation(query: "mail", matchCount: 1)
     #expect(!view.filterField.isHidden, "Without the bar, the field still shows the query")
   }
@@ -242,26 +241,18 @@ struct OverviewPreviewTests {
   @Test
   func `Store reduces the least recently shown picture, then releases all under pressure`() async throws {
     func picture() throws -> WindowPicture {
-      let context = try #require(CGContext(data: nil, width: 2_048, height: 2_048, bitsPerComponent: 8,
-        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-      return WindowPicture(contents: try #require(context.makeImage()),
+      WindowPicture(contents: try makeRGBImage(width: 2_048, height: 2_048),
         size: CGSize(width: 1_024, height: 1_024), capturedAt: 1, pixelScale: 2)
     }
     let full = try picture()
     let store = WindowCaptureStore(byteLimit: full.byteCost + full.byteCost / 2)
     let old = WindowID(rawValue: 1), recent = WindowID(rawValue: 2)
-    func refresh(_ id: WindowID) -> RibbonProxyRefresh {
-      RibbonProxyRefresh(id: id, appID: "app", processID: 42, frame: Rect(x: 0, y: 0, width: 1_024, height: 1_024),
-        distance: 0)
-    }
     store.markShown([old], at: 1)
-    store.setPicture(full, for: refresh(old))
+    store.setPicture(full, for: refresh(old, width: 1_024, height: 1_024))
     store.markShown([recent], at: 2)
-    store.setPicture(try picture(), for: refresh(recent))
+    store.setPicture(try picture(), for: refresh(recent, width: 1_024, height: 1_024))
     store.waitForPixelWork()
-    #expect(store.picture(old)?.isReduced == true)
-    #expect(store.picture(recent)?.isReduced == false)
+    #expect(store.picture(old)?.isReduced == true && store.picture(recent)?.isReduced == false)
     #expect(store.byteCount < full.byteCost + full.byteCost / 2)
     store.applyMemoryPressure(.critical)
     #expect(store.count == 0)
@@ -327,10 +318,7 @@ struct OverviewPreviewTests {
       visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
     let store = WindowCaptureStore(byteLimit: picture.byteCost)
     store.fit([screen])
-    for id in 1...3 {
-      store.setPicture(picture, for: RibbonProxyRefresh(id: WindowID(rawValue: UInt64(id)), appID: "app",
-        processID: 42, frame: Rect(x: 0, y: 0, width: 650, height: 350), distance: 0))
-    }
+    for id in 1...3 { store.setPicture(picture, for: refresh(WindowID(rawValue: UInt64(id)))) }
     // Fitted to the screen, the cap keeps all three sharp.
     store.waitForPixelWork()
     #expect(store.reducedCount == 0)
@@ -342,8 +330,7 @@ struct OverviewPreviewTests {
   @Test
   func `Memory pressure keeps two screens' worth of pictures full`() async throws {
     let picture = try windowServerPicture(width: 1_300, height: 700)
-    let window = RibbonProxyRefresh(id: WindowID(rawValue: 1), appID: "app", processID: 42,
-      frame: Rect(x: 0, y: 0, width: 650, height: 350), distance: 0)
+    let window = refresh(WindowID(rawValue: 1))
     let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 650, height: 350),
       visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
     let kept = WindowCaptureStore(byteLimit: picture.byteCost * 2)
@@ -352,10 +339,8 @@ struct OverviewPreviewTests {
     let quartered = WindowCaptureStore(byteLimit: picture.byteCost * 2)
     quartered.setPicture(picture, for: window)
     quartered.applyMemoryPressure(.warning, screens: [])
-    quartered.waitForPixelWork()
-    kept.waitForPixelWork()
-    #expect(quartered.reducedCount == 1)
-    #expect(kept.reducedCount == 0)
+    quartered.waitForPixelWork(); kept.waitForPixelWork()
+    #expect(quartered.reducedCount == 1 && kept.reducedCount == 0)
   }
 
   @Test
@@ -363,10 +348,6 @@ struct OverviewPreviewTests {
     let picture = try windowServerPicture(width: 1_300, height: 700)
     let store = WindowCaptureStore(byteLimit: picture.byteCost + picture.byteCost / 2)
     let first = WindowID(rawValue: 1), second = WindowID(rawValue: 2)
-    func refresh(_ id: WindowID) -> RibbonProxyRefresh {
-      RibbonProxyRefresh(id: id, appID: "app", processID: 42, frame: Rect(x: 0, y: 0, width: 650, height: 350),
-        distance: 0)
-    }
     store.markShown([first], at: 1)
     store.setPicture(picture, for: refresh(first))
     store.markShown([second], at: 2)
@@ -387,12 +368,8 @@ struct OverviewPreviewTests {
 
   @Test
   func `Reduced picture keeps its point size for every consumer`() throws {
-    let context = try #require(CGContext(data: nil, width: 2_048, height: 1_024, bitsPerComponent: 8,
-      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    let image = try #require(context.makeImage())
-    var picture = WindowPicture(contents: image, size: CGSize(width: 1_024, height: 512),
-      capturedAt: 7, pixelScale: 2)
+    var picture = WindowPicture(contents: try makeRGBImage(width: 2_048, height: 1_024),
+      size: CGSize(width: 1_024, height: 512), capturedAt: 7, pixelScale: 2)
     picture.appID = "app"; picture.processID = 42
     let reducedBytes = try #require(picture.reducedByteCost)
     let reduced = try #require(picture.reduced())
@@ -405,12 +382,10 @@ struct OverviewPreviewTests {
 
   @Test
   func `Blurred title band copy is small and keeps the picture aspect`() throws {
-    let context = try #require(CGContext(data: nil, width: 1_600, height: 1_000, bitsPerComponent: 8,
-      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-    context.fill(CGRect(x: 0, y: 0, width: 800, height: 1_000))
-    let image = try #require(context.makeImage())
+    let image = try makeRGBImage(width: 1_600, height: 1_000) { context in
+      context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 800, height: 1_000))
+    }
     let blurred = try #require(overviewBlurredPreview(image))
     #expect(blurred.width == 256 && blurred.height == 160)
   }

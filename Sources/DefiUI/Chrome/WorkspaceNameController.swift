@@ -20,10 +20,7 @@ public final class WorkspaceNameController {
   public init() {}
 
   public func show(_ name: String, on monitorID: MonitorID, animates: Bool) {
-    guard let screen = NSScreen.screens.first(where: {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
-        .uint64Value == monitorID.rawValue
-    }) else { return }
+    guard let screen = screenForMonitor(monitorID) else { return }
     if panel == nil { makePanel() }
     guard let panel, let hosting, let layer = hosting.layer else { return }
     hosting.rootView = WorkspaceNameView(name: name)
@@ -88,20 +85,11 @@ public final class WorkspaceNameController {
   }
 
   private func makePanel() {
-    let panel = WorkspaceNamePanel(
-      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.title = Self.panelTitle
-    panel.setAccessibilityLabel("Workspace name")
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
-    panel.ignoresMouseEvents = true
-    panel.animationBehavior = .none
-    panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    let panel = ChromeHUDPanel(
+      title: Self.panelTitle,
+      accessibilityLabel: "Workspace name",
+      ignoresMouseEvents: true
+    )
     let hosting = NSHostingView(rootView: WorkspaceNameView(name: ""))
     hosting.sizingOptions = []
     hosting.wantsLayer = true
@@ -111,9 +99,47 @@ public final class WorkspaceNameController {
   }
 }
 
-private final class WorkspaceNamePanel: NSPanel {
-  override var canBecomeKey: Bool { false }
+@MainActor
+final class ChromeHUDPanel: NSPanel {
+  private let allowsKey: Bool
+  override var canBecomeKey: Bool { allowsKey }
   override var canBecomeMain: Bool { false }
+
+  init(
+    contentRect: CGRect = .zero,
+    styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel],
+    title: String,
+    accessibilityLabel: String? = nil,
+    transparent: Bool = true,
+    hasShadow: Bool = false,
+    ignoresMouseEvents: Bool = false,
+    allowsKey: Bool = false
+  ) {
+    self.allowsKey = allowsKey
+    super.init(contentRect: contentRect, styleMask: styleMask, backing: .buffered, defer: false)
+    self.title = title
+    if let accessibilityLabel { setAccessibilityLabel(accessibilityLabel) }
+    if transparent {
+      isOpaque = false
+      backgroundColor = .clear
+      self.hasShadow = hasShadow
+    }
+    self.ignoresMouseEvents = ignoresMouseEvents
+    hidesOnDeactivate = false
+    isReleasedWhenClosed = false
+    isExcludedFromWindowsMenu = true
+    animationBehavior = .none
+    level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+  }
+}
+
+@MainActor
+func screenForMonitor(_ monitorID: MonitorID?) -> NSScreen? {
+  guard let rawValue = monitorID?.rawValue else { return nil }
+  return NSScreen.screens.first {
+    ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint64Value == rawValue
+  }
 }
 
 struct WorkspaceNameView: View {

@@ -33,27 +33,27 @@ struct SettingsNumberRow: View {
 }
 
 @MainActor
-func settingsToggle(
-  _ model: DefiSettingsModel,
-  title: String,
-  table: String,
-  key: String,
-  value: Bool
-) -> some View {
-  Toggle(title, isOn: Binding(
-    get: { value },
-    set: { model.set(table: table, key: key, value: $0 ? "true" : "false") }
-  ))
+func boolBinding(_ model: DefiSettingsModel, table: String, key: String, value: Bool) -> Binding<Bool> {
+  Binding(get: { value }, set: { model.set(table: table, key: key, value: $0 ? "true" : "false") })
 }
 
 @MainActor
-func stringBinding(
-  _ model: DefiSettingsModel,
-  table: String,
-  key: String,
-  value: String
-) -> Binding<String> {
+func settingsToggle(
+  _ model: DefiSettingsModel, title: String, table: String, key: String, value: Bool
+) -> some View {
+  Toggle(title, isOn: boolBinding(model, table: table, key: key, value: value))
+}
+
+@MainActor
+func stringBinding(_ model: DefiSettingsModel, table: String, key: String, value: String) -> Binding<String> {
   Binding(get: { value }, set: { model.set(table: table, key: key, value: tomlString($0)) })
+}
+
+@MainActor
+func rawBinding<T: RawRepresentable>(
+  _ model: DefiSettingsModel, table: String, key: String, value: T
+) -> Binding<T> where T.RawValue == String {
+  Binding(get: { value }, set: { model.set(table: table, key: key, value: tomlString($0.rawValue)) })
 }
 
 func percent(_ value: Double) -> String {

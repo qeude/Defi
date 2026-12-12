@@ -32,6 +32,27 @@ public struct PendingAnimatedFocus: Equatable, Sendable {
     self.cursorWarpInputTimestamp = cursorWarpInputTimestamp
     self.retryCount = retryCount
   }
+
+  fileprivate func with(
+    windowID: WindowID? = nil,
+    previousSelectedWindowID: WindowID?? = nil,
+    monitorID: MonitorID? = nil,
+    commandGeneration: UInt64? = nil,
+    focusInputTimestamp: TimeInterval? = nil,
+    cursorWarpInputTimestamp: TimeInterval?? = nil,
+    retryCount: Int? = nil
+  ) -> Self {
+    Self(
+      windowID: windowID ?? self.windowID,
+      previousSelectedWindowID: previousSelectedWindowID ?? self.previousSelectedWindowID,
+      monitorID: monitorID ?? self.monitorID,
+      sourceWorkspaceID: sourceWorkspaceID,
+      commandGeneration: commandGeneration ?? self.commandGeneration,
+      focusInputTimestamp: focusInputTimestamp ?? self.focusInputTimestamp,
+      cursorWarpInputTimestamp: cursorWarpInputTimestamp ?? self.cursorWarpInputTimestamp,
+      retryCount: retryCount ?? self.retryCount
+    )
+  }
 }
 
 public struct PendingWorkspaceFocus: Equatable, Sendable {
@@ -66,6 +87,27 @@ public struct PendingWorkspaceFocus: Equatable, Sendable {
     self.focusInputTimestamp = focusInputTimestamp
     self.cursorWarpInputTimestamp = cursorWarpInputTimestamp
     self.retryCount = retryCount
+  }
+
+  fileprivate func with(
+    monitorID: MonitorID? = nil,
+    requestedWindowID: WindowID? = nil,
+    commandGeneration: UInt64? = nil,
+    focusInputTimestamp: TimeInterval? = nil,
+    cursorWarpInputTimestamp: TimeInterval?? = nil,
+    retryCount: Int? = nil
+  ) -> Self {
+    Self(
+      monitorID: monitorID ?? self.monitorID,
+      requestedWorkspaceID: requestedWorkspaceID,
+      previousWorkspaceID: previousWorkspaceID,
+      requestedWindowID: requestedWindowID ?? self.requestedWindowID,
+      restoresPreviousWorkspaceOnCancellation: restoresPreviousWorkspaceOnCancellation,
+      commandGeneration: commandGeneration ?? self.commandGeneration,
+      focusInputTimestamp: focusInputTimestamp ?? self.focusInputTimestamp,
+      cursorWarpInputTimestamp: cursorWarpInputTimestamp ?? self.cursorWarpInputTimestamp,
+      retryCount: retryCount ?? self.retryCount
+    )
   }
 }
 
@@ -324,16 +366,7 @@ public struct FocusState: Equatable, Sendable {
         selectedWindowID: state.selectedWindowID(on: request.monitorID)
       )
     {
-      pendingAnimatedFocus = PendingAnimatedFocus(
-        windowID: request.windowID,
-        previousSelectedWindowID: request.previousSelectedWindowID,
-        monitorID: request.monitorID,
-        sourceWorkspaceID: request.sourceWorkspaceID,
-        commandGeneration: request.commandGeneration,
-        focusInputTimestamp: request.focusInputTimestamp,
-        cursorWarpInputTimestamp: request.cursorWarpInputTimestamp,
-        retryCount: retryCount
-      )
+      pendingAnimatedFocus = request.with(retryCount: retryCount)
       return .settled
     }
     guard !keepsRequestedWindow,
@@ -378,17 +411,7 @@ public struct FocusState: Equatable, Sendable {
         selectedWindowID: state.selectedWindowID(on: request.monitorID)
       )
     {
-      pendingWorkspaceFocus = PendingWorkspaceFocus(
-        monitorID: request.monitorID,
-        requestedWorkspaceID: request.requestedWorkspaceID,
-        previousWorkspaceID: request.previousWorkspaceID,
-        requestedWindowID: request.requestedWindowID,
-        restoresPreviousWorkspaceOnCancellation: request.restoresPreviousWorkspaceOnCancellation,
-        commandGeneration: request.commandGeneration,
-        focusInputTimestamp: request.focusInputTimestamp,
-        cursorWarpInputTimestamp: request.cursorWarpInputTimestamp,
-        retryCount: retryCount
-      )
+      pendingWorkspaceFocus = request.with(retryCount: retryCount)
       return .settled
     }
     pendingWorkspaceFocus = nil
@@ -549,35 +572,17 @@ public struct FocusState: Equatable, Sendable {
       guard commandGeneration == request.commandGeneration,
         state.selectedWindowID(on: request.monitorID) == request.windowID
       else { return }
-      pendingAnimatedFocus = PendingAnimatedFocus(
-        windowID: request.windowID,
-        previousSelectedWindowID: request.previousSelectedWindowID,
-        monitorID: request.monitorID,
-        sourceWorkspaceID: request.sourceWorkspaceID,
-        commandGeneration: commandGeneration,
-        focusInputTimestamp: timestamp,
-        cursorWarpInputTimestamp: nil,
-        retryCount: request.retryCount
+      pendingAnimatedFocus = request.with(
+        commandGeneration: commandGeneration, focusInputTimestamp: timestamp, cursorWarpInputTimestamp: .some(nil)
       )
     case .workspace(let request, _):
       guard commandGeneration == request.commandGeneration,
-        state.monitors.first(where: { $0.id == request.monitorID })?.activeWorkspace
-          == request.requestedWorkspaceID,
+        state.monitors.first(where: { $0.id == request.monitorID })?.activeWorkspace == request.requestedWorkspaceID,
         state.selectedWindowID(on: request.monitorID) == request.requestedWindowID
       else { return }
-      pendingWorkspaceFocus = PendingWorkspaceFocus(
-        monitorID: request.monitorID,
-        requestedWorkspaceID: request.requestedWorkspaceID,
-        previousWorkspaceID: request.previousWorkspaceID,
-        requestedWindowID: request.requestedWindowID,
-        restoresPreviousWorkspaceOnCancellation: request.restoresPreviousWorkspaceOnCancellation,
-        commandGeneration: commandGeneration,
-        focusInputTimestamp: timestamp,
-        cursorWarpInputTimestamp: nil,
-        retryCount: request.retryCount
-      )
-      submittedWorkspaceFocusGeneration = nil
-      workspaceSubmission = nil
+      queueWorkspace(request.with(
+        commandGeneration: commandGeneration, focusInputTimestamp: timestamp, cursorWarpInputTimestamp: .some(nil)
+      ))
     }
   }
 
@@ -587,48 +592,23 @@ public struct FocusState: Equatable, Sendable {
   ) {
     switch recovery {
     case .command(let request, let timestamp):
-      guard
-        let monitorID = state.reboundFocusMonitorID(
-          for: request.windowID
-        )
-      else { return }
-      pendingAnimatedFocus = PendingAnimatedFocus(
-        windowID: request.windowID,
-        previousSelectedWindowID: request.previousSelectedWindowID,
+      guard let monitorID = state.reboundFocusMonitorID(for: request.windowID) else { return }
+      pendingAnimatedFocus = request.with(
         monitorID: monitorID,
-        sourceWorkspaceID: request.sourceWorkspaceID,
-        commandGeneration: request.commandGeneration,
         focusInputTimestamp: pointerDisplacedFocusInputTimestamp(
-          commandInputTimestamp: request.focusInputTimestamp,
-          pointerInputTimestamp: timestamp
-        ),
-        cursorWarpInputTimestamp: nil,
-        retryCount: request.retryCount
+          commandInputTimestamp: request.focusInputTimestamp, pointerInputTimestamp: timestamp),
+        cursorWarpInputTimestamp: .some(nil)
       )
     case .workspace(let request, let timestamp):
-      guard
-        let monitorID = state.reboundFocusMonitorID(
-          for: request.requestedWindowID,
-          requestedWorkspaceID: request.requestedWorkspaceID
-        )
-      else { return }
-      pendingWorkspaceFocus = PendingWorkspaceFocus(
+      guard let monitorID = state.reboundFocusMonitorID(
+        for: request.requestedWindowID, requestedWorkspaceID: request.requestedWorkspaceID
+      ) else { return }
+      queueWorkspace(request.with(
         monitorID: monitorID,
-        requestedWorkspaceID: request.requestedWorkspaceID,
-        previousWorkspaceID: request.previousWorkspaceID,
-        requestedWindowID: request.requestedWindowID,
-        restoresPreviousWorkspaceOnCancellation:
-          request.restoresPreviousWorkspaceOnCancellation,
-        commandGeneration: request.commandGeneration,
         focusInputTimestamp: pointerDisplacedFocusInputTimestamp(
-          commandInputTimestamp: request.focusInputTimestamp,
-          pointerInputTimestamp: timestamp
-        ),
-        cursorWarpInputTimestamp: nil,
-        retryCount: request.retryCount
-      )
-      submittedWorkspaceFocusGeneration = nil
-      workspaceSubmission = nil
+          commandInputTimestamp: request.focusInputTimestamp, pointerInputTimestamp: timestamp),
+        cursorWarpInputTimestamp: .some(nil)
+      ))
     }
   }
 
@@ -642,40 +622,13 @@ public struct FocusState: Equatable, Sendable {
       requeueDisplacedPointerFocusAfterDisplayChange(displaced, state: state)
       return
     }
-    if let command,
-      let monitorID = state.reboundFocusMonitorID(for: command.windowID)
-    {
-      pendingAnimatedFocus = PendingAnimatedFocus(
-        windowID: command.windowID,
-        previousSelectedWindowID: command.previousSelectedWindowID,
-        monitorID: monitorID,
-        sourceWorkspaceID: command.sourceWorkspaceID,
-        commandGeneration: command.commandGeneration,
-        focusInputTimestamp: command.focusInputTimestamp,
-        cursorWarpInputTimestamp: command.cursorWarpInputTimestamp,
-        retryCount: command.retryCount
-      )
+    if let command, let monitorID = state.reboundFocusMonitorID(for: command.windowID) {
+      pendingAnimatedFocus = command.with(monitorID: monitorID)
     }
-    if let workspace,
-      let monitorID = state.reboundFocusMonitorID(
-        for: workspace.requestedWindowID,
-        requestedWorkspaceID: workspace.requestedWorkspaceID
-      )
-    {
-      pendingWorkspaceFocus = PendingWorkspaceFocus(
-        monitorID: monitorID,
-        requestedWorkspaceID: workspace.requestedWorkspaceID,
-        previousWorkspaceID: workspace.previousWorkspaceID,
-        requestedWindowID: workspace.requestedWindowID,
-        restoresPreviousWorkspaceOnCancellation:
-          workspace.restoresPreviousWorkspaceOnCancellation,
-        commandGeneration: workspace.commandGeneration,
-        focusInputTimestamp: workspace.focusInputTimestamp,
-        cursorWarpInputTimestamp: workspace.cursorWarpInputTimestamp,
-        retryCount: workspace.retryCount
-      )
-      submittedWorkspaceFocusGeneration = nil
-      workspaceSubmission = nil
+    if let workspace, let monitorID = state.reboundFocusMonitorID(
+      for: workspace.requestedWindowID, requestedWorkspaceID: workspace.requestedWorkspaceID
+    ) {
+      queueWorkspace(workspace.with(monitorID: monitorID))
     }
   }
 
@@ -700,17 +653,9 @@ func reboundPendingAnimatedFocus(
   _ request: PendingAnimatedFocus,
   using replacements: [WindowID: WindowID]
 ) -> PendingAnimatedFocus {
-  PendingAnimatedFocus(
+  request.with(
     windowID: replacements[request.windowID] ?? request.windowID,
-    previousSelectedWindowID: request.previousSelectedWindowID.map {
-      replacements[$0] ?? $0
-    },
-    monitorID: request.monitorID,
-    sourceWorkspaceID: request.sourceWorkspaceID,
-    commandGeneration: request.commandGeneration,
-    focusInputTimestamp: request.focusInputTimestamp,
-    cursorWarpInputTimestamp: request.cursorWarpInputTimestamp,
-    retryCount: request.retryCount
+    previousSelectedWindowID: .some(request.previousSelectedWindowID.map { replacements[$0] ?? $0 })
   )
 }
 
@@ -718,19 +663,7 @@ func reboundPendingWorkspaceFocus(
   _ request: PendingWorkspaceFocus,
   using replacements: [WindowID: WindowID]
 ) -> PendingWorkspaceFocus {
-  PendingWorkspaceFocus(
-    monitorID: request.monitorID,
-    requestedWorkspaceID: request.requestedWorkspaceID,
-    previousWorkspaceID: request.previousWorkspaceID,
-    requestedWindowID:
-      replacements[request.requestedWindowID] ?? request.requestedWindowID,
-    restoresPreviousWorkspaceOnCancellation:
-      request.restoresPreviousWorkspaceOnCancellation,
-    commandGeneration: request.commandGeneration,
-    focusInputTimestamp: request.focusInputTimestamp,
-    cursorWarpInputTimestamp: request.cursorWarpInputTimestamp,
-    retryCount: request.retryCount
-  )
+  request.with(requestedWindowID: replacements[request.requestedWindowID] ?? request.requestedWindowID)
 }
 
 func reboundDisplacedPointerFocusRecovery(

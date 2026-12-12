@@ -560,44 +560,20 @@ public func overviewDropTarget(
   var columnFrames: [Int: Rect] = [:]
   for window in tiled {
     guard case .tiled(let columnIndex, _) = window.layer else { continue }
-    columnFrames[columnIndex] = columnFrames[columnIndex].map {
-      union($0, window.frame)
-    } ?? window.frame
+    columnFrames[columnIndex] = columnFrames[columnIndex].map { union($0, window.frame) } ?? window.frame
   }
-
-  guard !columnFrames.isEmpty else {
-    return .newColumn(
-      monitorID: projection.monitorID,
-      workspaceID: workspace.id,
-      columnIndex: 0
-    )
+  func newColumn(_ index: Int) -> OverviewDropTarget {
+    .newColumn(monitorID: projection.monitorID, workspaceID: workspace.id, columnIndex: index)
   }
+  guard !columnFrames.isEmpty else { return newColumn(0) }
 
   for columnIndex in workspace.columns.indices {
     guard let frame = columnFrames[columnIndex] else { continue }
-    if point.x < frame.x {
-      return .newColumn(
-        monitorID: projection.monitorID,
-        workspaceID: workspace.id,
-        columnIndex: columnIndex
-      )
-    }
+    if point.x < frame.x { return newColumn(columnIndex) }
     if point.x <= frame.x + frame.width {
       let newColumnZoneWidth = frame.width / 4
-      if point.x <= frame.x + newColumnZoneWidth {
-        return .newColumn(
-          monitorID: projection.monitorID,
-          workspaceID: workspace.id,
-          columnIndex: columnIndex
-        )
-      }
-      if point.x >= frame.x + frame.width - newColumnZoneWidth {
-        return .newColumn(
-          monitorID: projection.monitorID,
-          workspaceID: workspace.id,
-          columnIndex: columnIndex + 1
-        )
-      }
+      if point.x <= frame.x + newColumnZoneWidth { return newColumn(columnIndex) }
+      if point.x >= frame.x + frame.width - newColumnZoneWidth { return newColumn(columnIndex + 1) }
       let windows = tiled.filter {
         if case .tiled(let index, _) = $0.layer { return index == columnIndex }
         return false
@@ -607,19 +583,12 @@ public func overviewDropTarget(
         ? workspace.columns[columnIndex].windows.count
         : windows.firstIndex { point.y < $0.frame.y + $0.frame.height / 2 } ?? windows.count
       return .stack(
-        monitorID: projection.monitorID,
-        workspaceID: workspace.id,
-        columnIndex: columnIndex,
-        windowIndex: insertionIndex
+        monitorID: projection.monitorID, workspaceID: workspace.id,
+        columnIndex: columnIndex, windowIndex: insertionIndex
       )
     }
   }
-
-  return .newColumn(
-    monitorID: projection.monitorID,
-    workspaceID: workspace.id,
-    columnIndex: workspace.columns.count
-  )
+  return newColumn(workspace.columns.count)
 }
 
 private func transform(

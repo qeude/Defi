@@ -21,6 +21,41 @@ private final class HotKeyInvocationRecorder: Sendable {
   }
 }
 
+private func makeInputMonitor(
+  bindings: [Key: String] = [:],
+  tracker: UserInputTracker = UserInputTracker(),
+  router: DisplayPointerRouter? = nil,
+  tracksPointer: Bool = false,
+  cheatsheetModifierBits: UInt64 = 0,
+  deliverCheatsheet: @escaping @Sendable (CheatsheetInput) -> Void = { _ in },
+  deliver: @escaping @Sendable (HotKeyInvocation) -> Void = { _ in },
+  deliverOverview: @escaping @Sendable (OverviewKeyAction) -> Void = { _ in },
+  deliverPointerMotion: @escaping @Sendable (PointerMotionInvocation) -> Void = { _ in },
+  closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in },
+  textInputFocused: @escaping @Sendable () -> Bool = { false },
+  keyboardCaptured: @escaping @Sendable () -> Bool = { false },
+  registered: Bool = false
+) -> InputMonitor {
+  let monitor = InputMonitor(
+    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+    displayPointerRouter: router, tracksPointerWindowTransitions: tracksPointer,
+    cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
+    deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
+    tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
+    keyboardCaptured: keyboardCaptured)
+  if registered { monitor.setHotKeysRegistered(true) }
+  return monitor
+}
+
+private func keyEvent(
+  _ code: CGKeyCode, flags: CGEventFlags = [], down: Bool = true, timestamp: TimeInterval? = nil
+) throws -> CGEvent {
+  let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
+  event.flags = flags
+  if let timestamp { event.timestamp = CGEventTimestamp(timestamp * 1_000_000_000) }
+  return event
+}
+
 @Suite
 struct OverviewHotKeyTests {
   static let hyper = hotKeyModifierBits([.maskAlternate, .maskCommand, .maskControl])
@@ -78,18 +113,12 @@ struct OverviewHotKeyTests {
   @Test
   func overviewModeSwallowsTypedTextButLeavesBoundAndCommandKeys() throws {
     let bound = try Key(accelerator: "shift-q", aliases: [:])
-    let actions = Mutex<[OverviewKeyAction]>([])
-    let invocations = HotKeyInvocationRecorder()
-    let context = InputMonitor(
-      bindings: [bound: "spawn-sh true"], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
+    let actions = Mutex<[OverviewKeyAction]>([]), invocations = HotKeyInvocationRecorder()
+    let context = makeInputMonitor(bindings: [bound: "spawn-sh true"],
       deliver: { invocations.append($0) },
-      deliverOverview: { action in actions.withLock { $0.append(action) } },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in })
-    context.setHotKeysRegistered(true)
+      deliverOverview: { action in actions.withLock { $0.append(action) } }, registered: true)
     func intercepted(_ code: CGKeyCode, _ text: String, _ flags: CGEventFlags = []) throws -> Bool {
-      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
-      event.flags = flags
+      let event = try keyEvent(code, flags: flags)
       event.keyboardSetUnicodeString(stringLength: text.utf16.count, unicodeString: Array(text.utf16))
       return context.intercept(type: .keyDown, event: event) == nil
     }
@@ -104,66 +133,41 @@ struct OverviewHotKeyTests {
 
   @Test
   func capturedShortcutIsKnownBeforeItsPressCountsAsInput() throws {
-    let key = try Key(accelerator: "ctrl-alt-left", aliases: [:])
-    let tracker = UserInputTracker()
-    let pressedAt: TimeInterval = 42
+    let key = try Key(accelerator: "ctrl-alt-left", aliases: [:]), tracker = UserInputTracker()
+    let pressedAt: TimeInterval = 42, pressSeenAsTyping = Mutex(false)
     // Sampled mid-callback, where an in-flight focus can observe the press.
-    let pressSeenAsTyping = Mutex(false)
-    let context = InputMonitor(
-      bindings: [key: "focus-column left"], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in }, textInputFocused: { false },
+    let context = makeInputMonitor(bindings: [key: "focus-column left"], tracker: tracker,
       keyboardCaptured: {
         let input = tracker.snapshot
         if input.latestEventTimestamp >= pressedAt && input.latestCapturedCommandTimestamp < pressedAt {
           pressSeenAsTyping.withLock { $0 = true }
         }
         return false
-      })
-    context.setHotKeysRegistered(true)
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
-    event.flags = [.maskAlternate, .maskControl]
-    event.timestamp = CGEventTimestamp(pressedAt * 1_000_000_000)
+      }, registered: true)
+    let event = try keyEvent(key.code, flags: [.maskAlternate, .maskControl], timestamp: pressedAt)
     _ = context.handle(type: .keyDown, event: event)
     #expect(pressSeenAsTyping.withLock { $0 } == false)
-    #expect(tracker.snapshot.latestCapturedCommandTimestamp == pressedAt)
-    #expect(tracker.latestEventTimestamp == pressedAt)
+    #expect(tracker.snapshot.latestCapturedCommandTimestamp == pressedAt && tracker.latestEventTimestamp == pressedAt)
   }
 
   @Test
   func closeIntentFollowsTheSwappedKeyCodes() throws {
     let closes = Mutex(0)
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in }, closeIntent: { _, _ in closes.withLock { $0 += 1 } }, textInputFocused: { false })
-    func press(_ code: CGKeyCode) throws {
-      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
-      event.flags = [.maskCommand]
-      _ = context.handle(type: .keyDown, event: event)
-    }
-    try press(13)
-    try press(6)
+    let context = makeInputMonitor(closeIntent: { _, _ in closes.withLock { $0 += 1 } })
+    func press(_ code: CGKeyCode) throws { _ = context.handle(type: .keyDown, event: try keyEvent(code, flags: [.maskCommand])) }
+    try press(13); try press(6)
     #expect(closes.withLock { $0 } == 1)
     context.setBindings([:], closeWindowKeyCodes: CloseWindowKeyCodes(quit: 0, close: 6))
-    try press(6)
-    try press(13)
+    try press(6); try press(13)
     #expect(closes.withLock { $0 } == 2)
   }
 
   @Test
   func keyboardTypeChangesFireOncePerChangeAndSyntheticKeysAreIgnored() throws {
-    let seen = Mutex<[UInt32]>([])
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in }, textInputFocused: { false })
+    let seen = Mutex<[UInt32]>([]), context = makeInputMonitor()
     context.onKeyboardTypeChange { type in seen.withLock { $0.append(type) } }
     for type: Int64 in [0, 91, 91, 0, 201, 201, 91] {
-      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+      let event = try keyEvent(0)
       event.setIntegerValueField(.keyboardEventKeyboardType, value: type)
       _ = context.handle(type: .keyDown, event: event)
     }
@@ -172,89 +176,47 @@ struct OverviewHotKeyTests {
 
   @Test(arguments: [(false, false), (true, false), (false, true)])
   func boundKeysStaySilentWhileTypingInSettingsOrAnotherAppCapturesTheKeyboard(textFocused: Bool, captured: Bool) throws {
-    let key = try Key(accelerator: "alt-left", aliases: [:])
-    let invocations = HotKeyInvocationRecorder()
-    let tracker = UserInputTracker()
-    let context = InputMonitor(
-      bindings: [key: "focus-column left"], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { invocations.append($0) }, deliverOverview: { _ in },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in },
-      textInputFocused: { textFocused }, keyboardCaptured: { captured })
-    context.setHotKeysRegistered(true)
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
-    event.flags = [.maskAlternate]
-    event.timestamp = 7_000_000_000
+    let key = try Key(accelerator: "alt-left", aliases: [:]), invocations = HotKeyInvocationRecorder(), tracker = UserInputTracker()
+    let context = makeInputMonitor(bindings: [key: "focus-column left"], tracker: tracker,
+      deliver: { invocations.append($0) }, textInputFocused: { textFocused },
+      keyboardCaptured: { captured }, registered: true)
+    let event = try keyEvent(key.code, flags: [.maskAlternate], timestamp: 7)
     if !captured { event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid())) }
-    let forwarded = context.handle(type: .keyDown, event: event)
-    let silent = textFocused || captured
+    let forwarded = context.handle(type: .keyDown, event: event), silent = textFocused || captured
     #expect(forwarded?.takeUnretainedValue() === event)
-    #expect(invocations.commands == (silent ? [] : ["focus-column left"]))
-    #expect(context.capturedKeyCount == (silent ? 0 : 1))
+    #expect(invocations.commands == (silent ? [] : ["focus-column left"]) && context.capturedKeyCount == (silent ? 0 : 1))
     #expect(tracker.snapshot.latestCapturedCommandTimestamp == (silent ? 0 : 7))
   }
 
   @Test
   func typingExcludesCommandShortcuts() throws {
-    let tracker = UserInputTracker()
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in },
-      textInputFocused: { false }, keyboardCaptured: { false })
-    func press(_ code: CGKeyCode, _ flags: CGEventFlags, at seconds: UInt64) throws {
-      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
-      event.flags = flags
-      event.timestamp = seconds * 1_000_000_000
-      _ = context.handle(type: .keyDown, event: event)
-    }
-    try press(45, [.maskShift], at: 3)
-    try press(45, [.maskCommand], at: 5)
+    let tracker = UserInputTracker(), context = makeInputMonitor(tracker: tracker)
+    _ = context.handle(type: .keyDown, event: try keyEvent(45, flags: [.maskShift], timestamp: 3))
+    _ = context.handle(type: .keyDown, event: try keyEvent(45, flags: [.maskCommand], timestamp: 5))
     // A scroll is input, but no press: a window it shows is not one the user opened.
     let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 4, wheel2: 0, wheel3: 0))
     scroll.timestamp = 6_000_000_000
     _ = context.handle(type: .scrollWheel, event: scroll)
-    #expect(tracker.snapshot.latestTyping == 3)
-    #expect(tracker.snapshot.latestPress == 5)
-    #expect(tracker.snapshot.latestEventTimestamp == 6)
+    #expect(tracker.snapshot.latestTyping == 3 && tracker.snapshot.latestPress == 5 && tracker.snapshot.latestEventTimestamp == 6)
   }
 
   @Test(arguments: [false, true])
   func cheatsheetModifierStaysSilentWhileAnotherAppCapturesTheKeyboard(captured: Bool) throws {
-    let key = try Key(accelerator: "alt-left", aliases: [:])
-    let inputs = Mutex<[CheatsheetInput]>([])
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      cheatsheetModifierBits: key.modifierBits,
+    let key = try Key(accelerator: "alt-left", aliases: [:]), inputs = Mutex<[CheatsheetInput]>([])
+    let context = makeInputMonitor(cheatsheetModifierBits: key.modifierBits,
       deliverCheatsheet: { input in inputs.withLock { $0.append(input) } },
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in }, textInputFocused: { false }, keyboardCaptured: { captured })
-    context.setHotKeysRegistered(true)
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: true))
-    event.flags = [.maskAlternate]
-    #expect(context.handle(type: .flagsChanged, event: event) != nil)
+      keyboardCaptured: { captured }, registered: true)
+    #expect(context.handle(type: .flagsChanged, event: try keyEvent(key.code, flags: [.maskAlternate])) != nil)
     #expect(inputs.withLock { $0 } == [.modifiersChanged(matches: !captured, released: false)])
   }
 
   @Test(arguments: [false, true])
   func interceptedModalKeysStillUpdateUserActivity(overview: Bool) throws {
-    let tracker = UserInputTracker()
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: tracker,
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in },
-      tapReenabled: { _ in }, textInputFocused: { false })
+    let tracker = UserInputTracker(), context = makeInputMonitor(tracker: tracker)
     context.setOverviewModeEnabled(overview)
     context.setCheatsheetVisible(!overview)
-    let event = try #require(CGEvent(keyboardEventSource: nil,
-                                    virtualKey: overview ? 125 : 53, keyDown: true))
-    event.flags = []
-    event.timestamp = 7_000_000_000
-    #expect(context.intercept(type: .keyDown, event: event) == nil)
-    #expect(tracker.latestEventTimestamp == 7)
-    #expect(tracker.snapshot.latestCapturedCommandTimestamp == (overview ? 7 : 0))
+    #expect(context.intercept(type: .keyDown, event: try keyEvent(overview ? 125 : 53, timestamp: 7)) == nil)
+    #expect(tracker.latestEventTimestamp == 7 && tracker.snapshot.latestCapturedCommandTimestamp == (overview ? 7 : 0))
   }
 
 }
@@ -287,14 +249,8 @@ struct HotKeyTests {
     let router = DisplayPointerRouter(warpPointer: { _ in .success })
     let motions = Mutex<[PointerMotionInvocation]>([])
     router.update(technical: isolatedDisplayArrangement(desk, primary: first), desk: desk)
-    let context = InputMonitor(
-      bindings: [:], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), displayPointerRouter: router,
-      tracksPointerWindowTransitions: true,
-      deliver: { _ in }, deliverOverview: { _ in },
-      deliverPointerMotion: { invocation in motions.withLock { $0.append(invocation) } },
-      tapReenabled: { _ in }
-    )
+    let context = makeInputMonitor(router: router, tracksPointer: true,
+      deliverPointerMotion: { invocation in motions.withLock { $0.append(invocation) } })
     let event = try #require(CGEvent(
       mouseEventSource: nil, mouseType: type,
       mouseCursorPosition: CGPoint(x: 999, y: 350), mouseButton: .left
@@ -329,18 +285,8 @@ struct HotKeyTests {
     closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in }
   ) -> (InputMonitor, HotKeyInvocationRecorder) {
     let invocations = HotKeyInvocationRecorder()
-    let context = InputMonitor(
-      bindings: bindings,
-      userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(),
-      tracksPointerWindowTransitions: false,
-      deliver: { invocations.append($0) },
-      deliverOverview: { _ in },
-      deliverPointerMotion: { _ in },
-      tapReenabled: { _ in },
-      closeIntent: closeIntent
-    )
-    context.setHotKeysRegistered(true)
+    let context = makeInputMonitor(bindings: bindings, deliver: { invocations.append($0) },
+      closeIntent: closeIntent, registered: true)
     return (context, invocations)
   }
 
@@ -365,19 +311,11 @@ struct HotKeyTests {
     #expect(key.carbonModifiers == UInt32(carbon))
   }
 
-  @NavigationActor
-  @Test
+  @NavigationActor @Test
   func `Invalid binding disables hot keys but keeps pointer tracking configured`() {
-    let config = Config(
-      input: InputConfig(focusFollowsMouse: true),
-      keys: ["unknown-no-such-key": "focus-column left"]
-    )
-
+    let config = Config(input: InputConfig(focusFollowsMouse: true), keys: ["unknown-no-such-key": "focus-column left"])
     let manager = HotKeyManager(config: config) { _ in }
-
-    #expect(manager.bindingCount == 0)
-    #expect(manager.bindingError == .invalidAccelerator("unknown-no-such-key"))
-    #expect(manager.tracksPointerMotion)
+    #expect(manager.bindingCount == 0 && manager.bindingError == .invalidAccelerator("unknown-no-such-key") && manager.tracksPointerMotion)
   }
 
   // key code, flags, registered -> commands; every event reaches the application unchanged
@@ -426,19 +364,12 @@ struct HotKeyTests {
       ("hyper-left", "focus-column left"), ("hyper-1", "workspace dev"),
       ("hyper-2", "focus-workspace-position 2"), ("hyper-3", "focus-workspace-name web"),
     ].map { (try Key(accelerator: $0.0, aliases: aliases), $0.1) })
-    let actions = Mutex<[OverviewKeyAction]>([])
-    let invocations = HotKeyInvocationRecorder()
-    let context = InputMonitor(
-      bindings: bindings, userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { invocations.append($0) },
-      deliverOverview: { action in actions.withLock { $0.append(action) } },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in })
-    context.setHotKeysRegistered(true)
+    let actions = Mutex<[OverviewKeyAction]>([]), invocations = HotKeyInvocationRecorder()
+    let context = makeInputMonitor(bindings: bindings, deliver: { invocations.append($0) },
+      deliverOverview: { action in actions.withLock { $0.append(action) } }, registered: true)
     context.setOverviewModeEnabled(true)
     for code: CGKeyCode in [123, 18, 19, 20] {
-      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
-      event.flags = [.maskAlternate, .maskCommand, .maskControl]
+      let event = try keyEvent(code, flags: [.maskAlternate, .maskCommand, .maskControl])
       #expect(context.intercept(type: .keyDown, event: event) == nil)
       _ = context.handle(type: .keyDown, event: event)
     }
@@ -514,33 +445,17 @@ struct HotKeyTests {
   }
 
   @Test(arguments: [pid_t(0), 4242])
-  func `Command W forwards the event and reports close intent`(
-    rawProcessID: pid_t
-  ) throws {
+  func `Command W forwards the event and reports close intent`(rawProcessID: pid_t) throws {
     let intents = Mutex<[(timestamp: TimeInterval, processID: pid_t?)]>([])
-    let (context, invocations) = makeContext(
-      bindings: [:],
-      closeIntent: { timestamp, processID in
-        intents.withLock { $0.append((timestamp, processID)) }
-      }
-    )
-    let event = try #require(
-      CGEvent(keyboardEventSource: nil, virtualKey: 13, keyDown: true)
-    )
+    let (context, invocations) = makeContext(bindings: [:], closeIntent: { t, pid in intents.withLock { $0.append((t, pid)) } })
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 13, keyDown: true))
     event.flags = [.maskCommand]
-    event.setIntegerValueField(
-      .eventTargetUnixProcessID,
-      value: Int64(rawProcessID)
-    )
+    event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(rawProcessID))
     let expectedTimestamp = Double(event.timestamp) / 1_000_000_000
-
-    let forwardedEvent = context.handle(type: .keyDown, event: event)
-
-    #expect(forwardedEvent?.takeUnretainedValue() === event)
+    #expect(context.handle(type: .keyDown, event: event)?.takeUnretainedValue() === event)
     #expect(invocations.commands.isEmpty)
     #expect(intents.withLock { $0.map(\.timestamp) } == [expectedTimestamp])
-    let expectedProcessID = rawProcessID > 0 ? rawProcessID : nil
-    #expect(intents.withLock { $0.map(\.processID) } == [expectedProcessID])
+    #expect(intents.withLock { $0.map(\.processID) } == [rawProcessID > 0 ? rawProcessID : nil])
   }
 
 }
@@ -572,12 +487,7 @@ struct HotKeyRegistrationStatusTests {
   @Test
   func recordingSuspensionReportsNoStatusChange() async throws {
     let reports = Mutex(0)
-    let monitor = InputMonitor(
-      bindings: [:], userInputTracker: UserInputTracker(),
-      pointerMotionTracker: PointerMotionTracker(), tracksPointerWindowTransitions: false,
-      deliver: { _ in }, deliverOverview: { _ in },
-      deliverPointerMotion: { _ in }, tapReenabled: { _ in })
-    let registration = HotKeyRegistration(bindings: [:], monitor: monitor) { _, _ in
+    let registration = HotKeyRegistration(bindings: [:], monitor: makeInputMonitor()) { _, _ in
       reports.withLock { $0 += 1 }
     }
     defer {

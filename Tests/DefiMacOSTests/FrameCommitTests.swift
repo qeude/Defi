@@ -55,10 +55,7 @@ struct FrameCommitTests {
     coordinator.latestGeneration = 1
     let id = WindowID(rawValue: 1)
     let write = makeMotionWrite(fromX: 2568, toX: 1700, processID: -1, isParked: true)
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "command-animation", writes: [id: write],
-      stagesVisibleBeforeParking: false, completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "command-animation", writes: [id: write])
     _ = coordinator.applyBatch(
       ProcessWriteBatch(processID: -1, writes: [(key: id, value: write)]),
       frame: frame)
@@ -288,10 +285,7 @@ struct FrameCommitTests {
     coordinator.updateLiveBorderWindowID(id)
     coordinator.recordObservedBorderFrame(before, windowID: id, sampledAt: 0)
     let write = makeMotionWrite(fromX: 900, toX: 100)
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "command-animation", writes: [id: write], stagesVisibleBeforeParking: false,
-      completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "command-animation", writes: [id: write])
     _ = coordinator.applyBatch(
       ProcessWriteBatch(processID: 42, writes: [(key: id, value: write)]),
       frame: frame)
@@ -323,10 +317,7 @@ struct FrameCommitTests {
     coordinator.latestGeneration = 1
     let id = WindowID(rawValue: 1)
     let write = makeMotionWrite(fromX: 0, toX: 100, processID: -1)
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "command-animation", writes: [id: write], stagesVisibleBeforeParking: false,
-      completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "command-animation", writes: [id: write])
     let result = coordinator.applyBatch(
       ProcessWriteBatch(processID: -1, writes: [(id, write)]), frame: frame)
     #expect(result.stale == 1)
@@ -337,21 +328,13 @@ struct FrameCommitTests {
   @Test func supersededFramesSkipQueueAndEnhancedUISetup() {
     let coordinator = AXFrameCoordinator()
     coordinator.latestGeneration = 2
-    // An invalid process handle keeps the pre-fix failure independent of desktop permission.
-    let element = AXUIElementCreateApplication(-1)
-    let write = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: CGPoint(x: 0, y: 40), point: CGPoint(x: 100, y: 40),
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: CGPoint(x: 0, y: 40), point: CGPoint(x: 100, y: 40),
       fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 800, height: 700),
-      positionChanged: true, sizeChanged: false,
-      synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: true,
-      timeoutSeconds: 0.016, isParked: false,
-      requiresVerifiedOffscreenWrite: false
+      enhancedUIWasEnabled: true, timeoutSeconds: 0.016
     )
     let windowID = WindowID(rawValue: 1)
-    let frame = QueuedPositionFrame(
-      generation: 1, source: "stale-setup-test", writes: [windowID: write], stagesVisibleBeforeParking: false, completion: nil
-    )
+    let frame = QueuedPositionFrame.test(source: "stale-setup-test", writes: [windowID: write])
     let batch = coordinator.applyBatch(
       ProcessWriteBatch(processID: -1, writes: [(windowID, write)]), frame: frame)
     #expect(batch.applied == 0 && batch.stale == 1 && batch.attempted == 0)
@@ -422,20 +405,10 @@ struct FrameCommitTests {
     coordinator.nextGeneration = 7
     coordinator.latestGeneration = 7
     let oldWrite = makeMotionWrite(fromX: 900, toX: 100)
-    let oldFrame = QueuedPositionFrame(
-      generation: 7,
-      source: "old-topology-parking",
-      writes: [windowID: oldWrite],
-      stagesVisibleBeforeParking: false,
-      completion: nil
-    )
+    let oldFrame = QueuedPositionFrame.test(generation: 7, source: "old-topology-parking", writes: [windowID: oldWrite])
     coordinator.activeWrites[windowID] = oldWrite
     coordinator.updateParkingTargets([windowID: oldWrite])
-    let oldSchedule = ParkingVerificationSchedule(
-      expectedPoint: oldWrite.point,
-      deadline: 10
-    )
-    coordinator.parkingVerificationSchedules[windowID] = oldSchedule
+    coordinator.parkingVerificationSchedules[windowID] = ParkingVerificationSchedule(expectedPoint: oldWrite.point, deadline: 10)
 
     coordinator.invalidate(reason: "display-change")
 
@@ -458,98 +431,45 @@ struct FrameCommitTests {
   @Test
   func unchangedParkingTargetsShareOneVerificationWindow() {
     let point = CGPoint(x: 100, y: 200)
-    let pending = ParkingVerificationSchedule(
-      expectedPoint: point,
-      deadline: 10
-    )
-
-    #expect(
-      !parkingVerificationShouldSchedule(
-        current: pending,
-        expectedPoint: point,
-        now: 9
-      )
-    )
-    #expect(
-      parkingVerificationShouldSchedule(
-        current: pending,
-        expectedPoint: CGPoint(x: 100, y: 201),
-        now: 9
-      )
-    )
-    #expect(
-      parkingVerificationShouldSchedule(
-        current: pending,
-        expectedPoint: point,
-        now: 10
-      )
-    )
+    let pending = ParkingVerificationSchedule(expectedPoint: point, deadline: 10)
+    #expect(!parkingVerificationShouldSchedule(current: pending, expectedPoint: point, now: 9))
+    #expect(parkingVerificationShouldSchedule(current: pending, expectedPoint: CGPoint(x: 100, y: 201), now: 9))
+    #expect(parkingVerificationShouldSchedule(current: pending, expectedPoint: point, now: 10))
   }
 
   @Test
   func failedFinalParkingReadKeepsVerificationScheduled() {
-    let coordinator = AXFrameCoordinator()
-    let windowID = WindowID(rawValue: 1)
-    let element = AXUIElementCreateApplication(-1)
-    let point = CGPoint(x: 100, y: 200)
-    let write = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: point, point: point,
-      fromSize: CGSize(width: 800, height: 700),
-      size: CGSize(width: 800, height: 700),
-      positionChanged: true, sizeChanged: false,
-      synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: true,
-      requiresVerifiedOffscreenWrite: false
+    let coordinator = AXFrameCoordinator(), windowID = WindowID(rawValue: 1), point = CGPoint(x: 100, y: 200)
+    let schedule = ParkingVerificationSchedule(expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4)
+    coordinator.parkingTargets[windowID] = .test(
+      processID: -1, fromPoint: point, point: point,
+      fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 800, height: 700),
+      timeoutSeconds: 0.016, isParked: true
     )
-    let schedule = ParkingVerificationSchedule(
-      expectedPoint: point,
-      deadline: ProcessInfo.processInfo.systemUptime + 1.4
-    )
-    coordinator.parkingTargets[windowID] = write
     coordinator.parkingVerificationSchedules[windowID] = schedule
-
-    coordinator.verifyParkingTarget(
-      windowID: windowID, expectedPoint: point,
-      schedule: schedule, isFinalCheck: true
-    )
+    coordinator.verifyParkingTarget(windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
     #expect(coordinator.parkingVerificationSchedules[windowID] == schedule)
   }
 
   @Test func parkedFrameDriftCoversSidewaysMovesAndResizes() {
     let target = Rect(x: 2_559, y: 1_365, width: 1_270, height: 1_359)
     #expect(parkedFrameHolds(Rect(x: 2_559, y: 1_345, width: 1_270, height: 1_359), target: target))
-    #expect(
-      !parkedFrameHolds(Rect(x: 2_000, y: 1_365, width: 1_270, height: 1_359), target: target),
-      "Moved sideways")
-    #expect(
-      !parkedFrameHolds(Rect(x: 2_559, y: 1_365, width: 800, height: 1_359), target: target),
-      "Resized")
+    #expect(!parkedFrameHolds(Rect(x: 2_000, y: 1_365, width: 1_270, height: 1_359), target: target), "Moved sideways")
+    #expect(!parkedFrameHolds(Rect(x: 2_559, y: 1_365, width: 800, height: 1_359), target: target), "Resized")
   }
-  @Test(arguments: [(20.0, 0), (100.0, 1)])
 
+  @Test(arguments: [(20.0, 0), (100.0, 1)])
   func parkedWindowStoppedByItsTitleBarNeedsNoRepair(raisedBy: Double, repairs: Int) {
-    let point = CGPoint(x: 2_559, y: 1_365)
-    let writes = Mutex(0)
+    let point = CGPoint(x: 2_559, y: 1_365), writes = Mutex(0), windowID = WindowID(rawValue: 1)
     let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
       positionWriter: { _, _ in writes.withLock { $0 += 1 }; return true },
       positionReader: { _ in CGPoint(x: point.x, y: point.y - raisedBy) }))
-    let windowID = WindowID(rawValue: 1)
-    let element = AXUIElementCreateApplication(-1)
     let size = CGSize(width: 1_200, height: 900)
-    coordinator.parkingTargets[windowID] = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: point, point: point, fromSize: size, size: size,
-      positionChanged: true, sizeChanged: false,
-      synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: false
-    )
-    let schedule = ParkingVerificationSchedule(
-      expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4)
+    coordinator.parkingTargets[windowID] = .test(
+      processID: -1, fromPoint: point, point: point, fromSize: size, size: size, timeoutSeconds: 0.016, isParked: true)
+    let schedule = ParkingVerificationSchedule(expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4)
     coordinator.parkingVerificationSchedules[windowID] = schedule
-
-    coordinator.verifyParkingTarget(
-      windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
+    coordinator.verifyParkingTarget(windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
     #expect(writes.withLock { $0 } == repairs * 2)
     #expect((coordinator.parkingVerificationSchedules[windowID] == nil) == (repairs == 0))
   }
@@ -561,29 +481,18 @@ struct FrameCommitTests {
     (CGPoint(x: 1_439, y: 42), CGPoint?.none),
   ])
   func parkedWindowWiderThanItsSpotKeepsTheSliver(point: CGPoint, repaired: CGPoint?) {
-    let display = Rect(x: 0, y: 0, width: 1_440, height: 900)
-    let position = Mutex(point)
+    let display = Rect(x: 0, y: 0, width: 1_440, height: 900), position = Mutex(point), windowID = WindowID(rawValue: 1)
     let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
       positionWriter: { _, written in position.withLock { $0 = written }; return true },
       sizeReader: { _ in CGSize(width: 487, height: 714) },
       positionReader: { _ in position.withLock { $0 } }))
-    let windowID = WindowID(rawValue: 1)
-    let element = AXUIElementCreateApplication(-1)
     let size = CGSize(width: 448, height: 714)
-    coordinator.parkingTargets[windowID] = AsyncPositionWrite(
-      element: element, application: element, processID: -1,
-      fromPoint: point, point: point, fromSize: size, size: size,
-      positionChanged: true, sizeChanged: false,
-      synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: true
-    )
-    let schedule = ParkingVerificationSchedule(
-      expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4,
-      monitorFrames: [display])
+    coordinator.parkingTargets[windowID] = .test(
+      processID: -1, fromPoint: point, point: point, fromSize: size, size: size,
+      timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: true)
+    let schedule = ParkingVerificationSchedule(expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4, monitorFrames: [display])
     coordinator.parkingVerificationSchedules[windowID] = schedule
-
-    coordinator.verifyParkingTarget(
-      windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
+    coordinator.verifyParkingTarget(windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
     #expect(position.withLock { $0 } == repaired ?? point)
     #expect(coordinator.parkingVerificationSchedules[windowID] == nil)
   }
@@ -635,19 +544,16 @@ struct FrameCommitTests {
 
   private func makeMotionWrite(
     fromX: Double, toX: Double, sizeChanged: Bool = false, processID: pid_t = 42,
-    isParked: Bool = false, toY: Double = 40,
-    positionChanged: Bool = true
+    isParked: Bool = false, toY: Double = 40, positionChanged: Bool = true
   ) -> AsyncPositionWrite {
     // Handles only: these tests never read or mutate the real desktop.
     let element = AXUIElementCreateSystemWide()
-    return AsyncPositionWrite(
+    return .test(
       element: element, application: element, processID: processID,
       fromPoint: CGPoint(x: fromX, y: 40), point: CGPoint(x: toX, y: toY),
       fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 900, height: 700),
       positionChanged: positionChanged, sizeChanged: sizeChanged,
-      synchronousSizeWriteSucceeded: !sizeChanged, enhancedUIWasEnabled: false,
-      timeoutSeconds: 0.016, isParked: isParked,
-      requiresVerifiedOffscreenWrite: false
+      synchronousSizeWriteSucceeded: !sizeChanged, timeoutSeconds: 0.016, isParked: isParked
     )
   }
 
@@ -664,21 +570,9 @@ struct FrameCommitTests {
   @Test
   func `Deferred frame correction survives snapshot rebuild`() {
     let windowID = WindowID(rawValue: 42)
-    let deferred = Rect(x: 900, y: 40, width: 800, height: 700)
-    let fresh = Rect(x: 100, y: 40, width: 800, height: 700)
-
-    #expect(
-      frameCorrectionsPreservingDebt(
-        existing: [windowID: deferred],
-        observed: [:],
-        debtWindowIDs: [windowID]
-      )[windowID] == deferred)
-    #expect(
-      frameCorrectionsPreservingDebt(
-        existing: [windowID: deferred],
-        observed: [windowID: fresh],
-        debtWindowIDs: [windowID]
-      )[windowID] == fresh)
+    let deferred = Rect(x: 900, y: 40, width: 800, height: 700), fresh = Rect(x: 100, y: 40, width: 800, height: 700)
+    #expect(frameCorrectionsPreservingDebt(existing: [windowID: deferred], observed: [:], debtWindowIDs: [windowID])[windowID] == deferred)
+    #expect(frameCorrectionsPreservingDebt(existing: [windowID: deferred], observed: [windowID: fresh], debtWindowIDs: [windowID])[windowID] == fresh)
   }
 
   @Test
@@ -757,17 +651,10 @@ struct FrameCommitTests {
   @Test
   func `Displaced queued frame completes as superseded`() async {
     await confirmation { confirm in
-      let frame = QueuedPositionFrame(
-        generation: 1,
-        source: "test",
-        writes: [:],
-        stagesVisibleBeforeParking: false
-      ) { result in
-        #expect(result.completedLatest == false)
-        #expect(result.successfulWindowIDs.isEmpty)
+      let frame = QueuedPositionFrame.test(writes: [:], completion: { result in
+        #expect(!result.completedLatest && result.successfulWindowIDs.isEmpty)
         confirm()
-      }
-
+      })
       completeSupersededFrame(frame)
     }
   }
@@ -775,126 +662,44 @@ struct FrameCommitTests {
   @Test
   func `Successful write reports the window that was written`() {
     let coordinator = AXFrameCoordinator()
-    let firstWindowID = WindowID(rawValue: 42)
-    let secondWindowID = WindowID(rawValue: 43)
+    let firstWindowID = WindowID(rawValue: 42), secondWindowID = WindowID(rawValue: 43)
     let reportedWindowIDs = Mutex<[WindowID]>([])
-    let frame = QueuedPositionFrame(
-      generation: 1,
-      source: "test",
-      writes: [:],
-      stagesVisibleBeforeParking: false,
-      successfulWrite: { windowID, _ in
-        reportedWindowIDs.withLock { $0.append(windowID) }
-      },
-      completion: nil
-    )
-
-    coordinator.reportSuccessfulWrite(
-      for: frame,
-      windowID: firstWindowID,
-      at: 10
-    )
-    coordinator.reportSuccessfulWrite(
-      for: frame,
-      windowID: firstWindowID,
-      at: 11
-    )
-    coordinator.reportSuccessfulWrite(
-      for: frame,
-      windowID: secondWindowID,
-      at: 12
-    )
-
+    let frame = QueuedPositionFrame.test(writes: [:], successfulWrite: { windowID, _ in
+      reportedWindowIDs.withLock { $0.append(windowID) }
+    })
+    coordinator.reportSuccessfulWrite(for: frame, windowID: firstWindowID, at: 10)
+    coordinator.reportSuccessfulWrite(for: frame, windowID: firstWindowID, at: 11)
+    coordinator.reportSuccessfulWrite(for: frame, windowID: secondWindowID, at: 12)
     #expect(reportedWindowIDs.withLock { $0 } == [firstWindowID, secondWindowID])
   }
 
   @Test
   func `Replacement frame preserves superseded async size write`() {
     let element = AXUIElementCreateSystemWide()
-    func write(
-      size: CGSize,
-      point: CGPoint = .zero,
-      positionChanged: Bool = false,
-      sizeChanged: Bool = true,
-      synchronousSizeWriteSucceeded: Bool = false
-    )
-      -> AsyncPositionWrite
-    {
-      AsyncPositionWrite(
-        element: element,
-        application: element,
-        processID: 42,
-        fromPoint: .zero,
-        point: point,
-        fromSize: CGSize(width: 800, height: 600),
-        size: size,
-        positionChanged: positionChanged,
-        sizeChanged: sizeChanged,
-        synchronousSizeWriteSucceeded: synchronousSizeWriteSucceeded,
-        enhancedUIWasEnabled: false,
-        timeoutSeconds: 0.016,
-        isParked: false,
-        requiresVerifiedOffscreenWrite: false
-      )
+    func write(size: CGSize) -> AsyncPositionWrite {
+      .test(element: element, application: element, point: .zero, size: size,
+        positionChanged: false, sizeChanged: true, synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016)
     }
-    let carriedWindowID = WindowID(rawValue: 1)
-    let replacementWindowID = WindowID(rawValue: 2)
+    let carried = WindowID(rawValue: 1), replacement = WindowID(rawValue: 2)
     let result = frameWritesPreservingSupersededAsyncSizes(
-      active: [carriedWindowID: write(size: CGSize(width: 900, height: 700))],
-      pending: [:],
-      replacement: [
-        replacementWindowID: write(size: CGSize(width: 1_000, height: 700))
-      ]
-    )
-
-    #expect(result[carriedWindowID]?.size.width == 900)
-    #expect(result[replacementWindowID]?.size.width == 1_000)
+      active: [carried: write(size: CGSize(width: 900, height: 700))], pending: [:],
+      replacement: [replacement: write(size: CGSize(width: 1_000, height: 700))])
+    #expect(result[carried]?.size.width == 900)
+    #expect(result[replacement]?.size.width == 1_000)
   }
 
   @Test
   func `Position only replacement retargets async size debt to latest plan`() {
-    let element = AXUIElementCreateSystemWide()
-    func write(
-      point: CGPoint,
-      size: CGSize,
-      positionChanged: Bool,
-      sizeChanged: Bool
-    ) -> AsyncPositionWrite {
-      AsyncPositionWrite(
-        element: element,
-        application: element,
-        processID: 42,
-        fromPoint: .zero,
-        point: point,
-        fromSize: CGSize(width: 800, height: 600),
-        size: size,
-        positionChanged: positionChanged,
-        sizeChanged: sizeChanged,
-        synchronousSizeWriteSucceeded: !sizeChanged,
-        enhancedUIWasEnabled: false,
-        timeoutSeconds: 0.016,
-        isParked: false,
-        requiresVerifiedOffscreenWrite: false
-      )
+    let element = AXUIElementCreateSystemWide(), windowID = WindowID(rawValue: 1)
+    func write(point: CGPoint, size: CGSize, positionChanged: Bool, sizeChanged: Bool) -> AsyncPositionWrite {
+      .test(element: element, application: element, point: point, size: size,
+        positionChanged: positionChanged, sizeChanged: sizeChanged,
+        synchronousSizeWriteSucceeded: !sizeChanged, timeoutSeconds: 0.016)
     }
-    let windowID = WindowID(rawValue: 1)
-    let replacement = write(point: CGPoint(x: 100, y: 40),
-      size: CGSize(width: 800, height: 600), positionChanged: true, sizeChanged: false)
+    let replacement = write(point: CGPoint(x: 100, y: 40), size: CGSize(width: 800, height: 600), positionChanged: true, sizeChanged: false)
     let result = frameWritesPreservingSupersededAsyncSizes(
-      active: [
-        windowID: write(
-          point: .zero,
-          size: CGSize(width: 900, height: 700),
-          positionChanged: false,
-          sizeChanged: true
-        )
-      ],
-      pending: [:],
-      replacement: [
-        windowID: replacement
-      ]
-    )
-
+      active: [windowID: write(point: .zero, size: CGSize(width: 900, height: 700), positionChanged: false, sizeChanged: true)],
+      pending: [:], replacement: [windowID: replacement])
     #expect(result[windowID]?.point == CGPoint(x: 100, y: 40))
     #expect(result[windowID]?.size == CGSize(width: 800, height: 600))
     #expect(result[windowID]?.positionChanged == true)
@@ -904,40 +709,24 @@ struct FrameCommitTests {
 
   @Test
   func `Recent internal write matches within the frame tolerance`() {
-    let write = RecentInternalFrameWrite(
-      frame: Rect(x: 100, y: 40, width: 900, height: 700),
-      positionChanged: true,
-      sizeChanged: true,
-      deadline: 20
-    )
-
+    let write = RecentInternalFrameWrite(frame: Rect(x: 100, y: 40, width: 900, height: 700),
+      positionChanged: true, sizeChanged: true, deadline: 20)
     #expect(frameMatchesRecentInternalWrite(actual: write.frame, write: write))
-    #expect(
-      frameMatchesRecentInternalWrite(
-        actual: Rect(x: 102, y: 42, width: 899, height: 701), write: write))
-    #expect(
-      frameMatchesRecentInternalWrite(
-        actual: Rect(x: 400, y: 200, width: 900, height: 700), write: write) == false)
-    #expect(
-      frameMatchesRecentInternalWrite(
-        actual: Rect(x: 100, y: 40, width: 1_200, height: 800), write: write) == false)
+    #expect(frameMatchesRecentInternalWrite(actual: Rect(x: 102, y: 42, width: 899, height: 701), write: write))
+    #expect(!frameMatchesRecentInternalWrite(actual: Rect(x: 400, y: 200, width: 900, height: 700), write: write))
+    #expect(!frameMatchesRecentInternalWrite(actual: Rect(x: 100, y: 40, width: 1_200, height: 800), write: write))
   }
 
   @Test
   func `Recent internal writes survive invalidation and expire or prune with their window`() {
-    let coordinator = AXFrameCoordinator()
-    let windowID = WindowID(rawValue: 42)
-    let first = Rect(x: 100, y: 40, width: 900, height: 700)
-    let second = Rect(x: 300, y: 40, width: 900, height: 700)
+    let coordinator = AXFrameCoordinator(), windowID = WindowID(rawValue: 42)
+    let first = Rect(x: 100, y: 40, width: 900, height: 700), second = Rect(x: 300, y: 40, width: 900, height: 700)
     coordinator.recordInternalFrameWrite(first, windowID: windowID, positionChanged: true, sizeChanged: true, now: 10)
-    coordinator.recordInternalFrameWrite(second, windowID: windowID, positionChanged: true, sizeChanged: false,
-      now: 10.1)
+    coordinator.recordInternalFrameWrite(second, windowID: windowID, positionChanged: true, sizeChanged: false, now: 10.1)
     let element = AXUIElementCreateSystemWide()
-    coordinator.activeWrites[windowID] = AsyncPositionWrite(
-      element: element, application: element, processID: 42, fromPoint: .zero, point: .zero,
-      fromSize: CGSize(width: 800, height: 600), size: CGSize(width: 900, height: 700),
-      positionChanged: false, sizeChanged: true, synchronousSizeWriteSucceeded: false,
-      enhancedUIWasEnabled: false, timeoutSeconds: 0.016, isParked: false, requiresVerifiedOffscreenWrite: false)
+    coordinator.activeWrites[windowID] = .test(
+      element: element, application: element, point: .zero, size: CGSize(width: 900, height: 700),
+      positionChanged: false, sizeChanged: true, synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016)
     coordinator.invalidate(reason: "display-change")
     #expect(coordinator.activeWrites.isEmpty)
     #expect(coordinator.frameMatchesRecentInternalWrite(windowID: windowID, actual: first, now: 10.2))
@@ -950,31 +739,15 @@ struct FrameCommitTests {
 
   @Test
   func `Successful frame write intent keeps partial position write`() {
-    #expect(
-      successfulFrameWriteIntent(
-        positionChanged: true,
-        positionApplied: true,
-        sizeChanged: true,
-        sizeApplied: false
-      ) == FrameWriteIntent(position: true, size: false))
+    #expect(successfulFrameWriteIntent(positionChanged: true, positionApplied: true, sizeChanged: true, sizeApplied: false)
+      == FrameWriteIntent(position: true, size: false))
   }
 
   @Test
   func `Live border window requires accepted frame readback after position write`() {
     let liveWindowID = WindowID(rawValue: 42)
-
-    #expect(
-      acceptedFrameRequiresReadback(
-        windowID: liveWindowID,
-        sizeChanged: false,
-        liveBorderWindowID: liveWindowID
-      ))
-    #expect(
-      acceptedFrameRequiresReadback(
-        windowID: WindowID(rawValue: 43),
-        sizeChanged: false,
-        liveBorderWindowID: liveWindowID
-      ) == false)
+    #expect(acceptedFrameRequiresReadback(windowID: liveWindowID, sizeChanged: false, liveBorderWindowID: liveWindowID))
+    #expect(!acceptedFrameRequiresReadback(windowID: WindowID(rawValue: 43), sizeChanged: false, liveBorderWindowID: liveWindowID))
   }
 
   @Test
@@ -1031,138 +804,59 @@ struct FrameCommitTests {
   }
 
   static let incrementalRefreshCases = [
-    IncrementalRefreshCase(
-      name: "pending event with stable PID context refreshes its processes",
-      expected: [101, 202]
-    ),
-    IncrementalRefreshCase(
-      name: "missing completed snapshot uses full refresh",
-      hasCompletedSnapshot: false,
-      expected: nil
-    ),
-    IncrementalRefreshCase(
-      name: "required full snapshot uses full refresh",
-      requiresFullSnapshot: true,
-      expected: nil
-    ),
-    IncrementalRefreshCase(
-      name: "pending event without process IDs uses full refresh",
-      processIDs: [],
-      expected: nil
-    ),
-    IncrementalRefreshCase(
-      name: "incremental refresh includes coalesced frame process",
-      processIDs: [101],
-      coalescedProcessIDs: [202],
-      expected: [101, 202]
-    ),
-    IncrementalRefreshCase(
-      name: "coalesced frame process during gesture does not require topology event",
-      eventPending: false,
-      processIDs: [],
-      coalescedProcessIDs: [202],
-      allowsCoalescedProcessRefresh: true,
-      expected: [202]
-    ),
-    IncrementalRefreshCase(
-      name: "coalesced frame process outside gesture uses full refresh",
-      eventPending: false,
-      processIDs: [],
-      coalescedProcessIDs: [202],
-      expected: nil
-    ),
-    IncrementalRefreshCase(
-      name: "focus only synchronization reuses cached windows",
-      eventPending: false,
-      processIDs: [],
-      allowsCachedRefresh: true,
-      expected: []
-    ),
-    IncrementalRefreshCase(
-      name: "frame notification refreshes only affected process",
-      eventPending: false,
-      processIDs: [],
-      coalescedProcessIDs: [202],
-      allowsCoalescedProcessRefresh: true,
-      allowsCachedRefresh: true,
-      expected: [202]
-    ),
-    IncrementalRefreshCase(
-      name: "coalesced mouse resize forces full refresh",
-      processIDs: [101],
-      coalescedEventRequiresFullSnapshot: true,
-      expected: nil
-    ),
+    IncrementalRefreshCase(name: "pending event with stable PID context refreshes its processes", expected: [101, 202]),
+    IncrementalRefreshCase(name: "missing completed snapshot uses full refresh", hasCompletedSnapshot: false, expected: nil),
+    IncrementalRefreshCase(name: "required full snapshot uses full refresh", requiresFullSnapshot: true, expected: nil),
+    IncrementalRefreshCase(name: "pending event without process IDs uses full refresh", processIDs: [], expected: nil),
+    IncrementalRefreshCase(name: "incremental refresh includes coalesced frame process",
+      processIDs: [101], coalescedProcessIDs: [202], expected: [101, 202]),
+    IncrementalRefreshCase(name: "coalesced frame process during gesture does not require topology event",
+      eventPending: false, processIDs: [], coalescedProcessIDs: [202], allowsCoalescedProcessRefresh: true, expected: [202]),
+    IncrementalRefreshCase(name: "coalesced frame process outside gesture uses full refresh",
+      eventPending: false, processIDs: [], coalescedProcessIDs: [202], expected: nil),
+    IncrementalRefreshCase(name: "focus only synchronization reuses cached windows",
+      eventPending: false, processIDs: [], allowsCachedRefresh: true, expected: []),
+    IncrementalRefreshCase(name: "frame notification refreshes only affected process",
+      eventPending: false, processIDs: [], coalescedProcessIDs: [202],
+      allowsCoalescedProcessRefresh: true, allowsCachedRefresh: true, expected: [202]),
+    IncrementalRefreshCase(name: "coalesced mouse resize forces full refresh",
+      processIDs: [101], coalescedEventRequiresFullSnapshot: true, expected: nil),
   ]
 
   @Test(arguments: incrementalRefreshCases)
-  func `Incremental window refresh process IDs follow snapshot and event context`(
-    _ scenario: IncrementalRefreshCase
-  ) {
-    #expect(
-      incrementalWindowRefreshProcessIDs(
-        hasCompletedSnapshot: scenario.hasCompletedSnapshot,
-        eventPending: scenario.eventPending,
-        requiresFullSnapshot: scenario.requiresFullSnapshot,
-        processIDs: scenario.processIDs,
-        coalescedProcessIDs: scenario.coalescedProcessIDs,
-        coalescedEventRequiresFullSnapshot: scenario.coalescedEventRequiresFullSnapshot,
-        allowsCoalescedProcessRefresh: scenario.allowsCoalescedProcessRefresh,
-        allowsCachedRefresh: scenario.allowsCachedRefresh
-      ) == scenario.expected
-    )
+  func `Incremental window refresh process IDs follow snapshot and event context`(_ scenario: IncrementalRefreshCase) {
+    #expect(incrementalWindowRefreshProcessIDs(
+      hasCompletedSnapshot: scenario.hasCompletedSnapshot, eventPending: scenario.eventPending,
+      requiresFullSnapshot: scenario.requiresFullSnapshot, processIDs: scenario.processIDs,
+      coalescedProcessIDs: scenario.coalescedProcessIDs,
+      coalescedEventRequiresFullSnapshot: scenario.coalescedEventRequiresFullSnapshot,
+      allowsCoalescedProcessRefresh: scenario.allowsCoalescedProcessRefresh,
+      allowsCachedRefresh: scenario.allowsCachedRefresh) == scenario.expected)
   }
 
   @Test
   func `Workspace switch places visible windows before parking old workspace`() {
-    let visible = WindowID(rawValue: 1)
-    let parked = Set([WindowID(rawValue: 2), WindowID(rawValue: 3)])
+    let visible = WindowID(rawValue: 1), parked = Set([WindowID(rawValue: 2), WindowID(rawValue: 3)])
     let all = parked.union([visible])
-
-    #expect(
-      positionWritePhases(
-        windowIDs: all,
-        parkedWindowIDs: parked,
-        stagesVisibleBeforeParking: true
-      ) == [Set([visible]), parked])
-    #expect(
-      positionWritePhases(
-        windowIDs: all,
-        parkedWindowIDs: parked,
-        stagesVisibleBeforeParking: false
-      ) == [all])
+    #expect(positionWritePhases(windowIDs: all, parkedWindowIDs: parked, stagesVisibleBeforeParking: true) == [Set([visible]), parked])
+    #expect(positionWritePhases(windowIDs: all, parkedWindowIDs: parked, stagesVisibleBeforeParking: false) == [all])
   }
 
   @Test
   func `Position writes defer enhanced UI restoration throughout navigation`() {
-    #expect(
-      defersEnhancedUIRestore(
-        enhancedUIWasEnabled: true,
-        positionChanged: true
-      ))
-    #expect(
-      defersEnhancedUIRestore(
-        enhancedUIWasEnabled: false,
-        positionChanged: true
-      ) == false)
-    #expect(
-      defersEnhancedUIRestore(
-        enhancedUIWasEnabled: true,
-        positionChanged: false
-      ) == false)
+    #expect(defersEnhancedUIRestore(enhancedUIWasEnabled: true, positionChanged: true))
+    #expect(!defersEnhancedUIRestore(enhancedUIWasEnabled: false, positionChanged: true))
+    #expect(!defersEnhancedUIRestore(enhancedUIWasEnabled: true, positionChanged: false))
   }
 
   @Test
   func `One pixel strip anchors require verified offscreen writes unless a neighbor shows the window`() {
     let monitor = Rect(x: 0, y: 0, width: 1_512, height: 900)
-    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: 1_511, y: 40, width: 1_204, height: 860),
-      monitorFrames: [monitor]))
-    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: -1_203, y: 40, width: 1_204, height: 860),
-      monitorFrames: [monitor]))
-    #expect(!requiresVerifiedOffscreenWrite(frame: Rect(x: -905, y: 40, width: 1_204, height: 860),
-      monitorFrames: [monitor]))
-    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: 0, y: 899, width: 1_204, height: 860),
-      monitorFrames: [monitor]), "A window parked below its display shows one row")
+    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: 1_511, y: 40, width: 1_204, height: 860), monitorFrames: [monitor]))
+    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: -1_203, y: 40, width: 1_204, height: 860), monitorFrames: [monitor]))
+    #expect(!requiresVerifiedOffscreenWrite(frame: Rect(x: -905, y: 40, width: 1_204, height: 860), monitorFrames: [monitor]))
+    #expect(requiresVerifiedOffscreenWrite(frame: Rect(x: 0, y: 899, width: 1_204, height: 860), monitorFrames: [monitor]),
+      "A window parked below its display shows one row")
     #expect(!requiresVerifiedOffscreenWrite(frame: Rect(x: 1_511, y: 40, width: 1_204, height: 860),
       monitorFrames: [monitor, Rect(x: 1_512, y: 0, width: 1_920, height: 1_080)]))
   }
@@ -1173,136 +867,55 @@ struct FrameCommitTests {
     let source: Rect
     let target: Rect
     let defers: Bool
-
     var testDescription: String { name }
   }
 
   static let deferredSizeCases = [
-    DeferredSizeCase(
-      name: "vertical cross-display resize defers size",
-      displays: [
-        Rect(x: 0, y: 0, width: 1_000, height: 700),
-        Rect(x: 0, y: 700, width: 1_000, height: 700),
-      ],
-      source: Rect(x: 100, y: 100, width: 800, height: 500),
-      target: Rect(x: 100, y: 800, width: 800, height: 500),
-      defers: true
-    ),
-    DeferredSizeCase(
-      name: "same display movement keeps size on the movement timeline",
-      displays: [
-        Rect(x: 0, y: 0, width: 1_000, height: 700),
-        Rect(x: 0, y: 700, width: 1_000, height: 700),
-      ],
-      source: Rect(x: 100, y: 100, width: 800, height: 500),
-      target: Rect(x: 100, y: 150, width: 800, height: 500),
-      defers: false
-    ),
-    DeferredSizeCase(
-      name: "growth past the display edge at its start position defers size",
+    DeferredSizeCase(name: "vertical cross-display resize defers size",
+      displays: [Rect(x: 0, y: 0, width: 1_000, height: 700), Rect(x: 0, y: 700, width: 1_000, height: 700)],
+      source: Rect(x: 100, y: 100, width: 800, height: 500), target: Rect(x: 100, y: 800, width: 800, height: 500), defers: true),
+    DeferredSizeCase(name: "same display movement keeps size on the movement timeline",
+      displays: [Rect(x: 0, y: 0, width: 1_000, height: 700), Rect(x: 0, y: 700, width: 1_000, height: 700)],
+      source: Rect(x: 100, y: 100, width: 800, height: 500), target: Rect(x: 100, y: 150, width: 800, height: 500), defers: false),
+    DeferredSizeCase(name: "growth past the display edge at its start position defers size",
       displays: [Rect(x: 0, y: 0, width: 1_512, height: 982)],
-      source: Rect(x: 756, y: 25, width: 756, height: 910),
-      target: Rect(x: 0, y: 25, width: 1_512, height: 910),
-      defers: true
-    ),
-    DeferredSizeCase(
-      name: "growth with a stale wide start size still defers size",
+      source: Rect(x: 756, y: 25, width: 756, height: 910), target: Rect(x: 0, y: 25, width: 1_512, height: 910), defers: true),
+    DeferredSizeCase(name: "growth with a stale wide start size still defers size",
       displays: [Rect(x: 0, y: 0, width: 1_512, height: 982)],
-      source: Rect(x: 756, y: 25, width: 1_512, height: 910),
-      target: Rect(x: 0, y: 25, width: 1_512, height: 910),
-      defers: true
-    ),
-    DeferredSizeCase(
-      name: "growth past the bottom edge defers size until the window moves up",
+      source: Rect(x: 756, y: 25, width: 1_512, height: 910), target: Rect(x: 0, y: 25, width: 1_512, height: 910), defers: true),
+    DeferredSizeCase(name: "growth past the bottom edge defers size until the window moves up",
       displays: [Rect(x: 0, y: 0, width: 1_024, height: 768)],
-      source: Rect(x: 169, y: 97, width: 640, height: 472),
-      target: Rect(x: 0, y: 30, width: 640, height: 738),
-      defers: true
-    ),
-    DeferredSizeCase(
-      name: "growth that fits at its start position commits before motion",
+      source: Rect(x: 169, y: 97, width: 640, height: 472), target: Rect(x: 0, y: 30, width: 640, height: 738), defers: true),
+    DeferredSizeCase(name: "growth that fits at its start position commits before motion",
       displays: [Rect(x: 0, y: 0, width: 1_512, height: 982)],
-      source: Rect(x: 0, y: 25, width: 756, height: 910),
-      target: Rect(x: 0, y: 25, width: 1_512, height: 910),
-      defers: false
-    ),
+      source: Rect(x: 0, y: 25, width: 756, height: 910), target: Rect(x: 0, y: 25, width: 1_512, height: 910), defers: false),
   ]
 
   @Test(arguments: deferredSizeCases)
-  func `Animated size defers until movement completes across displays or past the display edge`(
-    _ scenario: DeferredSizeCase
-  ) {
-    #expect(
-      shouldDeferAnimatedSizeUntilMovementCompletes(
-        from: scenario.source,
-        to: scenario.target,
-        displayFrames: scenario.displays
-      ) == scenario.defers
-    )
+  func `Animated size defers until movement completes across displays or past the display edge`(_ scenario: DeferredSizeCase) {
+    #expect(shouldDeferAnimatedSizeUntilMovementCompletes(from: scenario.source, to: scenario.target, displayFrames: scenario.displays) == scenario.defers)
   }
 
   @Test
   func `Skipped window keeps previous target and parking state until settlement`() {
-    let skipped = WindowID(rawValue: 1)
-    let fast = WindowID(rawValue: 2)
-    let previous: [WindowID: Rect] = [
-      skipped: Rect(x: 10, y: 0, width: 400, height: 700),
-      fast: Rect(x: 420, y: 0, width: 400, height: 700),
-    ]
-    let next = frameTargetsPreservingSkippedWindows(
-      previous: previous,
-      assignments: [
-        FrameAssignment(
-          windowID: skipped,
-          frame: Rect(x: -390, y: 0, width: 400, height: 700)
-        ),
-        FrameAssignment(
-          windowID: fast,
-          frame: Rect(x: 20, y: 0, width: 400, height: 700)
-        ),
-      ],
-      skippedWindowIDs: [skipped]
-    )
-
+    let skipped = WindowID(rawValue: 1), fast = WindowID(rawValue: 2)
+    let previous: [WindowID: Rect] = [skipped: Rect(x: 10, y: 0, width: 400, height: 700), fast: Rect(x: 420, y: 0, width: 400, height: 700)]
+    let next = frameTargetsPreservingSkippedWindows(previous: previous, assignments: [
+      FrameAssignment(windowID: skipped, frame: Rect(x: -390, y: 0, width: 400, height: 700)),
+      FrameAssignment(windowID: fast, frame: Rect(x: 20, y: 0, width: 400, height: 700)),
+    ], skippedWindowIDs: [skipped])
     #expect(next[skipped] == previous[skipped])
     #expect(next[fast] == Rect(x: 20, y: 0, width: 400, height: 700))
-    #expect(
-      hiddenWindowsPreservingSkippedWindows(
-        previous: [skipped],
-        desired: [fast],
-        skippedWindowIDs: [skipped]
-      ) == [skipped, fast])
+    #expect(hiddenWindowsPreservingSkippedWindows(previous: [skipped], desired: [fast], skippedWindowIDs: [skipped]) == [skipped, fast])
   }
 
   @Test
   func `Frame centers distinguish same-display and cross-display movement`() {
-    let displays = [
-      Rect(x: 0, y: 0, width: 1_000, height: 700),
-      Rect(x: 1_000, y: 0, width: 1_000, height: 700),
-    ]
-    let initial = Rect(x: 100, y: 0, width: 800, height: 700)
-    #expect(frameCentersCrossDisplays(
-      from: initial, to: Rect(x: 1_100, y: 0, width: 800, height: 700),
-      displayFrames: displays
-    ))
-    #expect(!frameCentersCrossDisplays(
-      from: initial, to: Rect(x: 150, y: 0, width: 800, height: 700),
-      displayFrames: displays
-    ))
-    #expect(!frameCentersCrossDisplays(
-      from: initial, to: Rect(x: 2_100, y: 0, width: 800, height: 700),
-      displayFrames: displays
-    ))
-    #expect(frameCentersCrossDisplays(
-      from: Rect(x: 600, y: 0, width: 800, height: 700),
-      to: Rect(x: 100, y: 0, width: 800, height: 700),
-      displayFrames: displays
-    ))
-    #expect(!frameCentersCrossDisplays(
-      from: Rect(x: -900, y: 0, width: 800, height: 700),
-      to: Rect(x: 100, y: 0, width: 800, height: 700),
-      displayFrames: displays
-    ))
+    let displays = [Rect(x: 0, y: 0, width: 1_000, height: 700), Rect(x: 1_000, y: 0, width: 1_000, height: 700)]
+    let rect = { (x: Double) in Rect(x: x, y: 0, width: 800, height: 700) }
+    for (fromX, toX, crosses) in [(100.0, 1_100.0, true), (100, 150, false), (100, 2_100, false), (600, 100, true), (-900, 100, false)] {
+      #expect(frameCentersCrossDisplays(from: rect(fromX), to: rect(toX), displayFrames: displays) == crosses)
+    }
   }
 
 }

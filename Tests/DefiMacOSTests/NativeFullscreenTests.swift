@@ -28,13 +28,17 @@ struct NativeFullscreenTests {
   static let visible = Rect(x: 0, y: 23, width: 1_512, height: 959)
   static let physical = Rect(x: 0, y: 0, width: 1_512, height: 982)
 
-  static func window(_ id: UInt64, _ frame: Rect, floating: Bool = false) -> Window {
-    Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: frame, processID: 10,
+  static func window(_ id: UInt64, _ frame: Rect, processID: Int32 = 10, floating: Bool = false) -> Window {
+    Window(id: WindowID(rawValue: id), appID: "app", title: "Window \(id)", frame: frame, processID: processID,
       floating: floating)
   }
 
-  static func surface(_ id: CGWindowID, _ frame: Rect, title: String = "", onscreen: Bool = true) -> CGWindowRecord {
-    CGWindowRecord(id: id, processID: 10, layer: 0, title: title, frame: frame, isOnscreen: onscreen)
+  static func surface(
+    _ id: CGWindowID, _ frame: Rect, processID: Int32 = 10, ownerName: String = "", layer: Int = 0,
+    title: String = "", onscreen: Bool = true
+  ) -> CGWindowRecord {
+    CGWindowRecord(id: id, processID: processID, ownerName: ownerName, layer: layer, title: title, frame: frame,
+      isOnscreen: onscreen)
   }
 
   static let menuBand = Rect(x: 0, y: 0, width: 1_512, height: 33)
@@ -76,124 +80,58 @@ struct NativeFullscreenTests {
       lastFocusedWindowByProcess: scenario.lastFocused) == scenario.fullscreen)
   }
 
-  @NavigationActor
-  @Test
+  @NavigationActor @Test
   func `Discovery grace bridges delayed fullscreen recognition`() throws {
-    let config = Config()
-    let fullscreenID = WindowID(rawValue: 2)
-    let windows = (1...3).map {
-      makeWindow(id: UInt64($0), processID: 10, frame: monitor.frame)
-    }
+    let config = Config(), fullscreenID = WindowID(rawValue: 2)
+    let windows = (1...3).map { Self.window(UInt64($0), monitor.frame) }
     var state = RuntimeState(config: config)
     state.attachMonitor(monitor.id)
-    for window in windows {
-      try discoverWindow(window, decision: RuleDecision(), state: &state)
-    }
+    for window in windows { try discoverWindow(window, decision: RuleDecision(), state: &state) }
     let originalColumnIndex = try #require(
-      state.monitors[0].workspaces[0].columns.firstIndex {
-        $0.windows.contains(fullscreenID)
-      }
-    )
+      state.monitors[0].workspaces[0].columns.firstIndex { $0.windows.contains(fullscreenID) })
 
-    let missingIDs = Set([WindowID(rawValue: 1), WindowID(rawValue: 3)])
-    let initialRetention = retainedWindowIDsWithinGracePeriod(
-      missingIDs,
-      previousDeadlines: [:],
-      now: 10
-    )
+    let missingIDs: Set<WindowID> = [WindowID(rawValue: 1), WindowID(rawValue: 3)]
+    let initialRetention = retainedWindowIDsWithinGracePeriod(missingIDs, previousDeadlines: [:], now: 10)
     let delayedRetention = retainedWindowIDsWithinGracePeriod(
-      missingIDs,
-      previousDeadlines: initialRetention.deadlines,
-      now: 10.7
-    )
+      missingIDs, previousDeadlines: initialRetention.deadlines, now: 10.7)
     #expect(delayedRetention.windowIDs == missingIDs)
 
     let target = try #require(state.windows[fullscreenID])
-    let delayedSnapshotWindows = windows.filter {
-      $0.id == fullscreenID || delayedRetention.windowIDs.contains($0.id)
-    }
-    reconcileWindows(delayedSnapshotWindows, config: config, state: &state)
-    let fullscreenSurface = CGWindowRecord(
-      id: 99,
-      processID: 10,
-      layer: 0,
-      title: "Fullscreen",
-      frame: monitor.physicalFrame
-    )
-    let detected = nativeFullscreenWindowIDs(
-      windows: [target],
-      cgWindows: [fullscreenSurface],
-      monitors: [monitor],
-      lastFocusedWindowByProcess: [10: fullscreenID]
-    )
     reconcileWindows(
-      [target],
-      config: config,
-      nativeFullscreenWindowIDs: detected,
-      state: &state
-    )
+      windows.filter { $0.id == fullscreenID || delayedRetention.windowIDs.contains($0.id) },
+      config: config, state: &state)
+    let detected = nativeFullscreenWindowIDs(
+      windows: [target], cgWindows: [Self.surface(99, monitor.physicalFrame, title: "Fullscreen")],
+      monitors: [monitor], lastFocusedWindowByProcess: [10: fullscreenID])
+    reconcileWindows([target], config: config, nativeFullscreenWindowIDs: detected, state: &state)
     let platform = MacOSPlatform()
     platform.targetFrames[fullscreenID] = target.frame
     platform.updateNativeFullscreenWindowIDs(detected)
-    platform.apply([
-      FrameAssignment(windowID: fullscreenID, frame: monitor.frame)
-    ])
+    platform.apply([FrameAssignment(windowID: fullscreenID, frame: monitor.frame)])
 
     #expect(detected == [fullscreenID])
     #expect(platform.targetFrames[fullscreenID] == target.frame)
     #expect(state.nativeFullscreenWindowIDs == [fullscreenID])
-    #expect(
-      state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex
-        == originalColumnIndex
-    )
-    #expect(
-      Set(state.windows.keys) == Set([1, 2, 3].map { WindowID(rawValue: $0) })
-    )
+    #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex == originalColumnIndex)
+    #expect(Set(state.windows.keys) == Set([1, 2, 3].map { WindowID(rawValue: $0) }))
   }
 
   @Test(arguments: [true, false])
   func `Active fullscreen window requires an onscreen surface`(isOnscreen: Bool) {
     let windowID = WindowID(rawValue: 1)
-    let surface = CGWindowRecord(
-      id: 1,
-      processID: 10,
-      layer: 0,
-      title: "Video",
-      frame: Rect(x: 0, y: 33, width: 1_512, height: 949),
-      isOnscreen: isOnscreen
-    )
-    let hiddenMenuBand = CGWindowRecord(
-      id: 99,
-      processID: 10,
-      layer: 0,
-      title: "",
-      frame: Rect(x: 0, y: 0, width: 1_512, height: 33),
-      isOnscreen: false
-    )
-
-    #expect(
-      activeNativeFullscreenWindowIDs(
-        processIDsByWindowID: [windowID: 10],
-        cgWindows: [surface, hiddenMenuBand],
-        monitors: [monitor]
-      ) == (isOnscreen ? [windowID] : [])
-    )
+    let surface = Self.surface(1, Self.belowBand, title: "Video", onscreen: isOnscreen)
+    let hiddenMenuBand = Self.surface(99, Self.menuBand, onscreen: false)
+    #expect(activeNativeFullscreenWindowIDs(
+      processIDsByWindowID: [windowID: 10], cgWindows: [surface, hiddenMenuBand], monitors: [monitor]
+    ) == (isOnscreen ? [windowID] : []))
   }
 
-  @NavigationActor
-  @Test
+  @NavigationActor @Test
   func `Automatic focus write is skipped for fullscreen window`() {
-    let windowID = WindowID(rawValue: 1)
-    let platform = MacOSPlatform()
+    let windowID = WindowID(rawValue: 1), platform = MacOSPlatform()
     platform.updateNativeFullscreenWindowIDs([windowID])
     var result: NativeFocusResult?
-
-    let requestID = platform.focus(
-      windowID,
-      completion: { result = $0 }
-    )
-
-    #expect(requestID == nil)
+    #expect(platform.focus(windowID, completion: { result = $0 }) == nil)
     #expect(result == .completedWithoutMutation)
 
     platform.nativeFullscreenActivationWindowID = WindowID(rawValue: 2)
@@ -208,40 +146,25 @@ struct NativeFullscreenTests {
     #expect(platform.nativeFullscreenActivationWindowID == nil)
   }
 
-  @NavigationActor
-  @Test
+  @NavigationActor @Test
   func `Frame application preserves fullscreen target`() {
-    let windowID = WindowID(rawValue: 1)
-    let original = Rect(x: 0, y: 0, width: 1_512, height: 982)
-    let platform = MacOSPlatform()
+    let windowID = WindowID(rawValue: 1), original = Self.physical, platform = MacOSPlatform()
     platform.targetFrames[windowID] = original
     platform.updateNativeFullscreenWindowIDs([windowID])
-
-    platform.apply([
-      FrameAssignment(
-        windowID: windowID,
-        frame: Rect(x: 100, y: 100, width: 600, height: 700)
-      )
-    ])
-
+    platform.apply([FrameAssignment(windowID: windowID, frame: Rect(x: 100, y: 100, width: 600, height: 700))])
     #expect(platform.targetFrames[windowID] == original)
   }
 
-  @NavigationActor
-  @Test
+  @NavigationActor @Test
   func `Fullscreen exit starts frame settlement`() {
-    let windowID = WindowID(rawValue: 1)
-    let platform = MacOSPlatform()
+    let windowID = WindowID(rawValue: 1), platform = MacOSPlatform()
     platform.updateNativeFullscreenWindowIDs([windowID])
     #expect(platform.isInitialFrameSettlementActive(for: windowID))
-
     platform.updateNativeFullscreenWindowIDs([])
-
     #expect(platform.isInitialFrameSettlementActive(for: windowID))
   }
 
-  @MainActor
-  @Test
+  @MainActor @Test
   func placeholderPictureDrawsItsContentNotOnlyItsBackground() throws {
     let image = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
       size: CGSize(width: 400, height: 300), scale: 2, selected: true, accentColor: 0x7aa2f7))
@@ -253,78 +176,37 @@ struct NativeFullscreenTests {
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.draw(middle, in: CGRect(x: 0, y: 0, width: 400, height: 200))
     let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-    let bright = (0..<(400 * 200)).filter { pixels[$0 * 4] > 128 }.count
-    #expect(bright > 200)
+    #expect((0..<(400 * 200)).filter { pixels[$0 * 4] > 128 }.count > 200)
   }
 
-  @MainActor
-  @Test
+  @MainActor @Test
   func `Placeholder manager tracks only current fullscreen slots`() {
     let manager = NativeFullscreenPlaceholderManager()
-    let windowID = WindowID(rawValue: 1)
-    let siblingWindowID = WindowID(rawValue: 2)
-    let otherMonitorWindowID = WindowID(rawValue: 3)
+    let windowID = WindowID(rawValue: 1), siblingID = WindowID(rawValue: 2), otherID = WindowID(rawValue: 3)
+    func slot(_ id: WindowID, monitor: UInt64, _ title: String, x: Double) -> NativeFullscreenPlaceholder {
+      NativeFullscreenPlaceholder(windowID: id, monitorID: MonitorID(rawValue: monitor),
+        appID: "com.apple.TextEdit", title: title, frame: Rect(x: x, y: 100, width: 600, height: 700))
+    }
     let placeholders = [
-      NativeFullscreenPlaceholder(
-        windowID: windowID,
-        monitorID: MonitorID(rawValue: 1),
-        appID: "com.apple.TextEdit",
-        title: "Document",
-        frame: Rect(x: 100, y: 100, width: 600, height: 700)
-      ),
-      NativeFullscreenPlaceholder(
-        windowID: siblingWindowID,
-        monitorID: MonitorID(rawValue: 1),
-        appID: "com.apple.TextEdit",
-        title: "Sibling",
-        frame: Rect(x: 800, y: 100, width: 600, height: 700)
-      ),
-      NativeFullscreenPlaceholder(
-        windowID: otherMonitorWindowID,
-        monitorID: MonitorID(rawValue: 2),
-        appID: "com.apple.TextEdit",
-        title: "Other monitor",
-        frame: Rect(x: 1_600, y: 100, width: 600, height: 700)
-      ),
+      slot(windowID, monitor: 1, "Document", x: 100),
+      slot(siblingID, monitor: 1, "Sibling", x: 800),
+      slot(otherID, monitor: 2, "Other monitor", x: 1_600),
     ]
+    let allIDs = Set(placeholders.map(\.windowID))
     // A monitor showing a fullscreen Space orders nothing in: it would land on that Space.
-    manager.sync(
-      Array(placeholders.dropFirst()),
-      selectedWindowID: siblingWindowID,
-      stackingWindowID: nil,
-      suppressedMonitorIDs: [MonitorID(rawValue: 1)],
-      accentColor: 0xffc0_99ff
-    )
+    manager.sync(Array(placeholders.dropFirst()), selectedWindowID: siblingID, stackingWindowID: nil,
+      suppressedMonitorIDs: [MonitorID(rawValue: 1)], accentColor: 0xffc0_99ff)
+    #expect(manager.visibleWindowIDs == [otherID])
 
-    #expect(manager.visibleWindowIDs == [otherMonitorWindowID])
-
-    manager.sync(
-      placeholders,
-      selectedWindowID: windowID,
-      stackingWindowID: nil,
-      accentColor: 0xffc0_99ff
-    )
-
-    #expect(manager.visibleWindowIDs == Set(placeholders.map(\.windowID)))
+    manager.sync(placeholders, selectedWindowID: windowID, stackingWindowID: nil, accentColor: 0xffc0_99ff)
+    #expect(manager.visibleWindowIDs == allIDs)
 
     // Panels already on the desktop stay there, out of sight, for the way back.
-    manager.sync(
-      placeholders,
-      selectedWindowID: windowID,
-      stackingWindowID: nil,
-      suppressedMonitorIDs: [MonitorID(rawValue: 1)],
-      accentColor: 0xffc0_99ff
-    )
+    manager.sync(placeholders, selectedWindowID: windowID, stackingWindowID: nil,
+      suppressedMonitorIDs: [MonitorID(rawValue: 1)], accentColor: 0xffc0_99ff)
+    #expect(manager.visibleWindowIDs == allIDs)
 
-    #expect(manager.visibleWindowIDs == Set(placeholders.map(\.windowID)))
-
-    manager.sync(
-      [],
-      selectedWindowID: nil,
-      stackingWindowID: nil,
-      accentColor: 0xffc0_99ff
-    )
-
+    manager.sync([], selectedWindowID: nil, stackingWindowID: nil, accentColor: 0xffc0_99ff)
     #expect(manager.visibleWindowIDs.isEmpty)
     manager.hide()
   }
@@ -333,26 +215,14 @@ struct NativeFullscreenTests {
   func `Fullscreen exit observation converges within the 750 ms grace`() {
     let windowID = WindowID(rawValue: 1)
     let entered = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [windowID],
-      previousExitDeadlines: [:],
-      explicitlyRemovedWindowIDs: [],
-      now: 10
-    )
-    let transitionGap = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [],
-      previousExitDeadlines: entered.exitDeadlines,
-      explicitlyRemovedWindowIDs: [],
-      now: 10.5
-    )
+      detectedWindowIDs: [windowID], previousExitDeadlines: [:], explicitlyRemovedWindowIDs: [], now: 10)
+    let gap = stabilizedNativeFullscreenWindowIDs(
+      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 10.5)
     let exited = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [],
-      previousExitDeadlines: transitionGap.exitDeadlines,
-      explicitlyRemovedWindowIDs: [],
-      now: 10.75
-    )
+      detectedWindowIDs: [], previousExitDeadlines: gap.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 10.75)
 
-    #expect(transitionGap.windowIDs == [windowID])
-    #expect(transitionGap.exitDeadlines[windowID] == 11.25)
+    #expect(gap.windowIDs == [windowID])
+    #expect(gap.exitDeadlines[windowID] == 11.25)
     #expect(exited.windowIDs == [windowID])
     #expect(stabilizedNativeFullscreenWindowIDs(detectedWindowIDs: [],
       previousExitDeadlines: exited.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 11.25).windowIDs.isEmpty)
@@ -376,18 +246,19 @@ struct NativeFullscreenTests {
 
   @Test
   func `Mission Control is told apart by its Spaces bar`() {
-    let spacesBar = CGWindowRecord(id: 1, processID: 5, ownerName: "WindowManager", layer: 14, title: "",
-      frame: Rect(x: 0, y: 0, width: 1_512, height: 220))
-    let backdrop = CGWindowRecord(id: 2, processID: 5, ownerName: "WindowManager", layer: -2_147_483_622,
-      title: "", frame: monitor.physicalFrame)
-    let strip = CGWindowRecord(id: 3, processID: 5, ownerName: "WindowManager", layer: 14, title: "",
-      frame: Rect(x: 0, y: 80, width: 200, height: 800))
+    let spacesBar = Self.surface(1, Rect(x: 0, y: 0, width: 1_512, height: 220),
+      processID: 5, ownerName: "WindowManager", layer: 14)
+    let backdrop = Self.surface(2, monitor.physicalFrame, processID: 5, ownerName: "WindowManager", layer: -2_147_483_622)
+    let strip = Self.surface(3, Rect(x: 0, y: 80, width: 200, height: 800),
+      processID: 5, ownerName: "WindowManager", layer: 14)
     #expect(missionControlIsShown(cgWindows: [backdrop, spacesBar], monitors: [monitor]))
     #expect(!missionControlIsShown(cgWindows: [backdrop, strip], monitors: [monitor]))
-    #expect(!missionControlIsShown(cgWindows: [CGWindowRecord(id: 4, processID: 5, ownerName: "WindowManager",
-      layer: 14, title: "", frame: monitor.physicalFrame, isOnscreen: true)], monitors: [monitor]))
-    #expect(!missionControlIsShown(cgWindows: [CGWindowRecord(id: 1, processID: 5, ownerName: "WindowManager",
-      layer: 14, title: "", frame: spacesBar.frame, isOnscreen: false)], monitors: [monitor]))
+    #expect(!missionControlIsShown(cgWindows: [
+      Self.surface(4, monitor.physicalFrame, processID: 5, ownerName: "WindowManager", layer: 14),
+    ], monitors: [monitor]))
+    #expect(!missionControlIsShown(cgWindows: [
+      Self.surface(1, spacesBar.frame, processID: 5, ownerName: "WindowManager", layer: 14, onscreen: false),
+    ], monitors: [monitor]))
   }
 
   @Test
@@ -395,35 +266,22 @@ struct NativeFullscreenTests {
     let windowID = WindowID(rawValue: 1)
     let entered = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: [windowID], previousExitDeadlines: [:], explicitlyRemovedWindowIDs: [], now: 10)
-    let fullscreen = CGWindowRecord(id: 1, processID: 7, layer: 0, title: "",
-      frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: true)
-    let restored = CGWindowRecord(id: 1, processID: 7, layer: 0, title: "",
-      frame: Rect(x: 762, y: 37, width: 746, height: 895), isOnscreen: true)
+    func stabilize(_ frame: Rect) -> Set<WindowID> {
+      let record = Self.surface(1, frame, processID: 7)
+      return stabilizedNativeFullscreenWindowIDs(
+        detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
+        restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [record], monitors: [monitor]), now: 10.1
+      ).windowIDs
+    }
+    #expect(stabilize(Self.physical) == [windowID])
     // Mid Space switch, WindowServer reports the fullscreen surface on screen, offset sideways.
-    let sliding = CGWindowRecord(id: 1, processID: 7, layer: 0, title: "",
-      frame: Rect(x: 738, y: 0, width: 1512, height: 982), isOnscreen: true)
-    let stillCovering = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
-      restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [fullscreen], monitors: [monitor]),
-      now: 10.1)
-    let slidingAway = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
-      restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [sliding], monitors: [monitor]),
-      now: 10.1)
-    let back = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [],
-      restoredWindowIDs: restoredNativeFullscreenWindowIDs(cgWindows: [restored], monitors: [monitor]),
-      now: 10.1)
-
-    #expect(stillCovering.windowIDs == [windowID])
-    #expect(slidingAway.windowIDs == [windowID])
-    #expect(back.windowIDs.isEmpty)
+    #expect(stabilize(Rect(x: 738, y: 0, width: 1_512, height: 982)) == [windowID])
+    #expect(stabilize(Rect(x: 762, y: 37, width: 746, height: 895)).isEmpty)
   }
 
   @Test
   func `Fullscreen identity follows the detected window and survives an inactive space while the process covers the display`() {
-    let stale = WindowID(rawValue: 1), fullscreen = WindowID(rawValue: 2)
-    let processID: Int32 = 10
+    let stale = WindowID(rawValue: 1), fullscreen = WindowID(rawValue: 2), processID: Int32 = 10
     #expect(retainedNativeFullscreenProcessIDsByWindowID(detectedWindowIDs: [fullscreen], previous: [stale: processID],
       observedProcessIDs: [stale: processID, fullscreen: processID], fullscreenProcessIDs: [processID],
       explicitlyRemovedWindowIDs: []) == [fullscreen: processID])
@@ -436,12 +294,9 @@ struct NativeFullscreenTests {
 
   @Test
   func `A fullscreen window on a hidden Space stays while its app shows another window on the desktop`() {
-    let hidden = CGWindowRecord(id: 79, processID: 10, layer: 0, title: "full.txt",
-      frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: false)
-    let desktop = CGWindowRecord(id: 46, processID: 10, layer: 0, title: "other.txt",
-      frame: Rect(x: 12, y: 42, width: 469, height: 714), isOnscreen: true)
-    let records = [hidden, desktop]
-    let fullscreen = WindowID(rawValue: 79)
+    let hidden = Self.surface(79, Self.physical, title: "full.txt", onscreen: false)
+    let desktop = Self.surface(46, Rect(x: 12, y: 42, width: 469, height: 714), title: "other.txt")
+    let records = [hidden, desktop], fullscreen = WindowID(rawValue: 79)
     func retained(_ records: [CGWindowRecord], processID: Int32 = 10) -> [WindowID: Int32] {
       retainedNativeFullscreenProcessIDsByWindowID(detectedWindowIDs: [], previous: [fullscreen: processID],
         observedProcessIDs: [:],
@@ -458,8 +313,7 @@ struct NativeFullscreenTests {
 
   @Test
   func `A restored window WindowServer no longer lists closed while no daemon ran`() {
-    let hidden = CGWindowRecord(id: 79, processID: 10, layer: 0, title: "full.txt",
-      frame: Rect(x: 0, y: 0, width: 1512, height: 982), isOnscreen: false)
+    let hidden = Self.surface(79, Self.physical, title: "full.txt", onscreen: false)
     let restored: Set<WindowID> = [WindowID(rawValue: 79), WindowID(rawValue: 80)]
     #expect(missingWindowIDs(restored, cgWindows: [hidden]) == [WindowID(rawValue: 80)])
     #expect(missingWindowIDs(restored, cgWindows: nil).isEmpty)
@@ -467,8 +321,8 @@ struct NativeFullscreenTests {
 
   @Test
   func `Element fullscreen keeps the browser window it ordered out`() {
-    let browser = CGWindowRecord(id: 108, processID: 7, layer: 0, title: "Page",
-      frame: Rect(x: -999, y: 42, width: 1000, height: 657), isOnscreen: false)
+    let browser = Self.surface(108, Rect(x: -999, y: 42, width: 1_000, height: 657),
+      processID: 7, title: "Page", onscreen: false)
     let confirmed = { (fullscreen: Bool) in
       retentionConfirmedWindowIDs(processID: 7, records: [browser], listedInInventory: { _ in false },
         processShowsNativeFullscreen: fullscreen)
@@ -482,39 +336,13 @@ struct NativeFullscreenTests {
 
   @Test
   func `Fullscreen space retains focus resources from masked spaces`() {
-    let visibleID = WindowID(rawValue: 1)
-    let maskedID = WindowID(rawValue: 2)
-    let removedID = WindowID(rawValue: 3)
-
-    #expect(
-      fullscreenMaskedWindowIDs(
-        previousWindowIDs: [visibleID, maskedID, removedID],
-        nativeFullscreenWindowIDs: [visibleID],
-        explicitlyRemovedWindowIDs: [removedID]
-      ) == [visibleID, maskedID]
-    )
-    #expect(
-      fullscreenMaskedWindowIDs(
-        previousWindowIDs: [visibleID, maskedID],
-        nativeFullscreenWindowIDs: [],
-        explicitlyRemovedWindowIDs: []
-      ).isEmpty
-    )
-  }
-
-  private func makeWindow(
-    id: UInt64,
-    processID: Int32,
-    frame: Rect,
-    floating: Bool = false
-  ) -> Window {
-    Window(
-      id: WindowID(rawValue: id),
-      appID: "app",
-      title: "Window \(id)",
-      frame: frame,
-      processID: processID,
-      floating: floating
-    )
+    let visibleID = WindowID(rawValue: 1), maskedID = WindowID(rawValue: 2), removedID = WindowID(rawValue: 3)
+    #expect(fullscreenMaskedWindowIDs(
+      previousWindowIDs: [visibleID, maskedID, removedID],
+      nativeFullscreenWindowIDs: [visibleID], explicitlyRemovedWindowIDs: [removedID]
+    ) == [visibleID, maskedID])
+    #expect(fullscreenMaskedWindowIDs(
+      previousWindowIDs: [visibleID, maskedID], nativeFullscreenWindowIDs: [], explicitlyRemovedWindowIDs: []
+    ).isEmpty)
   }
 }

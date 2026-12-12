@@ -366,12 +366,12 @@ public final class DisplayPointerRouter: @unchecked Sendable {
   }
 
   func update(technical: [MonitorID: Rect], desk: [MonitorID: Rect]) {
-    lock.lock()
-    defer { lock.unlock() }
-    let routed = routesLocked
-    self.technical = technical
-    self.desk = desk
-    if routesLocked != routed { routingChanged?(routesLocked) }
+    lock.withLock {
+      let routed = routesLocked
+      self.technical = technical
+      self.desk = desk
+      if routesLocked != routed { routingChanged?(routesLocked) }
+    }
   }
 
   /// Without a staircase or suspended routing, no pointer event needs to reach the router.
@@ -379,46 +379,40 @@ public final class DisplayPointerRouter: @unchecked Sendable {
 
   /// `handler` hears now and on every change whether the router can move the pointer, under its lock.
   func onRoutingChange(_ handler: @escaping @Sendable (Bool) -> Void) {
-    lock.lock()
-    defer { lock.unlock() }
-    routingChanged = handler
-    handler(routesLocked)
+    lock.withLock {
+      routingChanged = handler
+      handler(routesLocked)
+    }
   }
 
-  public func invalidate() {
-    update(technical: [:], desk: [:])
-  }
+  public func invalidate() { update(technical: [:], desk: [:]) }
 
   public func setActive(_ active: Bool) {
-    lock.lock()
-    defer { lock.unlock() }
-    let routed = routesLocked
-    self.active = active
-    if routesLocked != routed { routingChanged?(routesLocked) }
+    lock.withLock {
+      let routed = routesLocked
+      self.active = active
+      if routesLocked != routed { routingChanged?(routesLocked) }
+    }
   }
 
-  public var warpCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return warps
-  }
+  public var warpCount: Int { lock.withLock { warps } }
 
   func route(_ event: CGEvent) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard active else { return false }
-    let destination = displayPointerDestination(
-      x: event.location.x, y: event.location.y,
-      deltaX: event.getDoubleValueField(.mouseEventDeltaX),
-      deltaY: event.getDoubleValueField(.mouseEventDeltaY),
-      technical: technical, desk: desk
-    )
-    guard let destination else { return false }
-    let point = CGPoint(x: destination.x, y: destination.y)
-    // Keep invalidation ordered after any in-flight warp, not just map lookup.
-    guard warpPointer(point) == .success else { return false }
-    event.location = point
-    warps += 1
-    return true
+    lock.withLock {
+      guard active,
+        let destination = displayPointerDestination(
+          x: event.location.x, y: event.location.y,
+          deltaX: event.getDoubleValueField(.mouseEventDeltaX),
+          deltaY: event.getDoubleValueField(.mouseEventDeltaY),
+          technical: technical, desk: desk
+        )
+      else { return false }
+      let point = CGPoint(x: destination.x, y: destination.y)
+      // Keep invalidation ordered after any in-flight warp, not just map lookup.
+      guard warpPointer(point) == .success else { return false }
+      event.location = point
+      warps += 1
+      return true
+    }
   }
 }

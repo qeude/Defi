@@ -2,6 +2,12 @@ import DefiModel
 import Foundation
 import TOMLDecoder
 
+private extension KeyedDecodingContainer {
+  func decode<T: Decodable>(_ key: Key, default fallback: T) throws -> T {
+    try decodeIfPresent(T.self, forKey: key) ?? fallback
+  }
+}
+
 public struct InputConfig: Codable, Equatable, Sendable {
   public var focusFollowsMouse: Bool
   public var focusFollowsMouseMaxScrollAmount: Double?
@@ -73,33 +79,19 @@ public struct InputConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = InputConfig()
-    focusFollowsMouse =
-      try values.decodeIfPresent(Bool.self, forKey: .focusFollowsMouse) ?? defaults.focusFollowsMouse
-    focusFollowsMouseMaxScrollAmount =
-      try values.decodeIfPresent(
-        Double.self,
-        forKey: .focusFollowsMouseMaxScrollAmount
-      ) ?? defaults.focusFollowsMouseMaxScrollAmount
-    focusFollowsMouseDelayMS =
-      try values.decodeIfPresent(Int.self, forKey: .focusFollowsMouseDelayMS)
-      ?? defaults.focusFollowsMouseDelayMS
-    mouseFollowsFocus =
-      try values.decodeIfPresent(Bool.self, forKey: .mouseFollowsFocus) ?? defaults.mouseFollowsFocus
-    scrollGestures =
-      try values.decodeIfPresent(Bool.self, forKey: .scrollGestures) ?? defaults.scrollGestures
+    let d = InputConfig()
+    focusFollowsMouse = try values.decode(.focusFollowsMouse, default: d.focusFollowsMouse)
+    focusFollowsMouseMaxScrollAmount = try values.decode(.focusFollowsMouseMaxScrollAmount, default: d.focusFollowsMouseMaxScrollAmount)
+    focusFollowsMouseDelayMS = try values.decode(.focusFollowsMouseDelayMS, default: d.focusFollowsMouseDelayMS)
+    mouseFollowsFocus = try values.decode(.mouseFollowsFocus, default: d.mouseFollowsFocus)
+    scrollGestures = try values.decode(.scrollGestures, default: d.scrollGestures)
     scrollGestureModifier = try values.decodeIfPresent(String.self, forKey: .scrollGestureModifier)
-    scrollGestureFingers =
-      try values.decodeIfPresent(Int.self, forKey: .scrollGestureFingers) ?? defaults.scrollGestureFingers
-    scrollGestureSpeed =
-      try values.decodeIfPresent(Double.self, forKey: .scrollGestureSpeed) ?? defaults.scrollGestureSpeed
-    scrollGestureSnap =
-      try values.decodeIfPresent(Bool.self, forKey: .scrollGestureSnap) ?? defaults.scrollGestureSnap
-    haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? defaults.haptics
-    overviewGesture =
-      try values.decodeIfPresent(Bool.self, forKey: .overviewGesture) ?? defaults.overviewGesture
-    overviewGestureFingers =
-      try values.decodeIfPresent(Int.self, forKey: .overviewGestureFingers) ?? defaults.overviewGestureFingers
+    scrollGestureFingers = try values.decode(.scrollGestureFingers, default: d.scrollGestureFingers)
+    scrollGestureSpeed = try values.decode(.scrollGestureSpeed, default: d.scrollGestureSpeed)
+    scrollGestureSnap = try values.decode(.scrollGestureSnap, default: d.scrollGestureSnap)
+    haptics = try values.decode(.haptics, default: d.haptics)
+    overviewGesture = try values.decode(.overviewGesture, default: d.overviewGesture)
+    overviewGestureFingers = try values.decode(.overviewGestureFingers, default: d.overviewGestureFingers)
   }
 }
 
@@ -116,9 +108,7 @@ public struct DecorationsConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    borders =
-      try values.decodeIfPresent(BordersConfig.self, forKey: .borders)
-      ?? BordersConfig()
+    borders = try values.decode(.borders, default: BordersConfig())
   }
 }
 
@@ -166,25 +156,15 @@ public struct BordersConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = BordersConfig()
-    enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
-    width = try values.decodeIfPresent(Double.self, forKey: .width) ?? defaults.width
-    color = try values.decodeIfPresent(String.self, forKey: .color) ?? defaults.color
-    inactiveEnabled =
-      try values.decodeIfPresent(Bool.self, forKey: .inactiveEnabled)
-      ?? defaults.inactiveEnabled
-    inactiveColor =
-      try values.decodeIfPresent(String.self, forKey: .inactiveColor)
-      ?? defaults.inactiveColor
-    inactiveDim =
-      try values.decodeIfPresent(Double.self, forKey: .inactiveDim)
-      ?? defaults.inactiveDim
-    captureEnabled =
-      try values.decodeIfPresent(Bool.self, forKey: .captureEnabled)
-      ?? defaults.captureEnabled
-    placement =
-      try values.decodeIfPresent(String.self, forKey: .placement)
-      ?? defaults.placement
+    let d = BordersConfig()
+    enabled = try values.decode(.enabled, default: d.enabled)
+    width = try values.decode(.width, default: d.width)
+    color = try values.decode(.color, default: d.color)
+    inactiveEnabled = try values.decode(.inactiveEnabled, default: d.inactiveEnabled)
+    inactiveColor = try values.decode(.inactiveColor, default: d.inactiveColor)
+    inactiveDim = try values.decode(.inactiveDim, default: d.inactiveDim)
+    captureEnabled = try values.decode(.captureEnabled, default: d.captureEnabled)
+    placement = try values.decode(.placement, default: d.placement)
   }
 }
 
@@ -227,11 +207,10 @@ public struct AnimationConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = AnimationConfig()
-    enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
-    stiffness = try values.decodeIfPresent(Double.self, forKey: .stiffness) ?? defaults.stiffness
-    dampingRatio =
-      try values.decodeIfPresent(Double.self, forKey: .dampingRatio) ?? defaults.dampingRatio
+    let d = AnimationConfig()
+    enabled = try values.decode(.enabled, default: d.enabled)
+    stiffness = try values.decode(.stiffness, default: d.stiffness)
+    dampingRatio = try values.decode(.dampingRatio, default: d.dampingRatio)
   }
 }
 
@@ -270,15 +249,13 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = OverviewConfig()
-    zoom = try values.decodeIfPresent(Double.self, forKey: .zoom) ?? defaults.zoom
-    windowPreviews =
-      try values.decodeIfPresent(Bool.self, forKey: .windowPreviews) ?? defaults.windowPreviews
-    windowCornerRadius =
-      try values.decodeIfPresent(Double.self, forKey: .windowCornerRadius) ?? defaults.windowCornerRadius
-    searchBar = try values.decodeIfPresent(Bool.self, forKey: .searchBar) ?? defaults.searchBar
-    freeScroll = try values.decodeIfPresent(Bool.self, forKey: .freeScroll) ?? defaults.freeScroll
-    pinchZoom = try values.decodeIfPresent(Bool.self, forKey: .pinchZoom) ?? defaults.pinchZoom
+    let d = OverviewConfig()
+    zoom = try values.decode(.zoom, default: d.zoom)
+    windowPreviews = try values.decode(.windowPreviews, default: d.windowPreviews)
+    windowCornerRadius = try values.decode(.windowCornerRadius, default: d.windowCornerRadius)
+    searchBar = try values.decode(.searchBar, default: d.searchBar)
+    freeScroll = try values.decode(.freeScroll, default: d.freeScroll)
+    pinchZoom = try values.decode(.pinchZoom, default: d.pinchZoom)
   }
 }
 
@@ -350,40 +327,28 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = LayoutConfig()
-    defaultColumnWidth =
-      try values.decodeIfPresent(Double.self, forKey: .defaultColumnWidth) ?? defaults.defaultColumnWidth
-    presetColumnWidths =
-      try values.decodeIfPresent([Double].self, forKey: .presetColumnWidths)
-      ?? defaults.presetColumnWidths
-    presetWindowHeights =
-      try values.decodeIfPresent([Double].self, forKey: .presetWindowHeights)
-      ?? defaults.presetWindowHeights
-    centerFocusedColumn =
-      try values.decodeIfPresent(
-        CenterFocusedColumn.self,
-        forKey: .centerFocusedColumn
-      ) ?? defaults.centerFocusedColumn
-    alwaysCenterSingleColumn =
-      try values.decodeIfPresent(Bool.self, forKey: .alwaysCenterSingleColumn)
-      ?? defaults.alwaysCenterSingleColumn
+    let d = LayoutConfig()
+    defaultColumnWidth = try values.decode(.defaultColumnWidth, default: d.defaultColumnWidth)
+    presetColumnWidths = try values.decode(.presetColumnWidths, default: d.presetColumnWidths)
+    presetWindowHeights = try values.decode(.presetWindowHeights, default: d.presetWindowHeights)
+    centerFocusedColumn = try values.decode(.centerFocusedColumn, default: d.centerFocusedColumn)
+    alwaysCenterSingleColumn = try values.decode(.alwaysCenterSingleColumn, default: d.alwaysCenterSingleColumn)
     if values.contains(.defaultColumnDisplay) {
       guard let display = try? values.decode(ColumnDisplay.self, forKey: .defaultColumnDisplay) else {
         throw ConfigError.invalidValue("layout.default_column_display")
       }
       defaultColumnDisplay = display
     } else {
-      defaultColumnDisplay = defaults.defaultColumnDisplay
+      defaultColumnDisplay = d.defaultColumnDisplay
     }
-    gaps = try values.decodeIfPresent(Double.self, forKey: .gaps) ?? defaults.gaps
+    gaps = try values.decode(.gaps, default: d.gaps)
     outerTopGap = try values.decodeIfPresent(Double.self, forKey: .outerTopGap)
     outerRightGap = try values.decodeIfPresent(Double.self, forKey: .outerRightGap)
     outerBottomGap = try values.decodeIfPresent(Double.self, forKey: .outerBottomGap)
     outerLeftGap = try values.decodeIfPresent(Double.self, forKey: .outerLeftGap)
-    reservedTop = try values.decodeIfPresent(Double.self, forKey: .reservedTop) ?? defaults.reservedTop
-    reservedBottom = try values.decodeIfPresent(Double.self, forKey: .reservedBottom) ?? defaults.reservedBottom
-    monitors =
-      try values.decodeIfPresent([String: MonitorLayoutConfig].self, forKey: .monitors) ?? defaults.monitors
+    reservedTop = try values.decode(.reservedTop, default: d.reservedTop)
+    reservedBottom = try values.decode(.reservedBottom, default: d.reservedBottom)
+    monitors = try values.decode(.monitors, default: d.monitors)
   }
 }
 
@@ -469,15 +434,15 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = MenuBarConfig()
-    enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
-    workspaceStyle = try values.decodeIfPresent(WorkspaceLabelStyle.self, forKey: .workspaceStyle) ?? defaults.workspaceStyle
-    indicator = try values.decodeIfPresent(MenuBarIndicator.self, forKey: .indicator) ?? defaults.indicator
-    inactiveStyle = try values.decodeIfPresent(MenuBarInactiveStyle.self, forKey: .inactiveStyle) ?? defaults.inactiveStyle
-    equalWidth = try values.decodeIfPresent(Bool.self, forKey: .equalWidth) ?? defaults.equalWidth
-    show = try values.decodeIfPresent(MenuBarDisplays.self, forKey: .show) ?? defaults.show
-    columns = try values.decodeIfPresent(Bool.self, forKey: .columns) ?? defaults.columns
-    columnsWidth = try values.decodeIfPresent(Double.self, forKey: .columnsWidth) ?? defaults.columnsWidth
+    let d = MenuBarConfig()
+    enabled = try values.decode(.enabled, default: d.enabled)
+    workspaceStyle = try values.decode(.workspaceStyle, default: d.workspaceStyle)
+    indicator = try values.decode(.indicator, default: d.indicator)
+    inactiveStyle = try values.decode(.inactiveStyle, default: d.inactiveStyle)
+    equalWidth = try values.decode(.equalWidth, default: d.equalWidth)
+    show = try values.decode(.show, default: d.show)
+    columns = try values.decode(.columns, default: d.columns)
+    columnsWidth = try values.decode(.columnsWidth, default: d.columnsWidth)
   }
 }
 
@@ -516,22 +481,13 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    let defaults = WorkspacesConfig()
-    icons = try values.decodeIfPresent([String: String].self, forKey: .icons) ?? defaults.icons
-    names =
-      try values.decodeIfPresent([String].self, forKey: .names)
-      ?? defaults.names
-    defaultName =
-      try values.decodeIfPresent(String.self, forKey: .defaultName)
-      ?? names.first
-    monitors =
-      try values.decodeIfPresent([String: Int].self, forKey: .monitors)
-      ?? defaults.monitors
-    monitorIDs =
-      try values.decodeIfPresent([String: String].self, forKey: .monitorIDs)
-      ?? defaults.monitorIDs
-    showNameOnSwitch =
-      try values.decodeIfPresent(Bool.self, forKey: .showNameOnSwitch) ?? defaults.showNameOnSwitch
+    let d = WorkspacesConfig()
+    icons = try values.decode(.icons, default: d.icons)
+    names = try values.decode(.names, default: d.names)
+    defaultName = try values.decode(.defaultName, default: names.first)
+    monitors = try values.decode(.monitors, default: d.monitors)
+    monitorIDs = try values.decode(.monitorIDs, default: d.monitorIDs)
+    showNameOnSwitch = try values.decode(.showNameOnSwitch, default: d.showNameOnSwitch)
   }
 }
 

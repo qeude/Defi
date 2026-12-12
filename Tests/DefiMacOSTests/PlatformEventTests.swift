@@ -19,6 +19,10 @@ private final class TestAXElement: @unchecked Sendable {
 }
 
 struct PlatformEventTests {
+  private func makeEngine() -> SnapshotEngine {
+    SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+  }
+
   @Test @NavigationActor
   func fullscreenRetiresQueuedFrameAndCursorCompletionsEvenWithIdleWriter() {
     let platform = MacOSPlatform()
@@ -37,12 +41,9 @@ struct PlatformEventTests {
   func navigationSupersedesOlderFocusRecoveryButKeepsCompletedEchoSuppression() {
     let platform = MacOSPlatform()
     let window = WindowID(rawValue: 7)
+    let now = ProcessInfo.processInfo.systemUptime
     platform.internalFocusSuppressions[window] = InternalFocusSuppression(
-      requestID: 1,
-      deadline: ProcessInfo.processInfo.systemUptime + 2,
-      maximumInputTimestamp: 0,
-      completedAt: ProcessInfo.processInfo.systemUptime
-    )
+      requestID: 1, deadline: now + 2, maximumInputTimestamp: 0, completedAt: now)
     let olderRequestGeneration = platform.focusRecoveryIntentGeneration
     platform.supersedeFocusRecovery()
     #expect(olderRequestGeneration != platform.focusRecoveryIntentGeneration)
@@ -258,192 +259,100 @@ struct PlatformEventTests {
     tracker.recordApplicationActivation(processID: 20, at: 10)
     tracker.record(timestamp: 10.1)
     #expect(tracker.snapshot.latestCapturedCommandTimestamp == 0)
-    #expect(nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: false,
-      applicationActivationTimestamp: 10,
-      latestCommandInputTimestamp: tracker.snapshot.latestCapturedCommandTimestamp
-    ))
-
+    #expect(nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: false,
+      leftMouseButtonDown: false, mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: false,
+      applicationActivationTimestamp: 10, latestCommandInputTimestamp: tracker.snapshot.latestCapturedCommandTimestamp))
     tracker.recordCapturedCommand(at: 10.2)
-    let latestCommandInputTimestamp = tracker.snapshot.latestCapturedCommandTimestamp
-    #expect(latestCommandInputTimestamp == 10.2)
-    let keyboardFocusIntentCurrent = keyboardFocusIntentIsCurrent(
-      keyboardFocusIntentTimestamp: 10,
-      latestCommandInputTimestamp: latestCommandInputTimestamp
-    )
-    #expect(!nativeFocusMutationIsReady(
-      nativeFocusChanged: true,
-      mouseInteractionEnded: false,
-      leftMouseButtonDown: false,
-      mouseReleaseFocusIntentCurrent: false,
-      keyboardFocusIntentCurrent: keyboardFocusIntentCurrent,
-      applicationActivationTimestamp: 10,
-      latestCommandInputTimestamp: latestCommandInputTimestamp
-    ))
+    let latestCommand = tracker.snapshot.latestCapturedCommandTimestamp
+    #expect(latestCommand == 10.2)
+    let keyboardCurrent = keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 10, latestCommandInputTimestamp: latestCommand)
+    #expect(!nativeFocusMutationIsReady(nativeFocusChanged: true, mouseInteractionEnded: false,
+      leftMouseButtonDown: false, mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: keyboardCurrent,
+      applicationActivationTimestamp: 10, latestCommandInputTimestamp: latestCommand))
   }
 
   @Test(arguments: [nil, 13.0] as [TimeInterval?])
   func onlyDirectClickOnSuppressedTargetOverridesItsActivationEcho(completedAt: TimeInterval?) {
     let tracker = UserInputTracker()
-    let suppression = InternalFocusSuppression(
-      requestID: 1, deadline: 30, maximumInputTimestamp: 10, completedAt: completedAt
-    )
+    let suppression = InternalFocusSuppression(requestID: 1, deadline: 30, maximumInputTimestamp: 10, completedAt: completedAt)
+    let consumes = { (activation: Bool) in
+      internalFocusSuppressionConsumesEvent(suppression, suppressedWindowID: WindowID(rawValue: 2),
+        latestFocusIntent: tracker.snapshot.latestFocusIntent, applicationActivation: activation)
+    }
     tracker.record(timestamp: 11, focusIntent: .mouse(windowID: WindowID(rawValue: 1)))
-    #expect(internalFocusSuppressionConsumesEvent(
-      suppression, suppressedWindowID: WindowID(rawValue: 2),
-      latestFocusIntent: tracker.snapshot.latestFocusIntent,
-      applicationActivation: true
-    ))
-    #expect(internalFocusSuppressionConsumesEvent(
-      suppression, suppressedWindowID: WindowID(rawValue: 2),
-      latestFocusIntent: tracker.snapshot.latestFocusIntent
-    ))
+    #expect(consumes(true))
+    #expect(consumes(false))
     tracker.record(timestamp: 12, focusIntent: .mouse(windowID: WindowID(rawValue: 2)))
-    #expect(internalFocusSuppressionConsumesEvent(
-      suppression, suppressedWindowID: WindowID(rawValue: 2),
-      latestFocusIntent: tracker.snapshot.latestFocusIntent,
-      applicationActivation: true
-    ) == false)
+    #expect(!consumes(true))
     tracker.consumeFocusIntent(at: 12)
-    #expect(internalFocusSuppressionConsumesEvent(
-      suppression, suppressedWindowID: WindowID(rawValue: 2),
-      latestFocusIntent: tracker.snapshot.latestFocusIntent,
-      applicationActivation: true
-    ))
+    #expect(consumes(true))
   }
 
   @Test
   func desktopSessionOnlyReactivatesAfterEveryWakeSignal() {
     var normalizer = DesktopSessionEventNormalizer()
-
-    #expect(normalizer.consume(.sessionDidResignActive) == .becameInactive)
-    #expect(normalizer.consume(.screensDidSleep) == nil)
-    #expect(normalizer.consume(.screensDidWake) == nil)
-    #expect(normalizer.consume(.sessionDidBecomeActive) == .becameActive)
-    #expect(normalizer.consume(.sessionDidBecomeActive) == nil)
+    let events: [DesktopSessionEvent] = [.sessionDidResignActive, .screensDidSleep, .screensDidWake, .sessionDidBecomeActive, .sessionDidBecomeActive]
+    #expect(events.map { normalizer.consume($0) } == [.becameInactive, nil, nil, .becameActive, nil])
   }
 
   @Test
   func systemWakeDoesNotReactivateBeforeSleepingScreensWake() {
     var normalizer = DesktopSessionEventNormalizer()
-
-    #expect(normalizer.consume(.willSleep) == .becameInactive)
-    #expect(normalizer.consume(.screensDidSleep) == nil)
-    #expect(normalizer.consume(.didWake) == nil)
-    #expect(normalizer.consume(.screensDidWake) == .becameActive)
+    let events: [DesktopSessionEvent] = [.willSleep, .screensDidSleep, .didWake, .screensDidWake]
+    #expect(events.map { normalizer.consume($0) } == [.becameInactive, nil, nil, .becameActive])
   }
 
   @Test @MainActor
   func workspaceSessionNotificationsUseTheNormalizedSequence() {
     var changes: [DesktopSessionActivityChange] = []
-    let monitor = PlatformEventMonitor(
-      handler: { _, _ in },
-      desktopSessionHandler: { changes.append($0) },
-      desktopSessionStateProvider: { .active }
-    )
+    let monitor = PlatformEventMonitor(handler: { _, _ in }, desktopSessionHandler: { changes.append($0) },
+      desktopSessionStateProvider: { .active })
     monitor.start()
     defer { monitor.stop() }
-
     let center = NSWorkspace.shared.notificationCenter
-    center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-    center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
-    center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
-    center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
-
+    for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification,
+      NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+      center.post(name: name, object: nil)
+    }
     #expect(changes == [.becameInactive, .becameActive])
   }
 
   @Test @MainActor
   func inactiveStartupPausesUntilTheMissingWakeSignalArrives() {
     var changes: [DesktopSessionActivityChange] = []
-    let monitor = PlatformEventMonitor(
-      handler: { _, _ in },
-      desktopSessionHandler: { changes.append($0) },
-      desktopSessionStateProvider: {
-        DesktopSessionState(
-          systemAwake: true,
-          screensAwake: false,
-          sessionActive: true
-        )
-      }
-    )
+    let monitor = PlatformEventMonitor(handler: { _, _ in }, desktopSessionHandler: { changes.append($0) },
+      desktopSessionStateProvider: { DesktopSessionState(systemAwake: true, screensAwake: false, sessionActive: true) })
     monitor.start()
     defer { monitor.stop() }
-
     #expect(changes == [.becameInactive])
-
-    NSWorkspace.shared.notificationCenter.post(
-      name: NSWorkspace.screensDidWakeNotification,
-      object: nil
-    )
-
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
     #expect(changes == [.becameInactive, .becameActive])
   }
 
   @Test
   func preparedAXRelationshipsResolveTransientOwners() {
-    let ownerID = WindowID(rawValue: 1)
-    let parentChildID = WindowID(rawValue: 2)
-    let sheetChildID = WindowID(rawValue: 3)
-    let owner = AXUIElementCreateApplication(101)
-    let parentChild = AXUIElementCreateApplication(102)
-    let sheetChild = AXUIElementCreateApplication(103)
-
-    #expect(
-      transientOwnerWindowIDsFromPreparedRelationships(
-        elements: [
-          ownerID: owner,
-          parentChildID: parentChild,
-          sheetChildID: sheetChild,
-        ],
-        parents: [parentChildID: owner],
-        sheets: [ownerID: [sheetChild]]
-      ) == [parentChildID: ownerID, sheetChildID: ownerID]
-    )
+    let ownerID = WindowID(rawValue: 1), parentChildID = WindowID(rawValue: 2), sheetChildID = WindowID(rawValue: 3)
+    let owner = AXUIElementCreateApplication(101), parentChild = AXUIElementCreateApplication(102), sheetChild = AXUIElementCreateApplication(103)
+    #expect(transientOwnerWindowIDsFromPreparedRelationships(
+      elements: [ownerID: owner, parentChildID: parentChild, sheetChildID: sheetChild],
+      parents: [parentChildID: owner], sheets: [ownerID: [sheetChild]]
+    ) == [parentChildID: ownerID, sheetChildID: ownerID])
   }
 
   @Test
   func forceTiledWindowIsAnOwnerCandidateWithoutPreparedRelationship() {
-    let childID = WindowID(rawValue: 1)
-    let unrelatedID = WindowID(rawValue: 2)
-    let child = Window(
-      id: childID,
-      appID: "app",
-      title: "Panel",
-      frame: Rect(x: 0, y: 0, width: 500, height: 700),
-      forceTiling: true
-    )
-    let unrelated = Window(
-      id: unrelatedID,
-      appID: "app",
-      title: "Window",
-      frame: Rect(x: 0, y: 0, width: 500, height: 700)
-    )
-
-    #expect(
-      transientOwnerResolutionCandidateIDs(
-        windows: [child, unrelated],
-        relationshipChildIDs: []
-      ) == [childID]
-    )
+    let childID = WindowID(rawValue: 1), frame = Rect(x: 0, y: 0, width: 500, height: 700)
+    let child = Window(id: childID, appID: "app", title: "Panel", frame: frame, forceTiling: true)
+    let unrelated = Window(id: WindowID(rawValue: 2), appID: "app", title: "Window", frame: frame)
+    #expect(transientOwnerResolutionCandidateIDs(windows: [child, unrelated], relationshipChildIDs: []) == [childID])
   }
 
   @Test
   func topologyEventsRevalidateTransientOwnersFromAffectedProcesses() {
-    let affectedChild = WindowID(rawValue: 1)
-    let unaffectedChild = WindowID(rawValue: 2)
-
-    #expect(
-      transientOwnerWindowIDsToRevalidate(
-        candidateIDs: [affectedChild, unaffectedChild],
-        processIDs: [affectedChild: 100, unaffectedChild: 200],
-        topologyProcessIDs: [100]
-      ) == [affectedChild]
-    )
+    let affected = WindowID(rawValue: 1), unaffected = WindowID(rawValue: 2)
+    #expect(transientOwnerWindowIDsToRevalidate(
+      candidateIDs: [affected, unaffected], processIDs: [affected: 100, unaffected: 200], topologyProcessIDs: [100]
+    ) == [affected])
   }
 
   @Test
@@ -622,318 +531,113 @@ struct PlatformEventTests {
 
   @Test
   func focusedExplicitTargetSkipsNoOpNativeWrite() {
-    #expect(
-      specificWindowFocusWriteIsRequired(
-        requested: true,
-        validatesCurrentFocus: false,
-        targetIsFocused: true
-      ) == false
-    )
-    #expect(
-      specificWindowFocusWriteIsRequired(
-        requested: true,
-        validatesCurrentFocus: false,
-        targetIsFocused: false
-      )
-    )
+    #expect(!specificWindowFocusWriteIsRequired(requested: true, validatesCurrentFocus: false, targetIsFocused: true))
+    #expect(specificWindowFocusWriteIsRequired(requested: true, validatesCurrentFocus: false, targetIsFocused: false))
   }
 
   @Test
   func nativeFocusFastPathRequiresKeyboardFocus() {
     var consultedApplication = false
-    #expect(
-      targetWindowFocusIsConfirmed(true) {
-        consultedApplication = true
-        return false
-      }
-    )
-    #expect(consultedApplication == false)
-    #expect(
-      targetWindowFocusIsConfirmed(false) { true }
-    )
-    #expect(
-      targetWindowFocusIsConfirmed(nil) { false } == false
-    )
+    #expect(targetWindowFocusIsConfirmed(true) { consultedApplication = true; return false })
+    #expect(!consultedApplication)
+    #expect(targetWindowFocusIsConfirmed(false) { true })
+    #expect(!targetWindowFocusIsConfirmed(nil) { false })
   }
 
   @Test
   func staleGuardedFocusReportsMutationForRecovery() {
-    #expect(
-      resolvedNativeFocusResult(
-        mutationApplied: true,
-        generationCurrent: true,
-        inputCurrent: false,
-        cancelled: true,
-        focusSucceeded: true
-      ) == .cancelledAfterInputMutation
-    )
-    #expect(
-      resolvedNativeFocusResult(
-        mutationApplied: true,
-        generationCurrent: false,
-        inputCurrent: false,
-        cancelled: true,
-        focusSucceeded: true
-      ) == .supersededAfterMutation
-    )
+    #expect(resolvedNativeFocusResult(mutationApplied: true, generationCurrent: true, inputCurrent: false,
+      cancelled: true, focusSucceeded: true) == .cancelledAfterInputMutation)
+    #expect(resolvedNativeFocusResult(mutationApplied: true, generationCurrent: false, inputCurrent: false,
+      cancelled: true, focusSucceeded: true) == .supersededAfterMutation)
   }
 
   @Test
   func supersededMutationTransfersRecoveryToUnmutatedReplacement() throws {
-    let originalRecovery = NativeFocusRecoveryRequest(
-      timestamp: 10,
-      excludingWindowID: WindowID(rawValue: 2),
-      excludingProcessID: 20,
-      fallback: NativeFocusRecoveryFallback(
-        windowID: WindowID(rawValue: 1),
-        processID: 10
-      )
-    )
-    let transferred = transferredNativeFocusRecovery(
-      carried: nil,
-      request: originalRecovery,
-      result: .supersededAfterMutation,
-      generationCurrent: false
-    )
-    #expect(transferred.carried == originalRecovery)
+    let original = NativeFocusRecoveryRequest(timestamp: 10, excludingWindowID: WindowID(rawValue: 2),
+      excludingProcessID: 20, fallback: NativeFocusRecoveryFallback(windowID: WindowID(rawValue: 1), processID: 10))
+    let transferred = transferredNativeFocusRecovery(carried: nil, request: original,
+      result: .supersededAfterMutation, generationCurrent: false)
+    #expect(transferred.carried == original)
     #expect(transferred.recovery == nil)
-
-    let replacement = transferredNativeFocusRecovery(
-      carried: transferred.carried,
-      request: NativeFocusRecoveryRequest(
-        timestamp: 11,
-        excludingWindowID: WindowID(rawValue: 3),
-        excludingProcessID: 30,
-        fallback: nil
-      ),
-      result: .cancelled,
-      generationCurrent: true
-    )
+    let replacement = transferredNativeFocusRecovery(carried: transferred.carried,
+      request: NativeFocusRecoveryRequest(timestamp: 11, excludingWindowID: WindowID(rawValue: 3),
+        excludingProcessID: 30, fallback: nil),
+      result: .cancelled, generationCurrent: true)
     #expect(replacement.carried == nil)
-    #expect(replacement.recovery == originalRecovery)
-
-    let failedReplacement = transferredNativeFocusRecovery(
-      carried: originalRecovery,
-      request: nil,
-      result: .failedAfterMutation,
-      generationCurrent: true
-    )
+    #expect(replacement.recovery == original)
+    let failedReplacement = transferredNativeFocusRecovery(carried: original, request: nil,
+      result: .failedAfterMutation, generationCurrent: true)
     #expect(failedReplacement.carried == nil)
-    #expect(failedReplacement.recovery == originalRecovery)
+    #expect(failedReplacement.recovery == original)
   }
 
   @Test
   func failedMutationRecoveryUsesFallbackWithoutNewerInput() throws {
-    let original = NativeFocusRecoveryRequest(
-      timestamp: 10,
-      excludingWindowID: WindowID(rawValue: 2),
-      excludingProcessID: 20,
-      fallback: NativeFocusRecoveryFallback(
-        windowID: WindowID(rawValue: 1),
-        processID: 10
-      )
-    )
-    let request = try #require(
-      nativeFocusRecoveryRequestForCompletion(
-        original,
-        result: .failedAfterMutation,
-        explicitFallback: nil
-      )
-    )
-
+    let original = NativeFocusRecoveryRequest(timestamp: 10, excludingWindowID: WindowID(rawValue: 2),
+      excludingProcessID: 20, fallback: NativeFocusRecoveryFallback(windowID: WindowID(rawValue: 1), processID: 10))
+    let request = try #require(nativeFocusRecoveryRequestForCompletion(original, result: .failedAfterMutation, explicitFallback: nil))
     #expect(request.fallback == original.fallback)
     #expect(request.fallbackOnlyIfNoNewerInput)
-    #expect(
-      transferredNativeFocusRecovery(
-        carried: nil,
-        request: request,
-        result: .failedAfterMutation,
-        generationCurrent: true
-      ).recovery == request
-    )
-
+    #expect(transferredNativeFocusRecovery(carried: nil, request: request, result: .failedAfterMutation,
+      generationCurrent: true).recovery == request)
     // A command keeps its requested selection after a failure (issue #210): native focus
     // returns to the window it left only for newer input, never on its own.
-    let kept = try #require(
-      nativeFocusRecoveryRequestForCompletion(
-        NativeFocusRecoveryRequest(
-          timestamp: 10, excludingWindowID: WindowID(rawValue: 2), excludingProcessID: 20,
-          fallback: original.fallback, restoresFallbackOnFailure: false
-        ),
-        result: .failedAfterMutation,
-        explicitFallback: nil
-      )
-    )
+    let kept = try #require(nativeFocusRecoveryRequestForCompletion(
+      NativeFocusRecoveryRequest(timestamp: 10, excludingWindowID: WindowID(rawValue: 2), excludingProcessID: 20,
+        fallback: original.fallback, restoresFallbackOnFailure: false),
+      result: .failedAfterMutation, explicitFallback: nil))
     #expect(kept.fallback == original.fallback)
     #expect(nativeFocusRecoveryFallbackTarget(kept, latestEventTimestamp: 10) == nil)
-    #expect(nativeFocusRecoveryFallbackTarget(request, latestEventTimestamp: 10)?.windowID
-      == WindowID(rawValue: 1))
+    #expect(nativeFocusRecoveryFallbackTarget(request, latestEventTimestamp: 10)?.windowID == WindowID(rawValue: 1))
     #expect(nativeFocusRecoveryFallbackTarget(request, latestEventTimestamp: 11) == nil)
   }
 
   @Test
   func failedActivationDoesNotReportAnUnappliedMutation() {
-    #expect(
-      focusMutationStateAfterActivation(
-        priorMutationApplied: false,
-        activationSucceeded: false
-      ) == false)
-    #expect(
-      focusMutationStateAfterActivation(
-        priorMutationApplied: true,
-        activationSucceeded: false
-      )
-    )
-    #expect(
-      focusMutationStateAfterActivation(
-        priorMutationApplied: false,
-        activationSucceeded: true
-      )
-    )
+    #expect(!focusMutationStateAfterActivation(priorMutationApplied: false, activationSucceeded: false))
+    #expect(focusMutationStateAfterActivation(priorMutationApplied: true, activationSucceeded: false))
+    #expect(focusMutationStateAfterActivation(priorMutationApplied: false, activationSucceeded: true))
   }
 
   @Test
   func pointerCancellationCannotCancelANewerFocusRequest() {
-    #expect(
-      focusRequestCanBeCancelled(
-        requestGeneration: 4,
-        latestGeneration: 4,
-        pendingGeneration: nil,
-        activeGeneration: 4
-      )
-    )
-    #expect(
-      focusRequestCanBeCancelled(
-        requestGeneration: 4,
-        latestGeneration: 4,
-        pendingGeneration: 4,
-        activeGeneration: nil
-      )
-    )
-    #expect(
-      focusRequestCanBeCancelled(
-        requestGeneration: 4,
-        latestGeneration: 5,
-        pendingGeneration: nil,
-        activeGeneration: 5
-      ) == false)
+    #expect(focusRequestCanBeCancelled(requestGeneration: 4, latestGeneration: 4, pendingGeneration: nil, activeGeneration: 4))
+    #expect(focusRequestCanBeCancelled(requestGeneration: 4, latestGeneration: 4, pendingGeneration: 4, activeGeneration: nil))
+    #expect(!focusRequestCanBeCancelled(requestGeneration: 4, latestGeneration: 5, pendingGeneration: nil, activeGeneration: 5))
   }
 
   @Test
   func abandonedFocusClearsOnlyItsOwnUnmutatedSuppression() {
-    let current = InternalFocusSuppression(
-      requestID: 7,
-      deadline: 20,
-      maximumInputTimestamp: 10
-    )
-
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .completedWithoutMutation
-      ) == nil
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .cancelled
-      ) == nil
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .failed
-      ) == current
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 6,
-        result: .cancelled
-      ) == current
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .supersededAfterMutation
-      ) == current
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .cancelledAfterMutation
-      ) == current
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .cancelledAfterInputMutation
-      ) == current
-    )
-    #expect(
-      internalFocusSuppressionAfterCompletion(
-        current,
-        requestID: 7,
-        result: .failedAfterMutation
-      ) == current
-    )
+    let current = InternalFocusSuppression(requestID: 7, deadline: 20, maximumInputTimestamp: 10)
+    for result: NativeFocusResult in [.completedWithoutMutation, .cancelled] {
+      #expect(internalFocusSuppressionAfterCompletion(current, requestID: 7, result: result) == nil)
+    }
+    let retained: [(UInt64, NativeFocusResult)] = [
+      (7, .failed), (6, .cancelled), (7, .supersededAfterMutation), (7, .cancelledAfterMutation),
+      (7, .cancelledAfterInputMutation), (7, .failedAfterMutation),
+    ]
+    for (requestID, result) in retained {
+      #expect(internalFocusSuppressionAfterCompletion(current, requestID: requestID, result: result) == current)
+    }
   }
 
   @Test
   func supersededSuppressionConsumesOnlyThroughReplacementInput() {
-    let original = InternalFocusSuppression(
-      requestID: 7,
-      deadline: 20,
-      maximumInputTimestamp: 10
-    )
-    let extended = extendingInternalFocusSuppression(
-      original,
-      through: 12,
-      deadline: 22
-    )
-
+    let original = InternalFocusSuppression(requestID: 7, deadline: 20, maximumInputTimestamp: 10)
+    let extended = extendingInternalFocusSuppression(original, through: 12, deadline: 22)
     #expect(extended.maximumInputTimestamp == 12)
     #expect(extended.deadline == 22)
-    #expect(
-      internalFocusSuppressionConsumesEvent(
-        extended,
-        suppressedWindowID: WindowID(rawValue: 2),
-        latestFocusIntent: .init(
-          timestamp: 12,
-          source: .mouse(windowID: WindowID(rawValue: 3))
-        )
-      ) == true
-    )
-    #expect(
-      internalFocusSuppressionConsumesEvent(
-        extended,
-        suppressedWindowID: WindowID(rawValue: 2),
-        latestFocusIntent: .init(
-          timestamp: 13,
-          source: .mouse(windowID: WindowID(rawValue: 2))
-        )
-      ) == false
-    )
-    #expect(
-      internalFocusSuppressionConsumesEvent(
-        extended,
-        suppressedWindowID: WindowID(rawValue: 2),
-        latestFocusIntent: nil
-      ) == true
-    )
-    #expect(
-      internalFocusSuppressionConsumesEvent(
-        extended,
-        suppressedWindowID: WindowID(rawValue: 2),
-        latestFocusIntent: .init(timestamp: 13, source: .keyboard)
-      ) == false
-    )
+    let cases: [(UserInputTracker.FocusIntent?, Bool)] = [
+      (.init(timestamp: 12, source: .mouse(windowID: WindowID(rawValue: 3))), true),
+      (.init(timestamp: 13, source: .mouse(windowID: WindowID(rawValue: 2))), false),
+      (nil, true),
+      (.init(timestamp: 13, source: .keyboard), false),
+    ]
+    for (intent, expected) in cases {
+      #expect(internalFocusSuppressionConsumesEvent(extended, suppressedWindowID: WindowID(rawValue: 2),
+        latestFocusIntent: intent) == expected)
+    }
   }
 
   @Test
@@ -956,22 +660,10 @@ struct PlatformEventTests {
     let timestamp: Double
     var focusIntent: UserInputTracker.FocusIntentSource?
     var closeIntent = false
-
-    static func close(_ timestamp: Double) -> Self {
-      Self(timestamp: timestamp, closeIntent: true)
-    }
-
-    static func keyboard(_ timestamp: Double) -> Self {
-      Self(timestamp: timestamp, focusIntent: .keyboard)
-    }
-
-    static func mouse(_ timestamp: Double, window: WindowID?) -> Self {
-      Self(timestamp: timestamp, focusIntent: .mouse(windowID: window))
-    }
-
-    static func input(_ timestamp: Double) -> Self {
-      Self(timestamp: timestamp)
-    }
+    static func close(_ timestamp: Double) -> Self { Self(timestamp: timestamp, closeIntent: true) }
+    static func keyboard(_ timestamp: Double) -> Self { Self(timestamp: timestamp, focusIntent: .keyboard) }
+    static func mouse(_ timestamp: Double, window: WindowID?) -> Self { Self(timestamp: timestamp, focusIntent: .mouse(windowID: window)) }
+    static func input(_ timestamp: Double) -> Self { Self(timestamp: timestamp) }
   }
 
   struct TopologyInputCase: CustomTestStringConvertible, Sendable {
@@ -980,69 +672,35 @@ struct PlatformEventTests {
     var topologyAfterEventCount: Int?
     var removedWindowIDs: Set<WindowID> = []
     let inputOccurredAfterTopology: Bool
-
     var testDescription: String { name }
   }
 
   static let topologyInputCases = [
-    TopologyInputCase(
-      name: "command-tab after close wins before topology notification",
-      events: [.close(20), .keyboard(21)],
-      inputOccurredAfterTopology: true
-    ),
-    TopologyInputCase(
-      name: "command-tab between two closes still wins first removal reconciliation",
-      events: [.close(20), .keyboard(21), .close(22)],
-      topologyAfterEventCount: 1,
-      inputOccurredAfterTopology: true
-    ),
-    TopologyInputCase(
-      name: "mouse click after close wins before topology notification",
+    TopologyInputCase(name: "command-tab after close wins before topology notification",
+      events: [.close(20), .keyboard(21)], inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "command-tab between two closes still wins first removal reconciliation",
+      events: [.close(20), .keyboard(21), .close(22)], topologyAfterEventCount: 1, inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "mouse click after close wins before topology notification",
       events: [.close(20), .mouse(21, window: WindowID(rawValue: 30))],
-      removedWindowIDs: [WindowID(rawValue: 10)],
-      inputOccurredAfterTopology: true
-    ),
-    TopologyInputCase(
-      name: "unresolved background click after close wins before topology notification",
+      removedWindowIDs: [WindowID(rawValue: 10)], inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "unresolved background click after close wins before topology notification",
       events: [.close(20), .mouse(21, window: nil)],
-      removedWindowIDs: [WindowID(rawValue: 10)],
-      inputOccurredAfterTopology: true
-    ),
-    TopologyInputCase(
-      name: "close button click does not masquerade as focus intent",
+      removedWindowIDs: [WindowID(rawValue: 10)], inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "close button click does not masquerade as focus intent",
       events: [.mouse(20, window: WindowID(rawValue: 10))],
-      removedWindowIDs: [WindowID(rawValue: 10)],
-      inputOccurredAfterTopology: false
-    ),
-    TopologyInputCase(
-      name: "input after removed window click cancels removal focus recovery",
-      events: [.mouse(20, window: WindowID(rawValue: 10)), .input(21)],
-      topologyAfterEventCount: 1,
-      removedWindowIDs: [WindowID(rawValue: 10)],
-      inputOccurredAfterTopology: true
-    ),
-    TopologyInputCase(
-      name: "close intent does not masquerade as explicit focus",
-      events: [.keyboard(19), .close(20)],
-      inputOccurredAfterTopology: false
-    ),
-    TopologyInputCase(
-      name: "consecutive close intents remain one removal transaction",
-      events: [.close(20), .close(21)],
-      topologyAfterEventCount: 1,
-      removedWindowIDs: [WindowID(rawValue: 10), WindowID(rawValue: 11)],
-      inputOccurredAfterTopology: false
-    ),
-    TopologyInputCase(
-      name: "consecutive close button clicks on removed windows remain one transaction",
-      events: [
-        .mouse(20, window: WindowID(rawValue: 10)),
-        .mouse(21, window: WindowID(rawValue: 11)),
-      ],
-      topologyAfterEventCount: 1,
-      removedWindowIDs: [WindowID(rawValue: 10), WindowID(rawValue: 11)],
-      inputOccurredAfterTopology: false
-    ),
+      removedWindowIDs: [WindowID(rawValue: 10)], inputOccurredAfterTopology: false),
+    TopologyInputCase(name: "input after removed window click cancels removal focus recovery",
+      events: [.mouse(20, window: WindowID(rawValue: 10)), .input(21)], topologyAfterEventCount: 1,
+      removedWindowIDs: [WindowID(rawValue: 10)], inputOccurredAfterTopology: true),
+    TopologyInputCase(name: "close intent does not masquerade as explicit focus",
+      events: [.keyboard(19), .close(20)], inputOccurredAfterTopology: false),
+    TopologyInputCase(name: "consecutive close intents remain one removal transaction",
+      events: [.close(20), .close(21)], topologyAfterEventCount: 1,
+      removedWindowIDs: [WindowID(rawValue: 10), WindowID(rawValue: 11)], inputOccurredAfterTopology: false),
+    TopologyInputCase(name: "consecutive close button clicks on removed windows remain one transaction",
+      events: [.mouse(20, window: WindowID(rawValue: 10)), .mouse(21, window: WindowID(rawValue: 11))],
+      topologyAfterEventCount: 1, removedWindowIDs: [WindowID(rawValue: 10), WindowID(rawValue: 11)],
+      inputOccurredAfterTopology: false),
   ]
 
   @Test(arguments: topologyInputCases)
@@ -1050,93 +708,40 @@ struct PlatformEventTests {
     let tracker = UserInputTracker()
     var topologyInputTimestamp: Double?
     for (index, event) in scenario.events.enumerated() {
-      tracker.record(
-        timestamp: event.timestamp,
-        focusIntent: event.focusIntent,
-        closeIntent: event.closeIntent
-      )
-      if index + 1 == scenario.topologyAfterEventCount {
-        topologyInputTimestamp = tracker.latestEventTimestamp
-      }
+      tracker.record(timestamp: event.timestamp, focusIntent: event.focusIntent, closeIntent: event.closeIntent)
+      if index + 1 == scenario.topologyAfterEventCount { topologyInputTimestamp = tracker.latestEventTimestamp }
     }
     let input = tracker.snapshot
-
-    #expect(
-      userInputOccurredAfterWindowTopology(
-        topologyInputTimestamp: topologyInputTimestamp ?? input.latestEventTimestamp,
-        latestInputTimestamp: input.latestEventTimestamp,
-        latestFocusIntent: input.latestFocusIntent,
-        latestCloseIntentTimestamp: input.latestCloseIntent,
-        removedWindowIDs: scenario.removedWindowIDs
-      ) == scenario.inputOccurredAfterTopology
-    )
+    #expect(userInputOccurredAfterWindowTopology(
+      topologyInputTimestamp: topologyInputTimestamp ?? input.latestEventTimestamp,
+      latestInputTimestamp: input.latestEventTimestamp, latestFocusIntent: input.latestFocusIntent,
+      latestCloseIntentTimestamp: input.latestCloseIntent, removedWindowIDs: scenario.removedWindowIDs
+    ) == scenario.inputOccurredAfterTopology)
   }
 
   @Test
   func newFocusPreservesCompletedSuppressionUntilItsDelayedEventArrives() {
     let windowID = WindowID(rawValue: 1)
-    let completed = InternalFocusSuppression(
-      requestID: 7,
-      deadline: 20,
-      maximumInputTimestamp: 10,
-      completedAt: 11
-    )
-
-    #expect(
-      focusSuppressionsAfterRecoveryInvalidation(
-        [windowID: completed],
-        now: 12,
-        preservingCompleted: true
-      )[windowID] == completed
-    )
-    #expect(
-      focusSuppressionsAfterRecoveryInvalidation(
-        [windowID: completed],
-        now: 12,
-        preservingCompleted: false
-      ).isEmpty
-    )
+    let completed = InternalFocusSuppression(requestID: 7, deadline: 20, maximumInputTimestamp: 10, completedAt: 11)
+    #expect(focusSuppressionsAfterRecoveryInvalidation([windowID: completed], now: 12, preservingCompleted: true)[windowID] == completed)
+    #expect(focusSuppressionsAfterRecoveryInvalidation([windowID: completed], now: 12, preservingCompleted: false).isEmpty)
   }
 
   @Test
   func guardedFocusCancelsOnlyForNewerInput() {
-    #expect(
-      guardedFocusIsCurrent(
-        latestInputTimestamp: 10,
-        maximumInputTimestamp: 10
-      )
-    )
-    #expect(
-      guardedFocusIsCurrent(
-        latestInputTimestamp: 11,
-        maximumInputTimestamp: 10
-      ) == false
-    )
+    #expect(guardedFocusIsCurrent(latestInputTimestamp: 10, maximumInputTimestamp: 10))
+    #expect(!guardedFocusIsCurrent(latestInputTimestamp: 11, maximumInputTimestamp: 10))
   }
 
-  @Test(
-    arguments: [
-      (Set<pid_t>([42]), false, pid_t?(42), true),
-      ([42], false, 7, false),
-      ([-1], false, -1, false),
-      ([], true, nil, false),
-      ([], true, 7, true),
-    ] as [(Set<pid_t>, Bool, pid_t?, Bool)]
-  )
+  @Test(arguments: [
+    (Set<pid_t>([42]), false, pid_t?(42), true), ([42], false, 7, false),
+    ([-1], false, -1, false), ([], true, nil, false), ([], true, 7, true),
+  ] as [(Set<pid_t>, Bool, pid_t?, Bool)])
   func nativeFocusEventRequiresMatchingFocusedProcess(
-    eventProcessIDs: Set<pid_t>,
-    hasUnknownEventProcess: Bool,
-    focusedProcessID: pid_t?,
-    matches: Bool
+    eventProcessIDs: Set<pid_t>, hasUnknownEventProcess: Bool, focusedProcessID: pid_t?, matches: Bool
   ) {
-    #expect(
-      nativeFocusEventMatchesTarget(
-        eventPending: true,
-        eventProcessIDs: eventProcessIDs,
-        hasUnknownEventProcess: hasUnknownEventProcess,
-        focusedProcessID: focusedProcessID
-      ) == matches
-    )
+    #expect(nativeFocusEventMatchesTarget(eventPending: true, eventProcessIDs: eventProcessIDs,
+      hasUnknownEventProcess: hasUnknownEventProcess, focusedProcessID: focusedProcessID) == matches)
   }
 
   @Test
@@ -1237,11 +842,9 @@ struct PlatformEventTests {
     let tracker = UserInputTracker()
     tracker.record(timestamp: 10, focusIntent: .keyboard)
     tracker.invalidate(at: 10)
-
     #expect(tracker.latestEventTimestamp > 10)
     #expect(tracker.snapshot.latestFocusIntent == nil)
     #expect(tracker.focusRecoveryTarget(after: 10) == nil)
-
     let pointerTracker = PointerMotionTracker()
     pointerTracker.record(timestamp: 10)
     pointerTracker.invalidate(at: 10)
@@ -1252,47 +855,34 @@ struct PlatformEventTests {
   func acceptedKeyboardFocusConsumesItsIntent() {
     let tracker = UserInputTracker()
     tracker.record(timestamp: 21, focusIntent: .keyboard)
-
     tracker.consumeFocusIntent(at: 21)
-
     #expect(tracker.snapshot.latestFocusIntent == nil)
     #expect(tracker.latestEventTimestamp == 21)
   }
 
   @Test
   func globalMouseFallbackRetainsTargetWindowIdentity() {
-    #expect(
-      mouseFocusIntentWindowID(rawWindowID: 42)
-        == WindowID(rawValue: 42)
-    )
+    #expect(mouseFocusIntentWindowID(rawWindowID: 42) == WindowID(rawValue: 42))
     #expect(mouseFocusIntentWindowID(rawWindowID: 0) == nil)
   }
 
   @Test
   func primaryMouseButtonDownCreatesFocusIntent() {
-    let windowID = WindowID(rawValue: 42)
-
-    #expect(
-      mouseFocusIntent(eventType: .leftMouseDown, rawWindowID: 42)
-        == .mouse(windowID: windowID)
-    )
-    #expect(mouseFocusIntent(eventType: .rightMouseDown, rawWindowID: 42) == nil)
-    #expect(mouseFocusIntent(eventType: .otherMouseDown, rawWindowID: 42) == nil)
-    #expect(mouseFocusIntent(eventType: .scrollWheel, rawWindowID: 42) == nil)
+    #expect(mouseFocusIntent(eventType: .leftMouseDown, rawWindowID: 42) == .mouse(windowID: WindowID(rawValue: 42)))
+    for type: CGEventType in [.rightMouseDown, .otherMouseDown, .scrollWheel] {
+      #expect(mouseFocusIntent(eventType: type, rawWindowID: 42) == nil)
+    }
   }
 
   @Test
   func momentumScrollDoesNotSupersedeKeyboardFocus() {
-    #expect(eventTracksGeneralUserInput(.scrollWheel, scrollMomentumPhase: 0))
-    #expect(eventTracksGeneralUserInput(.scrollWheel, scrollMomentumPhase: 1) == false)
-    #expect(eventTracksGeneralUserInput(.scrollWheel, scrollMomentumPhase: 2) == false)
+    #expect([0, 1, 2].map { eventTracksGeneralUserInput(.scrollWheel, scrollMomentumPhase: $0) } == [true, false, false])
   }
 
   @Test
   func pointerWindowTransitionsDeduplicateUntilReset() {
     var state = PointerWindowTransitionState()
-    let changes = [42, 42, 0, 0, 42].map { state.changed(to: $0) }
-    #expect(changes == [true, false, true, false, true])
+    #expect([42, 42, 0, 0, 42].map { state.changed(to: $0) } == [true, false, true, false, true])
     state.reset()
     let rearmed = state.changed(to: 42)
     #expect(rearmed, "A reset re-arms the transition inside the same window")
@@ -1301,8 +891,7 @@ struct PlatformEventTests {
   @Test
   func pointerMotionDeliveryIsRefreshBoundedWithATrailingDelivery() {
     func delay(at timestamp: TimeInterval, last: TimeInterval?) -> TimeInterval {
-      pointerMotionDeliveryDelay(eventTimestamp: timestamp, lastDeliveryTimestamp: last,
-        maximumFrequencyHz: 100)
+      pointerMotionDeliveryDelay(eventTimestamp: timestamp, lastDeliveryTimestamp: last, maximumFrequencyHz: 100)
     }
     #expect(delay(at: 12, last: nil) == 0)
     #expect(abs(delay(at: 12.001, last: 12) - 0.009) < 1e-9)
@@ -1315,38 +904,15 @@ struct PlatformEventTests {
 
   @Test
   func laterWindowTopologyEventRefreshesInputTimestamp() {
-    #expect(
-      updatedWindowTopologyInputTimestamp(
-        for: .windows,
-        latestInputTimestamp: 20,
-        previousTimestamp: 10
-      ) == 20
-    )
-    #expect(
-      updatedWindowTopologyInputTimestamp(
-        for: .focus,
-        latestInputTimestamp: 30,
-        previousTimestamp: 20
-      ) == 20
-    )
+    #expect(updatedWindowTopologyInputTimestamp(for: .windows, latestInputTimestamp: 20, previousTimestamp: 10) == 20)
+    #expect(updatedWindowTopologyInputTimestamp(for: .focus, latestInputTimestamp: 30, previousTimestamp: 20) == 20)
   }
 
   @Test
   func nativeFocusEventInvalidatesCachedFocusedWindow() {
     let windowID = WindowID(rawValue: 42)
-
-    #expect(
-      nativeFocusedWindowIDAfterEvent(
-        .focus,
-        cachedWindowID: windowID
-      ) == nil
-    )
-    #expect(
-      nativeFocusedWindowIDAfterEvent(
-        .frame,
-        cachedWindowID: windowID
-      ) == windowID
-    )
+    #expect(nativeFocusedWindowIDAfterEvent(.focus, cachedWindowID: windowID) == nil)
+    #expect(nativeFocusedWindowIDAfterEvent(.frame, cachedWindowID: windowID) == windowID)
     #expect(nativeFocusedWindowIDAfterEvent(.space, cachedWindowID: windowID) == windowID)
   }
 
@@ -1361,38 +927,10 @@ struct PlatformEventTests {
 
   @Test
   func unreliableCoverageImmediatelyClampsSnapshotWatchdogs() {
-    #expect(
-      boundedSnapshotRefreshDeadline(
-        current: 15,
-        now: 10,
-        interval: 0.3,
-        reset: false
-      ) == 10.3
-    )
-    #expect(
-      boundedSnapshotRefreshDeadline(
-        current: 10.1,
-        now: 10,
-        interval: 0.3,
-        reset: false
-      ) == 10.1
-    )
-    #expect(
-      boundedSnapshotRefreshDeadline(
-        current: 10.1,
-        now: 10,
-        interval: 5,
-        reset: true
-      ) == 15
-    )
-    #expect(
-      boundedSnapshotRefreshDeadline(
-        current: 9.9,
-        now: 10,
-        interval: 0.3,
-        reset: true
-      ) == 10.3
-    )
+    #expect(boundedSnapshotRefreshDeadline(current: 15, now: 10, interval: 0.3, reset: false) == 10.3)
+    #expect(boundedSnapshotRefreshDeadline(current: 10.1, now: 10, interval: 0.3, reset: false) == 10.1)
+    #expect(boundedSnapshotRefreshDeadline(current: 10.1, now: 10, interval: 5, reset: true) == 15)
+    #expect(boundedSnapshotRefreshDeadline(current: 9.9, now: 10, interval: 0.3, reset: true) == 10.3)
   }
 
   @Test
@@ -1412,17 +950,11 @@ struct PlatformEventTests {
       < windowListRefreshInterval(hasPendingShortRetry: false, reliableTopologyObservation: true))
   }
 
-
   @Test
   func partialNotificationBatchRollsBackSuccessfulRegistrations() {
     var removed: [String] = []
-
-    let registered = registerNotificationBatch(
-      notifications: ["moved", "resized"],
-      add: { $0 == "moved" ? .success : .cannotComplete },
-      remove: { removed.append($0) }
-    )
-
+    let registered = registerNotificationBatch(notifications: ["moved", "resized"],
+      add: { $0 == "moved" ? .success : .cannotComplete }, remove: { removed.append($0) })
     #expect(registered == .cannotComplete)
     #expect(removed == ["moved"])
   }
@@ -1610,101 +1142,51 @@ struct PlatformEventTests {
   @Test
   func applicationObserverIsPreparedBeforeInitialWindowDiscovery() {
     var actions: [String] = []
-
     let windows = applicationWindowsAfterPreparingTopologyObservation(
       prepareObservation: { actions.append("observe") },
-      copyWindows: {
-        actions.append("copy")
-        return []
-      }
-    )
-
+      copyWindows: { actions.append("copy"); return [] })
     #expect(actions == ["observe", "copy"])
     #expect(windows?.isEmpty == true)
   }
 
   @Test
   func topologyCoverageIncludesFirstSeenMinimizedWindows() {
-    let current = AXUIElementCreateApplication(101)
-    let minimized = AXUIElementCreateApplication(202)
-    let firstSeenMinimized = AXUIElementCreateApplication(303)
-    let unmanagedAuxiliary = AXUIElementCreateApplication(404)
-
-    let required =
-      requiredTopologyWindows(
-        applicationWindows: [
-          7: [current, minimized, firstSeenMinimized, unmanagedAuxiliary]
-        ],
-        managedWindows: [7: [current]],
-        previouslyManagedWindows: [7: [current, minimized]],
-        minimizedWindows: [7: [minimized, firstSeenMinimized]]
-      )[7] ?? []
-
+    let current = AXUIElementCreateApplication(101), minimized = AXUIElementCreateApplication(202)
+    let firstSeenMinimized = AXUIElementCreateApplication(303), unmanagedAuxiliary = AXUIElementCreateApplication(404)
+    let required = requiredTopologyWindows(
+      applicationWindows: [7: [current, minimized, firstSeenMinimized, unmanagedAuxiliary]],
+      managedWindows: [7: [current]], previouslyManagedWindows: [7: [current, minimized]],
+      minimizedWindows: [7: [minimized, firstSeenMinimized]])[7] ?? []
     #expect(required.count == 3)
-    #expect(required.contains(where: { CFEqual($0, current) }))
-    #expect(required.contains(where: { CFEqual($0, minimized) }))
-    #expect(required.contains(where: { CFEqual($0, firstSeenMinimized) }))
-    #expect(
-      required.contains(where: { CFEqual($0, unmanagedAuxiliary) }) == false
-    )
+    for element in [current, minimized, firstSeenMinimized] { #expect(required.contains { CFEqual($0, element) }) }
+    #expect(!required.contains { CFEqual($0, unmanagedAuxiliary) })
   }
 
   @Test
   func topologyCoverageRetainsUnobservedWindowUntilResolvedOrRemoved() {
-    let current = AXUIElementCreateApplication(101)
-    let minimized = AXUIElementCreateApplication(202)
-
-    let unresolved = topologyWindowsRequiringCoverage(
-      requested: [current],
-      previouslyRequired: [current, minimized],
-      observed: [current],
-      applicationWindows: [current, minimized]
-    )
-    #expect(unresolved.count == 2)
-    #expect(unresolved.contains(where: { CFEqual($0, minimized) }))
-
-    let resolved = topologyWindowsRequiringCoverage(
-      requested: [current],
-      previouslyRequired: unresolved,
-      observed: [current, minimized],
-      applicationWindows: [current, minimized]
-    )
-    #expect(resolved.count == 1)
-    #expect(resolved.contains(where: { CFEqual($0, current) }))
-
-    let removed = topologyWindowsRequiringCoverage(
-      requested: [current],
-      previouslyRequired: unresolved,
-      observed: [current],
-      applicationWindows: [current]
-    )
-    #expect(removed.count == 1)
-    #expect(removed.contains(where: { CFEqual($0, current) }))
+    let current = AXUIElementCreateApplication(101), minimized = AXUIElementCreateApplication(202)
+    let unresolved = topologyWindowsRequiringCoverage(requested: [current], previouslyRequired: [current, minimized],
+      observed: [current], applicationWindows: [current, minimized])
+    #expect(unresolved.count == 2 && unresolved.contains { CFEqual($0, minimized) })
+    let resolved = topologyWindowsRequiringCoverage(requested: [current], previouslyRequired: unresolved,
+      observed: [current, minimized], applicationWindows: [current, minimized])
+    #expect(resolved.count == 1 && resolved.contains { CFEqual($0, current) })
+    let removed = topologyWindowsRequiringCoverage(requested: [current], previouslyRequired: unresolved,
+      observed: [current], applicationWindows: [current])
+    #expect(removed.count == 1 && removed.contains { CFEqual($0, current) })
   }
 
   @Test
   func frameCoverageIncludesFirstSeenTransientGeometry() {
-    let current = AXUIElementCreateApplication(101)
-    let transient = AXUIElementCreateApplication(202)
+    let current = AXUIElementCreateApplication(101), transient = AXUIElementCreateApplication(202)
     let neverManaged = AXUIElementCreateApplication(303)
-
-    let required = frameWindowsRequiringCoverage(
-      requested: [current],
-      transientGeometry: [transient, neverManaged],
-      applicationWindows: [current, transient, neverManaged]
-    )
+    let required = frameWindowsRequiringCoverage(requested: [current], transientGeometry: [transient, neverManaged],
+      applicationWindows: [current, transient, neverManaged])
     #expect(required.count == 3)
-    #expect(required.contains(where: { CFEqual($0, current) }))
-    #expect(required.contains(where: { CFEqual($0, transient) }))
-    #expect(required.contains(where: { CFEqual($0, neverManaged) }))
-
-    let noLongerTransient = frameWindowsRequiringCoverage(
-      requested: [current],
-      transientGeometry: [],
-      applicationWindows: [current, transient, neverManaged]
-    )
-    #expect(noLongerTransient.count == 1)
-    #expect(noLongerTransient.contains(where: { CFEqual($0, current) }))
+    for element in [current, transient, neverManaged] { #expect(required.contains { CFEqual($0, element) }) }
+    let noLongerTransient = frameWindowsRequiringCoverage(requested: [current], transientGeometry: [],
+      applicationWindows: [current, transient, neverManaged])
+    #expect(noLongerTransient.count == 1 && noLongerTransient.contains { CFEqual($0, current) })
   }
 
   @Test(arguments: [true, false]) @NavigationActor
@@ -1754,7 +1236,7 @@ struct PlatformEventTests {
 
   @Test
   func applicationFactsReadDuringATerminationAreNotKept() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let alive = RunningApplicationFacts(terminated: false, regular: true, bundleIdentifier: "app", localizedName: "App")
     var reads = 0
     engine.readApplicationFacts = { processID, _ in
@@ -1770,7 +1252,7 @@ struct PlatformEventTests {
 
   @Test
   func applicationFactsStayUntilAnEventNamesTheProcess() throws {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let own = getpid()
     let other = try #require(NSWorkspace.shared.runningApplications.first { $0.processIdentifier != own })
     let first = engine.applicationFacts(own, .current, refresh: false)
@@ -1785,7 +1267,7 @@ struct PlatformEventTests {
 
   @Test
   func enhancedUserInterfaceIsReadAgainOnceAnEventNamesTheProcess() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     engine.enhancedUIByProcess = [41: false, 42: false]
     engine.recordObservation(.frame, processID: 41)
     #expect(engine.enhancedUIByProcess == [41: false, 42: false])
@@ -1802,7 +1284,7 @@ struct PlatformEventTests {
 
   @Test
   func unscopedFrameEventCannotBeNarrowedByALaterWindowEvent() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     engine.recordObservation(.frame, processID: 101)
     engine.recordObservation(.frame, processID: 101, windowID: WindowID(rawValue: 42))
     #expect(engine.consumeObservations().frameIncludesUnscopedRefresh)
@@ -1811,7 +1293,7 @@ struct PlatformEventTests {
 
   @Test(arguments: [PlatformEventKind.focus, .mainWindow])
   func ownFocusEchoLeavesTheApplicationWindowListAlone(kind: PlatformEventKind) {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeEngine()
     let focused = WindowID(rawValue: 42)
     engine.internalFocusSuppressions[focused] = InternalFocusSuppression(
       requestID: 1, deadline: .infinity, maximumInputTimestamp: 0)
@@ -1925,52 +1407,22 @@ struct PlatformEventTests {
   @Test
   func borderStackingRefreshIsLatestSelectionWins() throws {
     var state = WindowBorderStackingRefreshState()
-    let firstWindow = WindowID(rawValue: 1)
-    let secondWindow = WindowID(rawValue: 2)
-    let firstRequest = state.request(for: firstWindow)
-    let first = try #require(firstRequest)
-    let secondRequest = state.request(for: secondWindow)
-    let second = try #require(secondRequest)
-
-    #expect(state.shouldApply(first, activeWindowID: firstWindow) == false)
-    #expect(state.shouldApply(second, activeWindowID: firstWindow) == false)
+    let firstWindow = WindowID(rawValue: 1), secondWindow = WindowID(rawValue: 2)
+    let first = try #require(Optional(state.request(for: firstWindow)).flatMap { $0 })
+    let second = try #require(Optional(state.request(for: secondWindow)).flatMap { $0 })
+    #expect(!state.shouldApply(first, activeWindowID: firstWindow))
+    #expect(!state.shouldApply(second, activeWindowID: firstWindow))
     #expect(state.shouldApply(second, activeWindowID: secondWindow))
   }
 
   @Test
   func borderRevealRequiresCurrentFocusAndExactStacking() {
     let windowID = WindowID(rawValue: 1)
-    let stacking = WindowBorderStacking(
-      targetWindowID: windowID,
-      activeWindowIsFrontmost: true,
-      upperBoundWindowID: nil,
-      upperBoundLevel: nil
-    )
-
-    #expect(
-      windowBorderStackingIsReadyForReveal(
-        stacking,
-        selectedWindowID: windowID,
-        activeWindowID: windowID,
-        nativeFocusedWindowID: windowID
-      )
-    )
-    #expect(
-      windowBorderStackingIsReadyForReveal(
-        .inactive(for: windowID),
-        selectedWindowID: windowID,
-        activeWindowID: windowID,
-        nativeFocusedWindowID: windowID
-      )
-    )
-    #expect(
-      windowBorderStackingIsReadyForReveal(
-        stacking,
-        selectedWindowID: windowID,
-        activeWindowID: WindowID(rawValue: 2),
-        nativeFocusedWindowID: windowID
-      ) == false
-    )
+    let stacking = WindowBorderStacking(targetWindowID: windowID, activeWindowIsFrontmost: true,
+      upperBoundWindowID: nil, upperBoundLevel: nil)
+    #expect(windowBorderStackingIsReadyForReveal(stacking, selectedWindowID: windowID, activeWindowID: windowID, nativeFocusedWindowID: windowID))
+    #expect(windowBorderStackingIsReadyForReveal(.inactive(for: windowID), selectedWindowID: windowID, activeWindowID: windowID, nativeFocusedWindowID: windowID))
+    #expect(!windowBorderStackingIsReadyForReveal(stacking, selectedWindowID: windowID, activeWindowID: WindowID(rawValue: 2), nativeFocusedWindowID: windowID))
   }
 
   struct BorderOccluderCase: CustomTestStringConvertible, Sendable {

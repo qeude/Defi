@@ -135,16 +135,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     let fullConfig = config.contains("[animation]") ? config : config + "\n[animation]\nenabled = false\n"
     try fullConfig.write(to: configURL, atomically: true, encoding: .utf8)
     self.monitors = monitors
-    self.daemon = try Daemon(
-      options: DaemonOptions(arguments: [
-        "--config", configURL.path,
-        "--socket", socketURL.path,
-      ]),
-      menuBar: menuBar,
-      instanceLockURL: lockURL,
-      topologyStore: topologyStore,
-      workspaceStatePublisher: { _ in },
-      desktopSnapshotOverviewUpdater: { _ in }
+    self.daemon = try makeTestDaemon(
+      in: directory, configURL: configURL, topologyStore: topologyStore, menuBar: menuBar
     )
     daemon.platform.simulatedBackend = self
     daemon.restorationInFlight = false
@@ -176,18 +168,10 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     daemon.flushPendingTopologyWrite()
     daemon.platform.simulatedBackend = nil
     restartCount += 1
-    let freshLockURL = directory.appending(path: "r\(restartCount).lock")
-    let freshSocketURL = directory.appending(path: "r\(restartCount).sock")
-    let next = try Daemon(
-      options: DaemonOptions(arguments: [
-        "--config", configURL.path,
-        "--socket", freshSocketURL.path,
-      ]),
-      menuBar: menuBar,
-      instanceLockURL: freshLockURL,
-      topologyStore: topologyStore,
-      workspaceStatePublisher: { _ in },
-      desktopSnapshotOverviewUpdater: { _ in }
+    let next = try makeTestDaemon(
+      in: directory, configURL: configURL,
+      socketName: "r\(restartCount).sock", lockName: "r\(restartCount).lock",
+      topologyStore: topologyStore, menuBar: menuBar
     )
     next.platform.simulatedBackend = self
     next.restorationInFlight = false
@@ -423,7 +407,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         ?? monitors[0].id
       return sim.asModelWindow(monitorID: ownerMonitor)
     }
-    daemon.applyDesktopSnapshot(
+    daemon.applySnapshot(
       DesktopSnapshot(
         monitors: monitors,
         windows: modelWindows,
@@ -435,12 +419,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         mouseFocusIntentWindowID: mouseFocusIntentWindowID,
         keyboardFocusIntentTimestamp: nativeFocusChanged ? clock : nil
       ),
-      nativeFocusWasPending: nativeFocusChanged,
-      forceFullWindowRefresh: false,
-      forceWindowListRefresh: false,
-      forceApplicationInventoryRefresh: false,
-      targetedWindowRetryRefresh: false,
-      consumePeriodicWindowRefresh: false
+      nativeFocusWasPending: nativeFocusChanged
     )
   }
 

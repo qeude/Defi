@@ -24,14 +24,11 @@ struct NavigationIsolationTests {
   func commandsAndPlacementProgressWhileMainActorIsBlocked() async throws {
     let monitor = MonitorID(rawValue: 1)
     let viewport = Rect(x: 0, y: 0, width: 1_200, height: 800)
-    var initial = RuntimeState(config: Config())
-    initial.attachMonitor(monitor)
-    for id in 1...3 {
+    var initial = makeSingleMonitorState(monitor)
+    for id: UInt64 in 1...3 {
       try discoverWindow(
-        Window(id: WindowID(rawValue: UInt64(id)), appID: "fixture", title: "",
-          frame: Rect(x: 0, y: 0, width: 600, height: 800), monitorID: monitor),
-        decision: RuleDecision(), state: &initial
-      )
+        testWindow(id, appID: "fixture", title: "", frame: Rect(x: 0, y: 0, width: 600, height: 800), monitorID: monitor),
+        decision: RuleDecision(), state: &initial)
     }
     initial.monitors[0].workspaces[0].columns.sort { $0.windows[0].rawValue < $1.windows[0].rawValue }
     initial.monitors[0].workspaces[0].focusedColumn = 0

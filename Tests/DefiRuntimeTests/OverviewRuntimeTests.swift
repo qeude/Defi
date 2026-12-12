@@ -5,56 +5,45 @@ import DefiRuntime
 import Testing
 
 struct OverviewRuntimeTests {
-  let firstMonitor = MonitorID(rawValue: 1)
-  let secondMonitor = MonitorID(rawValue: 2)
+  let firstMonitor = mid(1), secondMonitor = mid(2)
   let firstWorkspace = WorkspaceID(rawValue: "1")
   let secondWorkspace = WorkspaceID(rawValue: "2")
   let remoteWorkspace = WorkspaceID(rawValue: "remote")
+  let vp1 = Rect(x: 0, y: 0, width: 1_000, height: 800)
+  let vp2 = Rect(x: 1_000, y: 0, width: 2_000, height: 1_200)
 
   @Test func overviewFloatingSelectionCannotEditAnUnrelatedTiledColumn() throws {
     var state = makeState()
-    let id = WindowID(rawValue: 99)
-    var floating = window(id, monitorID: firstMonitor)
-    floating.floating = true
-    state.windows[id] = floating
-    state.monitors[0].workspaces[0].floatingWindows = [id]
+    state.windows[wid(99)] = testWindow(99, title: "window", frame: Rect(x: 0, y: 0, width: 800, height: 800), monitorID: firstMonitor, floating: true)
+    state.monitors[0].workspaces[0].floatingWindows = [wid(99)]
     let original = state
     #expect(throws: OverviewRuntimeError.invalidDropTarget) {
-      try applyOverviewLayoutCommand(.cycleWidth(.next), intent: OverviewWindowIntent(
-        windowID: id, expectedAppID: "app", sourceMonitorID: firstMonitor,
-        sourceWorkspaceID: firstWorkspace), viewports: [:], state: &state)
+      try applyOverviewLayoutCommand(.cycleWidth(.next), intent: intent(for: wid(99)), viewports: [:], state: &state)
     }
     #expect(state == original)
   }
 
   @Test func overviewWidthEditClearsNativeFullscreenWidthReset() throws {
     var state = makeState()
-    let id = WindowID(rawValue: 99)
-    state.windows[id] = window(id, monitorID: firstMonitor)
-    state.monitors[0].workspaces[0].columns = [Column(window: id, width: .fraction(0.5))]
-    state.pendingNativeFullscreenWidthResetWindowIDs.insert(id)
-    try applyOverviewLayoutCommand(.cycleWidth(.next), intent: OverviewWindowIntent(
-      windowID: id, expectedAppID: "app", sourceMonitorID: firstMonitor,
-      sourceWorkspaceID: firstWorkspace), viewports: [:], state: &state)
-    #expect(!state.pendingNativeFullscreenWidthResetWindowIDs.contains(id))
+    state.windows[wid(99)] = window(wid(99), monitorID: firstMonitor)
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(99), width: .fraction(0.5))]
+    state.pendingNativeFullscreenWidthResetWindowIDs.insert(wid(99))
+    try applyOverviewLayoutCommand(.cycleWidth(.next), intent: intent(for: wid(99)), viewports: [:], state: &state)
+    #expect(!state.pendingNativeFullscreenWidthResetWindowIDs.contains(wid(99)))
   }
 
   @Test(arguments: [Command.cycleWidth(.next), .maximizeColumn, .moveColumn(.right), .unjoinWindows])
   func layoutEditUsesOverviewSelectionWithoutActivatingItsWorkspace(command: Command) throws {
     var state = makeState()
-    let ids = (11...13).map { WindowID(rawValue: UInt64($0)) }
-    state.monitors[0].workspaces[1].columns = ids.map { Column(window: $0, width: .fraction(0.5)) }
-    if command == .unjoinWindows {
-      state.monitors[0].workspaces[1].columns = [
-        Column(windows: [ids[0], ids[1]], focusedWindow: 0, width: .fraction(0.5)),
-        Column(window: ids[2], width: .fraction(0.5))]
-    }
+    let ids = [wid(11), wid(12), wid(13)]
+    state.monitors[0].workspaces[1].columns = command == .unjoinWindows
+      ? [Column(windows: [ids[0], ids[1]], focusedWindow: 0, width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))]
+      : ids.map { Column(window: $0, width: .fraction(0.5)) }
     for id in ids { state.windows[id] = window(id, monitorID: firstMonitor) }
     let originalMonitor = state.monitors[0]
-    let intent = OverviewWindowIntent(windowID: ids[1], expectedAppID: "app",
-      sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace)
-    try applyOverviewLayoutCommand(command, intent: intent,
-      viewports: [firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800)], state: &state)
+    let editIntent = OverviewWindowIntent(
+      windowID: ids[1], expectedAppID: "app", sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace)
+    try applyOverviewLayoutCommand(command, intent: editIntent, viewports: [firstMonitor: vp1], state: &state)
     #expect(state.monitors[0].activeWorkspace == originalMonitor.activeWorkspace)
     #expect(state.monitors[0].workspaces[0] == originalMonitor.workspaces[0])
     #expect(state.monitors[1] == makeState().monitors[1])
@@ -63,15 +52,15 @@ struct OverviewRuntimeTests {
       #expect(edited.columns.map(\.windows) == [[ids[0]], [ids[2]], [ids[1]]])
     } else if command == .unjoinWindows {
       #expect(edited.columns.map(\.windows) == [[ids[0]], [ids[1]], [ids[2]]])
-    } else if command == .cycleWidth(.next) || command == .maximizeColumn {
+    } else {
       #expect(edited.columns[1].width != originalMonitor.workspaces[1].columns[1].width)
       #expect(edited.columns[0].width == originalMonitor.workspaces[1].columns[0].width)
     }
     let beforeStale = state
     #expect(throws: OverviewRuntimeError.staleWindow(ids[1])) {
-      try applyOverviewLayoutCommand(command,
-        intent: OverviewWindowIntent(windowID: ids[1], expectedAppID: "other",
-          sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace),
+      try applyOverviewLayoutCommand(
+        command,
+        intent: OverviewWindowIntent(windowID: ids[1], expectedAppID: "other", sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace),
         viewports: [:], state: &state)
     }
     #expect(state == beforeStale)
@@ -80,311 +69,122 @@ struct OverviewRuntimeTests {
   @Test
   func `Commits overview ribbon positions once without touching other workspaces`() {
     var state = makeState()
-
-    let changed = applyOverviewScrollOffsets(
-      [firstMonitor: [firstWorkspace: 0.5]],
-      state: &state
-    )
-
-    #expect(changed == Set([firstMonitor]))
-    #expect(state.monitors[0].workspaces[0].scrollOffset == 0.5)
-    #expect(state.monitors[0].workspaces[0].targetScrollOffset == 0.5)
-    #expect(state.monitors[0].workspaces[1].scrollOffset == 0)
-    #expect(state.monitors[1].workspaces[0].scrollOffset == 0)
-    #expect(
-      applyOverviewScrollOffsets(
-        [firstMonitor: [firstWorkspace: 0.5]],
-        state: &state
-      ).isEmpty
-    )
+    #expect(applyOverviewScrollOffsets([firstMonitor: [firstWorkspace: 0.5]], state: &state) == [firstMonitor])
+    #expect(state.monitors[0].workspaces[0].scrollOffset == 0.5 && state.monitors[0].workspaces[0].targetScrollOffset == 0.5)
+    #expect(state.monitors[0].workspaces[1].scrollOffset == 0 && state.monitors[1].workspaces[0].scrollOffset == 0)
+    #expect(applyOverviewScrollOffsets([firstMonitor: [firstWorkspace: 0.5]], state: &state).isEmpty)
   }
 
   @Test
   func `Moves a tiled window to an exact stack atomically`() throws {
-    let moving = WindowID(rawValue: 1)
-    let target = WindowID(rawValue: 2)
     var state = makeState()
-    state.monitors[0].workspaces[0].columns = [
-      Column(window: moving, width: .fraction(0.8))
-    ]
-    state.monitors[0].workspaces[1].columns = [
-      Column(window: target, width: .fraction(0.5))
-    ]
-    state.windows[moving] = window(moving, monitorID: firstMonitor)
-    state.windows[target] = window(target, monitorID: firstMonitor)
-
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8))]
+    state.monitors[0].workspaces[1].columns = [Column(window: wid(2), width: .fraction(0.5))]
+    state.windows = [wid(1): window(wid(1), monitorID: firstMonitor), wid(2): window(wid(2), monitorID: firstMonitor)]
     let result = try applyOverviewDrop(
-      intent(for: moving),
-      target: .stack(
-        monitorID: firstMonitor,
-        workspaceID: secondWorkspace,
-        columnIndex: 0,
-        windowIndex: 1
-      ),
-      viewports: [firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800)],
-      state: &state
-    )
-
+      intent(for: wid(1)),
+      target: .stack(monitorID: firstMonitor, workspaceID: secondWorkspace, columnIndex: 0, windowIndex: 1),
+      viewports: [firstMonitor: vp1], state: &state)
     #expect(state.monitors[0].workspaces[0].columns.isEmpty)
-    #expect(state.monitors[0].workspaces[1].columns[0].windows == [target, moving])
-    #expect(state.monitors[0].activeWorkspace == secondWorkspace)
-    #expect(result.focusedWindowID == moving)
-
+    #expect(state.monitors[0].workspaces[1].columns[0].windows == [wid(2), wid(1)])
+    #expect(state.monitors[0].activeWorkspace == secondWorkspace && result.focusedWindowID == wid(1))
+    let zero = LayoutSettings(
+      innerHorizontalGap: 0, innerVerticalGap: 0, outerTopGap: 0, outerRightGap: 0, outerBottomGap: 0, outerLeftGap: 0)
     let layout = computeLayout(
-      workspace: state.monitors[0].workspaces[1],
-      viewport: Rect(x: 0, y: 0, width: 1_000, height: 800),
-      windows: Array(state.windows.values),
-      settings: LayoutSettings(
-        innerHorizontalGap: 0,
-        innerVerticalGap: 0,
-        outerTopGap: 0,
-        outerRightGap: 0,
-        outerBottomGap: 0,
-        outerLeftGap: 0
-      )
-    )
-    #expect(
-      layout.map(\.frame) == [
-        Rect(x: 0, y: 0, width: 500, height: 400),
-        Rect(x: 0, y: 400, width: 500, height: 400),
-      ])
+      workspace: state.monitors[0].workspaces[1], viewport: vp1, windows: Array(state.windows.values), settings: zero)
+    #expect(layout.map(\.frame) == [Rect(x: 0, y: 0, width: 500, height: 400), Rect(x: 0, y: 400, width: 500, height: 400)])
   }
 
   @Test
   func `Dropping a sole window onto its own card keeps its column`() throws {
-    let moving = WindowID(rawValue: 1)
-    let neighbor = WindowID(rawValue: 2)
     var state = makeState()
-    state.monitors[0].workspaces[0].columns = [
-      Column(window: moving, width: .fraction(0.8)),
-      Column(window: neighbor, width: .fraction(0.5)),
-    ]
-    state.windows[moving] = window(moving, monitorID: firstMonitor)
-    state.windows[neighbor] = window(neighbor, monitorID: firstMonitor)
-
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8)), Column(window: wid(2), width: .fraction(0.5))]
+    state.windows = [wid(1): window(wid(1), monitorID: firstMonitor), wid(2): window(wid(2), monitorID: firstMonitor)]
     _ = try applyOverviewDrop(
-      intent(for: moving),
-      target: .stack(
-        monitorID: firstMonitor,
-        workspaceID: firstWorkspace,
-        columnIndex: 0,
-        windowIndex: 1
-      ),
-      viewports: [firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800)],
-      state: &state
-    )
-
-    #expect(
-      state.monitors[0].workspaces[0].columns.map(\.windows) == [
-        [moving], [neighbor],
-      ])
+      intent(for: wid(1)),
+      target: .stack(monitorID: firstMonitor, workspaceID: firstWorkspace, columnIndex: 0, windowIndex: 1),
+      viewports: [firstMonitor: vp1], state: &state)
+    #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == [[wid(1)], [wid(2)]])
   }
 
   @Test
   func `Rejects stale and fullscreen drops without mutation`() {
-    let moving = WindowID(rawValue: 1)
     var state = makeState()
-    state.monitors[0].workspaces[0].columns = [
-      Column(window: moving, width: .fraction(0.8))
-    ]
-    state.windows[moving] = window(moving, monitorID: firstMonitor)
-    state.nativeFullscreenWindowIDs = [moving]
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8))]
+    state.windows[wid(1)] = window(wid(1), monitorID: firstMonitor)
+    state.nativeFullscreenWindowIDs = [wid(1)]
     let before = state
-
-    #expect(throws: OverviewRuntimeError.nativeFullscreen(moving)) {
-      try applyOverviewDrop(
-        intent(for: moving),
-        target: .newColumn(
-          monitorID: firstMonitor,
-          workspaceID: secondWorkspace,
-          columnIndex: 0
-        ),
-        viewports: [:],
-        state: &state
-      )
+    let dest = OverviewDropTarget.newColumn(monitorID: firstMonitor, workspaceID: secondWorkspace, columnIndex: 0)
+    #expect(throws: OverviewRuntimeError.nativeFullscreen(wid(1))) {
+      try applyOverviewDrop(intent(for: wid(1)), target: dest, viewports: [:], state: &state)
     }
     #expect(state == before)
 
-    var stale = before
-    stale.nativeFullscreenWindowIDs = []
+    var stale = before; stale.nativeFullscreenWindowIDs = []
     let staleBefore = stale
-    #expect(throws: OverviewRuntimeError.staleSource(moving)) {
+    #expect(throws: OverviewRuntimeError.staleSource(wid(1))) {
       try applyOverviewDrop(
-        OverviewWindowIntent(
-          windowID: moving,
-          expectedAppID: "app",
-          sourceMonitorID: firstMonitor,
-          sourceWorkspaceID: secondWorkspace
-        ),
-        target: .newColumn(
-          monitorID: firstMonitor,
-          workspaceID: secondWorkspace,
-          columnIndex: 0
-        ),
-        viewports: [:],
-        state: &stale
-      )
+        OverviewWindowIntent(windowID: wid(1), expectedAppID: "app", sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace),
+        target: dest, viewports: [:], state: &stale)
     }
     #expect(stale == staleBefore)
   }
 
-  @Test
-  func `Floating cross monitor drop retains classification and frame`() throws {
-    let moving = WindowID(rawValue: 1)
+  @Test(arguments: [
+    (Rect(x: 100, y: 100, width: 300, height: 200), false, Rect(x: 0.25, y: 0.25, width: 0.3, height: 0.25), Rect(x: 1_500, y: 300, width: 600, height: 300)),
+    (Rect(x: -9_000, y: -9_000, width: 300, height: 200), true, Rect(x: 0.9, y: -0.2, width: 0.3, height: 0.25), Rect(x: 2_400, y: 0, width: 600, height: 300)),
+  ])
+  func `Floating cross monitor drop retains classification and clamps logical frame`(
+    initialFrame: Rect, forceTiling: Bool, relativeFrame: Rect, expectedFrame: Rect
+  ) throws {
     var state = makeState()
-    state.monitors[0].workspaces[0].floatingWindows = [moving]
-    state.windows[moving] = Window(
-      id: moving,
-      appID: "app",
-      title: "window",
-      frame: Rect(x: 100, y: 100, width: 300, height: 200),
-      monitorID: firstMonitor,
-      floating: true
-    )
-
+    state.monitors[0].workspaces[0].floatingWindows = [wid(1)]
+    state.windows[wid(1)] = testWindow(
+      1, title: "window", frame: initialFrame, monitorID: firstMonitor, floating: true, forceTiling: forceTiling)
     let result = try applyOverviewDrop(
-      intent(for: moving),
-      target: .floating(
-        monitorID: secondMonitor,
-        workspaceID: remoteWorkspace,
-        relativeFrame: Rect(x: 0.25, y: 0.25, width: 0.3, height: 0.25)
-      ),
-      viewports: [
-        firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800),
-        secondMonitor: Rect(x: 1_000, y: 0, width: 2_000, height: 1_200),
-      ],
-      state: &state
-    )
-
-    #expect(state.windows[moving]?.floating == true)
-    #expect(state.windows[moving]?.monitorID == secondMonitor)
-    #expect(state.monitors[1].workspaces[0].floatingWindows == [moving])
-    #expect(
-      result.floatingFrameUpdates[moving]
-        == Rect(x: 1_500, y: 300, width: 600, height: 300)
-    )
-  }
-
-  @Test
-  func `Floating drop follows topology and clamps the logical frame`() throws {
-    let moving = WindowID(rawValue: 1)
-    var state = makeState()
-    state.monitors[0].workspaces[0].floatingWindows = [moving]
-    state.windows[moving] = Window(
-      id: moving,
-      appID: "app",
-      title: "window",
-      frame: Rect(x: -9_000, y: -9_000, width: 300, height: 200),
-      monitorID: firstMonitor,
-      floating: true,
-      forceTiling: true
-    )
-
-    let result = try applyOverviewDrop(
-      intent(for: moving),
-      target: .floating(
-        monitorID: secondMonitor,
-        workspaceID: remoteWorkspace,
-        relativeFrame: Rect(x: 0.9, y: -0.2, width: 0.3, height: 0.25)
-      ),
-      viewports: [
-        firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800),
-        secondMonitor: Rect(x: 1_000, y: 0, width: 2_000, height: 1_200),
-      ],
-      state: &state
-    )
-
-    #expect(
-      result.floatingFrameUpdates[moving]
-        == Rect(x: 2_400, y: 0, width: 600, height: 300)
-    )
+      intent(for: wid(1)),
+      target: .floating(monitorID: secondMonitor, workspaceID: remoteWorkspace, relativeFrame: relativeFrame),
+      viewports: [firstMonitor: vp1, secondMonitor: vp2], state: &state)
+    #expect(state.windows[wid(1)]?.floating == true && state.windows[wid(1)]?.monitorID == secondMonitor)
+    #expect(state.monitors[1].workspaces[0].floatingWindows == [wid(1)])
+    #expect(result.floatingFrameUpdates[wid(1)] == expectedFrame)
   }
 
   @Test
   func `Owner move carries its transient but transient cannot move alone`() throws {
-    let owner = WindowID(rawValue: 1)
-    let transient = WindowID(rawValue: 2)
     var state = makeState()
-    state.monitors[0].workspaces[0].columns = [
-      Column(window: owner, width: .fraction(0.8))
-    ]
-    state.monitors[0].workspaces[0].floatingWindows = [transient]
-    state.windows[owner] = window(owner, monitorID: firstMonitor)
-    state.windows[transient] = Window(
-      id: transient,
-      appID: "app",
-      title: "dialog",
-      frame: Rect(x: -9_000, y: -9_000, width: 300, height: 200),
-      transientOwnerID: owner,
-      monitorID: firstMonitor,
-      floating: true
-    )
-
-    #expect(throws: OverviewRuntimeError.transientWindow(transient)) {
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8))]
+    state.monitors[0].workspaces[0].floatingWindows = [wid(2)]
+    state.windows[wid(1)] = window(wid(1), monitorID: firstMonitor)
+    state.windows[wid(2)] = testWindow(
+      2, title: "dialog", frame: Rect(x: -9_000, y: -9_000, width: 300, height: 200),
+      transientOwnerID: wid(1), monitorID: firstMonitor, floating: true)
+    #expect(throws: OverviewRuntimeError.transientWindow(wid(2))) {
       try applyOverviewDrop(
-        intent(for: transient),
-        target: .floating(
-          monitorID: firstMonitor,
-          workspaceID: secondWorkspace,
-          relativeFrame: Rect(x: 0.2, y: 0.2, width: 0.3, height: 0.25)
-        ),
-        viewports: [firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800)],
-        state: &state
-      )
+        intent(for: wid(2)),
+        target: .floating(monitorID: firstMonitor, workspaceID: secondWorkspace, relativeFrame: Rect(x: 0.2, y: 0.2, width: 0.3, height: 0.25)),
+        viewports: [firstMonitor: vp1], state: &state)
     }
-
     let result = try applyOverviewDrop(
-      intent(for: owner),
-      target: .newColumn(
-        monitorID: firstMonitor,
-        workspaceID: secondWorkspace,
-        columnIndex: 0
-      ),
-      viewports: [firstMonitor: Rect(x: 0, y: 0, width: 1_000, height: 800)],
-      floatingFrames: [
-        transient: Rect(x: 200, y: 200, width: 300, height: 200)
-      ],
-      state: &state
-    )
-    #expect(state.monitors[0].workspaces[1].columns[0].windows == [owner])
-    #expect(state.monitors[0].workspaces[1].floatingWindows == [transient])
-    #expect(
-      result.floatingFrameUpdates[transient]
-        == Rect(x: 200, y: 200, width: 300, height: 200)
-    )
+      intent(for: wid(1)),
+      target: .newColumn(monitorID: firstMonitor, workspaceID: secondWorkspace, columnIndex: 0),
+      viewports: [firstMonitor: vp1], floatingFrames: [wid(2): Rect(x: 200, y: 200, width: 300, height: 200)], state: &state)
+    #expect(state.monitors[0].workspaces[1].columns[0].windows == [wid(1)])
+    #expect(state.monitors[0].workspaces[1].floatingWindows == [wid(2)])
+    #expect(result.floatingFrameUpdates[wid(2)] == Rect(x: 200, y: 200, width: 300, height: 200))
   }
 
   private func makeState() -> RuntimeState {
-    var state = RuntimeState(
-      config: Config(
-        workspaces: WorkspacesConfig(
-          names: ["1", "2", "remote"],
-          defaultName: "1",
-          monitors: ["remote": 2]
-        )
-      )
-    )
-    state.attachMonitor(firstMonitor)
-    state.attachMonitor(secondMonitor)
-    return state
+    makeTwoMonitorState(
+      sourceID: firstMonitor, targetID: secondMonitor,
+      config: Config(workspaces: WorkspacesConfig(names: ["1", "2", "remote"], defaultName: "1", monitors: ["remote": 2])))
   }
 
   private func window(_ id: WindowID, monitorID: MonitorID) -> Window {
-    Window(
-      id: id,
-      appID: "app",
-      title: "window",
-      frame: Rect(x: 0, y: 0, width: 800, height: 800),
-      monitorID: monitorID
-    )
+    testWindow(id.rawValue, title: "window", frame: Rect(x: 0, y: 0, width: 800, height: 800), monitorID: monitorID)
   }
 
   private func intent(for id: WindowID) -> OverviewWindowIntent {
-    OverviewWindowIntent(
-      windowID: id,
-      expectedAppID: "app",
-      sourceMonitorID: firstMonitor,
-      sourceWorkspaceID: firstWorkspace
-    )
+    OverviewWindowIntent(windowID: id, expectedAppID: "app", sourceMonitorID: firstMonitor, sourceWorkspaceID: firstWorkspace)
   }
 }

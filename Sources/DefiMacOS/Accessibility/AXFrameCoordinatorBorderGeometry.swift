@@ -51,19 +51,20 @@ struct BorderGeometryReadLane {
 
 extension AXFrameCoordinator {
   func requestBorderGeometry(_ targets: [BorderGeometryReadTarget]) {
-    var starts: [(pid_t, ProcessWriteQueueReservation)] = []
-    lock.lock()
-    for target in targets {
-      var lane = borderReadLanes[target.processID] ?? BorderGeometryReadLane()
-      lane.enqueue(BorderGeometryReadTicket(target: target, generation: latestGeneration))
-      if !lane.scheduled {
-        lane.scheduled = true
-        borderGeometryReadGroup.enter()
-        starts.append((target.processID, reserveProcessWriteQueueLocked(for: target.processID)))
+    let starts: [(pid_t, ProcessWriteQueueReservation)] = lock.withLock {
+      var starts: [(pid_t, ProcessWriteQueueReservation)] = []
+      for target in targets {
+        var lane = borderReadLanes[target.processID] ?? BorderGeometryReadLane()
+        lane.enqueue(BorderGeometryReadTicket(target: target, generation: latestGeneration))
+        if !lane.scheduled {
+          lane.scheduled = true
+          borderGeometryReadGroup.enter()
+          starts.append((target.processID, reserveProcessWriteQueueLocked(for: target.processID)))
+        }
+        borderReadLanes[target.processID] = lane
       }
-      borderReadLanes[target.processID] = lane
+      return starts
     }
-    lock.unlock()
     for (processID, reservation) in starts {
       enqueueBorderGeometryRead(processID: processID, reservation: reservation)
     }
@@ -74,9 +75,7 @@ extension AXFrameCoordinator {
   ) {
     reservation.queue.async { [self, reservation] in
       defer { reservation.release(); borderGeometryReadGroup.leave() }
-      lock.lock()
-      let ticket = borderReadLanes[processID]?.take()
-      lock.unlock()
+      let ticket = lock.withLock { borderReadLanes[processID]?.take() }
       var observation: BorderGeometryObservation?
       if let ticket, isCurrent(generation: ticket.generation),
         borderBindingIsCurrent(ticket.target) {
@@ -90,31 +89,30 @@ extension AXFrameCoordinator {
           observation = BorderGeometryObservation(ticket: ticket, sampledAt: sampledAt, frame: frame)
         }
       }
-      var needsDelivery = false
-      var successor: ProcessWriteQueueReservation?
-      lock.lock()
-      if let observation, observation.ticket.generation == latestGeneration,
-        observation.sampledAt >= max(
-          borderObservationMailbox[observation.windowID]?.sampledAt ?? -.infinity,
-          borderReadFreshness[observation.windowID]?.sampledAt ?? -.infinity) {
-        borderObservationMailbox[observation.windowID] = observation
-        borderReadFreshness[observation.windowID] = (observation.ticket, observation.sampledAt)
-        if !borderObservationDeliveryScheduled {
-          borderObservationDeliveryScheduled = true
-          needsDelivery = true
+      let (needsDelivery, successor): (Bool, ProcessWriteQueueReservation?) = lock.withLock {
+        var needsDelivery = false
+        if let observation, observation.ticket.generation == latestGeneration,
+          observation.sampledAt >= max(
+            borderObservationMailbox[observation.windowID]?.sampledAt ?? -.infinity,
+            borderReadFreshness[observation.windowID]?.sampledAt ?? -.infinity) {
+          borderObservationMailbox[observation.windowID] = observation
+          borderReadFreshness[observation.windowID] = (observation.ticket, observation.sampledAt)
+          if !borderObservationDeliveryScheduled {
+            borderObservationDeliveryScheduled = true
+            needsDelivery = true
+          }
         }
+        var successor: ProcessWriteQueueReservation?
+        if borderReadLanes[processID]?.pending.isEmpty == false {
+          borderGeometryReadGroup.enter()
+          successor = reserveProcessWriteQueueLocked(for: processID)
+        } else {
+          borderReadLanes[processID] = nil
+        }
+        return (needsDelivery, successor)
       }
-      if borderReadLanes[processID]?.pending.isEmpty == false {
-        borderGeometryReadGroup.enter()
-        successor = reserveProcessWriteQueueLocked(for: processID)
-      } else {
-        borderReadLanes[processID] = nil
-      }
-      lock.unlock()
       if needsDelivery { scheduleBorderObservationDelivery() }
-      if let successor {
-        enqueueBorderGeometryRead(processID: processID, reservation: successor)
-      }
+      if let successor { enqueueBorderGeometryRead(processID: processID, reservation: successor) }
     }
   }
 
@@ -126,31 +124,31 @@ extension AXFrameCoordinator {
   }
 
   private func takeBorderGeometryObservations() -> [BorderGeometryObservation] {
-    lock.lock()
-    defer { lock.unlock() }
-    let observations = Array(borderObservationMailbox.values)
-    borderObservationMailbox.removeAll(keepingCapacity: true)
-    borderObservationDeliveryScheduled = false
-    return observations
+    lock.withLock {
+      let observations = Array(borderObservationMailbox.values)
+      borderObservationMailbox.removeAll(keepingCapacity: true)
+      borderObservationDeliveryScheduled = false
+      return observations
+    }
   }
 
   func forgetBorderGeometry(for windowIDs: Set<WindowID>) {
     guard !windowIDs.isEmpty else { return }
-    lock.lock()
-    defer { lock.unlock() }
-    for processID in Array(borderReadLanes.keys) {
-      let retained = Set(borderReadLanes[processID]?.pending.keys.map { $0 } ?? [])
-        .subtracting(windowIDs)
-      borderReadLanes[processID]?.retain(retained)
-    }
-    for windowID in windowIDs {
-      borderObservationMailbox[windowID] = nil
-      borderReadFreshness[windowID] = nil
-      borderGeometries[windowID] = nil
-      borderGeometryWrittenAt[windowID] = nil
-      completedPositions[windowID] = nil
-      unconfirmedPositions[windowID] = nil
-      completedSizes[windowID] = nil
+    lock.withLock {
+      for processID in Array(borderReadLanes.keys) {
+        let retained = Set(borderReadLanes[processID]?.pending.keys.map { $0 } ?? [])
+          .subtracting(windowIDs)
+        borderReadLanes[processID]?.retain(retained)
+      }
+      for windowID in windowIDs {
+        borderObservationMailbox[windowID] = nil
+        borderReadFreshness[windowID] = nil
+        borderGeometries[windowID] = nil
+        borderGeometryWrittenAt[windowID] = nil
+        completedPositions[windowID] = nil
+        unconfirmedPositions[windowID] = nil
+        completedSizes[windowID] = nil
+      }
     }
   }
 

@@ -23,14 +23,11 @@ final class ProcessWriteQueueReservation: @unchecked Sendable {
   }
 
   func release() {
-    lock.lock()
-    guard !isReleased else {
-      lock.unlock()
-      return
+    let coordinator: AXFrameCoordinator? = lock.withLock {
+      guard !isReleased else { return nil }
+      isReleased = true
+      return self.coordinator
     }
-    isReleased = true
-    let coordinator = coordinator
-    lock.unlock()
     coordinator?.releaseProcessWriteQueueReservation(for: processID)
   }
 
@@ -60,17 +57,9 @@ extension AXFrameCoordinator {
     for phase in phases {
       if frame.stagesVisibleBeforeParking {
         let kind = phase.isSubset(of: parkedWindowIDs) ? "parking" : "visible"
-        lock.lock()
-        appendTraceLocked(
-          "phase g=\(frame.generation) kind=\(kind) windows=\(phase.count)"
-        )
-        lock.unlock()
+        lock.withLock { appendTraceLocked("phase g=\(frame.generation) kind=\(kind) windows=\(phase.count)") }
       }
-      let batches = processWriteBatches(
-        frame.writes,
-        windowIDs: phase,
-        skippedProcesses: skippedProcesses
-      )
+      let batches = processWriteBatches(frame.writes, windowIDs: phase, skippedProcesses: skippedProcesses)
       let group = DispatchGroup()
       for batch in batches {
         group.enter()
@@ -80,9 +69,7 @@ extension AXFrameCoordinator {
           let batchStartedAt = ProcessInfo.processInfo.systemUptime
           let result = applyBatch(batch, frame: frame)
           accumulator.add(
-            applied: result.applied,
-            stale: result.stale,
-            processID: batch.processID,
+            applied: result.applied, stale: result.stale, processID: batch.processID,
             // Per write, so an app with many windows is not mistaken for a slow one.
             processLatencyMS: (ProcessInfo.processInfo.systemUptime - batchStartedAt) * 1_000
               / Double(max(result.attempted, 1)),
@@ -92,9 +79,7 @@ extension AXFrameCoordinator {
       }
       group.wait()
       // The arrivals phase is first: once it ends, nothing later needs to wait behind it.
-      lock.lock()
-      activeFrameStagesVisibleBeforeParking = false
-      lock.unlock()
+      lock.withLock { activeFrameStagesVisibleBeforeParking = false }
     }
     let result = accumulator.result
     if !result.processLatencySamplesMS.isEmpty {
@@ -126,34 +111,23 @@ extension AXFrameCoordinator {
   }
 
   func processWriteQueue(for processID: pid_t) -> DispatchQueue {
-    lock.lock()
-    defer { lock.unlock() }
-    return processWriteQueueLocked(for: processID)
+    lock.withLock { processWriteQueueLocked(for: processID) }
   }
 
   func reserveProcessWriteQueue(for processID: pid_t) -> ProcessWriteQueueReservation {
-    lock.lock()
-    defer { lock.unlock() }
-    return reserveProcessWriteQueueLocked(for: processID)
+    lock.withLock { reserveProcessWriteQueueLocked(for: processID) }
   }
 
-  func reserveProcessWriteQueueLocked(
-    for processID: pid_t
-  ) -> ProcessWriteQueueReservation {
+  func reserveProcessWriteQueueLocked(for processID: pid_t) -> ProcessWriteQueueReservation {
     let queue = processWriteQueueLocked(for: processID)
     processWriteQueueReservations[processID, default: 0] += 1
-    return ProcessWriteQueueReservation(
-      queue: queue, coordinator: self, processID: processID
-    )
+    return ProcessWriteQueueReservation(queue: queue, coordinator: self, processID: processID)
   }
 
   func processWriteQueueLocked(for processID: pid_t) -> DispatchQueue {
-    if let existing = processWriteQueues[processID] {
-      return existing
-    }
+    if let existing = processWriteQueues[processID] { return existing }
     let queue = DispatchQueue(
-      label: "com.qeude.defi.ax-process-\(processID)",
-      qos: .userInitiated,
+      label: "com.qeude.defi.ax-process-\(processID)", qos: .userInitiated,
       autoreleaseFrequency: .workItem
     )
     processWriteQueues[processID] = queue
@@ -161,16 +135,12 @@ extension AXFrameCoordinator {
   }
 
   func releaseProcessWriteQueueReservation(for processID: pid_t) {
-    lock.lock()
-    let reservations = processWriteQueueReservations[processID, default: 0]
-    precondition(reservations > 0, "process queue reservation released more than once")
-    if reservations == 1 {
-      processWriteQueueReservations[processID] = nil
-    } else {
-      processWriteQueueReservations[processID] = reservations - 1
+    lock.withLock {
+      let reservations = processWriteQueueReservations[processID, default: 0]
+      precondition(reservations > 0, "process queue reservation released more than once")
+      processWriteQueueReservations[processID] = reservations == 1 ? nil : reservations - 1
+      retireIdleProcessWriteQueuesLocked()
     }
-    retireIdleProcessWriteQueuesLocked()
-    lock.unlock()
   }
 
   func retireIdleProcessWriteQueuesLocked() {
@@ -221,49 +191,35 @@ extension AXFrameCoordinator {
   }
 
   func recordProcessLatencySamples(_ samplesMS: [pid_t: Double]) {
-    lock.lock()
-    for (processID, rawSample) in samplesMS {
-      let sample = min(max(rawSample, 0), 120)
-      let prediction: Double
-      if let previous = predictedProcessLatencyMS[processID] {
-        // Clamp a single outlier so one slow write cannot yank the
-        // prediction (and the lane) away from the observed steady state.
-        let clampedSample = min(sample, previous + 30)
-        let sampleWeight = clampedSample >= previous ? 0.75 : 0.5
-        prediction = previous * (1 - sampleWeight) + clampedSample * sampleWeight
-      } else {
-        prediction = sample
-      }
-      predictedProcessLatencyMS[processID] = prediction
-      var streak = processLatencyStreaks[processID] ?? ProcessLatencyStreak()
-      let wasSensitive = latencySensitiveProcessIDs.contains(processID)
-      let isSensitive: Bool
-      if wasSensitive {
-        isSensitive = axProcessIsLatencySensitive(
-          previouslySensitive: true,
-          predictedLatencyMS: prediction
-        )
-      } else {
-        isSensitive = processLatencyEntryIsConfirmed(
-          sampleMS: sample,
-          streak: &streak
-        )
-      }
-      processLatencyStreaks[processID] = streak
-      if isSensitive {
-        latencySensitiveProcessIDs.insert(processID)
-      } else {
-        latencySensitiveProcessIDs.remove(processID)
-      }
-      if isSensitive != wasSensitive {
-        let state = isSensitive ? "enter" : "exit"
-        let predictionText = String(format: "%.2f", prediction)
-        appendTraceLocked(
-          "slow-lane pid=\(processID) state=\(state) predictedMs=\(predictionText)"
-        )
+    lock.withLock {
+      for (processID, rawSample) in samplesMS {
+        let sample = min(max(rawSample, 0), 120)
+        let prediction: Double
+        if let previous = predictedProcessLatencyMS[processID] {
+          // Clamp a single outlier so one slow write cannot yank the
+          // prediction (and the lane) away from the observed steady state.
+          let clampedSample = min(sample, previous + 30)
+          let sampleWeight = clampedSample >= previous ? 0.75 : 0.5
+          prediction = previous * (1 - sampleWeight) + clampedSample * sampleWeight
+        } else {
+          prediction = sample
+        }
+        predictedProcessLatencyMS[processID] = prediction
+        var streak = processLatencyStreaks[processID] ?? ProcessLatencyStreak()
+        let wasSensitive = latencySensitiveProcessIDs.contains(processID)
+        let isSensitive = wasSensitive
+          ? axProcessIsLatencySensitive(previouslySensitive: true, predictedLatencyMS: prediction)
+          : processLatencyEntryIsConfirmed(sampleMS: sample, streak: &streak)
+        processLatencyStreaks[processID] = streak
+        if isSensitive { latencySensitiveProcessIDs.insert(processID) }
+        else { latencySensitiveProcessIDs.remove(processID) }
+        if isSensitive != wasSensitive {
+          appendTraceLocked(
+            "slow-lane pid=\(processID) state=\(isSensitive ? "enter" : "exit") predictedMs=\(String(format: "%.2f", prediction))"
+          )
+        }
       }
     }
-    lock.unlock()
   }
 
   func applyBatch(
@@ -440,9 +396,7 @@ extension AXFrameCoordinator {
         }
         let positionStartedAt = ProcessInfo.processInfo.systemUptime
         if generationIsCurrent, positionWriteRequired {
-          lock.lock()
-          unconfirmedPositions[item.key] = point
-          lock.unlock()
+          lock.withLock { unconfirmedPositions[item.key] = point }
         }
         var positionApplied = generationIsCurrent
           && (!positionWriteRequired || applyFinalPosition())
@@ -495,10 +449,10 @@ extension AXFrameCoordinator {
         {
           let shouldApply = { self.isCurrent(generation: frame.generation) }
           let enhancedUIManaged = managesEnhancedUI || defersEnhancedUIRestore
-          lock.lock()
-          appendTraceLocked(
-            "edge-clamp-refit g=\(frame.generation) window=\(item.key.rawValue) accepted=\(Int(accepted.width)) target=\(Int(size.width))")
-          lock.unlock()
+          lock.withLock {
+            appendTraceLocked(
+              "edge-clamp-refit g=\(frame.generation) window=\(item.key.rawValue) accepted=\(Int(accepted.width)) target=\(Int(size.width))")
+          }
           if accessibilityWriter.applyPosition(
             item.value, point: CGPoint(x: fitting, y: point.y), verifyParkedPosition: false,
             enhancedUIManagedByBatch: enhancedUIManaged, shouldApply: shouldApply)
@@ -593,106 +547,85 @@ extension AXFrameCoordinator {
       }
       guard isCurrent(generation: frame.generation) else {
         stale += 1
-        lock.lock()
-        appendTraceLocked(
-          "stale-completion g=\(frame.generation) pid=\(item.value.processID) wid=\(item.key.rawValue) applied=\(appliedWrite ? 1 : 0) ms=\(String(format: "%.2f", writeElapsedMS))"
-        )
-        lock.unlock()
+        lock.withLock {
+          appendTraceLocked(
+            "stale-completion g=\(frame.generation) pid=\(item.value.processID) wid=\(item.key.rawValue) applied=\(appliedWrite ? 1 : 0) ms=\(String(format: "%.2f", writeElapsedMS))"
+          )
+        }
         continue
       }
-      if positionApplied, positionWriteRequired {
-        applied += 1
-      }
+      if positionApplied, positionWriteRequired { applied += 1 }
       if requiresReadback {
         scheduleParkingVerification(
-          windowID: item.key,
-          processID: item.value.processID,
-          expectedPoint: item.value.point,
-          monitorFrames: frame.monitorFrames
+          windowID: item.key, processID: item.value.processID,
+          expectedPoint: item.value.point, monitorFrames: frame.monitorFrames
         )
       }
       if appliedWrite {
-        lock.lock()
-        // Publish readiness only after its completed geometry is available.
-        if latestGeneration == frame.generation {
-          successfulFinalWritesByGeneration[frame.generation, default: []]
-            .insert(item.key)
+        lock.withLock {
+          // Publish readiness only after its completed geometry is available.
+          if latestGeneration == frame.generation {
+            successfulFinalWritesByGeneration[frame.generation, default: []].insert(item.key)
+          }
         }
-        lock.unlock()
         frame.cursorWarpAfterWindowCommit?(item.key, frame.generation)
         writeSettledHandler?()
       }
       if writeElapsedMS > slowFrameDurationMS {
-        lock.lock()
-        appendTraceLocked(
-          "slow g=\(frame.generation) pid=\(item.value.processID) windows=1 ms=\(String(format: "%.2f", writeElapsedMS)) setup=\(String(format: "%.2f", (timeoutConfiguredAt - writeStartedAt) * 1_000)) position=\(String(format: "%.2f", writeResult.positionDurationMS)) geometry=\(String(format: "%.2f", (positionAppliedAt - timeoutConfiguredAt) * 1_000 - writeResult.positionDurationMS)) wait=\(String(format: "%.2f", timeoutWaitMS)) reset=\(String(format: "%.2f", (timeoutResetAt - positionAppliedAt) * 1_000))"
-        )
-        lock.unlock()
+        lock.withLock {
+          appendTraceLocked(
+            "slow g=\(frame.generation) pid=\(item.value.processID) windows=1 ms=\(String(format: "%.2f", writeElapsedMS)) setup=\(String(format: "%.2f", (timeoutConfiguredAt - writeStartedAt) * 1_000)) position=\(String(format: "%.2f", writeResult.positionDurationMS)) geometry=\(String(format: "%.2f", (positionAppliedAt - timeoutConfiguredAt) * 1_000 - writeResult.positionDurationMS)) wait=\(String(format: "%.2f", timeoutWaitMS)) reset=\(String(format: "%.2f", (timeoutResetAt - positionAppliedAt) * 1_000))"
+          )
+        }
       }
     }
     return (applied, stale, attempted)
   }
 
   func hasDeferredEnhancedUIRestore(processID: pid_t) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return deferredEnhancedUIRestores[processID] != nil
+    lock.withLock { deferredEnhancedUIRestores[processID] != nil }
   }
 
-  func beginDeferredEnhancedUIRestore(
-    processID: pid_t,
-    application: AXUIElement
-  ) -> UInt64 {
-    lock.lock()
-    let alreadyDisabled = deferredEnhancedUIRestores[processID]?.disabled == true
-    nextEnhancedUIRestoreToken &+= 1
-    let token = nextEnhancedUIRestoreToken
-    deferredEnhancedUIRestores[processID] = (token, application, alreadyDisabled)
-    lock.unlock()
+  func beginDeferredEnhancedUIRestore(processID: pid_t, application: AXUIElement) -> UInt64 {
+    let (token, alreadyDisabled) = lock.withLock {
+      let alreadyDisabled = deferredEnhancedUIRestores[processID]?.disabled == true
+      nextEnhancedUIRestoreToken &+= 1
+      let token = nextEnhancedUIRestoreToken
+      deferredEnhancedUIRestores[processID] = (token, application, alreadyDisabled)
+      return (token, alreadyDisabled)
+    }
     if !alreadyDisabled {
       let disabled = messagingTimeoutAccess.withTimeout(0.006, elements: [application]) {
         accessibilityWriter.setEnhancedUserInterface(false, application: application)
       }
-      lock.lock()
-      if deferredEnhancedUIRestores[processID]?.token == token {
-        deferredEnhancedUIRestores[processID]?.disabled = disabled
+      lock.withLock {
+        if deferredEnhancedUIRestores[processID]?.token == token {
+          deferredEnhancedUIRestores[processID]?.disabled = disabled
+        }
       }
-      lock.unlock()
     }
     return token
   }
 
-  func scheduleEnhancedUIRestore(
-    processID: pid_t,
-    token: UInt64,
-    retryFailedRestore: Bool = true
-  ) {
+  func scheduleEnhancedUIRestore(processID: pid_t, token: UInt64, retryFailedRestore: Bool = true) {
     enqueueProcessWrite(
-      for: processID,
-      qos: .utility,
-      flags: .enforceQoS,
-      after: .now() + enhancedUIRestoreDelay
+      for: processID, qos: .utility, flags: .enforceQoS, after: .now() + enhancedUIRestoreDelay
     ) { [weak self] in
       guard let self else { return }
-      lock.lock()
-      guard let restore = deferredEnhancedUIRestores[processID],
-        restore.token == token
-      else {
-        lock.unlock()
-        return
-      }
-      deferredEnhancedUIRestores[processID]?.disabled = false
-      lock.unlock()
+      guard let restore = lock.withLock({ () -> (token: UInt64, application: AXUIElement, disabled: Bool)? in
+        guard let restore = deferredEnhancedUIRestores[processID], restore.token == token else { return nil }
+        deferredEnhancedUIRestores[processID]?.disabled = false
+        return restore
+      }) else { return }
       let restored = messagingTimeoutAccess.withTimeout(frameRefreshInterval, elements: [restore.application]) {
         accessibilityWriter.setEnhancedUserInterface(true, application: restore.application)
       }
-      lock.lock()
-      let stillCurrent = deferredEnhancedUIRestores[processID]?.token == token
-      if restored, stillCurrent { deferredEnhancedUIRestores[processID] = nil }
-      if !restored, stillCurrent {
-        appendTraceLocked("enhanced-ui-restore-failed pid=\(processID) token=\(token)")
+      let stillCurrent = lock.withLock {
+        let current = deferredEnhancedUIRestores[processID]?.token == token
+        if restored, current { deferredEnhancedUIRestores[processID] = nil }
+        if !restored, current { appendTraceLocked("enhanced-ui-restore-failed pid=\(processID) token=\(token)") }
+        return current
       }
-      lock.unlock()
       if !restored, stillCurrent, retryFailedRestore {
         scheduleEnhancedUIRestore(processID: processID, token: token, retryFailedRestore: false)
       }
@@ -700,53 +633,44 @@ extension AXFrameCoordinator {
   }
 
   func restoreDeferredEnhancedUserInterfaces() {
-    lock.lock()
-    let restores = deferredEnhancedUIRestores
-    lock.unlock()
+    let restores = lock.withLock { deferredEnhancedUIRestores }
     for (processID, restore) in restores {
-      lock.lock()
-      let current = deferredEnhancedUIRestores[processID]?.token == restore.token
-      if current { deferredEnhancedUIRestores[processID]?.disabled = false }
-      lock.unlock()
+      let current = lock.withLock {
+        let current = deferredEnhancedUIRestores[processID]?.token == restore.token
+        if current { deferredEnhancedUIRestores[processID]?.disabled = false }
+        return current
+      }
       guard current else { continue }
       let restored = messagingTimeoutAccess.withTimeout(frameRefreshInterval, elements: [restore.application]) {
         accessibilityWriter.setEnhancedUserInterface(true, application: restore.application)
           || accessibilityWriter.setEnhancedUserInterface(true, application: restore.application)
       }
-      lock.lock()
-      if deferredEnhancedUIRestores[processID]?.token == restore.token {
-        if restored { deferredEnhancedUIRestores[processID] = nil }
-        else { appendTraceLocked("enhanced-ui-restore-failed pid=\(processID) token=\(restore.token) shutdown=1") }
-      } else {
-        deferredEnhancedUIRestores[processID]?.disabled = false
+      lock.withLock {
+        if deferredEnhancedUIRestores[processID]?.token == restore.token {
+          if restored { deferredEnhancedUIRestores[processID] = nil }
+          else { appendTraceLocked("enhanced-ui-restore-failed pid=\(processID) token=\(restore.token) shutdown=1") }
+        } else {
+          deferredEnhancedUIRestores[processID]?.disabled = false
+        }
       }
-      lock.unlock()
     }
   }
 
   func recordCompletedSize(
-    _ size: CGSize,
-    windowID: WindowID,
-    incrementWriteCount: Bool,
-    sizeWasReadBack: Bool
+    _ size: CGSize, windowID: WindowID, incrementWriteCount: Bool, sizeWasReadBack: Bool
   ) {
-    lock.lock()
-    defer { lock.unlock() }
-    completedSizes[windowID] = size
-    if incrementWriteCount {
-      completedAsynchronousSizeWrites += 1
-    }
-    // A successful AX write can still be clamped by the application.
-    guard sizeWasReadBack else { return }
-    let now = ProcessInfo.processInfo.systemUptime
-    borderGeometryWrittenAt[windowID] = now
-    let point = borderGeometries[windowID].map {
-      CGPoint(x: $0.frame.x, y: $0.frame.y)
-    } ?? completedPositions[windowID]
-    if let point {
-      borderGeometries[windowID] = (
-        Rect(x: point.x, y: point.y, width: size.width, height: size.height), now
-      )
+    lock.withLock {
+      completedSizes[windowID] = size
+      if incrementWriteCount { completedAsynchronousSizeWrites += 1 }
+      // A successful AX write can still be clamped by the application.
+      guard sizeWasReadBack else { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      borderGeometryWrittenAt[windowID] = now
+      let point = borderGeometries[windowID].map { CGPoint(x: $0.frame.x, y: $0.frame.y) }
+        ?? completedPositions[windowID]
+      if let point {
+        borderGeometries[windowID] = (Rect(x: point.x, y: point.y, width: size.width, height: size.height), now)
+      }
     }
   }
 
@@ -764,11 +688,11 @@ extension AXFrameCoordinator {
     {
       readback = .accepted(accepted, sampledAt: sampledAt)
     } else { return }
-    lock.lock()
-    if latestGeneration == frame.generation {
-      writeReadbacksByGeneration[frame.generation, default: [:]][windowID] = readback
+    lock.withLock {
+      if latestGeneration == frame.generation {
+        writeReadbacksByGeneration[frame.generation, default: [:]][windowID] = readback
+      }
     }
-    lock.unlock()
   }
 
   func readAcceptedFrames(
@@ -831,46 +755,32 @@ extension AXFrameCoordinator {
   }
 
   func recordInternalFrameWrite(
-    _ frame: Rect,
-    windowID: WindowID,
-    positionChanged: Bool,
-    sizeChanged: Bool,
-    now: TimeInterval
+    _ frame: Rect, windowID: WindowID, positionChanged: Bool, sizeChanged: Bool, now: TimeInterval
   ) {
-    lock.lock()
-    var writes = recentInternalFrameWrites[windowID, default: []]
-    writes.removeAll { $0.deadline < now }
-    writes.append(RecentInternalFrameWrite(
-      frame: frame,
-      positionChanged: positionChanged,
-      sizeChanged: sizeChanged,
-      deadline: now + initialSettlementHorizon
-    ))
-    recentInternalFrameWrites[windowID] = writes
-    lock.unlock()
+    lock.withLock {
+      var writes = recentInternalFrameWrites[windowID, default: []]
+      writes.removeAll { $0.deadline < now }
+      writes.append(RecentInternalFrameWrite(
+        frame: frame, positionChanged: positionChanged, sizeChanged: sizeChanged,
+        deadline: now + initialSettlementHorizon
+      ))
+      recentInternalFrameWrites[windowID] = writes
+    }
   }
 
-  func pruneRecentInternalFrameWrites(
-    liveWindowIDs: Set<WindowID>,
-    now: TimeInterval
-  ) {
-    lock.lock()
-    var pruned: [WindowID: [RecentInternalFrameWrite]] = [:]
-    for (windowID, writes) in recentInternalFrameWrites {
-      guard liveWindowIDs.contains(windowID) else { continue }
-      let unexpired = writes.filter { $0.deadline >= now }
-      if !unexpired.isEmpty {
-        pruned[windowID] = unexpired
+  func pruneRecentInternalFrameWrites(liveWindowIDs: Set<WindowID>, now: TimeInterval) {
+    lock.withLock {
+      var pruned: [WindowID: [RecentInternalFrameWrite]] = [:]
+      for (windowID, writes) in recentInternalFrameWrites where liveWindowIDs.contains(windowID) {
+        let unexpired = writes.filter { $0.deadline >= now }
+        if !unexpired.isEmpty { pruned[windowID] = unexpired }
       }
+      recentInternalFrameWrites = pruned
     }
-    recentInternalFrameWrites = pruned
-    lock.unlock()
   }
 
   func recordCompletedActiveSizeWrite(windowID: WindowID) {
-    lock.lock()
-    activeWrites.removeValue(forKey: windowID)
-    lock.unlock()
+    lock.withLock { _ = activeWrites.removeValue(forKey: windowID) }
   }
 }
 

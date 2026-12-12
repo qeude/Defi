@@ -56,49 +56,59 @@ struct OverviewTests {
       x: 25, y: 0, width: 150, height: 100))
   }
 
+  private func makeSnapshot(
+    workspaces: [Workspace],
+    active: WorkspaceID? = nil,
+    windows: [WindowID: Window] = [:],
+    floatingFrames: [WindowID: Rect] = [:]
+  ) -> OverviewSnapshot {
+    OverviewSnapshot(
+      monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: active ?? workspaces[0].id)],
+      monitorFrames: [monitorID: monitorFrame],
+      windows: windows,
+      floatingFrames: floatingFrames
+    )
+  }
+
+  private func project(
+    _ snapshot: OverviewSnapshot,
+    bounds: Rect? = nil,
+    viewport: OverviewViewport = OverviewViewport(),
+    layout: LayoutSettings = LayoutSettings(),
+    zoom: Double = 0.5,
+    includeOffscreenContent: Bool = false,
+    shownTab: WindowID? = nil
+  ) -> OverviewProjection {
+    projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: bounds ?? monitorFrame,
+      viewport: viewport, layout: layout, zoom: zoom,
+      includeOffscreenContent: includeOffscreenContent, shownTab: shownTab
+    )
+  }
+
   @Test
   func `Projection culls workspaces without mutating real scroll`() {
     let workspaceIDs = (1...9).map { WorkspaceID(rawValue: String($0)) }
     var active = Workspace(
       id: workspaceIDs[4],
       columns: [Column(window: WindowID(rawValue: 1), width: .fraction(0.8))],
-      scrollOffset: 0.25,
-      targetScrollOffset: 0.25
+      scrollOffset: 0.25, targetScrollOffset: 0.25
     )
     active.focusedColumn = 0
-    let monitor = Monitor(
-      id: monitorID,
-      workspaces: workspaceIDs.map { $0 == active.id ? active : Workspace(id: $0) },
-      activeWorkspace: active.id
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [monitor],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: [
-        WindowID(rawValue: 1): Window(
-          id: WindowID(rawValue: 1),
-          appID: "app",
-          title: "one",
-          frame: monitorFrame
-        )
-      ]
+    let workspaces = workspaceIDs.map { $0 == active.id ? active : Workspace(id: $0) }
+    let snapshot = makeSnapshot(
+      workspaces: workspaces, active: active.id,
+      windows: [WindowID(rawValue: 1): Window(id: WindowID(rawValue: 1), appID: "app", title: "one", frame: monitorFrame)]
     )
 
-    let projection = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(horizontalOffsets: [active.id: 1]),
-      layout: LayoutSettings()
-    )
-
-    #expect(projection.workspaces.count < monitor.workspaces.count)
+    let projection = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [active.id: 1]))
+    #expect(projection.workspaces.count < workspaces.count)
     #expect(projection.workspaces.contains(where: { $0.workspaceID == active.id }))
     #expect(snapshot.monitors[0].workspaces[4].scrollOffset == 0.25)
-    let captureProjection = projectOverview(snapshot: snapshot, monitorID: monitorID,
-      bounds: monitorFrame, viewport: OverviewViewport(horizontalOffsets: [active.id: 100]),
-      layout: LayoutSettings(), includeOffscreenContent: true)
-    #expect(captureProjection.workspaces.count == monitor.workspaces.count)
+
+    let captureProjection = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [active.id: 100]),
+      includeOffscreenContent: true)
+    #expect(captureProjection.workspaces.count == workspaces.count)
     #expect(captureProjection.workspaces.flatMap(\.windows).map(\.windowID) == [WindowID(rawValue: 1)])
     #expect(snapshot.monitors[0].workspaces[4].scrollOffset == 0.25)
   }
@@ -107,173 +117,65 @@ struct OverviewTests {
   func `Adjacent active workspace projections retain entering and leaving ribbons`() {
     let workspaceIDs = (1...9).map { WorkspaceID(rawValue: String($0)) }
     let workspaces = workspaceIDs.map { Workspace(id: $0) }
-    func projection(activeIndex: Int) -> OverviewProjection {
-      projectOverview(
-        snapshot: OverviewSnapshot(
-          monitors: [
-            Monitor(
-              id: monitorID,
-              workspaces: workspaces,
-              activeWorkspace: workspaceIDs[activeIndex]
-            )
-          ],
-          monitorFrames: [monitorID: monitorFrame],
-          windows: [:]
-        ),
-        monitorID: monitorID,
-        bounds: monitorFrame,
-        viewport: OverviewViewport(),
-        layout: LayoutSettings()
-      )
-    }
-    let source = projection(activeIndex: 4)
-    let target = projection(activeIndex: 5)
-    let sourceIDs = Set(source.workspaces.map(\.workspaceID))
-    let targetIDs = Set(target.workspaces.map(\.workspaceID))
+    let source = project(makeSnapshot(workspaces: workspaces, active: workspaceIDs[4]))
+    let target = project(makeSnapshot(workspaces: workspaces, active: workspaceIDs[5]))
     let isVisible: (OverviewWorkspaceProjection) -> Bool = {
-      $0.frame.y < monitorFrame.y + monitorFrame.height
-        && $0.frame.y + $0.frame.height > monitorFrame.y
+      $0.frame.y < monitorFrame.y + monitorFrame.height && $0.frame.y + $0.frame.height > monitorFrame.y
     }
-    let sourceVisibleIDs = Set(
-      source.workspaces.filter(isVisible).map(\.workspaceID)
-    )
-    let targetVisibleIDs = Set(
-      target.workspaces.filter(isVisible).map(\.workspaceID)
-    )
-
-    #expect(targetVisibleIDs.isSubset(of: sourceIDs))
-    #expect(sourceVisibleIDs.isSubset(of: targetIDs))
+    #expect(Set(target.workspaces.filter(isVisible).map(\.workspaceID)).isSubset(of: Set(source.workspaces.map(\.workspaceID))))
+    #expect(Set(source.workspaces.filter(isVisible).map(\.workspaceID)).isSubset(of: Set(target.workspaces.map(\.workspaceID))))
   }
 
   @Test
   func `Workspace projects as a centered half-height ribbon`() {
-    let windowID = WindowID(rawValue: 1)
-    let floatingID = WindowID(rawValue: 2)
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "dev"),
-      columns: [Column(window: windowID, width: .fraction(1))],
-      floatingWindows: [floatingID]
-    )
+    let (windowID, floatingID) = (WindowID(rawValue: 1), WindowID(rawValue: 2))
+    let workspace = Workspace(id: WorkspaceID(rawValue: "dev"),
+      columns: [Column(window: windowID, width: .fraction(1))], floatingWindows: [floatingID])
     let bounds = Rect(x: 40, y: 20, width: 1_200, height: 600)
-    let projection = projectOverview(
-      snapshot: OverviewSnapshot(
-        monitors: [
-          Monitor(
-            id: monitorID,
-            workspaces: [workspace],
-            activeWorkspace: workspace.id
-          )
-        ],
-        monitorFrames: [monitorID: monitorFrame],
-        windows: [
-          windowID: Window(
-            id: windowID,
-            appID: "app",
-            title: "window",
-            frame: monitorFrame
-          ),
-          floatingID: Window(
-            id: floatingID,
-            appID: "floating",
-            title: "floating",
-            frame: Rect(x: 200, y: 100, width: 400, height: 200),
-            floating: true
-          ),
-        ],
-        floatingFrames: [
-          floatingID: Rect(x: 200, y: 100, width: 400, height: 200)
-        ]
-      ),
-      monitorID: monitorID,
-      bounds: bounds,
-      viewport: OverviewViewport(),
-      layout: LayoutSettings()
+    let floatingFrame = Rect(x: 200, y: 100, width: 400, height: 200)
+    let snapshot = makeSnapshot(
+      workspaces: [workspace],
+      windows: [
+        windowID: Window(id: windowID, appID: "app", title: "window", frame: monitorFrame),
+        floatingID: Window(id: floatingID, appID: "floating", title: "floating", frame: floatingFrame, floating: true),
+      ],
+      floatingFrames: [floatingID: floatingFrame]
     )
+    let projection = project(snapshot, bounds: bounds)
     let ribbon = projection.workspaces[0].frame
-    let tiled = projection.workspaces[0].windows.first {
-      if case .tiled = $0.layer { return true }
-      return false
-    }!
-    let floating = projection.workspaces[0].windows.first {
-      $0.layer == .floating
-    }!
+    let tiled = projection.workspaces[0].windows.first { if case .tiled = $0.layer { return true }; return false }!
+    let floating = projection.workspaces[0].windows.first { $0.layer == .floating }!
 
     #expect(ribbon.x == bounds.x)
     #expect(ribbon.width == bounds.width)
     #expect(ribbon.height == 272)
     #expect(ribbon.y == bounds.y + (bounds.height - ribbon.height) / 2)
     #expect(projection.workspaces[0].visibleFrame == Rect(
-      x: ribbon.x
-        + (ribbon.width - monitorFrame.width * ribbon.height / monitorFrame.height) / 2,
-      y: ribbon.y,
-      width: monitorFrame.width * ribbon.height / monitorFrame.height,
-      height: ribbon.height
+      x: ribbon.x + (ribbon.width - monitorFrame.width * ribbon.height / monitorFrame.height) / 2,
+      y: ribbon.y, width: monitorFrame.width * ribbon.height / monitorFrame.height, height: ribbon.height
     ))
     #expect(tiled.frame.x > projection.workspaces[0].visibleFrame.x)
     #expect(tiled.frame.x < projection.workspaces[0].visibleFrame.x + ribbon.width / 4)
-    #expect(floating.frame.x == projection.workspaces[0].visibleFrame.x
-      + 200 * ribbon.height / monitorFrame.height)
+    #expect(floating.frame.x == projection.workspaces[0].visibleFrame.x + 200 * ribbon.height / monitorFrame.height)
     #expect(floating.frame.y == ribbon.y + 100 * ribbon.height / monitorFrame.height)
     #expect(floating.frame.width / floating.frame.height == 2)
-    let zoomed = projectOverview(
-      snapshot: OverviewSnapshot(monitors: [Monitor(id: monitorID, workspaces: [workspace],
-        activeWorkspace: workspace.id)], monitorFrames: [monitorID: monitorFrame], windows: [:]),
-      monitorID: monitorID, bounds: bounds, viewport: OverviewViewport(), layout: LayoutSettings(), zoom: 0.25)
+    let zoomed = project(makeSnapshot(workspaces: [workspace]), bounds: bounds, zoom: 0.25)
     #expect(zoomed.workspaces[0].frame.height == 136, "Zoom scales the ribbon")
   }
 
   @Test
   func `Desktop stays centered while the ribbon pans`() {
     let windowID = WindowID(rawValue: 1)
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "web"),
-      columns: [Column(window: windowID, width: .fraction(1))],
-      scrollOffset: 0.1,
-      targetScrollOffset: 0.25
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [
-        Monitor(
-          id: monitorID,
-          workspaces: [workspace],
-          activeWorkspace: workspace.id
-        )
-      ],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: [
-        windowID: Window(
-          id: windowID,
-          appID: "app",
-          title: "window",
-          frame: monitorFrame
-        )
-      ]
-    )
-    let real = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.25]),
-      layout: LayoutSettings()
-    ).workspaces[0]
-    let panned = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.5]),
-      layout: LayoutSettings()
-    ).workspaces[0]
-
+    let workspace = Workspace(id: WorkspaceID(rawValue: "web"),
+      columns: [Column(window: windowID, width: .fraction(1))], scrollOffset: 0.1, targetScrollOffset: 0.25)
+    let snapshot = makeSnapshot(workspaces: [workspace],
+      windows: [windowID: Window(id: windowID, appID: "app", title: "window", frame: monitorFrame)])
+    let real = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.25])).workspaces[0]
+    let panned = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.5])).workspaces[0]
     #expect(panned.visibleFrame == real.visibleFrame)
     #expect(panned.windows[0].frame.x < real.windows[0].frame.x)
     // A free pan moves the desktop with its windows, as one surface.
-    let free = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.25], pan: 0.25),
-      layout: LayoutSettings()
-    ).workspaces[0]
+    let free = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [workspace.id: 0.25], pan: 0.25)).workspaces[0]
     let shift = real.visibleFrame.x - free.visibleFrame.x
     #expect(abs(shift - 0.25 * real.visibleFrame.width) < 1e-9)
     #expect(abs(real.windows[0].frame.x - free.windows[0].frame.x - shift) < 1e-9)
@@ -284,27 +186,8 @@ struct OverviewTests {
   func `Adjacent workspaces remain half visible`() {
     let workspaces = (0..<3).map { Workspace(id: WorkspaceID(rawValue: "\($0)")) }
     let bounds = Rect(x: 0, y: 20, width: 1_200, height: 600)
-    let projection = projectOverview(
-      snapshot: OverviewSnapshot(
-        monitors: [
-          Monitor(
-            id: monitorID,
-            workspaces: workspaces,
-            activeWorkspace: workspaces[1].id
-          )
-        ],
-        monitorFrames: [monitorID: monitorFrame],
-        windows: [:]
-      ),
-      monitorID: monitorID,
-      bounds: bounds,
-      viewport: OverviewViewport(),
-      layout: LayoutSettings()
-    )
-
-    let previous = projection.workspaces[0].frame
-    let active = projection.workspaces[1].frame
-    let next = projection.workspaces[2].frame
+    let projection = project(makeSnapshot(workspaces: workspaces, active: workspaces[1].id), bounds: bounds)
+    let (previous, active, next) = (projection.workspaces[0].frame, projection.workspaces[1].frame, projection.workspaces[2].frame)
     #expect(active.y + active.height / 2 == bounds.y + bounds.height / 2)
     #expect(previous.y + previous.height - bounds.y == active.height / 2)
     #expect(bounds.y + bounds.height - next.y == active.height / 2)
@@ -312,118 +195,42 @@ struct OverviewTests {
 
   @Test
   func `Hit test prefers floating windows`() {
-    let tiledID = WindowID(rawValue: 1)
-    let floatingID = WindowID(rawValue: 2)
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"),
-      columns: [Column(window: tiledID, width: .fraction(1))],
-      floatingWindows: [floatingID]
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspace.id)],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: [
-        tiledID: Window(id: tiledID, appID: "app", title: "tiled", frame: monitorFrame),
-        floatingID: Window(
-          id: floatingID,
-          appID: "app",
-          title: "floating",
-          frame: Rect(x: 200, y: 200, width: 400, height: 300),
-          floating: true
-        ),
-      ]
-    )
-    let projection = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(),
-      layout: LayoutSettings()
-    )
+    let (tiledID, floatingID) = (WindowID(rawValue: 1), WindowID(rawValue: 2))
+    let workspace = Workspace(id: WorkspaceID(rawValue: "1"),
+      columns: [Column(window: tiledID, width: .fraction(1))], floatingWindows: [floatingID])
+    let snapshot = makeSnapshot(workspaces: [workspace], windows: [
+      tiledID: Window(id: tiledID, appID: "app", title: "tiled", frame: monitorFrame),
+      floatingID: Window(id: floatingID, appID: "app", title: "floating",
+        frame: Rect(x: 200, y: 200, width: 400, height: 300), floating: true),
+    ])
+    let projection = project(snapshot)
     let floating = projection.workspaces[0].windows.last!
-    let hit = projection.hitTest(
-      OverviewPoint(x: floating.frame.x + 1, y: floating.frame.y + 1)
-    )
-
-    #expect(
-      hit == .window(
-        windowID: floatingID,
-        monitorID: monitorID,
-        workspaceID: workspace.id
-      )
-    )
+    let hit = projection.hitTest(OverviewPoint(x: floating.frame.x + 1, y: floating.frame.y + 1))
+    #expect(hit == .window(windowID: floatingID, monitorID: monitorID, workspaceID: workspace.id))
   }
 
   @Test
   func `Four scrolling columns remain reachable through overview scroll`() {
     let windowIDs = (1...4).map { WindowID(rawValue: UInt64($0)) }
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "terminals"),
-      columns: windowIDs.map { Column(window: $0, width: .fraction(0.8)) }
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [
-        Monitor(
-          id: monitorID,
-          workspaces: [workspace],
-          activeWorkspace: workspace.id
-        )
-      ],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: Dictionary(uniqueKeysWithValues: windowIDs.map {
-        ($0, Window(id: $0, appID: "terminal", title: "terminal", frame: monitorFrame))
-      })
-    )
-
+    let workspace = Workspace(id: WorkspaceID(rawValue: "terminals"),
+      columns: windowIDs.map { Column(window: $0, width: .fraction(0.8)) })
+    let snapshot = makeSnapshot(workspaces: [workspace],
+      windows: Dictionary(uniqueKeysWithValues: windowIDs.map { ($0, Window(id: $0, appID: "terminal", title: "terminal", frame: monitorFrame)) }))
     let visibleWindowIDs = Set([0.0, 0.8, 1.6, 2.4].flatMap { offset in
-      projectOverview(
-        snapshot: snapshot,
-        monitorID: monitorID,
-        bounds: monitorFrame,
-        viewport: OverviewViewport(horizontalOffsets: [workspace.id: offset]),
-        layout: LayoutSettings()
-      ).workspaces[0].windows.map(\.windowID)
+      project(snapshot, viewport: OverviewViewport(horizontalOffsets: [workspace.id: offset])).workspaces[0].windows.map(\.windowID)
     })
-
     #expect(visibleWindowIDs == Set(windowIDs))
   }
 
   @Test
   func `Projection reports windows hidden on each side of the strip`() {
     let windowIDs = (1...8).map { WindowID(rawValue: UInt64($0)) }
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "terminals"),
-      columns: windowIDs.map { Column(window: $0, width: .fraction(0.8)) }
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [
-        Monitor(
-          id: monitorID,
-          workspaces: [workspace],
-          activeWorkspace: workspace.id
-        )
-      ],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: Dictionary(uniqueKeysWithValues: windowIDs.map {
-        ($0, Window(id: $0, appID: "terminal", title: "terminal", frame: monitorFrame))
-      })
-    )
-
-    let start = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(),
-      layout: LayoutSettings()
-    ).workspaces[0]
-    let middle = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(horizontalOffsets: [workspace.id: 2]),
-      layout: LayoutSettings()
-    ).workspaces[0]
-
+    let workspace = Workspace(id: WorkspaceID(rawValue: "terminals"),
+      columns: windowIDs.map { Column(window: $0, width: .fraction(0.8)) })
+    let snapshot = makeSnapshot(workspaces: [workspace],
+      windows: Dictionary(uniqueKeysWithValues: windowIDs.map { ($0, Window(id: $0, appID: "terminal", title: "terminal", frame: monitorFrame)) }))
+    let start = project(snapshot).workspaces[0]
+    let middle = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [workspace.id: 2])).workspaces[0]
     #expect(start.hiddenTiledWindowCountBefore == 0)
     #expect(start.hiddenTiledWindowCountAfter > 0)
     #expect(middle.hiddenTiledWindowCountBefore > 0)
@@ -596,23 +403,13 @@ struct OverviewTests {
   @Test
   func `A tabbed column shows its selected tab, and a drop on it adds a tab`() {
     let ids = (1...3).map { WindowID(rawValue: $0) }
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"),
-      columns: [
-        Column(windows: [ids[0], ids[1]], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
-        Column(window: ids[2], width: .fraction(0.5)),
-      ]
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspace.id)],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: Dictionary(uniqueKeysWithValues: ids.map {
-        ($0, Window(id: $0, appID: "app", title: "window", frame: monitorFrame))
-      })
-    )
-    let projection = projectOverview(
-      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
-      viewport: OverviewViewport(), layout: LayoutSettings())
+    let workspace = Workspace(id: WorkspaceID(rawValue: "1"), columns: [
+      Column(windows: [ids[0], ids[1]], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+      Column(window: ids[2], width: .fraction(0.5)),
+    ])
+    let snapshot = makeSnapshot(workspaces: [workspace],
+      windows: Dictionary(uniqueKeysWithValues: ids.map { ($0, Window(id: $0, appID: "app", title: "window", frame: monitorFrame)) }))
+    let projection = project(snapshot)
     let cards = projection.workspaces[0].windows
     #expect(cards.map(\.windowID) == [ids[1], ids[2]])
     #expect(cards.map(\.tabs) == [[ids[0], ids[1]], []])
@@ -620,112 +417,38 @@ struct OverviewTests {
     let animated = interpolateOverviewProjection(from: projection, to: projection, progress: 0.5)
     #expect(animated.workspaces[0].windows.map(\.tabs) == cards.map(\.tabs))
     let tab = cards[0].frame
-    #expect(
-      overviewDropTarget(
-        at: OverviewPoint(x: tab.x + tab.width / 2, y: tab.y + 1),
-        sourceWindowID: ids[2], projection: projection, snapshot: snapshot
-      ) == .stack(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0, windowIndex: 2)
-    )
-    let selected = projectOverview(
-      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
-      viewport: OverviewViewport(), layout: LayoutSettings(), shownTab: ids[0])
+    #expect(overviewDropTarget(at: OverviewPoint(x: tab.x + tab.width / 2, y: tab.y + 1),
+      sourceWindowID: ids[2], projection: projection, snapshot: snapshot)
+      == .stack(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0, windowIndex: 2))
+    let selected = project(snapshot, shownTab: ids[0])
     #expect(selected.workspaces[0].windows.map(\.windowID) == [ids[0], ids[2]])
   }
 
   @Test
   func `Drop target distinguishes stacks and new columns`() {
-    let first = WindowID(rawValue: 1)
-    let second = WindowID(rawValue: 2)
-    let workspace = Workspace(
-      id: WorkspaceID(rawValue: "1"),
-      columns: [
-        Column(windows: [first, second], focusedWindow: 0, width: .fraction(0.5))
-      ]
-    )
-    var windows = Dictionary(uniqueKeysWithValues: [first, second].map { id in
-      (id, Window(id: id, appID: "app", title: "window", frame: monitorFrame))
-    })
-    windows[first] = Window(
-      id: first,
-      appID: "app",
-      title: "window",
-      frame: monitorFrame,
-      floating: true,
-      forceTiling: true
-    )
-    let snapshot = OverviewSnapshot(
-      monitors: [Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: workspace.id)],
-      monitorFrames: [monitorID: monitorFrame],
-      windows: windows
-    )
-    let projection = projectOverview(
-      snapshot: snapshot,
-      monitorID: monitorID,
-      bounds: monitorFrame,
-      viewport: OverviewViewport(),
-      layout: LayoutSettings()
-    )
+    let (first, second) = (WindowID(rawValue: 1), WindowID(rawValue: 2))
+    let workspace = Workspace(id: WorkspaceID(rawValue: "1"),
+      columns: [Column(windows: [first, second], focusedWindow: 0, width: .fraction(0.5))])
+    let snapshot = makeSnapshot(workspaces: [workspace], windows: [
+      first: Window(id: first, appID: "app", title: "window", frame: monitorFrame, floating: true, forceTiling: true),
+      second: Window(id: second, appID: "app", title: "window", frame: monitorFrame),
+    ])
+    let projection = project(snapshot)
     let firstCard = projection.workspaces[0].windows[0].frame
     let card = projection.workspaces[0].frame
-
-    #expect(
-      overviewDropTarget(
-        at: OverviewPoint(
-          x: firstCard.x + firstCard.width / 2,
-          y: firstCard.y + firstCard.height - 1
-        ),
-        sourceWindowID: first,
-        projection: projection,
-        snapshot: snapshot
-      ) == .stack(
-        monitorID: monitorID,
-        workspaceID: workspace.id,
-        columnIndex: 0,
-        windowIndex: 1
-      )
-    )
-    #expect(
-      overviewDropTarget(
-        at: OverviewPoint(
-          x: firstCard.x + firstCard.width * 0.2,
-          y: firstCard.y + firstCard.height / 2
-        ),
-        sourceWindowID: first,
-        projection: projection,
-        snapshot: snapshot
-      ) == .newColumn(
-        monitorID: monitorID,
-        workspaceID: workspace.id,
-        columnIndex: 0
-      )
-    )
-    #expect(
-      overviewDropTarget(
-        at: OverviewPoint(
-          x: firstCard.x + firstCard.width * 0.8,
-          y: firstCard.y + firstCard.height / 2
-        ),
-        sourceWindowID: first,
-        projection: projection,
-        snapshot: snapshot
-      ) == .newColumn(
-        monitorID: monitorID,
-        workspaceID: workspace.id,
-        columnIndex: 1
-      )
-    )
-    #expect(
-      overviewDropTarget(
-        at: OverviewPoint(x: card.x + card.width - 1, y: card.y + 1),
-        sourceWindowID: first,
-        projection: projection,
-        snapshot: snapshot
-      ) == .newColumn(
-        monitorID: monitorID,
-        workspaceID: workspace.id,
-        columnIndex: 1
-      )
-    )
+    let cases: [(OverviewPoint, OverviewDropTarget)] = [
+      (OverviewPoint(x: firstCard.x + firstCard.width / 2, y: firstCard.y + firstCard.height - 1),
+        .stack(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0, windowIndex: 1)),
+      (OverviewPoint(x: firstCard.x + firstCard.width * 0.2, y: firstCard.y + firstCard.height / 2),
+        .newColumn(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0)),
+      (OverviewPoint(x: firstCard.x + firstCard.width * 0.8, y: firstCard.y + firstCard.height / 2),
+        .newColumn(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 1)),
+      (OverviewPoint(x: card.x + card.width - 1, y: card.y + 1),
+        .newColumn(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 1)),
+    ]
+    for (point, expected) in cases {
+      #expect(overviewDropTarget(at: point, sourceWindowID: first, projection: projection, snapshot: snapshot) == expected)
+    }
   }
 }
 

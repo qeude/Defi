@@ -13,23 +13,17 @@ struct TabbedColumnTests {
     innerHorizontalGap: 0, innerVerticalGap: 0,
     outerTopGap: 0, outerRightGap: 0, outerBottomGap: 0, outerLeftGap: 0
   )) -> RuntimeState {
-    var state = RuntimeState(config: Config())
+    var state = makeSingleMonitorState(monitorID)
     state.layout = layout
-    state.attachMonitor(monitorID)
     for id in ids {
-      state.windows[id] = Window(
-        id: id, appID: "app", title: "\(id.rawValue)",
-        frame: Rect(x: 0, y: 0, width: 500, height: 300), monitorID: monitorID)
+      state.windows[id] = testWindow(id.rawValue, title: "\(id.rawValue)", frame: Rect(x: 0, y: 0, width: 500, height: 300), monitorID: monitorID)
     }
     state.monitors[0].workspaces[0].columns = columns
     return state
   }
 
   private func frames(_ state: RuntimeState) -> [WindowID: Rect] {
-    Dictionary(uniqueKeysWithValues: computeLayout(
-      workspace: state.monitors[0].workspaces[0], viewport: viewport,
-      windows: Array(state.windows.values), settings: state.layout
-    ).map { ($0.windowID, $0.frame) })
+    layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport)
   }
 
   private func apply(_ command: String, _ state: inout RuntimeState) throws {
@@ -106,14 +100,9 @@ struct TabbedColumnTests {
   func `New columns open tabbed when the default display is tabbed`() throws {
     var config = Config()
     config.layout.defaultColumnDisplay = .tabbed
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
-    for id in ids.prefix(2) {
-      try discoverWindow(
-        Window(id: id, appID: "app", title: "\(id.rawValue)",
-          frame: Rect(x: 0, y: 0, width: 500, height: 300), monitorID: monitorID),
-        decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
+    var state = try makeRuntimeState(
+      windowCount: 2, monitorID: monitorID, config: config, appID: { _ in "app" },
+      windowFrame: Rect(x: 0, y: 0, width: 500, height: 300))
     try apply("consume-or-expel-window left", &state)
     let columns = state.monitors[0].workspaces[0].columns
     #expect(columns.map(\.windows) == [[ids[0], ids[1]]])

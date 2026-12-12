@@ -254,29 +254,18 @@ func presentFloatingPanel(title: String, glass: Bool = false, content: some View
     x: bounds.maxX - size.width - 16, y: bounds.maxY - size.height - 16,
     width: size.width, height: size.height
   )
-  let panel = AppUpdatePanel(
-    contentRect: frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY),
+  let panel = ChromeHUDPanel(
+    contentRect: frame,
     styleMask: glass ? [.borderless, .nonactivatingPanel] : [.titled, .fullSizeContentView, .nonactivatingPanel],
-    backing: .buffered, defer: false, screen: screen
+    title: title,
+    transparent: glass,
+    allowsKey: true
   )
-  panel.title = title
-  if glass {
-    // The content draws its own glass surface and corners. A window shadow would outline the
-    // whole rectangle in dark mode, since the panel can become key.
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-  } else {
+  if !glass {
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
   }
   panel.isMovableByWindowBackground = true
-  panel.hidesOnDeactivate = false
-  panel.isReleasedWhenClosed = false
-  panel.isExcludedFromWindowsMenu = true
-  panel.animationBehavior = .none
-  panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-  panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
   panel.contentView = hosting
   if glass { panel.center() }
   panel.orderFrontRegardless()
@@ -312,12 +301,6 @@ private func launchAppUpdateSwap(
     try? manager.removeItem(at: staging)
     throw error
   }
-}
-
-private final class AppUpdatePanel: NSPanel {
-  // A borderless panel refuses key by default; after a click, Return and Escape reach its buttons.
-  override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { false }
 }
 
 /// The panel never takes focus by appearing, so its first click must already press a button,

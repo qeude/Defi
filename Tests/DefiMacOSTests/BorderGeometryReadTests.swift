@@ -57,46 +57,54 @@ struct BorderGeometryReadTests {
     }
   }
 
+  private func borderStyle(enabled: Bool = true, width: Double = 1, dim: Float = 0) -> WindowBorderStyle {
+    WindowBorderStyle(enabled: enabled, width: width, activeColor: 0,
+      inactiveEnabled: false, inactiveColor: 0, inactiveDim: dim, captureEnabled: false)
+  }
+
+  @MainActor
+  private func syncOffscreenBorder(_ platform: MacOSPlatform, dimmed: Bool = false) {
+    let assignment = FrameAssignment(windowID: id, frame: Rect(x: -10000, y: -10000, width: 650, height: 700))
+    let style = borderStyle(enabled: true, dim: dimmed ? 0.6 : 0)
+    platform.borderManager.sync(
+      WindowBorderRenderPlan(active: dimmed ? nil : assignment, inactive: [], tracked: [assignment],
+        style: style, dimmed: dimmed ? [assignment] : []),
+      displayedFrames: [id: assignment.frame], stacking: .inactive(for: id))
+  }
+
+  @MainActor
+  private func requestAndDeliver(_ coordinator: AXFrameCoordinator, engine: SnapshotEngine,
+    deliveries: HeldBorderDeliveries) {
+    coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
+    coordinator.borderGeometryReadGroup.wait()
+    deliveries.deliver()
+  }
+
   @Test @MainActor func notificationIngressCoalescesBeforeReadsAndWriterRenderingIsCacheOnly() {
-    let calls = Mutex(0), held = HeldBorderDeliveries()
-    let coordinator = AXFrameCoordinator()
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: coordinator) }
-    }
+    let calls = Mutex(0), held = HeldBorderDeliveries(), coordinator = AXFrameCoordinator()
+    let platform = makeTestPlatform(frameCoordinator: coordinator)
     bind(platform.snapshotEngine, ids: [id], processIDs: [-41])
     let accepted = Rect(x: -9900, y: -10000, width: 650, height: 700)
     coordinator.borderNativeFrameReader = { _ in
-      #expect(!Thread.isMainThread)
-      calls.withLock { $0 += 1 }
-      return accepted
+      #expect(!Thread.isMainThread); calls.withLock { $0 += 1 }; return accepted
     }
     coordinator.borderObservationScheduler = { held.schedule($0) }
-    let style = WindowBorderStyle(enabled: true, width: 1, activeColor: 0,
-      inactiveEnabled: false, inactiveColor: 0, captureEnabled: false)
-    let assignment = FrameAssignment(windowID: id,
-      frame: Rect(x: -10000, y: -10000, width: 650, height: 700))
-    platform.borderManager.sync(
-      WindowBorderRenderPlan(active: assignment, inactive: [], tracked: [assignment], style: style),
-      displayedFrames: [id: assignment.frame], stacking: .inactive(for: id)
-    )
+    syncOffscreenBorder(platform)
     defer { platform.borderManager.hide() }
     #expect(platform.borderManager.liveGeometryWindowIDs == [id])
     for _ in 0..<500 { platform.enqueueBorderGeometry([id], requiresNativeRead: true) }
     #expect(calls.withLock { $0 } == 0)
     platform.deliverPendingBorderGeometry()
     coordinator.borderGeometryReadGroup.wait()
-    #expect(calls.withLock { $0 } == 1)
-    #expect(held.count == 1)
+    #expect(calls.withLock { $0 } == 1 && held.count == 1)
     held.deliver()
-    #expect(platform.snapshotEngine.latestObservedFrames[id] == accepted)
-    #expect(coordinator.latestBorderFrame(for: id) == accepted)
+    #expect(platform.snapshotEngine.latestObservedFrames[id] == accepted && coordinator.latestBorderFrame(for: id) == accepted)
     let geometryUpdates = platform.borderManager.performance.geometryUpdates
     #expect(geometryUpdates == 1)
     for _ in 0..<500 { platform.enqueueBorderGeometry([id]) }
     platform.deliverPendingBorderGeometry()
     coordinator.borderGeometryReadGroup.wait()
-    #expect(calls.withLock { $0 } == 1)
-    #expect(platform.borderManager.performance.geometryUpdates == geometryUpdates)
+    #expect(calls.withLock { $0 } == 1 && platform.borderManager.performance.geometryUpdates == geometryUpdates)
     platform.enqueueBorderGeometry([id], requiresNativeRead: true)
     platform.deliverPendingBorderGeometry()
     coordinator.borderGeometryReadGroup.wait()
@@ -104,36 +112,23 @@ struct BorderGeometryReadTests {
     platform.snapshotEngine.latestObservedFrames = [:]
     platform.borderManager.hide()
     held.deliver()
-    #expect(coordinator.latestBorderFrame(for: id) == nil)
-    #expect(platform.snapshotEngine.latestObservedFrames[id] == nil)
+    #expect(coordinator.latestBorderFrame(for: id) == nil && platform.snapshotEngine.latestObservedFrames[id] == nil)
   }
 
   @Test @MainActor func mouseDragAndReleaseSampleNativeGeometryWithoutNotificationsOrSnapshotCompletion() throws {
     let held = HeldBorderDeliveries(), reads = Mutex(0)
     let duringDrag = Rect(x: -9900, y: -10000, width: 650, height: 700)
     let afterRelease = Rect(x: -9800, y: -10000, width: 680, height: 700)
-    let native = Mutex(duringDrag)
-    let coordinator = AXFrameCoordinator()
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: coordinator) }
-    }
+    let native = Mutex(duringDrag), coordinator = AXFrameCoordinator()
+    let platform = makeTestPlatform(frameCoordinator: coordinator)
     bind(platform.snapshotEngine, ids: [id], processIDs: [-41])
     coordinator.borderNativeFrameReader = { _ in
-      #expect(!Thread.isMainThread)
-      reads.withLock { $0 += 1 }
-      return native.withLock { $0 }
+      #expect(!Thread.isMainThread); reads.withLock { $0 += 1 }; return native.withLock { $0 }
     }
     coordinator.borderObservationScheduler = { held.schedule($0) }
-    let style = WindowBorderStyle(enabled: true, width: 1, activeColor: 0,
-      inactiveEnabled: false, inactiveColor: 0, captureEnabled: false)
-    let assignment = FrameAssignment(windowID: id,
-      frame: Rect(x: -10000, y: -10000, width: 650, height: 700))
-    platform.borderManager.sync(
-      WindowBorderRenderPlan(active: assignment, inactive: [], tracked: [assignment], style: style),
-      displayedFrames: [id: assignment.frame], stacking: .inactive(for: id))
+    syncOffscreenBorder(platform)
     defer { platform.borderManager.hide() }
-    let pendingSnapshotEvents = Mutex<[PlatformEventKind]>([])
-    let engine = platform.snapshotEngine
+    let pendingSnapshotEvents = Mutex<[PlatformEventKind]>([]), engine = platform.snapshotEngine
     let monitor = platform.makeEventMonitor(handler: { kind, pid in
       pendingSnapshotEvents.withLock { $0.append(kind) }
       engine.recordObservation(kind, processID: pid)
@@ -149,14 +144,12 @@ struct BorderGeometryReadTests {
       coordinator.borderGeometryReadGroup.wait()
       held.deliver()
       let expected = type == .leftMouseDragged ? duringDrag : afterRelease
-      #expect(engine.latestObservedFrames[id] == expected)
-      #expect(coordinator.latestBorderFrame(for: id) == expected)
+      #expect(engine.latestObservedFrames[id] == expected && coordinator.latestBorderFrame(for: id) == expected)
       #expect(platform.borderManager.performance.geometryUpdates == (type == .leftMouseDragged ? 1 : 2))
       #expect(engine.pendingObservations.framePending)
     }
     #expect(pendingSnapshotEvents.withLock { $0 } == [.mouse, .mouse, .mouseRelease])
-    #expect(reads.withLock { $0 } == 2)
-    #expect(coordinator.processWriteQueueReservations.isEmpty)
+    #expect(reads.withLock { $0 } == 2 && coordinator.processWriteQueueReservations.isEmpty)
   }
 
   @Test @MainActor func burstKeepsOneSuccessorAndYieldsToPIDWritesAndOtherDirtyWindows() {
@@ -251,60 +244,41 @@ struct BorderGeometryReadTests {
 
   @Test @MainActor func missingNativeBoundsFallsBackToAXOffMainAndFailureReleasesRetiredLane() {
     let reads = Mutex(0), held = HeldBorderDeliveries(), accepted = value
-    let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
-      frameReader: { _ in
-        #expect(!Thread.isMainThread)
-        let index = reads.withLock { $0 += 1; return $0 }
-        return index == 1 ? accepted : nil
-      }
-    ))
+    let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(frameReader: { _ in
+      #expect(!Thread.isMainThread)
+      return reads.withLock { $0 += 1; return $0 } == 1 ? accepted : nil
+    }))
     let engine = engine(coordinator)
     coordinator.borderNativeFrameReader = { _ in nil }
     wire(coordinator, engine: engine, deliveries: held)
-    coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
-    coordinator.borderGeometryReadGroup.wait()
-    held.deliver()
+    requestAndDeliver(coordinator, engine: engine, deliveries: held)
     #expect(engine.latestObservedFrames[id] == value)
-    coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
-    coordinator.borderGeometryReadGroup.wait()
-    held.deliver()
-    #expect(reads.withLock { $0 } == 2)
-    #expect(engine.latestObservedFrames[id] == value)
+    requestAndDeliver(coordinator, engine: engine, deliveries: held)
+    #expect(reads.withLock { $0 } == 2 && engine.latestObservedFrames[id] == value)
     coordinator.pruneProcessLatencyState(liveProcessIDs: [])
-    #expect(coordinator.processWriteQueueReservations.isEmpty)
-    #expect(coordinator.processWriteQueues.isEmpty)
+    #expect(coordinator.processWriteQueueReservations.isEmpty && coordinator.processWriteQueues.isEmpty)
   }
 
   @Test(arguments: ["write", "observation", "generation", "element", "remove", "reset", "pid-reuse", "termination", "destroyed"])
   @MainActor func stalePublicationCannotRepopulateGeometry(cause: String) {
-    let coordinator = AXFrameCoordinator(), engine = engine(coordinator), held = HeldBorderDeliveries()
-    let accepted = value
+    let coordinator = AXFrameCoordinator(), engine = engine(coordinator), held = HeldBorderDeliveries(), accepted = value
     coordinator.borderNativeFrameReader = { _ in accepted }
     wire(coordinator, engine: engine, deliveries: held)
-    coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
-    coordinator.borderGeometryReadGroup.wait()
-    held.deliver()
+    requestAndDeliver(coordinator, engine: engine, deliveries: held)
     #expect(engine.latestObservedFrames[id] == value)
     engine.latestObservedFrames = [:]
     coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
     coordinator.borderGeometryReadGroup.wait()
     let replacement = Rect(x: 500, y: 40, width: 650, height: 700)
     switch cause {
-    case "write":
-      coordinator.recordCompletedPosition(CGPoint(x: 500, y: 40), windowID: id)
-    case "observation":
-      coordinator.recordObservedBorderFrame(replacement, windowID: id,
-        sampledAt: ProcessInfo.processInfo.systemUptime)
+    case "write": coordinator.recordCompletedPosition(CGPoint(x: 500, y: 40), windowID: id)
+    case "observation": coordinator.recordObservedBorderFrame(replacement, windowID: id, sampledAt: ProcessInfo.processInfo.systemUptime)
     case "generation": coordinator.invalidate(reason: "new-intent")
     case "element": engine.elements = [id: AXUIElementCreateApplication(-999)]
-    case "remove":
-      let elements = engine.elements
-      engine.elements = [:]
-      engine.elements = elements
+    case "remove": let elements = engine.elements; engine.elements = [:]; engine.elements = elements
     case "reset":
       let applications = engine.applications
-      engine.invalidateAccessibilitySession()
-      _ = engine.consumeObservations()
+      engine.invalidateAccessibilitySession(); _ = engine.consumeObservations()
       engine.applications = applications
     case "termination", "destroyed":
       let elements = engine.elements
@@ -312,16 +286,12 @@ struct BorderGeometryReadTests {
         processID: -41, windowID: cause == "destroyed" ? id : nil)
       #expect(engine.borderGeometryTargets(for: [id]).isEmpty)
       engine.elements = elements
-    case "pid-reuse":
-      let applications = engine.applications
-      engine.applications = [:]
-      engine.applications = applications
+    case "pid-reuse": let applications = engine.applications; engine.applications = [:]; engine.applications = applications
     default: Issue.record("Unknown cause")
     }
     held.deliver()
     #expect(engine.latestObservedFrames[id] == nil)
-    #expect(coordinator.latestBorderFrame(for: id) ==
-      ((cause == "write" || cause == "observation") ? replacement : nil))
+    #expect(coordinator.latestBorderFrame(for: id) == ((cause == "write" || cause == "observation") ? replacement : nil))
   }
 
   @Test @MainActor func resetDuringReadDiscardsResultAndShutdownDrainsReservation() {
@@ -329,9 +299,7 @@ struct BorderGeometryReadTests {
     let drained = DispatchSemaphore(value: 0), held = HeldBorderDeliveries()
     let coordinator = AXFrameCoordinator(), engine = engine(coordinator), accepted = value
     coordinator.borderNativeFrameReader = { _ in
-      entered.signal()
-      #expect(resume.wait(timeout: .now() + 3) == .success)
-      return accepted
+      entered.signal(); #expect(resume.wait(timeout: .now() + 3) == .success); return accepted
     }
     wire(coordinator, engine: engine, deliveries: held)
     coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
@@ -339,32 +307,17 @@ struct BorderGeometryReadTests {
     coordinator.requestBorderGeometry(engine.borderGeometryTargets(for: [id]))
     engine.invalidateAccessibilitySession()
     coordinator.pruneProcessLatencyState(liveProcessIDs: [])
-    Thread.detachNewThread {
-      coordinator.invalidateAndWaitForWrites()
-      drained.signal()
-    }
+    Thread.detachNewThread { coordinator.invalidateAndWaitForWrites(); drained.signal() }
     resume.signal()
     #expect(drained.wait(timeout: .now() + 3) == .success)
     held.deliver()
-    #expect(engine.latestObservedFrames[id] == nil)
-    #expect(coordinator.latestBorderFrame(for: id) == nil)
-    #expect(coordinator.processWriteQueueReservations.isEmpty)
-    #expect(coordinator.processWriteQueues.isEmpty)
+    #expect(engine.latestObservedFrames[id] == nil && coordinator.latestBorderFrame(for: id) == nil)
+    #expect(coordinator.processWriteQueueReservations.isEmpty && coordinator.processWriteQueues.isEmpty)
   }
 
   @Test @MainActor func revokedAccessibilityTakesDownBordersAndDimsUntilGrantedAgain() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: AXFrameCoordinator()) }
-    }
-    let style = WindowBorderStyle(enabled: true, width: 1, activeColor: 0,
-      inactiveEnabled: false, inactiveColor: 0, inactiveDim: 0.6, captureEnabled: false)
-    let dimmed = FrameAssignment(windowID: id, frame: Rect(x: -10000, y: -10000, width: 650, height: 700))
-    let show = {
-      platform.borderManager.sync(
-        WindowBorderRenderPlan(active: nil, inactive: [], tracked: [dimmed], style: style, dimmed: [dimmed]),
-        displayedFrames: [id: dimmed.frame], stacking: .inactive(for: id))
-    }
-    show()
+    let platform = makeTestPlatform(frameCoordinator: AXFrameCoordinator())
+    syncOffscreenBorder(platform, dimmed: true)
     defer { platform.borderManager.hide() }
     #expect(platform.borderManager.liveGeometryWindowIDs == [id])
     platform.applyBorderAccessibility(trusted: false)
@@ -377,51 +330,37 @@ struct BorderGeometryReadTests {
   }
 
   @Test @MainActor func accessibilityWatchRunsOnlyWhileBordersOrDimsDraw() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: AXFrameCoordinator()) }
-    }
-    let style = { (enabled: Bool, dim: Float) in
-      WindowBorderStyle(enabled: enabled, width: 4, activeColor: 0,
-        inactiveEnabled: false, inactiveColor: 0, inactiveDim: dim, captureEnabled: false)
-    }
-    platform.borderStyle = style(false, 0)
+    let platform = makeTestPlatform(frameCoordinator: AXFrameCoordinator())
+    platform.borderStyle = borderStyle(enabled: false, width: 4)
     platform.watchBorderAccessibility()
     #expect(platform.borderTrustTimer == nil)
-    platform.borderStyle = style(false, 0.4)
+    platform.borderStyle = borderStyle(enabled: false, width: 4, dim: 0.4)
     platform.watchBorderAccessibility()
     #expect(platform.borderTrustTimer?.isValid == true)
-    platform.borderStyle = style(true, 0)
+    platform.borderStyle = borderStyle(enabled: true, width: 4)
     platform.watchBorderAccessibility()
     let timer = platform.borderTrustTimer
     #expect(timer?.isValid == true)
-    platform.borderStyle = style(false, 0)
+    platform.borderStyle = borderStyle(enabled: false, width: 4)
     platform.watchBorderAccessibility()
-    #expect(platform.borderTrustTimer == nil)
-    #expect(timer?.isValid == false)
+    #expect(platform.borderTrustTimer == nil && timer?.isValid == false)
   }
 
   @Test @MainActor func borderStackingIsReadOnlyWhileARingOrDimDraws() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform(frameCoordinator: AXFrameCoordinator()) }
-    }
-    let style = { (enabled: Bool, dim: Float) in
-      WindowBorderStyle(enabled: enabled, width: 4, activeColor: 0,
-        inactiveEnabled: false, inactiveColor: 0, inactiveDim: dim, captureEnabled: false)
-    }
+    let platform = makeTestPlatform(frameCoordinator: AXFrameCoordinator())
     platform.borderManager.prepareForSelection(id, displayedFrame: nil)
     defer { platform.borderStackingRefreshTask?.cancel(); platform.borderManager.hide() }
-    let schedules = { (borderStyle: WindowBorderStyle) -> Bool in
+    let schedules = { (style: WindowBorderStyle) -> Bool in
       platform.borderStackingRefreshTask = nil
-      platform.borderStyle = borderStyle
+      platform.borderStyle = style
       platform.presentScheduleWindowBorderStackingRefresh(reusingSnapshot: true)
       return platform.borderStackingRefreshTask != nil
     }
-    #expect(!schedules(style(false, 0)))
-    #expect(schedules(style(true, 0)))
-    #expect(schedules(style(false, 0.4)))
+    #expect(!schedules(borderStyle(enabled: false, width: 4)))
+    #expect(schedules(borderStyle(enabled: true, width: 4)))
+    #expect(schedules(borderStyle(enabled: false, width: 4, dim: 0.4)))
     // A refused resize rings the focused window without a configured ring.
-    platform.borderSelectedWindowID = id
-    platform.refusalRingWindowID = id
-    #expect(schedules(style(false, 0)))
+    platform.borderSelectedWindowID = id; platform.refusalRingWindowID = id
+    #expect(schedules(borderStyle(enabled: false, width: 4)))
   }
 }

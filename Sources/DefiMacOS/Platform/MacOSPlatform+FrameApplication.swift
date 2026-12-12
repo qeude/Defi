@@ -45,39 +45,27 @@ extension MacOSPlatform {
     commandPerformance: CommandPerformanceContext? = nil,
     source: String = "platform"
   ) {
-    let skippedWindowIDs = requestedSkippedWindowIDs.union(
-      nativeFullscreenWindowIDs
-    )
+    let skippedWindowIDs = requestedSkippedWindowIDs.union(nativeFullscreenWindowIDs)
     if let simulatedBackend {
       let hiddenWindowIDs = requestedHiddenWindowIDs.union(hiddenUnlessSlid)
       lastHiddenWindowIDs = hiddenWindowIDs
       let accepted = simulatedBackend.applyFrames(
-        assignments,
-        hiddenWindowIDs: hiddenWindowIDs,
-        skippedWindowIDs: skippedWindowIDs,
-        positionsOnly: positionsOnly,
-        animated: animated,
-        source: source
+        assignments, hiddenWindowIDs: hiddenWindowIDs, skippedWindowIDs: skippedWindowIDs,
+        positionsOnly: positionsOnly, animated: animated, source: source
       )
       for assignment in assignments where !skippedWindowIDs.contains(assignment.windowID) {
         targetFrames[assignment.windowID] = assignment.frame
       }
-      for (windowID, frame) in accepted {
-        latestObservedFrames[windowID] = frame
-      }
-      if !accepted.isEmpty {
-        let positionOnlyWindowIDs: Set<WindowID> = positionsOnly ? Set(accepted.keys) : []
-        acceptedFrameHandler?(accepted, positionOnlyWindowIDs)
-      }
+      for (windowID, frame) in accepted { latestObservedFrames[windowID] = frame }
+      if !accepted.isEmpty { acceptedFrameHandler?(accepted, positionsOnly ? Set(accepted.keys) : []) }
       if let focusWindowIDAfterCommit {
-        let requestID = focus(
+        focusRequestIDAfterCommit?(focus(
           focusWindowIDAfterCommit,
           unlessUserInputAfter: focusInputTimestampAfterCommit,
           cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
           cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
           completion: focusCompletionAfterCommit
-        )
-        focusRequestIDAfterCommit?(requestID)
+        ))
       }
       return
     }
@@ -344,87 +332,67 @@ extension MacOSPlatform {
       repairsSuspended: isLeftMouseButtonDown
     )
     let readsAcceptedFrames = writeIntents.values.contains { $0.size }
-    let cursorWarpAfterWindowCommit:
-      (@Sendable (WindowID, UInt64) -> Void)?
-    if let cursorWarpWindowIDAfterCommit,
-      let cursorWarpInputTimestampAfterCommit
-    {
+    var cursorWarpAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)?
+    if let warpID = cursorWarpWindowIDAfterCommit, let warpTimestamp = cursorWarpInputTimestampAfterCommit {
       cursorWarpAfterWindowCommit = { [weak self] committedWindowID, generation in
-        guard committedWindowID == cursorWarpWindowIDAfterCommit else { return }
+        guard committedWindowID == warpID else { return }
         NavigationActor.enqueue {
-          guard let self,
-            self.frameCoordinator.isCurrent(generation: generation),
+          guard let self, self.frameCoordinator.isCurrent(generation: generation),
             deferredFocusInputIsCurrent(
-              requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-              latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp
-            ),
+              requestedTimestamp: warpTimestamp,
+              latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp),
             cursorWarpIsCurrentAfterCommit?() ?? true
           else { return }
-          self.warpCursor(
-            to: cursorWarpWindowIDAfterCommit,
-            unlessUserInputAfter: cursorWarpInputTimestampAfterCommit,
-            preferringTargetFrame: true
-          )
+          self.warpCursor(to: warpID, unlessUserInputAfter: warpTimestamp, preferringTargetFrame: true)
         }
       }
-    } else {
-      cursorWarpAfterWindowCommit = nil
     }
     // Focus follows its own window's write, not the whole frame; whichever path runs first claims it.
     let focusClaim = OSAllocatedUnfairLock(initialState: false)
     let claimFocus: @Sendable () -> Bool = { focusClaim.withLock { claimed in defer { claimed = true }; return !claimed } }
     let focusIsClaimed: @Sendable () -> Bool = { focusClaim.withLock { $0 } }
-    let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Void = { platform, targetWindowID in
-      let requestID = platform.focus(
+    let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID, TimeInterval?) -> Void = {
+      platform, targetWindowID, warpTimestamp in
+      focusRequestIDAfterCommit?(platform.focus(
         targetWindowID,
         unlessUserInputAfter: focusInputTimestampAfterCommit,
-        cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
+        cursorWarpUnlessPointerMovedAfter: warpTimestamp,
         cursorWarpPrefersTargetFrame: true,
         cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
         completion: focusCompletionAfterCommit
-      )
-      focusRequestIDAfterCommit?(requestID)
+      ))
     }
-    let focusTargetIsReady: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
-      deferredFocusFrameIsReady(targetWindowID: targetWindowID, pendingFrameWindowIDs: platform.pendingFrameWindowIDs)
-        && deferredFocusInputIsCurrent(
-          requestedTimestamp: focusInputTimestampAfterCommit,
-          latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp)
+    let focusInputCurrent: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
+      deferredFocusInputIsCurrent(
+        requestedTimestamp: focusInputTimestampAfterCommit,
+        latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp)
         && shouldApplyDeferredFocus(targetWindowID: targetWindowID, selectedWindowID: platform.desiredSelectedWindowID)
     }
-    let focusAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)?
-    if let focusWindowIDAfterCommit, asynchronousWrites[focusWindowIDAfterCommit] != nil {
-      focusAfterWindowCommit = { [weak self] committedWindowID, generation in
-        guard committedWindowID == focusWindowIDAfterCommit else { return }
-        NavigationActor.enqueue {
-          guard let self, self.frameCoordinator.isCurrent(generation: generation),
-            self.frameSubmissionGeneration == submissionGeneration,
-            focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
-          else { return }
-          focusTargetNow(self, focusWindowIDAfterCommit)
+    let focusAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)? =
+      focusWindowIDAfterCommit.flatMap { focusID in
+        guard asynchronousWrites[focusID] != nil else { return nil }
+        return { [weak self] committedWindowID, generation in
+          guard committedWindowID == focusID else { return }
+          NavigationActor.enqueue {
+            guard let self, self.frameCoordinator.isCurrent(generation: generation),
+              self.frameSubmissionGeneration == submissionGeneration,
+              deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs),
+              focusInputCurrent(self, focusID), claimFocus()
+            else { return }
+            focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
+          }
         }
       }
-    } else {
-      focusAfterWindowCommit = nil
-    }
     let windowCommitted: (@Sendable (WindowID, UInt64) -> Void)?
     switch (cursorWarpAfterWindowCommit, focusAfterWindowCommit) {
     case let (warp?, focus?): windowCommitted = { warp($0, $1); focus($0, $1) }
     case let (warp, focus): windowCommitted = warp ?? focus
     }
-    let frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
-    if !readsAcceptedFrames,
-      focusWindowIDAfterCommit == nil,
-      cursorWarpWindowIDAfterCommit == nil
-    {
-      frameCompletion = nil
-    } else {
+    var frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
+    if readsAcceptedFrames || focusWindowIDAfterCommit != nil || cursorWarpWindowIDAfterCommit != nil {
       frameCompletion = { [weak self] result in
         NavigationActor.enqueue {
-          guard let self else {
-            focusCompletionAfterCommit?(.frameSuperseded)
-            return
-          }
+          guard let self else { focusCompletionAfterCommit?(.frameSuperseded); return }
           guard result.completedLatest, self.frameSubmissionGeneration == submissionGeneration else {
             // A focus its window's own write already sent reports through that request.
             guard !focusIsClaimed() else { return }
@@ -435,71 +403,33 @@ extension MacOSPlatform {
             return
           }
           self.consumeAcceptedFrames(result.acceptedObservations) { acceptedFrameHandler?($0, positionOnlyWindowIDs) }
-          if let cursorWarpWindowIDAfterCommit,
+          if let warpID = cursorWarpWindowIDAfterCommit,
             deferredFocusFrameCommitIsReady(
-              targetWindowID: cursorWarpWindowIDAfterCommit,
-              pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: warpID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
               successfulWindowIDs: result.successfulWindowIDs,
-              observedFrame:
-                self.latestObservedFrames[cursorWarpWindowIDAfterCommit],
-              targetFrame: self.targetFrames[cursorWarpWindowIDAfterCommit]
-            ),
+              observedFrame: self.latestObservedFrames[warpID], targetFrame: self.targetFrames[warpID]),
             let timestamp = cursorWarpTimestampAfterFrameCompletion(
-              requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-              targetWindowID: cursorWarpWindowIDAfterCommit,
-              completion: result
-            ),
+              requestedTimestamp: cursorWarpInputTimestampAfterCommit, targetWindowID: warpID, completion: result),
             deferredFocusInputIsCurrent(
-              requestedTimestamp: timestamp,
-              latestUserInputTimestamp:
-                self.userInputTracker.latestEventTimestamp
-            ),
+              requestedTimestamp: timestamp, latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp),
             cursorWarpIsCurrentAfterCommit?() ?? true
           {
-            self.warpCursor(
-              to: cursorWarpWindowIDAfterCommit,
-              unlessUserInputAfter: timestamp,
-              preferringTargetFrame: true
-            )
+            self.warpCursor(to: warpID, unlessUserInputAfter: timestamp, preferringTargetFrame: true)
           }
-          if let focusWindowIDAfterCommit, claimFocus() {
+          if let focusID = focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
-              targetWindowID: focusWindowIDAfterCommit,
-              pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
               successfulWindowIDs: result.successfulWindowIDs,
-              observedFrame: self.latestObservedFrames[focusWindowIDAfterCommit],
-              targetFrame: self.targetFrames[focusWindowIDAfterCommit]
+              observedFrame: self.latestObservedFrames[focusID], targetFrame: self.targetFrames[focusID]
             ) else {
-              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
+              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusID) }
               focusCompletionAfterCommit?(.frameSuperseded)
               return
             }
-            guard deferredFocusInputIsCurrent(
-              requestedTimestamp: focusInputTimestampAfterCommit,
-              latestUserInputTimestamp:
-                self.userInputTracker.latestEventTimestamp
-            ),
-              shouldApplyDeferredFocus(
-              targetWindowID: focusWindowIDAfterCommit,
-              selectedWindowID: self.desiredSelectedWindowID
-            ) else {
-              focusCompletionAfterCommit?(.cancelled)
-              return
-            }
-            let requestID = self.focus(
-              focusWindowIDAfterCommit,
-              unlessUserInputAfter: focusInputTimestampAfterCommit,
-              cursorWarpUnlessPointerMovedAfter:
-                cursorWarpTimestampAfterFrameCompletion(
-                  requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-                  targetWindowID: focusWindowIDAfterCommit,
-                  completion: result
-                ),
-              cursorWarpPrefersTargetFrame: true,
-              cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
-              completion: focusCompletionAfterCommit
-            )
-            focusRequestIDAfterCommit?(requestID)
+            guard focusInputCurrent(self, focusID) else { focusCompletionAfterCommit?(.cancelled); return }
+            let warpTimestamp = cursorWarpTimestampAfterFrameCompletion(
+              requestedTimestamp: cursorWarpInputTimestampAfterCommit, targetWindowID: focusID, completion: result)
+            focusTargetNow(self, focusID, warpTimestamp)
           }
         }
       }
@@ -509,98 +439,53 @@ extension MacOSPlatform {
       // confirm their targets; the next layout may omit equal optimistic frames.
       snapshotEngine.withLockedStorage { $0.pendingFrameDebtWindowIDs.formUnion(unwrittenWindowIDs) }
     }
-    let commandSuccessfulWrite:
-      (@Sendable (WindowID, TimeInterval) -> Void)?
+    var commandSuccessfulWrite: (@Sendable (WindowID, TimeInterval) -> Void)?
     if !writePerformanceByWindowID.isEmpty {
-      let writePerformanceByWindowID = writePerformanceByWindowID
-      commandSuccessfulWrite = { [weak self] windowID, timestamp in
-        guard let writePerformance = writePerformanceByWindowID[windowID] else {
-          return
-        }
-        NavigationActor.enqueue {
-          self?.recordCommandFirstWrite(writePerformance, at: timestamp)
-        }
+      commandSuccessfulWrite = { [weak self, writePerformanceByWindowID] windowID, timestamp in
+        guard let writePerformance = writePerformanceByWindowID[windowID] else { return }
+        NavigationActor.enqueue { self?.recordCommandFirstWrite(writePerformance, at: timestamp) }
       }
-    } else {
-      commandSuccessfulWrite = nil
     }
     frameCoordinator.submit(
-      asynchronousWrites,
-      source: source,
-      monitorFrames: lastMonitorFrames,
+      asynchronousWrites, source: source, monitorFrames: lastMonitorFrames,
       // A slide the overlay refused lands for real: arrivals go before departures, as without one.
       stagesVisibleBeforeParking: stagesVisibleBeforeParking || (requestsSlide && !slid),
-      successfulWrite: commandSuccessfulWrite,
-      cursorWarpAfterWindowCommit: windowCommitted,
+      successfulWrite: commandSuccessfulWrite, cursorWarpAfterWindowCommit: windowCommitted,
       completion: frameCompletion
     )
     // A target this frame does not move is ready now; the other windows' writes need not hold it.
-    if !asynchronousWrites.isEmpty, let focusWindowIDAfterCommit,
-      asynchronousWrites[focusWindowIDAfterCommit] == nil,
-      focusTargetIsReady(self, focusWindowIDAfterCommit), claimFocus()
+    if !asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit,
+      asynchronousWrites[focusID] == nil,
+      deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs),
+      focusInputCurrent(self, focusID), claimFocus()
     {
-      focusTargetNow(self, focusWindowIDAfterCommit)
+      focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
     }
     if tracesInitialFrame {
-      let elapsedMS =
-        (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
       frameCoordinator.recordTrace(
-        "initial-apply-complete ms=\(String(format: "%.2f", elapsedMS))"
+        "initial-apply-complete ms=\(String(format: "%.2f", (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000))"
       )
     }
-    if asynchronousWrites.isEmpty, let focusWindowIDAfterCommit {
-      let frameReady = deferredFocusFrameIsReady(
-        targetWindowID: focusWindowIDAfterCommit,
-        pendingFrameWindowIDs: pendingFrameWindowIDs
-      )
-      if frameReady, deferredFocusInputIsCurrent(
-        requestedTimestamp: focusInputTimestampAfterCommit,
-        latestUserInputTimestamp: userInputTracker.latestEventTimestamp
-      ),
-        shouldApplyDeferredFocus(
-        targetWindowID: focusWindowIDAfterCommit,
-        selectedWindowID: desiredSelectedWindowID
-      ) {
-        let requestID = focus(
-          focusWindowIDAfterCommit,
-          unlessUserInputAfter: focusInputTimestampAfterCommit,
-          cursorWarpUnlessPointerMovedAfter:
-          cursorWarpInputTimestampAfterCommit,
-          cursorWarpPrefersTargetFrame: true,
-          cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
-          completion: focusCompletionAfterCommit
-        )
-        focusRequestIDAfterCommit?(requestID)
-      } else if !frameReady {
-        focusCompletionAfterCommit?(.frameSuperseded)
+    if asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit {
+      let frameReady = deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs)
+      if frameReady, focusInputCurrent(self, focusID) {
+        focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
       } else {
-        focusCompletionAfterCommit?(.cancelled)
+        focusCompletionAfterCommit?(frameReady ? .cancelled : .frameSuperseded)
       }
     }
     if asynchronousWrites.isEmpty,
-      let cursorWarpWindowIDAfterCommit,
-      let cursorWarpInputTimestampAfterCommit,
-      deferredFocusFrameIsReady(
-        targetWindowID: cursorWarpWindowIDAfterCommit,
-        pendingFrameWindowIDs: pendingFrameWindowIDs
-      ),
+      let warpID = cursorWarpWindowIDAfterCommit,
+      let warpTimestamp = cursorWarpInputTimestampAfterCommit,
+      deferredFocusFrameIsReady(targetWindowID: warpID, pendingFrameWindowIDs: pendingFrameWindowIDs),
       deferredFocusInputIsCurrent(
-        requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-        latestUserInputTimestamp: userInputTracker.latestEventTimestamp
-      ),
+        requestedTimestamp: warpTimestamp, latestUserInputTimestamp: userInputTracker.latestEventTimestamp),
       cursorWarpIsCurrentAfterCommit?() ?? true
     {
-      warpCursor(
-        to: cursorWarpWindowIDAfterCommit,
-        unlessUserInputAfter: cursorWarpInputTimestampAfterCommit,
-        preferringTargetFrame: true
-      )
+      warpCursor(to: warpID, unlessUserInputAfter: warpTimestamp, preferringTargetFrame: true)
     }
-    if updateVisibility {
-      lastHiddenWindowIDs = effectiveHiddenWindowIDs
-    }
-    lastFrameApplyDurationMS =
-      (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
+    if updateVisibility { lastHiddenWindowIDs = effectiveHiddenWindowIDs }
+    lastFrameApplyDurationMS = (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
   }
 
 }

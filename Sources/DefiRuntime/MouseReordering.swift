@@ -230,6 +230,52 @@ public func resolvedMouseGestureInitialFrame(
   return previousObservedFrames[gestureWindowID] ?? actualFrame
 }
 
+private func activeTiledLocation(
+  containing windowID: WindowID, in state: RuntimeState
+) -> (monitorIndex: Int, workspaceIndex: Int, columnIndex: Int)? {
+  for (monitorIndex, monitor) in state.monitors.enumerated() {
+    guard let workspaceIndex = monitor.workspaces.firstIndex(where: { $0.id == monitor.activeWorkspace }),
+      let columnIndex = monitor.workspaces[workspaceIndex].columns.firstIndex(where: { $0.windows.contains(windowID) })
+    else { continue }
+    return (monitorIndex, workspaceIndex, columnIndex)
+  }
+  return nil
+}
+
+private func workspaceLayoutFrames(
+  _ workspace: Workspace, viewport: Rect, state: RuntimeState
+) -> [WindowID: Rect] {
+  let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
+  return Dictionary(
+    computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout)
+      .map { ($0.windowID, $0.frame) }
+  ) { first, _ in first }
+}
+
+private func transferWindowToActiveWorkspace(
+  _ windowID: WindowID,
+  targetMonitorID: MonitorID,
+  targetWorkspaceID: WorkspaceID? = nil,
+  state: inout RuntimeState,
+  viewports: [MonitorID: Rect],
+  monitorFrames: [MonitorID: Rect]
+) -> (targetMonitorIndex: Int, targetWorkspaceIndex: Int)? {
+  _ = focusWindow(windowID, state: &state)
+  guard let source = activeTiledLocation(containing: windowID, in: state),
+    let targetMonitorIndex = state.monitors.firstIndex(where: { $0.id == targetMonitorID }),
+    let targetWorkspaceIndex = state.monitors[targetMonitorIndex].workspaces.firstIndex(where: {
+      $0.id == (targetWorkspaceID ?? state.monitors[targetMonitorIndex].activeWorkspace)
+    })
+  else { return nil }
+  moveFocusedSelection(
+    movesWholeColumn: false, follow: true, preservesUserFloatingPlacement: true,
+    sourceMonitorIndex: source.monitorIndex, sourceWorkspaceIndex: source.workspaceIndex,
+    targetMonitorIndex: targetMonitorIndex, targetWorkspaceIndex: targetWorkspaceIndex,
+    monitorFrames: monitorFrames, viewports: viewports, state: &state
+  )
+  return (targetMonitorIndex, targetWorkspaceIndex)
+}
+
 public func mouseTranslatedTiledWindowID(
   candidateWindowIDs: [WindowID],
   externallyChangedFrames: [WindowID: Rect],
@@ -240,39 +286,17 @@ public func mouseTranslatedTiledWindowID(
   positionTolerance: Double = 2
 ) -> WindowID? {
   for windowID in candidateWindowIDs {
-    guard let location = state.location(containing: windowID),
-      let monitor = state.monitors.first(where: { $0.id == location.monitorID }),
-      location.workspaceID == monitor.activeWorkspace,
-      let viewport = viewports[monitor.id],
-      let workspace = monitor.workspaces.first(where: {
-        $0.id == location.workspaceID
-      }),
-      workspace.columns.contains(where: { $0.windows.contains(windowID) })
-    else {
-      continue
-    }
-    let windows = workspace.columns
-      .flatMap(\.windows)
-      .compactMap { state.windows[$0] }
-    let targets = Dictionary(
-      uniqueKeysWithValues: computeLayout(
-        workspace: workspace,
-        viewport: viewport,
-        windows: windows,
-        settings: state.layout
-      ).map { ($0.windowID, $0.frame) }
-    )
-    guard let actual = externallyChangedFrames[windowID],
-      let target = targets[windowID],
-      (abs(actual.width - target.width) <= sizeTolerance
-        && abs(actual.height - target.height) <= sizeTolerance)
+    guard let loc = activeTiledLocation(containing: windowID, in: state),
+      let viewport = viewports[state.monitors[loc.monitorIndex].id]
+    else { continue }
+    let monitor = state.monitors[loc.monitorIndex]
+    let targets = workspaceLayoutFrames(monitor.workspaces[loc.workspaceIndex], viewport: viewport, state: state)
+    guard let actual = externallyChangedFrames[windowID], let target = targets[windowID],
+      (abs(actual.width - target.width) <= sizeTolerance && abs(actual.height - target.height) <= sizeTolerance)
         || (mouseDropMonitor(actual, monitorFrames: monitorFrames).map({ $0 != monitor.id }) == true
           && mouseFrameMovedBothEdges(from: target, to: actual, tolerance: positionTolerance)),
-      abs(actual.x - target.x) > positionTolerance
-        || abs(actual.y - target.y) > positionTolerance
-    else {
-      continue
-    }
+      abs(actual.x - target.x) > positionTolerance || abs(actual.y - target.y) > positionTolerance
+    else { continue }
     return windowID
   }
   return nil
@@ -309,127 +333,72 @@ public func reorderTiledWindowAfterMouseDrag(
   state: inout RuntimeState,
   viewports: [MonitorID: Rect]
 ) -> Bool {
-  guard
-    let monitorIndex = state.monitors.firstIndex(where: { monitor in
-      monitor.workspaces.contains(where: { workspace in
-        workspace.id == monitor.activeWorkspace
-          && workspace.columns.contains(where: { $0.windows.contains(windowID) })
-      })
-    }),
-    let viewport = viewports[state.monitors[monitorIndex].id],
-    let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(
-      where: { $0.id == state.monitors[monitorIndex].activeWorkspace }
-    ),
-    let sourceColumnIndex = state.monitors[monitorIndex].workspaces[workspaceIndex]
-      .columns.firstIndex(where: { $0.windows.contains(windowID) })
-  else {
-    return false
-  }
-
+  guard let loc = activeTiledLocation(containing: windowID, in: state),
+    let viewport = viewports[state.monitors[loc.monitorIndex].id]
+  else { return false }
+  let (monitorIndex, workspaceIndex, sourceColumnIndex) = loc
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-  let windows = workspace.columns
-    .flatMap(\.windows)
-    .compactMap { state.windows[$0] }
-  let frames = Dictionary(
-    uniqueKeysWithValues: computeLayout(
-      workspace: workspace,
-      viewport: viewport,
-      windows: windows,
-      settings: state.layout
-    ).map { ($0.windowID, $0.frame) }
-  )
-
-  guard let sourceFrame = frames[windowID]
-  else {
-    return false
-  }
+  let frames = workspaceLayoutFrames(workspace, viewport: viewport, state: state)
+  guard let sourceFrame = frames[windowID] else { return false }
   let sizeReferenceFrame = initialFrame ?? sourceFrame
   guard abs(actualFrame.width - sizeReferenceFrame.width) <= 2,
     abs(actualFrame.height - sizeReferenceFrame.height) <= 2
-  else {
-    return false
+  else { return false }
+  func commit(_ focusedColumn: Int) -> Bool {
+    workspace.focusedColumn = focusedColumn
+    workspace.focusedLayer = .tiled
+    state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
+    synchronizeScrollOffsets(state: &state, viewports: viewports)
+    return true
   }
   let draggedCenterX = actualFrame.x + actualFrame.width / 2
   // Pulled sideways out of a stack, the window leaves it as its own column on that side.
   if workspace.columns[sourceColumnIndex].windows.count > 1,
     draggedCenterX < sourceFrame.x || draggedCenterX > sourceFrame.x + sourceFrame.width
   {
-    let insertAt = draggedCenterX > sourceFrame.x + sourceFrame.width
-      ? sourceColumnIndex + 1 : sourceColumnIndex
+    let insertAt = draggedCenterX > sourceFrame.x + sourceFrame.width ? sourceColumnIndex + 1 : sourceColumnIndex
     removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
     workspace.columns.insert(Column(window: windowID, width: workspace.columns[sourceColumnIndex].width,
       display: state.layout(on: state.monitors[monitorIndex].id).newColumnDisplay), at: insertAt)
-    workspace.focusedColumn = insertAt
-    workspace.focusedLayer = .tiled
-    state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
-    synchronizeScrollOffsets(state: &state, viewports: viewports)
-    return true
+    return commit(insertAt)
   }
   var horizontalTargetIndex = sourceColumnIndex
   if sourceColumnIndex + 1 < workspace.columns.count,
-    let nextCenterX = centerX(
-      for: workspace.columns[sourceColumnIndex + 1],
-      frames: frames
-    ),
+    let nextCenterX = centerX(for: workspace.columns[sourceColumnIndex + 1], frames: frames),
     draggedCenterX > nextCenterX
   {
     horizontalTargetIndex += 1
   } else if sourceColumnIndex > 0,
-    let previousCenterX = centerX(
-      for: workspace.columns[sourceColumnIndex - 1],
-      frames: frames
-    ),
+    let previousCenterX = centerX(for: workspace.columns[sourceColumnIndex - 1], frames: frames),
     draggedCenterX < previousCenterX
   {
     horizontalTargetIndex -= 1
   }
   if horizontalTargetIndex != sourceColumnIndex {
     var column = workspace.columns.remove(at: sourceColumnIndex)
-    if let focusedWindow = column.windows.firstIndex(of: windowID) {
-      column.focusedWindow = focusedWindow
-    }
+    if let focusedWindow = column.windows.firstIndex(of: windowID) { column.focusedWindow = focusedWindow }
     // Dragged into the strip, a pinned column scrolls with it again.
     column.pin = nil
     workspace.columns.insert(column, at: horizontalTargetIndex)
-    workspace.focusedColumn = horizontalTargetIndex
-    workspace.focusedLayer = .tiled
-    state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
-    synchronizeScrollOffsets(state: &state, viewports: viewports)
-    return true
+    return commit(horizontalTargetIndex)
   }
 
-  guard
-    let sourceWindowIndex = workspace.columns[sourceColumnIndex]
-      .windows.firstIndex(of: windowID),
+  guard let sourceWindowIndex = workspace.columns[sourceColumnIndex].windows.firstIndex(of: windowID),
     workspace.columns[sourceColumnIndex].windows.count > 1,
     // Tabs share one place: a nudge would send the dragged one first or last.
     !workspace.columns[sourceColumnIndex].isTabbed
-  else {
-    return false
-  }
+  else { return false }
   let draggedCenterY = actualFrame.y + actualFrame.height / 2
-  let remainingWindows = workspace.columns[sourceColumnIndex].windows.enumerated().filter {
-    $0.offset != sourceWindowIndex
+  let remainingCenters = workspace.columns[sourceColumnIndex].windows.enumerated().compactMap {
+    $0.offset == sourceWindowIndex ? nil : frames[$0.element].map { $0.y + $0.height / 2 }
   }
-  let verticalInsertionIndex = insertionIndex(
-    coordinate: draggedCenterY,
-    centers: remainingWindows.compactMap { _, candidateID in
-      frames[candidateID].map { $0.y + $0.height / 2 }
-    }
-  )
+  let verticalInsertionIndex = insertionIndex(coordinate: draggedCenterY, centers: remainingCenters)
   guard verticalInsertionIndex != sourceWindowIndex else { return false }
 
   workspace.columns[sourceColumnIndex].windows.remove(at: sourceWindowIndex)
-  workspace.columns[sourceColumnIndex].windows.insert(
-    windowID,
-    at: verticalInsertionIndex
-  )
+  workspace.columns[sourceColumnIndex].windows.insert(windowID, at: verticalInsertionIndex)
   workspace.columns[sourceColumnIndex].focusedWindow = verticalInsertionIndex
-  workspace.focusedColumn = sourceColumnIndex
-  workspace.focusedLayer = .tiled
-  state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
-  synchronizeScrollOffsets(state: &state, viewports: viewports)
-  return true
+  return commit(sourceColumnIndex)
 }
 
 @discardableResult
@@ -443,69 +412,37 @@ public func reorderTiledWindowAfterCompletedMouseDrag(
 ) -> Bool {
   if initialFrame != nil,
     mouseTranslatedTiledWindowID(
-      candidateWindowIDs: [windowID],
-      externallyChangedFrames: [windowID: actualFrame],
-      state: state,
-      viewports: viewports,
-      monitorFrames: monitorFrames
+      candidateWindowIDs: [windowID], externallyChangedFrames: [windowID: actualFrame],
+      state: state, viewports: viewports, monitorFrames: monitorFrames
     ) == windowID,
-    let source = state.location(containing: windowID),
+    let source = activeTiledLocation(containing: windowID, in: state),
     state.windows[windowID]?.floating == false,
     !state.nativeFullscreenWindowIDs.contains(windowID),
-    let sourceMonitor = state.monitors.first(where: { $0.id == source.monitorID }),
-    sourceMonitor.activeWorkspace == source.workspaceID,
     let targetMonitorID = mouseDropMonitor(actualFrame, monitorFrames: monitorFrames),
-    targetMonitorID != source.monitorID
+    targetMonitorID != state.monitors[source.monitorIndex].id
   {
     // The native move can also clamp size on the destination display.
     // Transfer ownership before the same-monitor translation/resize check.
-    _ = focusWindow(windowID, state: &state)
-    guard
-      let sourceMonitorIndex = state.monitors.firstIndex(where: { $0.id == source.monitorID }),
-      let sourceWorkspaceIndex = state.monitors[sourceMonitorIndex].workspaces.firstIndex(where: {
-        $0.id == source.workspaceID
-      }),
-      let targetMonitorIndex = state.monitors.firstIndex(where: { $0.id == targetMonitorID }),
-      let targetWorkspaceIndex = state.monitors[targetMonitorIndex].workspaces.firstIndex(where: {
-        $0.id == state.monitors[targetMonitorIndex].activeWorkspace
-      })
-    else { return false }
-    moveFocusedSelection(
-      movesWholeColumn: false, follow: true, preservesUserFloatingPlacement: true,
-      sourceMonitorIndex: sourceMonitorIndex, sourceWorkspaceIndex: sourceWorkspaceIndex,
-      targetMonitorIndex: targetMonitorIndex, targetWorkspaceIndex: targetWorkspaceIndex,
-      monitorFrames: monitorFrames, viewports: viewports, state: &state
-    )
+    guard transferWindowToActiveWorkspace(
+      windowID, targetMonitorID: targetMonitorID, state: &state,
+      viewports: viewports, monitorFrames: monitorFrames
+    ) != nil else { return false }
     synchronizeScrollOffsets(state: &state, viewports: viewports)
     return state.monitorID(containing: windowID) == targetMonitorID
   }
-  let maximumReorders = state.monitors.lazy
-    .flatMap(\.workspaces)
-    .map(\.columns.count)
-    .max() ?? 0
+  let maximumReorders = state.monitors.lazy.flatMap(\.workspaces).map(\.columns.count).max() ?? 0
   var reordered = false
   for _ in 0..<maximumReorders {
-    let sourceColumnIndex = activeColumnIndex(containing: windowID, state: state)
-    let sourceColumnCount = state.monitors.lazy.flatMap(\.workspaces)
-      .first { $0.columns.contains { $0.windows.contains(windowID) } }?.columns.count
+    let before = activeTiledLocation(containing: windowID, in: state)
+    let beforeCount = before.map { state.monitors[$0.monitorIndex].workspaces[$0.workspaceIndex].columns.count }
     guard reorderTiledWindowAfterMouseDrag(
-      windowID,
-      actualFrame: actualFrame,
-      initialFrame: initialFrame,
-      state: &state,
-      viewports: viewports
-    ) else {
-      break
-    }
+      windowID, actualFrame: actualFrame, initialFrame: initialFrame, state: &state, viewports: viewports
+    ) else { break }
     reordered = true
+    let after = activeTiledLocation(containing: windowID, in: state)
+    let afterCount = after.map { state.monitors[$0.monitorIndex].workspaces[$0.workspaceIndex].columns.count }
     // Leaving a stack to the left keeps the index but adds a column: keep going.
-    if activeColumnIndex(containing: windowID, state: state) == sourceColumnIndex,
-      state.monitors.lazy.flatMap(\.workspaces)
-        .first(where: { $0.columns.contains { $0.windows.contains(windowID) } })?.columns.count
-        == sourceColumnCount
-    {
-      break
-    }
+    if after?.columnIndex == before?.columnIndex, afterCount == beforeCount { break }
   }
   return reordered
 }
@@ -524,23 +461,8 @@ public func desktopSynchronizationIsReady(
     && (needsDesktopSync || periodicSyncDue)
 }
 
-private func activeColumnIndex(
-  containing windowID: WindowID,
-  state: RuntimeState
-) -> Int? {
-  for monitor in state.monitors {
-    guard let workspace = monitor.workspaces.first(where: {
-      $0.id == monitor.activeWorkspace
-    }) else {
-      continue
-    }
-    if let index = workspace.columns.firstIndex(where: {
-      $0.windows.contains(windowID)
-    }) {
-      return index
-    }
-  }
-  return nil
+private func activeColumnIndex(containing windowID: WindowID, state: RuntimeState) -> Int? {
+  activeTiledLocation(containing: windowID, in: state)?.columnIndex
 }
 
 /// Keeps the same window focused in the stack it leaves.
@@ -600,23 +522,15 @@ private func mouseDropLayout(
   state: RuntimeState,
   viewports: [MonitorID: Rect]
 ) -> MouseDropLayout? {
-  guard
-    let monitor = state.monitors.first(where: { monitor in
-      monitor.workspaces.contains { $0.id == monitor.activeWorkspace && $0.columns.contains { $0.windows.contains(windowID) } }
-    }),
-    let viewport = viewports[monitor.id],
-    let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
-    let sourceColumnIndex = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) })
+  guard let loc = activeTiledLocation(containing: windowID, in: state),
+    let viewport = viewports[state.monitors[loc.monitorIndex].id]
   else { return nil }
+  let monitor = state.monitors[loc.monitorIndex]
+  let workspace = monitor.workspaces[loc.workspaceIndex]
   let closed = mouseDropClosedWorkspace(workspace, without: windowID)
-  let frames = Dictionary(
-    computeLayout(
-      workspace: closed, viewport: viewport,
-      windows: closed.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout
-    ).map { ($0.windowID, $0.frame) }) { first, _ in first }
+  let frames = workspaceLayoutFrames(closed, viewport: viewport, state: state)
   return MouseDropLayout(monitorID: monitor.id, viewport: viewport, workspace: workspace,
-    sourceColumnIndex: sourceColumnIndex, leavesColumn: workspace.columns[sourceColumnIndex].windows == [windowID],
+    sourceColumnIndex: loc.columnIndex, leavesColumn: workspace.columns[loc.columnIndex].windows == [windowID],
     columns: closed.columns, frames: frames)
 }
 
@@ -865,17 +779,9 @@ public func applyMouseDrop(
     return dropTiledWindow(windowID, onto: monitorID, workspaceID: workspaceID, gap: gap,
       state: &state, viewports: viewports, monitorFrames: monitorFrames)
   case .column(let index):
-    guard
-      let monitorIndex = state.monitors.firstIndex(where: { monitor in
-        monitor.workspaces.contains { $0.id == monitor.activeWorkspace && $0.columns.contains { $0.windows.contains(windowID) } }
-      }),
-      let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(where: {
-        $0.id == state.monitors[monitorIndex].activeWorkspace
-      })
-    else { return false }
+    guard let loc = activeTiledLocation(containing: windowID, in: state) else { return false }
+    let (monitorIndex, workspaceIndex, sourceColumnIndex) = loc
     var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-    guard let sourceColumnIndex = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) })
-    else { return false }
     var column: Column
     if workspace.columns[sourceColumnIndex].windows.count == 1 {
       guard index != sourceColumnIndex || workspace.columns[sourceColumnIndex].pin != nil else { return false }
@@ -1028,12 +934,7 @@ private func mouseDisplayDropTarget(
     let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
     let viewport = viewports[monitorID]
   else { return nil }
-  let frames = Dictionary(
-    computeLayout(
-      workspace: workspace, viewport: viewport,
-      windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout
-    ).map { ($0.windowID, $0.frame) }) { first, _ in first }
+  let frames = workspaceLayoutFrames(workspace, viewport: viewport, state: state)
   let gap = workspace.columns.firstIndex {
     centerX(for: $0, frames: frames).map { $0 >= pointer.x } ?? false
   } ?? workspace.columns.count
@@ -1063,26 +964,10 @@ private func dropTiledWindow(
   // Transient columns move along and shift indices: the gap follows the column after it.
   let anchorWindowID = workspace.columns.indices.contains(gap) ? workspace.columns[gap].windows.first : nil
   // Focus can prune empty workspaces, so indices resolve afterward.
-  _ = focusWindow(windowID, state: &state)
-  guard
-    let sourceMonitorIndex = state.monitors.firstIndex(where: { monitor in
-      monitor.workspaces.contains { $0.id == monitor.activeWorkspace && $0.columns.contains { $0.windows.contains(windowID) } }
-    }),
-    let sourceWorkspaceIndex = state.monitors[sourceMonitorIndex].workspaces.firstIndex(where: {
-      $0.id == state.monitors[sourceMonitorIndex].activeWorkspace
-    }),
-    let targetMonitorIndex = state.monitors.firstIndex(where: { $0.id == monitorID }),
-    let targetWorkspaceIndex = state.monitors[targetMonitorIndex].workspaces.firstIndex(where: {
-      $0.id == workspaceID
-    })
-  else { return false }
-  moveFocusedSelection(
-    movesWholeColumn: false, follow: true, preservesUserFloatingPlacement: true,
-    sourceMonitorIndex: sourceMonitorIndex, sourceWorkspaceIndex: sourceWorkspaceIndex,
-    targetMonitorIndex: targetMonitorIndex, targetWorkspaceIndex: targetWorkspaceIndex,
-    monitorFrames: monitorFrames, viewports: viewports, state: &state
-  )
-  guard
+  guard let (targetMonitorIndex, _) = transferWindowToActiveWorkspace(
+    windowID, targetMonitorID: monitorID, targetWorkspaceID: workspaceID,
+    state: &state, viewports: viewports, monitorFrames: monitorFrames
+  ),
     let landedIndex = state.monitors[targetMonitorIndex].workspaces.firstIndex(where: { $0.id == workspaceID }),
     let columnIndex = state.monitors[targetMonitorIndex].workspaces[landedIndex].columns.firstIndex(where: {
       $0.windows.contains(windowID)

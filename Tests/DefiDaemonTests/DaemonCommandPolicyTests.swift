@@ -142,52 +142,24 @@ struct DaemonCommandPolicyTests {
 
   @Test
   func supersededSubmittedWorkspaceFocusRequiresNativeCancellation() {
-    #expect(workspaceFocusNeedsNativeCancellation(
-      requestGeneration: 10,
-      submittedGeneration: 10,
-      currentGeneration: 11
-    ))
-    #expect(!workspaceFocusNeedsNativeCancellation(
-      requestGeneration: 10,
-      submittedGeneration: nil,
-      currentGeneration: 11
-    ))
-    #expect(!workspaceFocusNeedsNativeCancellation(
-      requestGeneration: 10,
-      submittedGeneration: 10,
-      currentGeneration: 10
-    ))
+    #expect(workspaceFocusNeedsNativeCancellation(requestGeneration: 10, submittedGeneration: 10, currentGeneration: 11))
+    #expect(!workspaceFocusNeedsNativeCancellation(requestGeneration: 10, submittedGeneration: nil, currentGeneration: 11))
+    #expect(!workspaceFocusNeedsNativeCancellation(requestGeneration: 10, submittedGeneration: 10, currentGeneration: 10))
   }
 
   @Test
   func noOpRefreshesFocusInputWithoutChangingTheIntent() {
     let monitor = MonitorID(rawValue: 1)
-    let command = PendingAnimatedFocus(
-      windowID: WindowID(rawValue: 2),
-      previousSelectedWindowID: WindowID(rawValue: 1),
-      monitorID: monitor,
-      sourceWorkspaceID: WorkspaceID(rawValue: "source"),
-      commandGeneration: 8,
-      focusInputTimestamp: 10,
-      cursorWarpInputTimestamp: 9,
-      retryCount: 1
-    )
-    let workspace = PendingWorkspaceFocus(
-      monitorID: monitor,
-      requestedWorkspaceID: WorkspaceID(rawValue: "target"),
-      previousWorkspaceID: WorkspaceID(rawValue: "source"),
-      requestedWindowID: WindowID(rawValue: 2),
-      restoresPreviousWorkspaceOnCancellation: true,
-      commandGeneration: 8,
-      focusInputTimestamp: 10,
-      cursorWarpInputTimestamp: 9,
-      retryCount: 1
-    )
-
+    let command = PendingAnimatedFocus(windowID: WindowID(rawValue: 2), previousSelectedWindowID: WindowID(rawValue: 1),
+      monitorID: monitor, sourceWorkspaceID: WorkspaceID(rawValue: "source"), commandGeneration: 8,
+      focusInputTimestamp: 10, cursorWarpInputTimestamp: 9, retryCount: 1)
+    let workspace = PendingWorkspaceFocus(monitorID: monitor, requestedWorkspaceID: WorkspaceID(rawValue: "target"),
+      previousWorkspaceID: WorkspaceID(rawValue: "source"), requestedWindowID: WindowID(rawValue: 2),
+      restoresPreviousWorkspaceOnCancellation: true, commandGeneration: 8, focusInputTimestamp: 10,
+      cursorWarpInputTimestamp: 9, retryCount: 1)
     #expect(commandFocusAfterNoOp(command, inputTimestamp: 11).focusInputTimestamp == 11)
     #expect(workspaceFocusAfterNoOp(workspace, inputTimestamp: 11).focusInputTimestamp == 11)
-    #expect(commandFocusAfterNoOp(command, inputTimestamp: 9).focusInputTimestamp == 10,
-      "a stale refresh must not rewind the request")
+    #expect(commandFocusAfterNoOp(command, inputTimestamp: 9).focusInputTimestamp == 10, "a stale refresh must not rewind the request")
     #expect(focusInputNeedsRefresh(requestTimestamp: 10, newInputTimestamp: 11))
     #expect(!focusInputNeedsRefresh(requestTimestamp: 10, newInputTimestamp: 10))
     #expect(!focusInputNeedsRefresh(requestTimestamp: 10, newInputTimestamp: 9))
@@ -246,26 +218,13 @@ struct DaemonCommandPolicyTests {
 
   @Test
   func asynchronousSizeClampIsAcceptedAfterRepeatedObservation() {
-    let windowID = WindowID(rawValue: 1)
-    let target = Rect(x: 2, y: 34, width: 1_122, height: 1_353)
+    let windowID = WindowID(rawValue: 1), target = Rect(x: 2, y: 34, width: 1_122, height: 1_353)
     // Simulator's Device Hub snaps its size after the write readback, and may move.
-    let snapped = FrameMismatch(
-      windowID: windowID, actual: Rect(x: 340, y: 34, width: 403, height: 931), target: target
-    )
-    let resnapped = FrameMismatch(
-      windowID: windowID, actual: Rect(x: 2, y: 34, width: 403.5, height: 931), target: target
-    )
-    let otherSize = FrameMismatch(
-      windowID: windowID, actual: Rect(x: 2, y: 34, width: 460, height: 1_064), target: target
-    )
-    let positionOnly = FrameMismatch(
-      windowID: windowID, actual: Rect(x: 40, y: 34, width: 1_122, height: 1_353), target: target
-    )
-    let retargeted = FrameMismatch(
-      windowID: windowID, actual: snapped.actual,
-      target: Rect(x: 2, y: 34, width: 1_000, height: 1_353)
-    )
-
+    let snapped = FrameMismatch(windowID: windowID, actual: Rect(x: 340, y: 34, width: 403, height: 931), target: target)
+    let resnapped = FrameMismatch(windowID: windowID, actual: Rect(x: 2, y: 34, width: 403.5, height: 931), target: target)
+    let otherSize = FrameMismatch(windowID: windowID, actual: Rect(x: 2, y: 34, width: 460, height: 1_064), target: target)
+    let positionOnly = FrameMismatch(windowID: windowID, actual: Rect(x: 40, y: 34, width: 1_122, height: 1_353), target: target)
+    let retargeted = FrameMismatch(windowID: windowID, actual: snapped.actual, target: Rect(x: 2, y: 34, width: 1_000, height: 1_353))
     #expect(!settledTiledSizeClamp(snapped, previous: nil))
     #expect(settledTiledSizeClamp(resnapped, previous: snapped))
     #expect(!settledTiledSizeClamp(snapped, previous: otherSize))
@@ -280,191 +239,67 @@ struct DaemonCommandPolicyTests {
   @Test
   func userHeldGestureWidthDoesNotAgeIntoConstraint() {
     let windowID = WindowID(rawValue: 1)
-    let held = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: 1_202, height: 1_353),
-      target: Rect(x: 2, y: 34, width: 2_554, height: 1_353)
-    )
-    var duringGesture = updateWidthMismatchObservationState(
-      previous: WidthMismatchObservationState(),
-      current: [held],
-      freshObservationIDs: [windowID],
-      now: 10
-    )
+    let held = FrameMismatch(windowID: windowID, actual: Rect(x: 2, y: 34, width: 1_202, height: 1_353),
+      target: Rect(x: 2, y: 34, width: 2_554, height: 1_353))
+    var duringGesture = updateWidthMismatchObservationState(previous: WidthMismatchObservationState(),
+      current: [held], freshObservationIDs: [windowID], now: 10)
     duringGesture.forget(windowID)
-    let afterRelease = updateWidthMismatchObservationState(
-      previous: duringGesture,
-      current: [held],
-      freshObservationIDs: [windowID],
-      now: 11
-    )
-
+    let afterRelease = updateWidthMismatchObservationState(previous: duringGesture,
+      current: [held], freshObservationIDs: [windowID], now: 11)
     #expect(afterRelease.observedSince[windowID] == 11)
-    #expect(!persistentWidthMismatch(
-      held,
-      previous: duringGesture.mismatchesByWindowID[windowID],
-      observedSince: afterRelease.observedSince[windowID],
-      now: 11
-    ))
+    #expect(!persistentWidthMismatch(held, previous: duringGesture.mismatchesByWindowID[windowID],
+      observedSince: afterRelease.observedSince[windowID], now: 11))
   }
 
   @Test
   func widthConstraintRequiresRepeatedSettledMismatch() {
-    let windowID = WindowID(rawValue: 1)
-    let target = Rect(x: 2, y: 34, width: 2_554, height: 1_353)
-    let source = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 1_354, y: 34, width: 1_202, height: 1_353),
-      target: target
-    )
-    let clamped = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: 1_202, height: 1_353),
-      target: target
-    )
-    let heightOnly = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: target.width, height: 1_200),
-      target: target
-    )
-
-    #expect(!settledWidthMismatch(clamped, previous: nil))
-    #expect(!settledWidthMismatch(clamped, previous: source))
-    #expect(settledWidthMismatch(clamped, previous: clamped))
-    #expect(!settledWidthMismatch(source, previous: source))
+    let windowID = WindowID(rawValue: 1), target = Rect(x: 2, y: 34, width: 2_554, height: 1_353)
+    func mismatch(x: Double = 2, width: Double, height: Double = 1_353, targetWidth: Double = 2_554) -> FrameMismatch {
+      FrameMismatch(windowID: windowID, actual: Rect(x: x, y: 34, width: width, height: height),
+        target: Rect(x: 2, y: 34, width: targetWidth, height: 1_353))
+    }
+    func observe(_ previous: WidthMismatchObservationState, _ current: [FrameMismatch],
+      fresh: Set<WindowID> = [windowID], now: Double) -> WidthMismatchObservationState {
+      updateWidthMismatchObservationState(previous: previous, current: current, freshObservationIDs: fresh, now: now)
+    }
+    let source = mismatch(x: 1_354, width: 1_202), clamped = mismatch(width: 1_202)
+    let heightOnly = mismatch(width: target.width, height: 1_200)
+    let changedWidth = mismatch(width: 1_204), changedTarget = mismatch(width: 1_202, targetWidth: 2_552)
+    #expect(!settledWidthMismatch(clamped, previous: nil) && !settledWidthMismatch(clamped, previous: source))
+    #expect(settledWidthMismatch(clamped, previous: clamped) && !settledWidthMismatch(source, previous: source))
     #expect(!settledWidthMismatch(heightOnly, previous: heightOnly))
+    #expect(!settledWidthMismatch(clamped, previous: changedWidth) && !settledWidthMismatch(clamped, previous: changedTarget))
 
-    let changedWidth = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: 1_204, height: 1_353),
-      target: target
-    )
-    let changedTarget = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: 1_202, height: 1_353),
-      target: Rect(x: 2, y: 34, width: 2_552, height: 1_353)
-    )
-    #expect(!settledWidthMismatch(clamped, previous: changedWidth))
-    #expect(!settledWidthMismatch(clamped, previous: changedTarget))
+    let heightOnlyObs = observe(.init(), [heightOnly], now: 9)
+    #expect(heightOnlyObs.observedSince[windowID] == nil)
+    let subpointObs = observe(heightOnlyObs, [mismatch(width: target.width - 1, height: 1_200)], now: 9.1)
+    #expect(subpointObs.observedSince[windowID] == nil)
+    #expect(observe(subpointObs, [mismatch(width: target.width - 2, height: 1_200)], now: 9.2).observedSince[windowID] == 9.2)
+    #expect(observe(.init(), [source], now: 10).observedSince.isEmpty)
 
-    let heightOnlyObservation = updateWidthMismatchObservationState(
-      previous: WidthMismatchObservationState(),
-      current: [heightOnly],
-      freshObservationIDs: [windowID],
-      now: 9
-    )
-    #expect(heightOnlyObservation.observedSince[windowID] == nil)
-    let subpointWidthMismatch = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: target.width - 1, height: 1_200),
-      target: target
-    )
-    let subpointWidthObservation = updateWidthMismatchObservationState(
-      previous: heightOnlyObservation,
-      current: [subpointWidthMismatch],
-      freshObservationIDs: [windowID],
-      now: 9.1
-    )
-    #expect(subpointWidthObservation.observedSince[windowID] == nil)
-    let gradualWidthMismatch = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: target.width - 2, height: 1_200),
-      target: target
-    )
-    let firstWidthMismatch = updateWidthMismatchObservationState(
-      previous: subpointWidthObservation,
-      current: [gradualWidthMismatch],
-      freshObservationIDs: [windowID],
-      now: 9.2
-    )
-    #expect(firstWidthMismatch.observedSince[windowID] == 9.2)
+    let firstObs = observe(.init(), [clamped], now: 10)
+    #expect(firstObs.observedSince[windowID] == 10)
+    let onePixelObs = observe(firstObs, [mismatch(width: 1_203)], now: 10.1)
+    #expect(onePixelObs.observedSince[windowID] == 10)
+    let twoPixelObs = observe(onePixelObs, [changedWidth], now: 10.2)
+    #expect(twoPixelObs.observedSince[windowID] == 10.2)
+    #expect(!persistentWidthMismatch(changedWidth, previous: onePixelObs.mismatchesByWindowID[windowID],
+      observedSince: twoPixelObs.observedSince[windowID], now: 10.7))
 
-    let movingObservation = updateWidthMismatchObservationState(
-      previous: WidthMismatchObservationState(),
-      current: [source],
-      freshObservationIDs: [windowID],
-      now: 10
-    )
-    #expect(movingObservation.observedSince.isEmpty)
+    let cachedObs = observe(firstObs, [], fresh: [], now: 10.3)
+    #expect(cachedObs.mismatchesByWindowID[windowID] == clamped && cachedObs.observedSince[windowID] == 10)
+    #expect(!persistentWidthMismatch(clamped, previous: cachedObs.mismatchesByWindowID[windowID],
+      observedSince: cachedObs.observedSince[windowID], now: 10.4))
 
-    let firstObservation = updateWidthMismatchObservationState(
-      previous: WidthMismatchObservationState(),
-      current: [clamped],
-      freshObservationIDs: [windowID],
-      now: 10
-    )
-    #expect(firstObservation.observedSince[windowID] == 10)
-    let onePixelDrift = FrameMismatch(
-      windowID: windowID,
-      actual: Rect(x: 2, y: 34, width: 1_203, height: 1_353),
-      target: target
-    )
-    let onePixelDriftObservation = updateWidthMismatchObservationState(
-      previous: firstObservation,
-      current: [onePixelDrift],
-      freshObservationIDs: [windowID],
-      now: 10.1
-    )
-    #expect(onePixelDriftObservation.observedSince[windowID] == 10)
-    let twoPixelDriftObservation = updateWidthMismatchObservationState(
-      previous: onePixelDriftObservation,
-      current: [changedWidth],
-      freshObservationIDs: [windowID],
-      now: 10.2
-    )
-    #expect(twoPixelDriftObservation.observedSince[windowID] == 10.2)
-    #expect(!persistentWidthMismatch(
-      changedWidth,
-      previous: onePixelDriftObservation.mismatchesByWindowID[windowID],
-      observedSince: twoPixelDriftObservation.observedSince[windowID],
-      now: 10.7
-    ))
+    let repeatedObs = observe(cachedObs, [clamped], now: 10.5)
+    #expect(repeatedObs.observedSince[windowID] == 10)
+    #expect(persistentWidthMismatch(clamped, previous: cachedObs.mismatchesByWindowID[windowID],
+      observedSince: repeatedObs.observedSince[windowID], now: 10.5))
 
-    let cachedObservation = updateWidthMismatchObservationState(
-      previous: firstObservation,
-      current: [],
-      freshObservationIDs: [],
-      now: 10.3
-    )
-    #expect(cachedObservation.mismatchesByWindowID[windowID] == clamped)
-    #expect(cachedObservation.observedSince[windowID] == 10)
-    #expect(!persistentWidthMismatch(
-      clamped,
-      previous: cachedObservation.mismatchesByWindowID[windowID],
-      observedSince: cachedObservation.observedSince[windowID],
-      now: 10.4
-    ))
-
-    let repeatedObservation = updateWidthMismatchObservationState(
-      previous: cachedObservation,
-      current: [clamped],
-      freshObservationIDs: [windowID],
-      now: 10.5
-    )
-    #expect(repeatedObservation.observedSince[windowID] == 10)
-    #expect(persistentWidthMismatch(
-      clamped,
-      previous: cachedObservation.mismatchesByWindowID[windowID],
-      observedSince: repeatedObservation.observedSince[windowID],
-      now: 10.5
-    ))
-
-    let changedObservation = updateWidthMismatchObservationState(
-      previous: repeatedObservation,
-      current: [changedWidth],
-      freshObservationIDs: [windowID],
-      now: 10.6
-    )
-    #expect(changedObservation.observedSince[windowID] == 10.6)
-
-    let clearedObservations = updateWidthMismatchObservationState(
-      previous: changedObservation,
-      current: [],
-      freshObservationIDs: [windowID],
-      now: 10.7
-    )
-    #expect(clearedObservations.mismatchesByWindowID.isEmpty)
-    #expect(clearedObservations.observedSince.isEmpty)
+    let changedObs = observe(repeatedObs, [changedWidth], now: 10.6)
+    #expect(changedObs.observedSince[windowID] == 10.6)
+    let clearedObs = observe(changedObs, [], now: 10.7)
+    #expect(clearedObs.mismatchesByWindowID.isEmpty && clearedObs.observedSince.isEmpty)
   }
 
   @Test @NavigationActor
@@ -604,17 +439,9 @@ struct DaemonCommandPolicyTests {
     #expect(delay(now: 10.6, input: 10.6, [(40, 30), (.infinity, 0.1)]) == 29.4)
   }
 
-  @Test(
-    "Close fallback keeps the selected process",
-    .bug("https://github.com/qeude/Defi/pull/49#discussion_r3925069182")
-  )
+  @Test("Close fallback keeps the selected process", .bug("https://github.com/qeude/Defi/pull/49#discussion_r3925069182"))
   func closeFallbackKeepsSelectedProcess() {
-    #expect(
-      windowCloseTargetProcessID(
-        eventTargetProcessID: nil,
-        selectedProcessID: 42
-      ) == 42
-    )
+    #expect(windowCloseTargetProcessID(eventTargetProcessID: nil, selectedProcessID: 42) == 42)
   }
 
   @Test
@@ -627,60 +454,26 @@ struct DaemonCommandPolicyTests {
   @Test
   func verticalWorkspaceTransitionRejectsAOverlappingMonitorPath() {
     let owner = Rect(x: 0, y: 0, width: 1_000, height: 800)
-
-    #expect(
-      workspaceTransitionPathIsClear(
-        ownerFrame: owner,
-        otherMonitorFrames: [Rect(x: 1_000, y: 0, width: 1_000, height: 800)]
-      )
-    )
-    #expect(
-      !workspaceTransitionPathIsClear(
-        ownerFrame: owner,
-        otherMonitorFrames: [Rect(x: 0, y: 800, width: 1_000, height: 800)]
-      )
-    )
+    #expect(workspaceTransitionPathIsClear(ownerFrame: owner, otherMonitorFrames: [Rect(x: 1_000, y: 0, width: 1_000, height: 800)]))
+    #expect(!workspaceTransitionPathIsClear(ownerFrame: owner, otherMonitorFrames: [Rect(x: 0, y: 800, width: 1_000, height: 800)]))
   }
 
   @Test
   func workspaceTransitionIntentUsesTheTargetMonitorOrder() throws {
     let monitorID = MonitorID(rawValue: 1)
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["dev", "web"]))
-    )
+    var state = RuntimeState(config: Config(workspaces: WorkspacesConfig(names: ["dev", "web"])))
     state.attachMonitor(monitorID)
-
-    let intent = try #require(
-      workspaceTransitionIntent(
-        targetWorkspaceID: WorkspaceID(rawValue: "web"),
-        state: state
-      )
-    )
-
-    #expect(intent.monitorID == monitorID)
-    #expect(intent.outgoingWorkspaceID == WorkspaceID(rawValue: "dev"))
-    #expect(intent.incomingWorkspaceID == WorkspaceID(rawValue: "web"))
-    #expect(intent.direction == 1)
+    let intent = try #require(workspaceTransitionIntent(targetWorkspaceID: WorkspaceID(rawValue: "web"), state: state))
+    #expect(intent.monitorID == monitorID && intent.outgoingWorkspaceID == WorkspaceID(rawValue: "dev"))
+    #expect(intent.incomingWorkspaceID == WorkspaceID(rawValue: "web") && intent.direction == 1)
   }
 
   @Test
   func overviewIgnoresParkingFocusWithoutNewFocusInput() {
-    #expect(
-      !shouldCloseOverviewAfterNativeFocusChange(
-        nativeFocusChanged: true,
-        overviewOpenedAt: 10,
-        mouseFocusIntentTimestamp: 9,
-        keyboardFocusIntentTimestamp: nil
-      )
-    )
-    #expect(
-      shouldCloseOverviewAfterNativeFocusChange(
-        nativeFocusChanged: true,
-        overviewOpenedAt: 10,
-        mouseFocusIntentTimestamp: nil,
-        keyboardFocusIntentTimestamp: 11
-      )
-    )
+    #expect(!shouldCloseOverviewAfterNativeFocusChange(nativeFocusChanged: true, overviewOpenedAt: 10,
+      mouseFocusIntentTimestamp: 9, keyboardFocusIntentTimestamp: nil))
+    #expect(shouldCloseOverviewAfterNativeFocusChange(nativeFocusChanged: true, overviewOpenedAt: 10,
+      mouseFocusIntentTimestamp: nil, keyboardFocusIntentTimestamp: 11))
   }
 
   @Test(arguments: [Command.switchWorkspace(WorkspaceID(rawValue: "dev-secondary")),
@@ -869,122 +662,47 @@ struct DaemonCommandPolicyTests {
 
   @Test
   func workspaceMutationUsesTheCommandMonitorFloatingWindows() {
-    let activeMonitor = MonitorID(rawValue: 1)
-    let commandMonitor = MonitorID(rawValue: 2)
-    let activeFloating = WindowID(rawValue: 10)
-    let commandFloating = WindowID(rawValue: 20)
+    let activeMonitor = MonitorID(rawValue: 1), commandMonitor = MonitorID(rawValue: 2)
+    let activeFloating = WindowID(rawValue: 10), commandFloating = WindowID(rawValue: 20)
     let workspaceID = WorkspaceID(rawValue: "dev")
     let monitors = [
-      Monitor(
-        id: activeMonitor,
-        workspaces: [Workspace(id: workspaceID, floatingWindows: [activeFloating])],
-        activeWorkspace: workspaceID
-      ),
-      Monitor(
-        id: commandMonitor,
-        workspaces: [Workspace(id: workspaceID, floatingWindows: [commandFloating])],
-        activeWorkspace: workspaceID
-      ),
+      Monitor(id: activeMonitor, workspaces: [Workspace(id: workspaceID, floatingWindows: [activeFloating])], activeWorkspace: workspaceID),
+      Monitor(id: commandMonitor, workspaces: [Workspace(id: workspaceID, floatingWindows: [commandFloating])], activeWorkspace: workspaceID),
     ]
-
-    #expect(
-      floatingWindowIDsForWorkspaceMutation(
-        monitors: monitors,
-        monitorID: commandMonitor
-      ) == [commandFloating]
-    )
+    #expect(floatingWindowIDsForWorkspaceMutation(monitors: monitors, monitorID: commandMonitor) == [commandFloating])
   }
 
   @Test
   func crossMonitorMoveRefreshesEveryPreviousMonitor() {
-    let source = MonitorID(rawValue: 1)
-    let destination = MonitorID(rawValue: 2)
-    let previousTransientMonitor = MonitorID(rawValue: 3)
-    let owner = WindowID(rawValue: 10)
-    let transient = WindowID(rawValue: 11)
-
-    #expect(
-      affectedMonitorIDsForWindowMove(
-        commandMonitorID: source,
-        resultMonitorID: destination,
-        previousWindowMonitorIDs: [
-          owner: source,
-          transient: previousTransientMonitor,
-        ],
-        nextWindowMonitorIDs: [
-          owner: destination,
-          transient: destination,
-        ]
-      ) == [source, destination, previousTransientMonitor]
-    )
+    let source = MonitorID(rawValue: 1), destination = MonitorID(rawValue: 2), previousTransient = MonitorID(rawValue: 3)
+    let owner = WindowID(rawValue: 10), transient = WindowID(rawValue: 11)
+    #expect(affectedMonitorIDsForWindowMove(commandMonitorID: source, resultMonitorID: destination,
+      previousWindowMonitorIDs: [owner: source, transient: previousTransient],
+      nextWindowMonitorIDs: [owner: destination, transient: destination]) == [source, destination, previousTransient])
   }
 
   @Test
   func crossMonitorMoveRebasesTheFreshlyObservedFloatingFrame() {
-    let source = MonitorID(rawValue: 1)
-    let destination = MonitorID(rawValue: 2)
-    let windowID = WindowID(rawValue: 10)
-    let freshFrame = Rect(x: 350, y: 80, width: 300, height: 200)
-
-    #expect(
-      rebasedFloatingWindowFrames(
-        [windowID: freshFrame],
-        previousViewports: [
-          source: Rect(x: 0, y: 0, width: 1_000, height: 800)
-        ],
-        nextViewports: [
-          destination: Rect(x: 1_000, y: 0, width: 2_000, height: 800)
-        ],
-        previousMonitorIDs: [windowID: source],
-        nextMonitorIDs: [windowID: destination]
-      )[windowID] == Rect(x: 1_850, y: 80, width: 300, height: 200)
-    )
+    let source = MonitorID(rawValue: 1), destination = MonitorID(rawValue: 2), windowID = WindowID(rawValue: 10)
+    #expect(rebasedFloatingWindowFrames([windowID: Rect(x: 350, y: 80, width: 300, height: 200)],
+      previousViewports: [source: Rect(x: 0, y: 0, width: 1_000, height: 800)],
+      nextViewports: [destination: Rect(x: 1_000, y: 0, width: 2_000, height: 800)],
+      previousMonitorIDs: [windowID: source], nextMonitorIDs: [windowID: destination])[windowID]
+      == Rect(x: 1_850, y: 80, width: 300, height: 200))
   }
 
   @Test
   func crossMonitorMoveForcesOnlyMovedFloatingFrameWrites() {
-    let source = MonitorID(rawValue: 1)
-    let destination = MonitorID(rawValue: 2)
-    let floatingID = WindowID(rawValue: 10)
-    let tiledID = WindowID(rawValue: 11)
-    let stationaryFloatingID = WindowID(rawValue: 12)
-
-    #expect(
-      floatingWindowIDsMovedBetweenMonitors(
-        previousWindowMonitorIDs: [
-          floatingID: source,
-          tiledID: source,
-          stationaryFloatingID: source,
-        ],
-        nextWindowMonitorIDs: [
-          floatingID: destination,
-          tiledID: destination,
-          stationaryFloatingID: source,
-        ],
-        windows: [
-          floatingID: Window(
-            id: floatingID,
-            appID: "app",
-            title: "Floating",
-            frame: Rect(x: 0, y: 0, width: 300, height: 200),
-            floating: true
-          ),
-          tiledID: Window(
-            id: tiledID,
-            appID: "app",
-            title: "Tiled",
-            frame: Rect(x: 0, y: 0, width: 600, height: 800)
-          ),
-          stationaryFloatingID: Window(
-            id: stationaryFloatingID,
-            appID: "app",
-            title: "Stationary",
-            frame: Rect(x: 0, y: 0, width: 300, height: 200),
-            floating: true
-          ),
-        ]
-      ) == [floatingID]
-    )
+    let source = MonitorID(rawValue: 1), destination = MonitorID(rawValue: 2)
+    let floatingID = WindowID(rawValue: 10), tiledID = WindowID(rawValue: 11), stationaryID = WindowID(rawValue: 12)
+    #expect(floatingWindowIDsMovedBetweenMonitors(
+      previousWindowMonitorIDs: [floatingID: source, tiledID: source, stationaryID: source],
+      nextWindowMonitorIDs: [floatingID: destination, tiledID: destination, stationaryID: source],
+      windows: [
+        floatingID: Window(id: floatingID, appID: "app", title: "Floating", frame: Rect(x: 0, y: 0, width: 300, height: 200), floating: true),
+        tiledID: Window(id: tiledID, appID: "app", title: "Tiled", frame: Rect(x: 0, y: 0, width: 600, height: 800)),
+        stationaryID: Window(id: stationaryID, appID: "app", title: "Stationary", frame: Rect(x: 0, y: 0, width: 300, height: 200), floating: true),
+      ]) == [floatingID])
   }
 }
 
