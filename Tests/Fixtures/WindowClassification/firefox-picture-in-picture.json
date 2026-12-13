@@ -1,0 +1,15 @@
+{
+  "disposition" : "floating",
+  "reason" : "cannot-grow",
+  "window" : {
+    "appID" : "org.mozilla.firefox",
+    "closeButton" : true,
+    "fullScreenButton" : false,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "Picture-in-Picture",
+    "zoomButton" : false
+  }
+}

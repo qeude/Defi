@@ -761,26 +761,6 @@ func ownWindowFrame(_ element: AXUIElement) -> Rect?? {
   }
 }
 
-func fallbackDispositionForTransientWindowMetadata(
-  role: String?,
-  subrole: String?,
-  closeButtonError: AXError,
-  sizeSettableError: AXError,
-  previousDisposition: WindowDisposition?
-) -> WindowDisposition? {
-  guard role == kAXWindowRole,
-    subrole == kAXStandardWindowSubrole
-  else {
-    return nil
-  }
-  guard axMetadataErrorIsTransient(closeButtonError)
-    || axMetadataErrorIsTransient(sizeSettableError)
-  else {
-    return nil
-  }
-  return previousDisposition ?? .unavailable
-}
-
 func windowCanResize(
   sizeSettableError: AXError,
   isSettable: Bool
@@ -788,7 +768,7 @@ func windowCanResize(
   switch sizeSettableError {
   case .success:
     isSettable
-  case .attributeUnsupported:
+  case .attributeUnsupported, .noValue:
     false
   default:
     true
@@ -810,27 +790,12 @@ func resolvedWindowModalState(
   }
 }
 
-private func axMetadataErrorIsTransient(_ error: AXError) -> Bool {
+func axMetadataErrorIsTransient(_ error: AXError) -> Bool {
   switch error {
   case .success, .attributeUnsupported, .noValue:
     false
   default:
     true
-  }
-}
-
-func shouldTreatWindowAsClosable(
-  error: AXError,
-  hasValue: Bool,
-  wasPreviouslyManaged: Bool
-) -> Bool {
-  switch error {
-  case .success:
-    hasValue
-  case .attributeUnsupported, .noValue:
-    false
-  default:
-    wasPreviouslyManaged
   }
 }
 

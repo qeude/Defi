@@ -1,0 +1,15 @@
+{
+  "disposition" : "tiled",
+  "reason" : "standard-window",
+  "window" : {
+    "appID" : "com.example.singlewindow",
+    "closeButton" : false,
+    "fullScreenButton" : true,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "Workspace",
+    "zoomButton" : true
+  }
+}

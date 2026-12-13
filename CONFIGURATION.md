@@ -405,7 +405,7 @@ such as a browser tab's, never moves a window. `title` has no wildcards; use
 <summary>Automatic floating and width details</summary>
 
 Defi floats sheets, dialogs, modal windows, native floating panels, and standard
-windows that are fixed-size, auxiliary, or offer neither an enabled full-screen
+windows that are fixed-size, height-locked, auxiliary, or offer neither an enabled full-screen
 nor zoom button, such as Finder copy progress. Non-modal system-dialog and
 system-floating windows are app-drawn menus or palettes and stay unmanaged;
 `window = "force-floating"` still manages them. Floating windows keep their size

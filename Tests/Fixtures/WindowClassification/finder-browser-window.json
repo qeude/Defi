@@ -1,0 +1,15 @@
+{
+  "disposition" : "tiled",
+  "reason" : "standard-window",
+  "window" : {
+    "appID" : "com.apple.finder",
+    "closeButton" : true,
+    "fullScreenButton" : true,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "Documents",
+    "zoomButton" : true
+  }
+}

@@ -752,12 +752,22 @@ extension SnapshotEngine {
   ) -> WindowClassification {
     // Discovery already dropped windows whose layer is ineligible.
     var input = WindowClassificationInput(
-      appID: window.appID, role: window.role, subrole: window.subrole, title: window.title)
+      appID: window.appID, role: window.role, subrole: window.subrole, title: window.title,
+      fixedHeight: windowHasNonTilingSizeConstraints(
+        minimumWidth: window.minimumTiledWidth,
+        maximumWidth: window.maximumTiledWidth,
+        minimumHeight: window.minimumTiledHeight,
+        maximumHeight: window.maximumTiledHeight
+      ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
       if rule == nil, window.subrole == kAXDialogSubrole {
         var modal: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
-        input.closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        let closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        if closeButton == .unavailable {
+          return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+        }
+        input.closeButton = closeButton.value
         input.modal = modal as? Bool ?? false
       } else if rule == nil, isAppDrawnPopup(subrole: window.subrole, isModal: false) {
         // Only popup subroles hinge on modality: a modal one is a real dialog.
@@ -797,12 +807,7 @@ extension SnapshotEngine {
       return tracedClassification(window.id, input, rule: nil)
     }
     self.windowManagementMetadataReadCount += 1
-    var closeButton: CFTypeRef?
-    let closeButtonError = AXUIElementCopyAttributeValue(
-      element,
-      kAXCloseButtonAttribute as CFString,
-      &closeButton
-    )
+    let closeButtonRead = windowButtonState(element, kAXCloseButtonAttribute)
     var sizeSettable = DarwinBoolean(false)
     let sizeSettableError = AXUIElementIsAttributeSettable(
       element,
@@ -824,33 +829,29 @@ extension SnapshotEngine {
     else {
       return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-modal-unavailable")
     }
-    if let fallbackDisposition = fallbackDispositionForTransientWindowMetadata(
-        role: window.role,
-        subrole: window.subrole,
-        closeButtonError: closeButtonError,
-        sizeSettableError: sizeSettableError,
-        previousDisposition: previousDisposition
-      )
-    {
-      return WindowClassification(disposition: fallbackDisposition, reason: "AX-metadata-unavailable")
+    if closeButtonRead == .unavailable || axMetadataErrorIsTransient(sizeSettableError) {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
     }
-    let hasCloseButton = shouldTreatWindowAsClosable(
-      error: closeButtonError,
-      hasValue: closeButton != nil,
-      wasPreviouslyManaged: previousDisposition != nil
-    )
     let canResize = windowCanResize(
       sizeSettableError: sizeSettableError,
       isSettable: sizeSettable.boolValue
     )
-    // Only a window that would tile needs the extra reads.
-    let growable = hasCloseButton && canResize
-    let fullScreenButton = growable ? windowButtonState(element, kAXFullScreenButtonAttribute) : nil
+    // Only a window whose cached AX capabilities could tile needs the extra reads.
+    let growable = closeButtonRead.value != nil && canResize
+    let fullScreenRead: WindowButtonRead = growable ? windowButtonState(element, kAXFullScreenButtonAttribute) : .absent
+    if fullScreenRead == .unavailable {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+    }
+    let zoomRead: WindowButtonRead =
+      growable && fullScreenRead.value != true ? windowButtonState(element, kAXZoomButtonAttribute) : .absent
+    if zoomRead == .unavailable {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+    }
     let capabilities = WindowManagementCapabilities(
-      hasCloseButton: hasCloseButton,
+      closeButton: closeButtonRead.value,
       canResize: canResize,
-      zoomButton: growable && fullScreenButton != true ? windowButtonState(element, kAXZoomButtonAttribute) : nil,
-      fullScreenButton: fullScreenButton,
+      zoomButton: zoomRead.value,
+      fullScreenButton: fullScreenRead.value,
       isModal: isModal
     )
     self.windowManagementCapabilities[window.id] = capabilities

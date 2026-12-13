@@ -174,7 +174,8 @@ struct WindowDiscoveryTests {
   @Test(arguments: [
     (kAXWindowRole, Optional("AXDialog"), false, true), (kAXWindowRole, Optional("AXFloatingWindow"), false, true),
     (kAXWindowRole, Optional("AXSystemDialog"), false, true), (kAXWindowRole, Optional("AXSystemFloatingWindow"), false, true),
-    (kAXSheetRole, nil, false, true), (kAXWindowRole, Optional(kAXStandardWindowSubrole), false, false),
+    (kAXSheetRole, nil, false, true), (kAXWindowRole, Optional(kAXSheetRole), false, true),
+    (kAXWindowRole, Optional(kAXStandardWindowSubrole), false, false),
     (kAXWindowRole, Optional(kAXUnknownSubrole), true, true),
   ])
   func `Window roles select eligible window server layers`(
@@ -202,33 +203,43 @@ struct WindowDiscoveryTests {
   }
 
   @Test
-  func `Only a transient close button failure keeps a managed window closable`() {
-    #expect(shouldTreatWindowAsClosable(error: .cannotComplete, hasValue: false, wasPreviouslyManaged: true))
-    #expect(!shouldTreatWindowAsClosable(error: .cannotComplete, hasValue: false, wasPreviouslyManaged: false))
-    #expect(!shouldTreatWindowAsClosable(error: .noValue, hasValue: false, wasPreviouslyManaged: true))
-  }
-
-  @Test(
-    arguments: [(AXError.cannotComplete, AXError.success), (AXError.success, AXError.cannotComplete)],
-    [(Optional<WindowDisposition>.none, WindowDisposition.unavailable), (.tiled, .tiled), (.floating, .floating)]
-  )
-  func `Transient metadata failure preserves previous disposition`(
-    errors: (closeButton: AXError, sizeSettable: AXError), dispositions: (previous: WindowDisposition?, expected: WindowDisposition)
-  ) {
-    #expect(fallbackDispositionForTransientWindowMetadata(role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
-      closeButtonError: errors.closeButton, sizeSettableError: errors.sizeSettable,
-      previousDisposition: dispositions.previous) == dispositions.expected)
+  func `Button reads distinguish absent, disabled, enabled, and transient AX failures`() {
+    #expect(resolvedWindowButtonState(attributeError: .noValue, hasButton: false) == .absent)
+    #expect(resolvedWindowButtonState(attributeError: .attributeUnsupported, hasButton: false) == .absent)
+    #expect(resolvedWindowButtonState(attributeError: .notImplemented, hasButton: false) == .absent)
+    #expect(resolvedWindowButtonState(attributeError: .success, hasButton: false) == .absent)
+    #expect(resolvedWindowButtonState(attributeError: .cannotComplete, hasButton: false) == .unavailable)
+    #expect(
+      resolvedWindowButtonState(attributeError: .success, hasButton: true, enabledError: .success, enabledValue: true)
+        == .present(enabled: true))
+    #expect(
+      resolvedWindowButtonState(attributeError: .success, hasButton: true, enabledError: .success, enabledValue: false)
+        == .present(enabled: false))
+    #expect(
+      resolvedWindowButtonState(attributeError: .success, hasButton: true, enabledError: .attributeUnsupported)
+        == .present(enabled: true))
+    #expect(
+      resolvedWindowButtonState(attributeError: .success, hasButton: true, enabledError: .notImplemented)
+        == .present(enabled: true))
+    #expect(
+      resolvedWindowButtonState(attributeError: .success, hasButton: true, enabledError: .cannotComplete)
+        == .unavailable)
   }
 
   @Test
-  func `Successful metadata does not need a fallback disposition`() {
-    #expect(fallbackDispositionForTransientWindowMetadata(role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
-      closeButtonError: .success, sizeSettableError: .success, previousDisposition: .floating) == nil)
+  func `Non-tiling size constraints float fixed-height and capped fixed-width inspectors without floating System Settings`() {
+    #expect(windowHasNonTilingSizeConstraints(minimumWidth: 320, maximumWidth: nil, minimumHeight: 92, maximumHeight: 92))
+    #expect(windowHasNonTilingSizeConstraints(minimumWidth: nil, maximumWidth: nil, minimumHeight: 120, maximumHeight: 120.5))
+    #expect(windowHasNonTilingSizeConstraints(minimumWidth: 265, maximumWidth: 265, minimumHeight: 200, maximumHeight: 520))
+    #expect(!windowHasNonTilingSizeConstraints(minimumWidth: 715, maximumWidth: 715, minimumHeight: 450, maximumHeight: nil))
+    #expect(!windowHasNonTilingSizeConstraints(minimumWidth: 400, maximumWidth: 1_000, minimumHeight: 300, maximumHeight: 900))
+    #expect(!windowHasNonTilingSizeConstraints(minimumWidth: nil, maximumWidth: nil, minimumHeight: nil, maximumHeight: 900))
   }
 
   @Test
   func `Unsupported size attribute means fixed size`() {
     #expect(!windowCanResize(sizeSettableError: .attributeUnsupported, isSettable: false))
+    #expect(!windowCanResize(sizeSettableError: .noValue, isSettable: false))
     #expect(windowCanResize(sizeSettableError: .cannotComplete, isSettable: false))
   }
 
