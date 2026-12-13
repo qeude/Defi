@@ -434,10 +434,6 @@ private final class NativeFullscreenPlaceholderPanel {
   private var desiredCoverHostWindow = false
   private var coveringHostWindow = false
 
-  func updatePreview(_ preview: CGImage?, stamp: TimeInterval) {
-    placeholderView.updatePreview(preview, stamp: stamp)
-  }
-
   func orderIn() {
     guard !orderedIn else { return }
     if desiredCoverHostWindow {
@@ -509,8 +505,6 @@ private final class NativeFullscreenPlaceholderView: NSView {
   private var title: String
   private var selected = false
   private var accentColor: UInt32 = 0
-  private var preview: CGImage?
-  private var previewStamp: TimeInterval = 0
   var onClick: ((Int) -> Void)?
 
   init(appID: String, title: String) {
@@ -540,7 +534,7 @@ private final class NativeFullscreenPlaceholderView: NSView {
   // The same picture the overlay carries during motions, so the handoff is invisible.
   override func updateLayer() {
     layer?.contents = nativeFullscreenPlaceholderImage(appID: appID, title: title, size: bounds.size,
-      scale: window?.backingScaleFactor ?? 2, selected: selected, accentColor: accentColor, preview: preview)
+      scale: window?.backingScaleFactor ?? 2, selected: selected, accentColor: accentColor)
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -575,14 +569,6 @@ private final class NativeFullscreenPlaceholderView: NSView {
     self.accentColor = accentColor
     needsDisplay = true
   }
-
-  /// Captures refresh on their own cadence: only a newer picture, never a bare sync, redraws.
-  func updatePreview(_ preview: CGImage?, stamp: TimeInterval) {
-    guard previewStamp != stamp else { return }
-    self.preview = preview
-    previewStamp = stamp
-    needsDisplay = true
-  }
 }
 
 private struct PlaceholderAppIdentity: @unchecked Sendable {
@@ -608,21 +594,9 @@ private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
   placeholderAppIdentity(appID).name
 }
 
-/// The latest captured picture of a fullscreen window, kept for callers/tests that pass an
-/// explicit preview image; default placeholders stay crisp and opaque.
-func nativeFullscreenPlaceholderPreview(for windowID: WindowID) -> (image: CGImage, stamp: TimeInterval)? {
-  guard RibbonProxyStore.shared.isAuthorized,
-    let picture = WindowCaptureStore.shared.picture(windowID),
-    let image = picture.image
-  else { return nil }
-  return (image, picture.capturedAt)
-}
-
-private let nativeFullscreenPlaceholderBlurContext = CIContext(options: [.cacheIntermediates: false])
-
 /// The placeholder card: drawn by Defi, so the overlay never needs to capture it.
 func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize, scale: CGFloat,
-  selected: Bool, accentColor: UInt32, preview: CGImage? = nil) -> CGImage? {
+  selected: Bool, accentColor: UInt32) -> CGImage? {
   let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
   guard width > 0, height > 0,
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -640,13 +614,7 @@ func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize
   context.addPath(CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius,
     transform: nil))
   context.clip()
-  if let preview, let backdrop = nativeFullscreenPlaceholderBackdrop(preview, size: size) {
-    context.interpolationQuality = .medium
-    context.draw(backdrop, in: bounds)
-    drawPlaceholderPreviewScrim(context, in: bounds)
-  } else {
-    drawPlaceholderSurface(context, in: bounds)
-  }
+  drawPlaceholderSurface(context, in: bounds)
   drawPlaceholderBadge(context, appID: appID, title: title, in: bounds, selected: selected)
   context.restoreGState()
 
@@ -660,37 +628,6 @@ func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize
     (selected ? srgbNSColor(argb: accentColor, alpha: 1) : NSColor.white.withAlphaComponent(0.14)).cgColor)
   context.strokePath()
   return context.makeImage()
-}
-
-/// A window capture, aspect-filled, downscaled and blurred: a quarter-megapixel blur stays
-/// cheap next to the card it fills.
-private func nativeFullscreenPlaceholderBackdrop(_ image: CGImage, size: CGSize) -> CGImage? {
-  let aspect = size.width / max(size.height, 1)
-  var crop = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-  if CGFloat(image.width) / CGFloat(image.height) > aspect {
-    crop.size.width = CGFloat(image.height) * aspect
-    crop.origin.x = (CGFloat(image.width) - crop.width) / 2
-  } else {
-    crop.size.height = CGFloat(image.width) / aspect
-    crop.origin.y = (CGFloat(image.height) - crop.height) / 2
-  }
-  guard let fill = image.cropping(to: crop.integral.intersection(
-    CGRect(x: 0, y: 0, width: image.width, height: image.height))) else { return nil }
-  let shrink = min(1, 320 / Double(max(fill.width, fill.height)))
-  let width = max(Int((Double(fill.width) * shrink).rounded()), 1)
-  let height = max(Int((Double(fill.height) * shrink).rounded()), 1)
-  guard let small = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-  else { return nil }
-  small.interpolationQuality = .medium
-  small.draw(fill, in: CGRect(x: 0, y: 0, width: width, height: height))
-  guard let downscaled = small.makeImage() else { return nil }
-  let source = CIImage(cgImage: downscaled)
-  let blurred = source.clampedToExtent()
-    .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: Double(width) / 26])
-    .cropped(to: source.extent)
-  return nativeFullscreenPlaceholderBlurContext.createCGImage(blurred, from: source.extent)
 }
 
 private func drawVerticalGradient(_ context: CGContext, in rect: CGRect, colors: [CGColor]) {
@@ -728,16 +665,6 @@ private func drawPlaceholderSurface(_ context: CGContext, in bounds: CGRect) {
   ])
   drawRadialGlow(context, in: bounds, color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.06),
     radius: max(bounds.width, bounds.height) * 0.42)
-}
-
-private func drawPlaceholderPreviewScrim(_ context: CGContext, in bounds: CGRect) {
-  drawVerticalGradient(context, in: bounds, colors: [
-    CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.62),
-    CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.55),
-    CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.48),
-  ])
-  drawRadialGlow(context, in: bounds, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.13),
-    radius: max(bounds.width, bounds.height) * 0.4)
 }
 
 /// A frosted pill over the backdrop: icon, title, status and, when selected, a keycap.

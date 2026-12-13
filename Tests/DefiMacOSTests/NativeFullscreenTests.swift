@@ -182,29 +182,6 @@ struct NativeFullscreenTests {
   }
 
   @MainActor @Test
-  func `Placeholder draws the same card with and without a preview`() throws {
-    let size = CGSize(width: 400, height: 300), scale: CGFloat = 2
-    let preview = try #require(Self.syntheticPreview(width: 640, height: 360))
-    for selected in [false, true] {
-      let plain = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
-        size: size, scale: scale, selected: selected, accentColor: 0x7aa2f7))
-      let pictured = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
-        size: size, scale: scale, selected: selected, accentColor: 0x7aa2f7, preview: preview))
-      #expect(plain.width == 800 && plain.height == 600)
-      #expect(pictured.width == 800 && pictured.height == 600)
-      // Away from the pill: the layered surface and the blurred, scrimmed picture differ.
-      let plainCorner = try #require(Self.pixel(plain, x: 60, y: 60))
-      let picturedCorner = try #require(Self.pixel(pictured, x: 60, y: 60))
-      #expect(plainCorner != picturedCorner)
-      // The middle band stays crisp over either backdrop.
-      let plainBright = try Self.brightPixelCount(plain)
-      let picturedBright = try Self.brightPixelCount(pictured)
-      #expect(plainBright > 200)
-      #expect(picturedBright > 200)
-    }
-  }
-
-  @MainActor @Test
   func `Placeholder selection draws the accent border`() throws {
     let size = CGSize(width: 400, height: 300)
     let plain = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
@@ -225,28 +202,6 @@ struct NativeFullscreenTests {
     context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     let bytes = data.assumingMemoryBound(to: UInt8.self)
     return UInt32(bytes[0]) << 16 | UInt32(bytes[1]) << 8 | UInt32(bytes[2])
-  }
-
-  static func brightPixelCount(_ image: CGImage) throws -> Int {
-    let middle = try #require(image.cropping(to: CGRect(x: 200, y: 200, width: 400, height: 200)))
-    let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8,
-      bytesPerRow: 1_600, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.draw(middle, in: CGRect(x: 0, y: 0, width: 400, height: 200))
-    let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-    return (0..<(400 * 200)).filter { pixels[$0 * 4] > 128 }.count
-  }
-
-  static func syntheticPreview(width: Int, height: Int) -> CGImage? {
-    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return nil }
-    context.setFillColor(CGColor(srgbRed: 0.2, green: 0.75, blue: 0.35, alpha: 1))
-    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    context.setFillColor(CGColor(srgbRed: 0.95, green: 0.9, blue: 0.2, alpha: 1))
-    context.fill(CGRect(x: width / 2, y: 0, width: width / 2, height: height))
-    return context.makeImage()
   }
 
   @MainActor @Test

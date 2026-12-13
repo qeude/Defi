@@ -149,7 +149,9 @@ extension MacOSPlatform {
   }
 
   /// Raises an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) on its
-  /// fullscreen Space instead of raising the desktop host window.
+  /// fullscreen Space instead of raising the desktop host window. When the app does not expose the
+  /// fullscreen companion in Accessibility (Safari WebKit), activating the app would only raise the
+  /// desktop "Click to Exit Full Screen" host window over our placeholder, so leave it alone.
   private func activateFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
     guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }),
       descriptions.contains(where: { $0.cgWindowOwnerPID == processID })
@@ -166,11 +168,12 @@ extension MacOSPlatform {
         if isFS {
           _ = AXUIElementSetAttributeValue(candidate, kAXMainAttribute as CFString, kCFBooleanTrue)
           _ = AXUIElementPerformAction(candidate, kAXRaiseAction as CFString)
-          break
+          _ = NSRunningApplication(processIdentifier: processID)?.activate()
+          return true
         }
       }
     }
-    return NSRunningApplication(processIdentifier: processID)?.activate() == true
+    return true
   }
 
   @discardableResult
