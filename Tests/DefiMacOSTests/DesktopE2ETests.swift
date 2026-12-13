@@ -1334,7 +1334,7 @@ final class DesktopE2ETests: XCTestCase {
       openStateChanged: { _ in }, commitScrollOffsets: { _ in })
     controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close(); controller.close() }
-    let input = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findOverviewView) }.first)
+    let input = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
     let minY = { self.accessibilityMinY(in: input, label: "Vertical window 2") }
     func moved(from origin: CGFloat) -> Bool { minY().map { abs($0 - origin) > 1 } == true }
     let faded = await waitUntil(timeout: 1) { input.window?.alphaValue == 1 }
@@ -1411,7 +1411,7 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertTrue(refiltered)
     controller.close()
     controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
-    let reopened = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findOverviewView) }.first)
+    let reopened = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
     XCTAssertEqual(query(reopened), "", "A new Overview session must not show the last session's filter")
   }
 

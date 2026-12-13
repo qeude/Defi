@@ -31,8 +31,15 @@ final class OverviewPanel {
   static let wallpaperFadeDuration = 0.16
   let monitorID: MonitorID
   let usesCapturedDesktop: Bool
-  let window: NSPanel
+  private let keyPanel: OverviewKeyPanel
+  var window: NSPanel { keyPanel }
   let view: OverviewView
+  var isKeyWindow: Bool { keyPanel.isKeyWindow }
+  var isFilterInputFocused: Bool { keyPanel.isKeyWindow && keyPanel.firstResponder === view.filterField }
+  var onKeyStateChanged: ((Bool) -> Void)? {
+    get { keyPanel.onKeyStateChanged }
+    set { keyPanel.onKeyStateChanged = newValue }
+  }
   private let desktopView: NSView
   private let rootView: NSView
   private let glassView: NSView
@@ -76,31 +83,31 @@ final class OverviewPanel {
     self.usesCapturedDesktop = usesCapturedDesktop
     view = OverviewView(monitorID: monitorID, delegate: delegate)
     desktopView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-    window = NSPanel(
+    keyPanel = OverviewKeyPanel(
       contentRect: screen.frame,
-      styleMask: [.borderless, .nonactivatingPanel],
+      styleMask: [.borderless],
       backing: .buffered,
       defer: false,
       screen: screen
     )
-    window.setFrame(screen.frame, display: false)
-    window.title = "Defi Overview"
-    window.setAccessibilityLabel("Defi Overview")
-    window.isOpaque = usesCapturedDesktop
-    window.backgroundColor = usesCapturedDesktop ? .black : .clear
-    window.hasShadow = false
-    window.hidesOnDeactivate = false
-    window.isReleasedWhenClosed = false
-    window.isExcludedFromWindowsMenu = true
-    window.animationBehavior = .none
-    window.level = .statusBar
-    window.collectionBehavior = [
+    keyPanel.setFrame(screen.frame, display: false)
+    keyPanel.title = "Defi Overview"
+    keyPanel.setAccessibilityLabel("Defi Overview")
+    keyPanel.isOpaque = usesCapturedDesktop
+    keyPanel.backgroundColor = usesCapturedDesktop ? .black : .clear
+    keyPanel.hasShadow = false
+    keyPanel.hidesOnDeactivate = false
+    keyPanel.isReleasedWhenClosed = false
+    keyPanel.isExcludedFromWindowsMenu = true
+    keyPanel.animationBehavior = .none
+    keyPanel.level = .statusBar
+    keyPanel.collectionBehavior = [
       .canJoinAllSpaces,
       .fullScreenAuxiliary,
       .stationary,
       .ignoresCycle,
     ]
-    window.sharingType = .readOnly
+    keyPanel.sharingType = .readOnly
     rootView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
     rootView.wantsLayer = true
     rootView.layer?.backgroundColor = usesCapturedDesktop
@@ -533,9 +540,47 @@ final class OverviewPanel {
     window.close()
   }
 
+  func focusFilterInput() {
+    keyPanel.allowsKey = true
+    keyPanel.makeKeyAndOrderFront(nil)
+    keyPanel.makeFirstResponder(view.filterField)
+  }
+
+  func resignFilterInput() {
+    view.filterField.discardMarkedText()
+    keyPanel.allowsKey = false
+    if keyPanel.isKeyWindow { keyPanel.resignKey() }
+  }
+
   private func orderOut() {
+    resignFilterInput()
     view.discardPreviewImages()
     window.orderOut(nil)
+  }
+}
+
+/// Takes keyboard focus for the Overview filter's IME without activating Defi.
+@MainActor
+private final class OverviewKeyPanel: NSPanel {
+  var allowsKey = false
+  var onKeyStateChanged: ((Bool) -> Void)?
+
+  override var canBecomeKey: Bool { allowsKey }
+  override var canBecomeMain: Bool { false }
+
+  override func becomeKey() {
+    super.becomeKey()
+    onKeyStateChanged?(true)
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    onKeyStateChanged?(false)
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // Only swallow unbound Command shortcuts; Control chords (e.g. Ctrl-K/J in Japanese IME) must reach keyDown.
+    event.modifierFlags.contains(.command)
   }
 }
 

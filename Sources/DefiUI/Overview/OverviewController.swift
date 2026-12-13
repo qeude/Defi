@@ -41,6 +41,8 @@ public final class OverviewController: NSObject {
   private(set) var filterQuery = ""
   private var filterMatches: [OverviewSelection] = []
   private var filterMonitorID: MonitorID?
+  private var previousApplicationPID: pid_t?
+  nonisolated(unsafe) private var appActiveObserver: NSObjectProtocol?
   private var appMetadata: [OverviewAppMetadataKey: OverviewAppSearchMetadata] = [:]
   private var hasDeferredSelection = false
   private var selectionCommitPending = false
@@ -204,6 +206,11 @@ public final class OverviewController: NSObject {
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.capturesArrived() }
     }
+    appActiveObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.focusFilterPanel() }
+    }
   }
 
   func handleMemoryPressure(_ events: DispatchSource.MemoryPressureEvent) {
@@ -240,6 +247,7 @@ public final class OverviewController: NSObject {
     for link in viewportDisplayLinks.values { link.invalidate() }
     notificationCenter.removeObserver(self)
     if let capturesObserver { NotificationCenter.default.removeObserver(capturesObserver) }
+    if let appActiveObserver { NotificationCenter.default.removeObserver(appActiveObserver) }
   }
 
   public func toggle(
@@ -328,6 +336,12 @@ public final class OverviewController: NSObject {
       panel.openingTransitionChanged = { [weak self] event in
         self?.recordOpeningTransition(event, monitorID: monitorID)
       }
+      panel.view.filterField.onAction = { [weak self] action in
+        self?.handleKey(action)
+      }
+      panel.onKeyStateChanged = { [weak self] _ in
+        self?.syncFilterInputFocusState()
+      }
       panels[monitorID] = panel
     }
   }
@@ -350,6 +364,7 @@ public final class OverviewController: NSObject {
     sessionGeneration &+= 1
     filterQuery = ""
     filterMatches = []
+    filterMonitorID = nil
     appMetadata = [:]
     for panel in panels.values { panel.view.clearFilter() }
     self.snapshot = snapshot
@@ -439,6 +454,9 @@ public final class OverviewController: NSObject {
         panel.show(fadeDuration: fadeDuration)
       }
     }
+    let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    previousApplicationPID = frontmostPID.flatMap { $0 > 0 && $0 != getpid() ? $0 : nil }
+    focusFilterPanel(activateApplication: true)
     // Cold pictures and panels upload before the zoom's clock starts, so it never plays unseen.
     let commitStart = CACurrentMediaTime()
     CATransaction.flush()
@@ -745,6 +763,9 @@ public final class OverviewController: NSObject {
     swipe = nil
     let closingPreviews = previews
     isOpen = false
+    let restorePID = selectionCommitPending ? nil : previousApplicationPID
+    previousApplicationPID = nil
+    resignAllFilterInputs(restoreApplicationPID: restorePID)
     hasDeferredSelection = false
     selectionCommitPending = false
     previewCacheExpiry?.cancel()
@@ -873,6 +894,7 @@ public final class OverviewController: NSObject {
 
   private func chooseSelection() {
     guard !selectionCommitPending, let snapshot, let selection else { return }
+    resignAllFilterInputs()
     selectionCommitPending = true
     hasDeferredSelection = false
     selectionAlignmentFinished = false
@@ -883,6 +905,7 @@ public final class OverviewController: NSObject {
       close(commitScrollOffsets: true)
       return
     }
+    previousApplicationPID = nil
     // macOS slides to the chosen window's Space on its own; the Overview must not ride the
     // slide. It fades out and stays open until the daemon commits the focus.
     if selectionIsOnAnotherSpace(selection, in: snapshot) {
@@ -957,6 +980,8 @@ public final class OverviewController: NSObject {
       // A leading space separates nothing.
       guard !query.isEmpty || !text.allSatisfy(\.isWhitespace) else { return }
       query += text
+    case .set(let text):
+      query = text.allSatisfy(\.isWhitespace) ? "" : text
     case .deleteBackward:
       guard !query.isEmpty else { return }
       query.removeLast()
@@ -1768,10 +1793,55 @@ public final class OverviewController: NSObject {
     displayLinkMonitorIDs.removeAll(keepingCapacity: true)
   }
 
+  private func focusFilterPanel(activateApplication: Bool = false) {
+    guard isOpen, !selectionCommitPending else { return }
+    let candidates = [
+      filterMonitorID,
+      selection?.location.monitorID,
+      snapshot?.activeMonitorID,
+      snapshot?.monitors.first?.id,
+    ].compactMap { $0 }
+    guard let targetMonitorID = candidates.first(where: { panels[$0] != nil }),
+      let panel = panels[targetMonitorID]
+    else {
+      syncFilterInputFocusState()
+      return
+    }
+    if activateApplication && !NSApplication.shared.isActive {
+      // macOS routes HID keys and NSTextInputContext (IME) only to the active app's key window.
+      NSApplication.shared.activate()
+      AXUIElementSetAttributeValue(
+        AXUIElementCreateApplication(getpid()), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
+    for (monitorID, other) in panels where monitorID != targetMonitorID {
+      other.resignFilterInput()
+    }
+    panel.focusFilterInput()
+    syncFilterInputFocusState()
+  }
+
+  private func resignAllFilterInputs(restoreApplicationPID: pid_t? = nil) {
+    for panel in panels.values { panel.resignFilterInput() }
+    overviewTextInputFocused.withLock { $0 = false }
+    if let restoreApplicationPID, NSApplication.shared.isActive {
+      let activated = NSRunningApplication(processIdentifier: restoreApplicationPID)?.activate() ?? false
+      if !activated {
+        AXUIElementSetAttributeValue(
+          AXUIElementCreateApplication(restoreApplicationPID), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+      }
+    }
+  }
+
+  private func syncFilterInputFocusState() {
+    let focused = isOpen && NSApplication.shared.isActive && panels.values.contains { $0.isFilterInputFocused }
+    overviewTextInputFocused.withLock { if $0 != focused { $0 = focused } }
+  }
+
   private func closePanelsImmediately() {
     // Panel recreation must preserve the warmed window surfaces for the opening handoff.
     // Capture lifetime is controlled by prepare() and memory pressure independently.
     stopOverviewAnimations()
+    resignAllFilterInputs()
     for panel in panels.values { panel.close() }
     panels.removeAll(keepingCapacity: true)
     isOpen = false

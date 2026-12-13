@@ -161,6 +161,103 @@ struct OverviewNavigationTests {
     #expect(focused.value == [ids[2]], "Named workspace should be searchable alongside window title")
   }
 
+  @Test func imeCompositionDefersFilteringUntilCommitAndTakesPrecedenceOverOverviewKeys() {
+    let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
+    let a = Workspace(id: WorkspaceID(rawValue: "a"), columns: [Column(window: ids[0], width: .fraction(0.5))])
+    let b = Workspace(id: WorkspaceID(rawValue: "b"), columns: [
+      Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))])
+    let focused = Box<[WindowID]>([])
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.value.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: [
+      makeWindow(ids[0], appID: "com.apple.mail", title: "Inbox"),
+      makeWindow(ids[1], appID: "com.apple.Safari", title: "日本語ドキュメント"),
+      makeWindow(ids[2], appID: "com.apple.TextEdit", title: "Notes"),
+    ])
+    defer { controller.close() }
+
+    let field = OverviewFilterField()
+    field.onAction = { controller.handleKey($0) }
+
+    // Composing ("にほんご") and converting ("日本語") display in the field without filtering.
+    field.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.hasMarkedText())
+    #expect(field.displayedText == "にほんご")
+    #expect(controller.filterQuery.isEmpty)
+
+    field.setMarkedText("日本語", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.hasMarkedText())
+    #expect(field.displayedText == "日本語")
+    #expect(controller.filterQuery.isEmpty)
+
+    // During composition, Return, arrows, and Tab must not trigger Overview actions.
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    field.doCommand(by: #selector(NSResponder.moveRight(_:)))
+    field.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(focused.value.isEmpty && controller.isOpen)
+
+    // Committing updates the filter and moves selection to the matching window without activating it.
+    field.insertText("日本語", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 1)
+    #expect(!field.hasMarkedText())
+    #expect(controller.filterQuery == "日本語")
+    #expect(focused.value.isEmpty && controller.isOpen)
+
+    // Pressing Return after composition ends activates the selected window.
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(focused.value == [ids[1]])
+  }
+
+  @Test func cancelingImeCompositionPreservesCommittedFilterAndRevealsHiddenSearchBar() {
+    let (controller, _, _) = filterFixture()
+    defer { controller.close() }
+
+    let view = OverviewView(monitorID: testMonitor, delegate: controller)
+    view.showsSearchBar = false
+    let field = view.filterField
+    field.onAction = { controller.handleKey($0) }
+    #expect(field.isHidden)
+
+    // Starting composition reveals the hidden filter bar immediately.
+    field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(!field.isHidden)
+
+    // Canceling composition while empty hides it again without closing Overview.
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!field.hasMarkedText() && field.isHidden && controller.isOpen)
+
+    // Commit a filter, start a new composition, then cancel it: committed filter stays intact.
+    field.insertText("safari", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 2)
+    #expect(controller.filterQuery == "safari")
+
+    field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.displayedText == "safariにほん")
+    #expect(controller.filterQuery == "safari")
+
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!field.hasMarkedText())
+    #expect(controller.filterQuery == "safari")
+    #expect(field.displayedText == "safari")
+    #expect(controller.isOpen)
+
+    // Next Escape (not composing) clears the committed filter.
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(controller.filterQuery.isEmpty && controller.isOpen)
+
+    // Press-and-Hold / IME replacementRange replaces the specified range instead of appending.
+    field.insertText("cafe", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    field.insertText("é", replacementRange: NSRange(location: 3, length: 1))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(controller.filterQuery == "café")
+
+    // Finalizing composition via unmarkText() commits the marked text to the filter.
+    field.setMarkedText(" ok", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.unmarkText()
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(!field.hasMarkedText() && controller.filterQuery == "café ok")
+  }
+
   @Test(arguments: [WorkspaceTarget.named("b"), .position(2)])
   func directWorkspaceBindingSelectsItsFocusedWindow(target: WorkspaceTarget) {
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }

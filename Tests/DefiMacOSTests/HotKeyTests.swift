@@ -33,6 +33,7 @@ private func makeInputMonitor(
   deliverPointerMotion: @escaping @Sendable (PointerMotionInvocation) -> Void = { _ in },
   closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in },
   textInputFocused: @escaping @Sendable () -> Bool = { false },
+  overviewTextInputFocused: @escaping @Sendable () -> Bool = { false },
   keyboardCaptured: @escaping @Sendable () -> Bool = { false },
   registered: Bool = false
 ) -> InputMonitor {
@@ -42,7 +43,7 @@ private func makeInputMonitor(
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
     tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
-    keyboardCaptured: keyboardCaptured)
+    overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured)
   if registered { monitor.setHotKeysRegistered(true) }
   return monitor
 }
@@ -129,6 +130,44 @@ struct OverviewHotKeyTests {
     #expect(try !intercepted(bound.code, "Q", .maskShift), "A bound key keeps its command")
     #expect(try intercepted(53, "\u{1B}"))
     #expect(actions.withLock { $0 } == [.filter(.text("a")), .escape])
+  }
+
+  @Test
+  func overviewFilterFocusPassesUnboundKeysToIMEWhileKeepingBoundShortcuts() throws {
+    let toggle = try Key(accelerator: "alt-o", aliases: [:])
+    let left = try Key(accelerator: "alt-h", aliases: [:])
+    let actions = Mutex<[OverviewKeyAction]>([])
+    let focused = Mutex(true)
+    let context = makeInputMonitor(
+      bindings: [toggle: "toggle-overview", left: "focus-column left"],
+      deliverOverview: { action in actions.withLock { $0.append(action) } },
+      overviewTextInputFocused: { focused.withLock { $0 } },
+      registered: true
+    )
+    func intercepted(_ code: CGKeyCode, _ text: String, _ flags: CGEventFlags = []) throws -> Bool {
+      let event = try keyEvent(code, flags: flags)
+      event.keyboardSetUnicodeString(stringLength: text.utf16.count, unicodeString: Array(text.utf16))
+      return context.intercept(type: .keyDown, event: event) == nil
+    }
+    context.setOverviewModeEnabled(true)
+    // Unbound keys pass through to the key OverviewPanel so macOS IME can compose them.
+    #expect(try !intercepted(0, "a"))
+    #expect(try !intercepted(49, " "))
+    #expect(try !intercepted(36, "\r"))
+    #expect(try !intercepted(53, "\u{1B}"))
+    #expect(try !intercepted(123, ""))
+    #expect(try !intercepted(48, "\t"))
+    #expect(actions.withLock { $0 }.isEmpty)
+    // Configured bindings and Command-W stay intercepted by the event tap.
+    #expect(try intercepted(left.code, "h", .maskAlternate))
+    #expect(try intercepted(13, "w", .maskCommand))
+    #expect(try intercepted(toggle.code, "o", .maskAlternate))
+    #expect(actions.withLock { $0 } == [.left, .layout(.closeWindow(nil)), .cancel])
+    // Once the panel is no longer key, the tap falls back to swallowing filter keys directly.
+    focused.withLock { $0 = false }
+    #expect(try intercepted(0, "a"))
+    #expect(try intercepted(53, "\u{1B}"))
+    #expect(actions.withLock { $0 }.suffix(2) == [.filter(.text("a")), .escape])
   }
 
   @Test
