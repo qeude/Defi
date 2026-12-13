@@ -598,5 +598,21 @@ struct SkyLightSpaceObserverTests {
       fullscreenSpaceWindowIDs: [companionID]
     )
     #expect(keptWhenKnown.isEmpty)
+
+    // While the off-Space companion window still lives in a fullscreen Space, its process stays
+    // fullscreen even though the host browser window is visible on the desktop Space.
+    let cgRecords = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: false),
+    ]
+    let observer = Self.observer(types: [9: fullscreenSpaceType], windowSpaces: [8868: [9]])
+    #expect(elementFullscreenCompanionProcessIDs(
+      cgWindows: cgRecords, monitors: [monitor], spaceObserver: observer
+    ) == [42])
+    #expect(elementFullscreenCompanionProcessIDs(
+      cgWindows: cgRecords, monitors: [monitor], spaceObserver: Self.offline
+    ).isEmpty)
   }
 }

@@ -423,10 +423,15 @@ extension SnapshotEngine {
       nextElements[id] = nil
       nextProcessIDs[id] = nil
     }
+    let companionFullscreenProcessIDs = elementFullscreenCompanionProcessIDs(
+      cgWindows: fullscreenCGWindows,
+      monitors: monitors,
+      spaceObserver: .live
+    )
     let detectedNativeFullscreenProcessIDs = nativeFullscreenProcessIDs(
       cgWindows: fullscreenCGWindows,
       monitors: monitors
-    )
+    ).union(companionFullscreenProcessIDs)
     var detectedNativeFullscreenWindowIDs = nativeFullscreenWindowIDs(
       windows: windows,
       cgWindows: fullscreenCGWindows,
@@ -454,12 +459,19 @@ extension SnapshotEngine {
     detectedNativeFullscreenWindowIDs.formUnion(
       self.nativeFullscreenProcessIDsByWindowID.keys
     )
+    // While WebKit keeps a fullscreen companion window in a fullscreen Space, the host browser
+    // window still on the desktop Space ("Click to Exit Full Screen") is not restored yet.
+    let companionHostWindowIDs = Set(self.nativeFullscreenProcessIDsByWindowID.compactMap {
+      companionFullscreenProcessIDs.contains($0.value) ? $0.key : nil
+    })
     let stabilizedNativeFullscreen = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: detectedNativeFullscreenWindowIDs,
       previousExitDeadlines: self.nativeFullscreenExitDeadlines,
       explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs,
       restoredWindowIDs: missionControlShown
-        ? [] : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors),
+        ? []
+        : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors)
+          .subtracting(companionHostWindowIDs),
       now: snapshotStartedAt
     )
     self.nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines

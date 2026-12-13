@@ -339,6 +339,30 @@ func elementFullscreenCompanionWindowIDs(
   })
 }
 
+/// Processes that currently own an untitled full-display layer-0 window inside a native fullscreen
+/// Space (such as WebKit's `WKFullScreenWindow` for HTML5 video while the host browser window stays
+/// visible on the desktop Space showing "Click to Exit Full Screen").
+func elementFullscreenCompanionProcessIDs(
+  cgWindows: [CGWindowRecord],
+  monitors: [MonitorSnapshot],
+  spaceObserver: SkyLightSpaceObserver = .live
+) -> Set<pid_t> {
+  let physicalFrames = monitors.map(\.physicalFrame)
+  guard !physicalFrames.isEmpty else { return [] }
+  let candidates = cgWindows.filter { record in
+    record.layer == 0 && record.title.isEmpty
+      && physicalFrames.contains { fullscreenFrameMatches(record.frame, $0) }
+  }
+  guard !candidates.isEmpty else { return [] }
+  let candidateIDs = Set(candidates.map { WindowID(rawValue: UInt64($0.id)) })
+  guard let inFullscreenSpace = spaceObserver.fullscreenWindowIDs(among: candidateIDs) else {
+    return []
+  }
+  return Set(candidates.compactMap { record in
+    inFullscreenSpace.contains(WindowID(rawValue: UInt64(record.id))) ? record.processID : nil
+  })
+}
+
 func nativeFullscreenProcessIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]
