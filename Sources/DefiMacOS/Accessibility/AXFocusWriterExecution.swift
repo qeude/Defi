@@ -114,12 +114,22 @@ extension AXFocusWriter {
         isCurrent(queued),
         inputGuardIsCurrent(request)
       {
-        if activationAttempted, !request.foregroundWindowElements.isEmpty {
-          operations.awaitFrontmostProcess(request.processID, request.targetDisplay) {
+        var foreground = request.foregroundWindowElements
+        let verifySelection = activationAttempted && request.selectsSpecificWindow
+        if activationAttempted, request.selectsSpecificWindow || !foreground.isEmpty {
+          // Activation may bring a sibling forward elsewhere. Only floating windows need local ordering.
+          let display = foreground.isEmpty ? nil : request.targetDisplay
+          operations.awaitFrontmostProcess(request.processID, display) {
             isCurrent(queued) && inputGuardIsCurrent(request)
           }
         }
-        for element in request.foregroundWindowElements {
+        // Activation can restore the app's previous window even after AXMain succeeds.
+        if verifySelection, isCurrent(queued),
+          !operations.targetIsFocused(request.element, request.application)
+        {
+          foreground.insert(request.element, at: 0)
+        }
+        for element in foreground {
           guard isCurrent(queued), inputGuardIsCurrent(request) else {
             cancelled = true
             break
@@ -144,6 +154,7 @@ extension AXFocusWriter {
           raiseDurationMS +=
             (ProcessInfo.processInfo.systemUptime - raiseStartedAt) * 1_000
           retried = retried || outcome.retried
+          if CFEqual(element, request.element) { windowSelectionSucceeded = outcome.succeeded }
           if outcome.cancelled {
             cancelled = true
             break
