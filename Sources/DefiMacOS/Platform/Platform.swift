@@ -314,6 +314,31 @@ package func nativeFullscreenWindowIDs(
   return result
 }
 
+/// Untitled fullscreen companion windows (such as WebKit's `WKFullScreenWindow` for HTML5 video)
+/// spawned directly in native fullscreen while their process already owns another managed window.
+func elementFullscreenCompanionWindowIDs(
+  windows: [Window],
+  previousWindowIDs: Set<WindowID>,
+  lastFocusedWindowByProcess: [pid_t: WindowID],
+  monitors: [MonitorSnapshot],
+  fullscreenSpaceWindowIDs: Set<WindowID> = []
+) -> Set<WindowID> {
+  let physicalFrames = monitors.map(\.physicalFrame)
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  return Set(windows.compactMap { window in
+    guard !previousWindowIDs.contains(window.id),
+      window.title.isEmpty,
+      let processID = window.processID
+    else { return nil }
+    let hasSibling = (windowsByProcess[processID]?.contains { $0.id != window.id } ?? false)
+      || lastFocusedWindowByProcess[processID].map { $0 != window.id } == true
+    guard hasSibling else { return nil }
+    let matchesFullscreen = fullscreenSpaceWindowIDs.contains(window.id)
+      || physicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+    return matchesFullscreen ? window.id : nil
+  })
+}
+
 func nativeFullscreenProcessIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]

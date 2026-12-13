@@ -404,9 +404,25 @@ extension SnapshotEngine {
     let applicationWindows = discovery.applicationWindows
     let minimizedWindows = discovery.minimizedWindows
     let transientGeometryWindows = discovery.transientGeometryWindows
-    let windows = discovery.windows
     let currentCGWindows = publicCGWindows()
     let fullscreenCGWindows = currentCGWindows ?? []
+    let spaceFullscreenCandidates = SkyLightSpaceObserver.live.fullscreenWindowIDs(
+      among: Set(discovery.windows.map(\.id))
+    ) ?? []
+    let companionFullscreenIDs = elementFullscreenCompanionWindowIDs(
+      windows: discovery.windows,
+      previousWindowIDs: Set(previousElements.keys),
+      lastFocusedWindowByProcess: self.lastFocusedWindowByProcess,
+      monitors: monitors,
+      fullscreenSpaceWindowIDs: spaceFullscreenCandidates
+    )
+    let windows = companionFullscreenIDs.isEmpty
+      ? discovery.windows
+      : discovery.windows.filter { !companionFullscreenIDs.contains($0.id) }
+    for id in companionFullscreenIDs {
+      nextElements[id] = nil
+      nextProcessIDs[id] = nil
+    }
     let detectedNativeFullscreenProcessIDs = nativeFullscreenProcessIDs(
       cgWindows: fullscreenCGWindows,
       monitors: monitors
@@ -418,10 +434,8 @@ extension SnapshotEngine {
       lastFocusedWindowByProcess: self.lastFocusedWindowByProcess
     )
     // Space metadata answers for known windows even while WindowServer lists no fullscreen surface.
-    detectedNativeFullscreenWindowIDs = nativeFullscreenWindowIDsAddingFullscreenSpaces(
-      detectedNativeFullscreenWindowIDs,
-      among: Set(windows.map(\.id)),
-      spaceObserver: .live
+    detectedNativeFullscreenWindowIDs.formUnion(
+      spaceFullscreenCandidates.intersection(windows.map(\.id))
     )
     // Mission Control scales every window in place: until it closes, frames say nothing about fullscreen.
     let missionControlShown = missionControlIsShown(cgWindows: fullscreenCGWindows, monitors: monitors)

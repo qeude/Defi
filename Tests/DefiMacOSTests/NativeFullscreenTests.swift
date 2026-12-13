@@ -558,4 +558,45 @@ struct SkyLightSpaceObserverTests {
       [detected], among: [known, detected], spaceObserver: Self.offline
     ) == [detected])
   }
+
+  @Test
+  func `Untitled HTML5 element-fullscreen companion windows are filtered out`() {
+    let monitor = MonitorSnapshot(
+      id: MonitorID(rawValue: 1),
+      frame: Rect(x: 0, y: 25, width: 2560, height: 1415),
+      physicalFrame: Rect(x: 0, y: 0, width: 2560, height: 1440),
+      name: "Main"
+    )
+    let browserID = WindowID(rawValue: 8786)
+    let companionID = WindowID(rawValue: 8868)
+    let browser = Window(
+      id: browserID, appID: "com.apple.Safari",
+      title: "Big Buck Bunny - YouTube", frame: Rect(x: 0, y: 25, width: 1270, height: 1344),
+      processID: 42
+    )
+    let companion = Window(
+      id: companionID, appID: "com.apple.Safari",
+      title: "", frame: monitor.physicalFrame,
+      processID: 42
+    )
+
+    let filtered = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [browserID],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(filtered == [companionID])
+
+    // A previously known desktop window that enters fullscreen is never filtered out.
+    let keptWhenKnown = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [browserID, companionID],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(keptWhenKnown.isEmpty)
+  }
 }
