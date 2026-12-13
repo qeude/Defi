@@ -13,6 +13,7 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   }
 
   public let id: UInt64
+  public let pid: Int32?
   public let appID: String
   public let appName: String?
   public let title: String
@@ -23,6 +24,13 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   public let column: Int?
   public let row: Int?
   public let floating: Bool
+  /// In the scratchpad, shown as a floating window or parked until the scratchpad shows.
+  public let scratchpad: Bool
+  /// In the monitor's pinned column, shown on every workspace; listed under the active one.
+  public let pinned: Bool
+  public let nativeFullscreen: Bool
+  /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
+  public var tab: String? = nil
   public let focused: Bool
 
   func hasSameLocation(as other: WindowSnapshot) -> Bool {
@@ -47,6 +55,8 @@ public func makeWindowListSnapshot(
   windows: [WindowID: Window],
   displayOrder: [MonitorID],
   focusedMonitorID: MonitorID?,
+  scratchpadWindowIDs: Set<WindowID> = [],
+  nativeFullscreenWindowIDs: Set<WindowID> = [],
   appName: (Window) -> String? = { _ in nil }
 ) -> WindowListSnapshot {
   var result: [WindowSnapshot] = []
@@ -58,13 +68,19 @@ public func makeWindowListSnapshot(
       let focusedWindowID =
         monitor.id == focusedMonitorID && workspace.id == monitor.activeWorkspace
         ? workspace.selectedWindowID : nil
+      let presentation = workspaceWindowPresentation(workspace)
       forEachWorkspaceWindow(in: workspace) { windowID, column, row in
         guard let window = windows[windowID] else { return }
         result.append(WindowSnapshot(
-          id: windowID.rawValue, appID: window.appID, appName: appName(window),
+          id: windowID.rawValue, pid: window.processID,
+          appID: window.appID, appName: appName(window),
           title: window.title, workspace: reference,
           monitorID: monitor.id.rawValue, display: display,
           column: column, row: row, floating: column == nil,
+          scratchpad: scratchpadWindowIDs.contains(windowID),
+          pinned: presentation.pinned.contains(windowID),
+          nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
+          tab: presentation.tabs[windowID],
           focused: windowID == focusedWindowID
         ))
       }
@@ -151,7 +167,11 @@ public func streamEvents(from old: EventStreamState, to new: EventStreamState) -
     if let previous = oldWindows[window.id] {
       if !previous.hasSameLocation(as: window) {
         name = "window-moved"
-      } else if previous.title != window.title || previous.appName != window.appName {
+      } else if previous.title != window.title || previous.appName != window.appName
+        || previous.pid != window.pid || previous.scratchpad != window.scratchpad
+        || previous.pinned != window.pinned || previous.nativeFullscreen != window.nativeFullscreen
+        || previous.tab != window.tab
+      {
         name = "window-changed"
       } else {
         continue

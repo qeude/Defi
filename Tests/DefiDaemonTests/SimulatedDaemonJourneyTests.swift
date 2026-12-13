@@ -1,6 +1,7 @@
 import CoreGraphics
 import DefiConfig
 import DefiCore
+import DefiIPC
 import DefiModel
 import Foundation
 import Testing
@@ -264,6 +265,76 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.activeWorkspaceID() == "a")
       try desktop.run("toggle-scratchpad")
       #expect(desktop.frame(of: scratch) == shownFrame)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Daemon JSON reports scratchpad membership and visibility`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let scratch = desktop.openWindow()
+      try desktop.run("toggle-scratchpad-window")
+      try desktop.run("toggle-scratchpad")
+
+      let state = try JSONDecoder().decode(
+        WorkspaceStateSnapshot.self,
+        from: Data(try desktop.run("list-workspaces --json").utf8)
+      )
+      let monitor = try #require(state.monitors.first)
+      #expect(monitor.scratchpadShown)
+      #expect(
+        monitor.workspaces.flatMap(\.windows)
+          .contains { $0.id == scratch.rawValue && $0.scratchpad }
+      )
+
+      let windows = try JSONDecoder().decode(
+        WindowListSnapshot.self,
+        from: Data(try desktop.run("list-windows --json").utf8)
+      )
+      #expect(windows.windows.first { $0.id == scratch.rawValue }?.scratchpad == true)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Daemon JSON reports overview, process, pinned, fullscreen, and tab state`() async throws {
+    try await withDesktop(
+      config: "[layout]\ndefault_column_width = 0.4\n[workspaces]\nnames = [\"a\"]\n"
+    ) { desktop in
+      try desktop.run("workspace a")
+      let pinned = desktop.openWindow()
+      try desktop.run("pin-column left")
+      let hidden = desktop.openWindow(), shown = desktop.openWindow()
+      try desktop.run("focus-window-id \(shown.rawValue)")
+      try desktop.run("join-window left")
+      try desktop.run("toggle-column-tabbed-display")
+
+      @NavigationActor func workspaceState() throws -> WorkspaceStateSnapshot {
+        try JSONDecoder().decode(
+          WorkspaceStateSnapshot.self,
+          from: Data(try desktop.run("list-workspaces --json").utf8)
+        )
+      }
+
+      #expect(try workspaceState().overviewOpen == false)
+      try desktop.run("toggle-overview")
+      #expect(desktop.daemon.overviewState.isOpen)
+      #expect(try workspaceState().overviewOpen)
+      try desktop.run("toggle-overview")
+      #expect(try workspaceState().overviewOpen == false)
+
+      let windows = try JSONDecoder().decode(
+        WindowListSnapshot.self,
+        from: Data(try desktop.run("list-windows --json").utf8)
+      )
+      let pinnedWindow = try #require(windows.windows.first { $0.id == pinned.rawValue })
+      #expect(pinnedWindow.pid != nil)
+      #expect(pinnedWindow.pinned)
+      #expect(!pinnedWindow.nativeFullscreen)
+      #expect(pinnedWindow.tab == nil)
+      let hiddenWindow = try #require(windows.windows.first { $0.id == hidden.rawValue })
+      let shownWindow = try #require(windows.windows.first { $0.id == shown.rawValue })
+      #expect(!hiddenWindow.pinned && hiddenWindow.tab == "hidden")
+      #expect(shownWindow.tab == "shown")
     }
   }
 
