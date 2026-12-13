@@ -462,4 +462,76 @@ struct DaemonDesktopSynchronizationTests {
       assignments, fullscreenWindowIDs: [id(2)], monitorOf: { monitors[$0] })
     #expect(shown.map(\.windowID) == [id(3)])
   }
+
+  @Test @NavigationActor
+  func sameAppNativeFocusFollowsRecentUserPressWithoutActivationOrCommandTab() async throws {
+    try await withTestDaemon(
+      prefix: "defi-same-app-focus",
+      config: "[layout]\ndefault_column_width = 1.0\ngaps = 0\n[animation]\nenabled = false\n"
+    ) { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      let first = Window(
+        id: WindowID(rawValue: 1), appID: "com.apple.TextEdit", title: "Doc 1",
+        frame: Rect(x: 0, y: 0, width: 1_000, height: 700), processID: 42, monitorID: monitor.id
+      )
+      let second = Window(
+        id: WindowID(rawValue: 2), appID: "com.apple.TextEdit", title: "Doc 2",
+        frame: Rect(x: 1_000, y: 0, width: 1_000, height: 700), processID: 42, monitorID: monitor.id
+      )
+      let otherApp = Window(
+        id: WindowID(rawValue: 3), appID: "com.apple.Safari", title: "Safari",
+        frame: Rect(x: 2_000, y: 0, width: 1_000, height: 700), processID: 99, monitorID: monitor.id
+      )
+      let windows = [first, second, otherApp]
+      for window in windows {
+        try discoverWindow(window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &daemon.state)
+      }
+      focusWindow(first.id, state: &daemon.state)
+      synchronizeScrollOffsets(state: &daemon.state, viewports: [monitor.id: monitor.frame])
+      daemon.state.monitors[0].workspaces[0].scrollOffset = 0
+      daemon.state.monitors[0].workspaces[0].targetScrollOffset = 0
+      let now = ProcessInfo.processInfo.systemUptime
+
+      // Unsolicited same-app focus without recent user press stays ignored.
+      daemon.applySnapshot(DesktopSnapshot(
+        monitors: [monitor], windows: windows, focusedWindowID: second.id,
+        nativeFocusChanged: true, frontmostProcessID: 42
+      ), nativeFocusWasPending: true)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == first.id)
+
+      // Recent key/modifier press (e.g. Command-backtick or rcmd) lets same-app focus scroll to Doc 2.
+      daemon.platform.userInputTracker.record(timestamp: now, press: true)
+      daemon.applySnapshot(DesktopSnapshot(
+        monitors: [monitor], windows: windows, focusedWindowID: second.id,
+        nativeFocusChanged: true, frontmostProcessID: 42
+      ), nativeFocusWasPending: true)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == second.id)
+      #expect(daemon.state.monitors[0].workspaces[0].targetScrollOffset == 1.0)
+
+      // Another app without an activation event still stays ignored despite the recent press.
+      daemon.applySnapshot(DesktopSnapshot(
+        monitors: [monitor], windows: windows, focusedWindowID: otherApp.id,
+        nativeFocusChanged: true, frontmostProcessID: 99
+      ), nativeFocusWasPending: true)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == second.id)
+
+      // While Overview is open, same-app focus does not steal selection.
+      daemon.overviewOpenedAt = now
+      daemon.applySnapshot(DesktopSnapshot(
+        monitors: [monitor], windows: windows, focusedWindowID: first.id,
+        nativeFocusChanged: true, frontmostProcessID: 42
+      ), nativeFocusWasPending: true)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == second.id)
+      daemon.overviewOpenedAt = nil
+
+      // A stale press older than the last Defi command does not accept same-app focus.
+      daemon.latestCommandInputTimestamp = now + 0.1
+      daemon.applySnapshot(DesktopSnapshot(
+        monitors: [monitor], windows: windows, focusedWindowID: first.id,
+        nativeFocusChanged: true, frontmostProcessID: 42
+      ), nativeFocusWasPending: true)
+      #expect(daemon.state.selectedWindowID(on: monitor.id) == second.id)
+    }
+  }
 }

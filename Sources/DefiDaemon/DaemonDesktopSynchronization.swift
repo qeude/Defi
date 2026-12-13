@@ -539,6 +539,30 @@ extension Daemon {
         input: liveInput
       )
       let latestUserInputTimestamp = liveInput.latestEventTimestamp
+      let sameApplicationAsSelected: Bool = {
+        guard let focusedPID = state.windows[focusedWindowID]?.processID,
+          snapshot.frontmostProcessID.map({ $0 == focusedPID }) ?? true
+        else {
+          return false
+        }
+        if let previousSelectedWindowID {
+          return previousSelectedWindowID != focusedWindowID
+            && state.windows[previousSelectedWindowID]?.processID == focusedPID
+        }
+        return snapshot.frontmostProcessID == focusedPID
+      }()
+      let commandFocusInFlight =
+        focus.pendingAnimatedFocus != nil
+        || focus.submittedCommandFocus != nil
+        || focus.pendingWorkspaceFocus != nil
+      let sameApplicationFocusIntentCurrent = sameApplicationFocusIntentIsCurrent(
+        sameApplication: sameApplicationAsSelected,
+        latestPressTimestamp: liveInput.latestPress,
+        latestCommandInputTimestamp: latestFocusIntentTimestamp,
+        now: snapshotCompletedAt,
+        commandFocusInFlight: commandFocusInFlight,
+        overviewOpen: overviewOpenedAt != nil
+      )
       let nativeFocusAccepted =
         nativeFocusMutationIsReady(
           nativeFocusChanged: snapshot.nativeFocusChanged,
@@ -551,7 +575,8 @@ extension Daemon {
           nativeFocusSuppressed:
             ProcessInfo.processInfo.systemUptime < suppressNativeFocusUntil,
           applicationActivationTimestamp: activationTimestamp,
-          latestCommandInputTimestamp: latestFocusIntentTimestamp
+          latestCommandInputTimestamp: latestFocusIntentTimestamp,
+          sameApplicationFocusIntentCurrent: sameApplicationFocusIntentCurrent
         )
         && !preservesSelectionOverNativeFocus
         && !nativeActivationLacksHumanIntent(
@@ -573,7 +598,7 @@ extension Daemon {
       )
       if snapshot.nativeFocusChanged && selectionChanged {
         platform.recordPerformanceTrace(
-          "native-focus target=\(focusedWindowID.rawValue) activation=\(snapshot.nativeFocusIsApplicationActivation) activationTS=\(activationTimestamp.map { String($0) } ?? "none") accepted=\(nativeFocusAccepted) inputTS=\(latestUserInputTimestamp) commandTS=\(latestCommandInputTimestamp) mouseDown=\(snapshot.leftMouseButtonDown) mouseIntent=\(mouseReleaseFocusIntentCurrent) keyboardIntent=\(keyboardFocusIntentCurrent)"
+          "native-focus target=\(focusedWindowID.rawValue) activation=\(snapshot.nativeFocusIsApplicationActivation) activationTS=\(activationTimestamp.map { String($0) } ?? "none") accepted=\(nativeFocusAccepted) inputTS=\(latestUserInputTimestamp) commandTS=\(latestCommandInputTimestamp) mouseDown=\(snapshot.leftMouseButtonDown) mouseIntent=\(mouseReleaseFocusIntentCurrent) keyboardIntent=\(keyboardFocusIntentCurrent) sameAppIntent=\(sameApplicationFocusIntentCurrent)"
         )
       }
       nativeCursorWarpInputTimestamp = nativeFocusCursorWarpTimestamp(

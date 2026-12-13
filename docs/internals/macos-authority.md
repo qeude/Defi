@@ -35,6 +35,13 @@ write is outstanding or has failed; only a click on that window lifts the
 suppression. After the write succeeds, keyboard focus input newer than its
 completion, such as Command-Tab, lifts it, and older input does not.
 
+When the frontmost application switches focus between two of its own managed
+windows without a click or application activation (such as Command-backtick,
+a window switcher, or the Window menu), Defi follows the focus change when a
+key, modifier, or button press occurred within two seconds and newer than the
+latest Defi command, provided no command focus is in flight, native focus is
+not suppressed, the left mouse button is up, and Overview is closed.
+
 ## Native fullscreen exit
 
 AppKit returns a window from native fullscreen to the frame its app last set
