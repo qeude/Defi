@@ -228,4 +228,18 @@ struct ScrollPanLandingTests {
     #expect(armed?.progress == 1)
     #expect((armed?.overpull ?? 0) > 0 && (armed?.overpull ?? 1) < 1)
   }
+
+  @Test
+  func `Fullscreen horizontal destination matches pinned-column navigation`() {
+    let viewport = Rect(x: 0, y: 0, width: 1_000, height: 700)
+    let settings = LayoutSettings(innerHorizontalGap: 0, outerRightGap: 0, outerLeftGap: 0)
+    var columns = (1...4).map { Column(window: WindowID(rawValue: UInt64($0)), width: .fraction(0.5)) }
+    columns[0].pin = .left
+    // Strip scrolled past column 1 so column 2 is the first visible unpinned column.
+    var workspace = Workspace(id: WorkspaceID(rawValue: "a"), columns: columns, focusedColumn: 0)
+    workspace.scrollOffset = 1.0
+    workspace.targetScrollOffset = 1.0
+    #expect(fullscreenColumnDestination(.left, in: workspace, viewport: viewport, windows: [], settings: settings) == nil)
+    #expect(fullscreenColumnDestination(.right, in: workspace, viewport: viewport, windows: [], settings: settings) == 2)
+  }
 }

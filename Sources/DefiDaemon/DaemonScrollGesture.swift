@@ -90,6 +90,20 @@ func scrollPanMonitorID(at location: CGPoint, displays: [(MonitorID, Rect)]) -> 
   return displays.first { $0.1.contains(centerOf: point) }?.0
 }
 
+/// Resolves the column `focus-column` will select, matching pinned-column navigation so the
+/// fullscreen HUD previews the exact column a release commits to.
+func fullscreenColumnDestination(
+  _ direction: Direction,
+  in workspace: Workspace,
+  viewport: Rect,
+  windows: [Window],
+  settings: LayoutSettings
+) -> Int? {
+  var copy = workspace
+  try? focusColumn(direction, in: &copy, viewport: viewport, windows: windows, settings: settings)
+  return copy.focusedColumn == workspace.focusedColumn ? nil : copy.focusedColumn
+}
+
 @NavigationActor
 extension Daemon {
   func handleScrollGesture(_ action: ScrollGestureAction) {
@@ -200,15 +214,21 @@ extension Daemon {
         }
       } else {
         guard !workspace.columns.isEmpty else { return }
-        let focused = workspace.focusedColumn
-        let lowest = max(focused - 1, 0), highest = min(focused + 1, workspace.columns.count - 1)
-        steps = (lowest - focused)...(highest - focused)
-        if lowest < focused {
-          negativeTarget = fullscreenSwipeColumnTarget(focused - 1, direction: .left, in: workspace)
+        let windows = tiled.compactMap { state.windows[$0] }
+        var minStep = 0, maxStep = 0
+        if let leftColumn = fullscreenColumnDestination(
+          .left, in: workspace, viewport: viewport, windows: windows, settings: state.layout)
+        {
+          minStep = -1
+          negativeTarget = fullscreenSwipeColumnTarget(leftColumn, direction: .left, in: workspace)
         }
-        if highest > focused {
-          positiveTarget = fullscreenSwipeColumnTarget(focused + 1, direction: .right, in: workspace)
+        if let rightColumn = fullscreenColumnDestination(
+          .right, in: workspace, viewport: viewport, windows: windows, settings: state.layout)
+        {
+          maxStep = 1
+          positiveTarget = fullscreenSwipeColumnTarget(rightColumn, direction: .right, in: workspace)
         }
+        steps = minStep...maxStep
       }
       resting = 0...0
       scale = config.input.scrollGestureSpeed
