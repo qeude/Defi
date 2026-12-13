@@ -572,4 +572,51 @@ struct SkyLightSpaceObserverTests {
     )
     #expect(offlineCompanions.processIDs.isEmpty && offlineCompanions.windowIDs.isEmpty)
   }
+
+  @Test
+  func `Surface check tracks sliding fullscreen windows and ignores desktop host windows`() {
+    let displayID = CGMainDisplayID()
+    let displayBounds = CGDisplayBounds(displayID)
+    let monitorID = MonitorID(rawValue: UInt64(displayID))
+    let tracked = WindowID(rawValue: 901)
+    let slidingFrame = CGRect(
+      x: displayBounds.minX + displayBounds.width * 0.35,
+      y: displayBounds.minY,
+      width: displayBounds.width,
+      height: displayBounds.height
+    )
+    let slidingInfo: NSDictionary = [
+      kCGWindowNumber as String: 901,
+      kCGWindowLayer as String: 0,
+      kCGWindowOwnerPID as String: 55,
+      kCGWindowBounds as String: CGRectCreateDictionaryRepresentation(slidingFrame) as NSDictionary,
+    ]
+    #expect(monitorsShowingFullscreenSpace(
+      [tracked: 55],
+      matchingProcess: false,
+      cgWindowInfos: [slidingInfo],
+      spaceObserver: Self.offline,
+      displayIDs: [monitorID]
+    ) == [monitorID])
+
+    let hostFrame = CGRect(
+      x: displayBounds.minX,
+      y: displayBounds.minY + 30,
+      width: displayBounds.width * 0.5,
+      height: displayBounds.height - 60
+    )
+    let hostInfo: NSDictionary = [
+      kCGWindowNumber as String: 901,
+      kCGWindowLayer as String: 0,
+      kCGWindowOwnerPID as String: 55,
+      kCGWindowBounds as String: CGRectCreateDictionaryRepresentation(hostFrame) as NSDictionary,
+    ]
+    #expect(monitorsShowingFullscreenSpace(
+      [tracked: 55],
+      matchingProcess: false,
+      cgWindowInfos: [hostInfo],
+      spaceObserver: Self.offline,
+      displayIDs: [monitorID]
+    ).isEmpty)
+  }
 }
