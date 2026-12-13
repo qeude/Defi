@@ -63,6 +63,12 @@ struct NativeFullscreenTests {
     DetectionCase(name: "stale offscreen surfaces behind a visible parent", windows: [window(1, visible)],
       surfaces: [surface(99, belowBand, onscreen: false), surface(100, menuBand, onscreen: false),
         surface(1, visible, title: "Window 1")], lastFocused: [10: WindowID(rawValue: 1)], fullscreen: []),
+    DetectionCase(name: "an edge-to-edge tiled window with an offscreen menu band", windows: [window(1, belowBand)],
+      surfaces: [surface(100, menuBand, onscreen: false), surface(1, belowBand, onscreen: true)],
+      lastFocused: [10: WindowID(rawValue: 1)], fullscreen: []),
+    DetectionCase(name: "leftover offscreen split surfaces are not fullscreen", windows: [window(1, belowBand)],
+      surfaces: [surface(100, menuBand, onscreen: false), surface(1, belowBand, onscreen: false)],
+      lastFocused: [10: WindowID(rawValue: 1)], fullscreen: []),
     DetectionCase(name: "a helper surface picks the process's last focused window",
       windows: [window(1, visible), window(2, visible)], surfaces: [surface(99, physical)],
       lastFocused: [10: WindowID(rawValue: 2)], fullscreen: [WindowID(rawValue: 2)]),
@@ -334,6 +340,74 @@ struct NativeFullscreenTests {
     #expect(retained(records) == [fullscreen: 10])
     #expect(retained(records, processID: 11).isEmpty)
     #expect(retained([desktop]).isEmpty)
+  }
+
+  @Test
+  func `Closed window is not retained as fullscreen by leftover offscreen menu and tiled surfaces`() {
+    let leftover = [
+      Self.surface(1, Self.menuBand, onscreen: false),
+      Self.surface(2, Self.belowBand, onscreen: false),
+    ]
+    let processes = nativeFullscreenProcessIDs(cgWindows: leftover, monitors: [monitor])
+    #expect(processes.isEmpty)
+    #expect(retainedNativeFullscreenProcessIDsByWindowID(
+      detectedWindowIDs: [],
+      previous: [WindowID(rawValue: 99): 10],
+      observedProcessIDs: [:],
+      fullscreenProcessIDs: processes,
+      explicitlyRemovedWindowIDs: []
+    ).isEmpty)
+
+    // Space metadata still retains a real split-surface fullscreen window on a hidden Space
+    // until it is explicitly removed or disappears from WindowServer.
+    let fullscreen = WindowID(rawValue: 99)
+    #expect(retainedNativeFullscreenProcessIDsByWindowID(
+      detectedWindowIDs: [fullscreen],
+      previous: [fullscreen: 10],
+      observedProcessIDs: [fullscreen: 10],
+      fullscreenProcessIDs: [],
+      confirmedFullscreenWindowIDs: [fullscreen],
+      explicitlyRemovedWindowIDs: []
+    ) == [fullscreen: 10])
+    #expect(retainedNativeFullscreenProcessIDsByWindowID(
+      detectedWindowIDs: [fullscreen],
+      previous: [fullscreen: 10],
+      observedProcessIDs: [fullscreen: 10],
+      fullscreenProcessIDs: [],
+      confirmedFullscreenWindowIDs: [fullscreen],
+      explicitlyRemovedWindowIDs: [fullscreen]
+    ).isEmpty)
+  }
+
+  @Test
+  func `Window missing from WindowServer is removed during native fullscreen`() throws {
+    let config = Config()
+    let fullscreen = Self.window(1, Self.physical, processID: 10)
+    let hidden = Self.window(2, Self.visible, processID: 20)
+    let closed = Self.window(3, Self.visible, processID: 30)
+    var state = RuntimeState(config: config)
+    state.attachMonitor(monitor.id)
+    for window in [fullscreen, hidden, closed] {
+      try discoverWindow(window, decision: RuleDecision(), state: &state)
+    }
+
+    let cgWindows = [
+      Self.surface(1, Self.physical, processID: 10, onscreen: true),
+      Self.surface(2, Self.visible, processID: 20, onscreen: false),
+    ]
+    let closedIDs = missingWindowIDs(
+      Set(state.windows.keys).subtracting([fullscreen.id]),
+      cgWindows: cgWindows
+    )
+    reconcileWindows(
+      [fullscreen],
+      config: config,
+      nativeFullscreenWindowIDs: [fullscreen.id],
+      explicitlyRemovedWindowIDs: closedIDs,
+      state: &state
+    )
+
+    #expect(Set(state.windows.keys) == [fullscreen.id, hidden.id])
   }
 
   @Test
