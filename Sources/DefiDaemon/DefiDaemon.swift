@@ -97,6 +97,10 @@ final class Daemon {
   var displayReconciliationGeneration: UInt64 = 0
   @MainActor lazy var accessibilityPermissionMonitor = AccessibilityPermissionMonitor()
   var windowManagementStarted = false
+  var suppressInitialPermissionPrompts = false
+  /// Defers tiling open desktop windows until first-launch onboarding finishes.
+  var deferringWindowManagementForOnboarding = false
+  var accessibilityGrantedWhileOnboarding = false
   let server: UnixSocketServer
   let topologyStore: WorkspaceTopologyStore
   nonisolated let topologySessionID: String
@@ -326,14 +330,16 @@ final class Daemon {
     }
   }
 
-  func start() {
+  func start(deferWindowManagement: Bool = false) {
+    suppressInitialPermissionPrompts = deferWindowManagement
+    deferringWindowManagementForOnboarding = deferWindowManagement
     installSignalHandlers()
     updateMenuBarAvailability()
     startConfigWatcher()
     installIPCSource()
     DispatchQueue.main.async { [self] in
-      accessibilityPermissionMonitor.start { [weak self] in
-        NavigationActor.enqueue { self?.startWindowManagement() }
+      accessibilityPermissionMonitor.start(prompt: !deferWindowManagement) { [weak self] in
+        NavigationActor.enqueue { self?.handleAccessibilityGranted() }
       }
     }
     if !windowManagementStarted {
@@ -342,12 +348,46 @@ final class Daemon {
     log("running; socket=\(server.url.path)")
   }
 
+  private func handleAccessibilityGranted() {
+    if deferringWindowManagementForOnboarding {
+      accessibilityGrantedWhileOnboarding = true
+      DispatchQueue.main.async { [menuBar] in menuBar.refreshAccessibilityPermission() }
+      return
+    }
+    startWindowManagement()
+  }
+
+  /// Called when first-launch onboarding closes so open windows glide into columns on screen.
+  func finishOnboarding() {
+    guard deferringWindowManagementForOnboarding else { return }
+    deferringWindowManagementForOnboarding = false
+    if accessibilityGrantedWhileOnboarding || AXIsProcessTrusted() {
+      startWindowManagement()
+    }
+  }
+
+  /// Suspends global hotkeys while Onboarding is open (including when reopened from the menu bar)
+  /// so interactive tutorial shortcuts never move real windows behind the onboarding window.
+  func setOnboardingVisible(_ visible: Bool) {
+    guard windowManagementStarted, !shouldShutdown else { return }
+    if visible {
+      handleCheatsheetInput(.dismiss)
+      hotKeys?.stop()
+      hotKeys = nil
+    } else if hotKeys == nil {
+      installHotKeys()
+    }
+  }
+
   private func startWindowManagement() {
     guard !windowManagementStarted, !shouldShutdown else { return }
     windowManagementStarted = true
     DispatchQueue.main.async { [menuBar] in menuBar.refreshAccessibilityPermission() }
     // After the Accessibility grant, so the two system prompts never stack.
-    Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
+    // Onboarding explains and offers Screen Recording directly, so avoid an unsolicited prompt during it.
+    if !suppressInitialPermissionPrompts {
+      Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
+    }
     platform.enqueuePresentation { [weak self] platform in
       platform.presentStartObserving(
         { [weak self] in

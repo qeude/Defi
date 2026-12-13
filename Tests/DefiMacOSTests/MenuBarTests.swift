@@ -17,7 +17,7 @@ struct MenuBarTests {
       workspaces: [MenuWorkspace(id: "dev", label: "Dev"), MenuWorkspace(id: "web", label: "Web")])])
     let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { commands.append($0) }))
     menu.update()
-    #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Workspaces", "Settings…", "-", "Support Defi…", "-", "Quit Defi"])
+    #expect(menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Workspaces", "Settings…", "-", "Welcome Guide…", "Support Defi…", "-", "Quit Defi"])
     #expect(menu.items.allSatisfy { $0.image == nil })
     let settings = try #require(menu.items.first { $0.title == "Settings…" })
     #expect(settings.keyEquivalent == ",")

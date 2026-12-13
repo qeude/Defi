@@ -31,11 +31,18 @@ struct DefiDaemonMain: App {
         commandHandler: { command in NavigationActor.enqueue { daemon.handleMenuCommand(command) } }
       )
       DefiSettingsRuntimeStatus.shared.updateConfiguration(config)
-      NavigationActor.enqueue { daemon.start() }
-      MainActor.assumeIsolated {
+      let showingOnboarding = MainActor.assumeIsolated {
+        OnboardingController.onVisibilityChanged = { visible in
+          NavigationActor.enqueue { daemon.setOnboardingVisible(visible) }
+        }
+        let shown = OnboardingController.showOnFirstLaunchIfNeeded {
+          NavigationActor.enqueue { daemon.finishOnboarding() }
+        }
         AppUpdater.shared.start { NavigationActor.enqueue { daemon.handleMenuCommand("quit") } }
         SupportPrompt.showAfterUpdate()
+        return shown
       }
+      NavigationActor.enqueue { daemon.start(deferWindowManagement: showingOnboarding) }
     } catch DaemonInstanceLockError.alreadyRunning {
       exit(0)
     } catch {

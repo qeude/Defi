@@ -54,6 +54,7 @@ public final class DefiSettingsRuntimeStatus {
   public private(set) var lastValidConfig: Config?
   /// Accelerators another app reserves. Their rows read "Held by another app" the next time Settings refreshes.
   public private(set) var heldShortcuts: Set<String> = []
+  var requestedSettingsPage: SettingsPage?
 
   private init() {}
 
