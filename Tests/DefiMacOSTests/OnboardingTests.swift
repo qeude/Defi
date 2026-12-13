@@ -194,6 +194,17 @@ struct OnboardingTests {
   }
 
   @Test
+  func quitRejectsStaleOrMismatchedProcessIdentity() {
+    let currentPID = ProcessInfo.processInfo.processIdentifier
+    let staleGUI = ConflictingWindowManager(
+      name: "Magnet", bundleIdentifier: "com.crowdcafe.windowmagnet", processID: currentPID
+    )
+    let staleCLI = ConflictingWindowManager(name: "yabai", bundleIdentifier: nil, processID: currentPID)
+    #expect(!ConflictingWindowManager.quit(staleGUI))
+    #expect(!ConflictingWindowManager.quit(staleCLI))
+  }
+
+  @Test
   func onboardingTracksAndQuitsConflictingWindowManagers() {
     let (defaults, suite) = isolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }

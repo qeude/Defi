@@ -144,31 +144,43 @@ public struct ConflictingWindowManager: Equatable, Hashable, Identifiable, Senda
 
   @discardableResult
   public static func quit(_ manager: ConflictingWindowManager) -> Bool {
-    if let app = NSRunningApplication(processIdentifier: manager.processID), !app.isTerminated {
-      return app.terminate()
-    }
     if let bundleIdentifier = manager.bundleIdentifier {
-      let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
-      if matches.contains(where: { !$0.isTerminated && $0.terminate() }) {
-        return true
+      let expected = bundleIdentifier.lowercased()
+      if let app = NSRunningApplication(processIdentifier: manager.processID),
+        !app.isTerminated,
+        app.bundleIdentifier?.lowercased() == expected
+      {
+        return app.terminate()
       }
+      let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+      return matches.contains { !$0.isTerminated && $0.terminate() }
     }
-    return manager.processID > 0 && Darwin.kill(manager.processID, SIGTERM) == 0
+    guard manager.processID > 0,
+      let currentName = processName(for: manager.processID),
+      knownProcessNames[currentName.lowercased()]?.lowercased() == manager.name.lowercased()
+    else {
+      return false
+    }
+    return Darwin.kill(manager.processID, SIGTERM) == 0
   }
 
   private static func runningProcesses() -> [RunningProcessCandidate] {
-    var nameBuffer = [CChar](repeating: 0, count: 256)
     var results: [RunningProcessCandidate] = []
     for pid in runningProcessIDs() where pid > 0 {
-      let length = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
-      guard length > 0 else { continue }
-      let bytes = nameBuffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }
-      let name = String(decoding: bytes, as: UTF8.self)
-      if knownProcessNames[name.lowercased()] != nil {
-        results.append(RunningProcessCandidate(name: name, processID: pid))
+      guard let name = processName(for: pid), knownProcessNames[name.lowercased()] != nil else {
+        continue
       }
+      results.append(RunningProcessCandidate(name: name, processID: pid))
     }
     return results
+  }
+
+  private static func processName(for pid: pid_t) -> String? {
+    var nameBuffer = [CChar](repeating: 0, count: 256)
+    let length = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
+    guard length > 0 else { return nil }
+    let bytes = nameBuffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }
+    return String(decoding: bytes, as: UTF8.self)
   }
 
   static func runningProcessIDs() -> [pid_t] {
