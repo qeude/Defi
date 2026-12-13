@@ -407,6 +407,7 @@ extension SnapshotEngine {
     let transientGeometryWindows = discovery.transientGeometryWindows
     let currentCGWindows = publicCGWindows()
     let fullscreenCGWindows = currentCGWindows ?? []
+    let cgRecordIDs = Set(fullscreenCGWindows.map { WindowID(rawValue: UInt64($0.id)) })
     let onscreenCGWindowIDs = Set(
       fullscreenCGWindows.filter(\.isOnscreen).map { WindowID(rawValue: UInt64($0.id)) }
     )
@@ -417,7 +418,7 @@ extension SnapshotEngine {
           || monitorPhysicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
         return plausibleFullscreen ? window.id : nil
       }
-    )
+    ).union(Set(self.nativeFullscreenProcessIDsByWindowID.keys).intersection(cgRecordIDs))
     let spaceFullscreenCandidates = SkyLightSpaceObserver.live.fullscreenWindowIDs(
       among: spaceQueryWindowIDs
     ) ?? []
@@ -428,10 +429,18 @@ extension SnapshotEngine {
       monitors: monitors,
       fullscreenSpaceWindowIDs: spaceFullscreenCandidates
     )
-    let cgRecordIDs = Set(fullscreenCGWindows.map { WindowID(rawValue: UInt64($0.id)) })
     let windows = companionFullscreenIDs.isEmpty
       ? discovery.windows
       : discovery.windows.filter { !companionFullscreenIDs.contains($0.id) }
+    let discoveredWindowIDs = Set(windows.map(\.id))
+    let windowServerClosedWindowIDs = missingWindowIDs(
+      Set(previousElements.keys)
+        .union(self.nativeFullscreenProcessIDsByWindowID.keys)
+        .subtracting(discoveredWindowIDs)
+        .subtracting(discovery.windowIDReplacements.keys),
+      cgWindows: currentCGWindows
+    )
+    let confirmedRemovedWindowIDs = explicitlyDestroyedWindowIDs.union(windowServerClosedWindowIDs)
     for id in companionFullscreenIDs {
       nextElements[id] = nil
       nextProcessIDs[id] = nil
@@ -464,7 +473,9 @@ extension SnapshotEngine {
     detectedNativeFullscreenWindowIDs.formUnion(companionHostWindowIDs)
     // Space metadata answers for known windows even while WindowServer lists no fullscreen surface.
     detectedNativeFullscreenWindowIDs.formUnion(
-      spaceFullscreenCandidates.intersection(windows.map(\.id))
+      spaceFullscreenCandidates.intersection(
+        discoveredWindowIDs.union(self.nativeFullscreenProcessIDsByWindowID.keys)
+      )
     )
     // Mission Control scales every window in place: until it closes, frames say nothing about fullscreen.
     let missionControlShown = missionControlIsShown(cgWindows: fullscreenCGWindows, monitors: monitors)
@@ -477,7 +488,8 @@ extension SnapshotEngine {
           fullscreenProcessIDs: detectedNativeFullscreenProcessIDs,
           fullscreenSurfaceProcessIDs: nativeFullscreenSurfaceProcessIDs(
             cgWindows: fullscreenCGWindows, monitors: monitors),
-          explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs
+          confirmedFullscreenWindowIDs: spaceFullscreenCandidates,
+          explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs
         )
     }
     detectedNativeFullscreenWindowIDs.formUnion(
@@ -488,7 +500,7 @@ extension SnapshotEngine {
     let stabilizedNativeFullscreen = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: detectedNativeFullscreenWindowIDs,
       previousExitDeadlines: self.nativeFullscreenExitDeadlines,
-      explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs,
+      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
       restoredWindowIDs: missionControlShown
         ? []
         : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors)
@@ -500,7 +512,7 @@ extension SnapshotEngine {
     let maskedWindowIDs = fullscreenMaskedWindowIDs(
       previousWindowIDs: Set(previousElements.keys),
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
-      explicitlyRemovedWindowIDs: explicitlyDestroyedWindowIDs
+      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs
     )
     nextElements.merge(previousElements.filter { maskedWindowIDs.contains($0.key) }) {
       current, _ in current
@@ -537,7 +549,7 @@ extension SnapshotEngine {
         self.cgWindowDiscoveryDiagnostics,
         observed: observedIdentities,
         refreshedProcessIDs: discovery.refreshedProcessIDs,
-        destroyedWindowIDs: explicitlyDestroyedWindowIDs
+        destroyedWindowIDs: confirmedRemovedWindowIDs
       )
       let diagnosticAppIdentityByProcess = Dictionary(uniqueKeysWithValues: Set(
         diagnosticRecords.map { $0.processID }
@@ -1099,7 +1111,7 @@ extension SnapshotEngine {
       nativeFocusIsApplicationActivation: nativeFocusIsApplicationActivation,
       applicationActivationTimestamp: nativeFocusIsApplicationActivation ? activation?.timestamp : nil,
       removedWindowIDs: removedWindowIDs,
-      explicitlyDestroyedWindowIDs: explicitlyDestroyedWindowIDs,
+      explicitlyDestroyedWindowIDs: confirmedRemovedWindowIDs,
       windowIDReplacements: windowIDReplacements,
       latestUserInputTimestamp: userInput.latestEventTimestamp,
       userInputAfterWindowTopology: userInputOccurredAfterWindowTopology(

@@ -180,9 +180,10 @@ func copyOnScreenAndKnownCGWindows(
   guard !missingIDs.isEmpty else { return records }
   // A description read costs with the number of IDs; one full copy stays cheaper than many.
   guard missingIDs.count <= 64 else { return copyCGWindowsIfAvailable() }
-  if let extra = copyCGWindowsByID(missingIDs) {
-    records.append(contentsOf: extra)
+  guard let extra = copyCGWindowsByID(missingIDs) else {
+    return copyCGWindowsIfAvailable()
   }
+  records.append(contentsOf: extra)
   return records
 }
 
@@ -482,11 +483,13 @@ func retainedNativeFullscreenProcessIDsByWindowID(
   observedProcessIDs: [WindowID: pid_t],
   fullscreenProcessIDs: Set<pid_t>,
   fullscreenSurfaceProcessIDs: [WindowID: pid_t] = [:],
+  confirmedFullscreenWindowIDs: Set<WindowID> = [],
   explicitlyRemovedWindowIDs: Set<WindowID>
 ) -> [WindowID: pid_t] {
   let detectedProcessIDs = Set(detectedWindowIDs.compactMap { observedProcessIDs[$0] })
   var retained = previous.filter {
     !detectedProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value
+      || confirmedFullscreenWindowIDs.contains($0.key)
   }
   for windowID in detectedWindowIDs {
     if let processID = observedProcessIDs[windowID] {
@@ -496,7 +499,9 @@ func retainedNativeFullscreenProcessIDsByWindowID(
   // The window's own surface still covering a display holds it even while another
   // window of its app shows on the desktop.
   return retained.filter {
-    (fullscreenProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value)
+    (fullscreenProcessIDs.contains($0.value)
+      || fullscreenSurfaceProcessIDs[$0.key] == $0.value
+      || confirmedFullscreenWindowIDs.contains($0.key))
       && !explicitlyRemovedWindowIDs.contains($0.key)
   }
 }
@@ -556,37 +561,40 @@ private func fullscreenSurfaceGroupMatches(
   _ physicalFrame: Rect,
   tolerance: Double = 2
 ) -> Bool {
-  let fullWidthSurfaces = surfaces.filter { surface in
-    abs(surface.frame.x - physicalFrame.x) <= tolerance
+  let hasOnscreenSurface = surfaces.contains(where: \.isOnscreen)
+  if surfaces.contains(where: {
+    fullscreenFrameMatches($0.frame, physicalFrame, tolerance: tolerance)
+      && ($0.isOnscreen || !hasOnscreenSurface)
+  }) {
+    return true
+  }
+
+  // Split-surface fullscreen (menu bar visible) only matches onscreen surfaces: apps also own
+  // offscreen menu-bar strips that would otherwise combine with an edge-to-edge tiled window.
+  // Offscreen split-surface fullscreen on a hidden Space relies on SkyLight Space metadata.
+  let onscreenFullWidthSurfaces = surfaces.filter { surface in
+    surface.isOnscreen
+      && abs(surface.frame.x - physicalFrame.x) <= tolerance
       && abs(surface.frame.width - physicalFrame.width) <= tolerance
       && surface.frame.y >= physicalFrame.y - tolerance
       && surface.frame.y + surface.frame.height
         <= physicalFrame.y + physicalFrame.height + tolerance
   }
   guard
-    fullWidthSurfaces.contains(where: {
+    onscreenFullWidthSurfaces.contains(where: {
       $0.frame.height >= physicalFrame.height * 0.8
     })
   else { return false }
 
   var coveredThrough = physicalFrame.y
-  for surface in fullWidthSurfaces.sorted(by: { $0.frame.y < $1.frame.y }) {
+  for surface in onscreenFullWidthSurfaces.sorted(by: { $0.frame.y < $1.frame.y }) {
     guard surface.frame.y <= coveredThrough + tolerance else { break }
     coveredThrough = max(
       coveredThrough,
       surface.frame.y + surface.frame.height
     )
   }
-  guard coveredThrough >= physicalFrame.y + physicalFrame.height - tolerance
-  else { return false }
-  if fullWidthSurfaces.contains(where: {
-    $0.isOnscreen
-      && ($0.title.isEmpty
-        || fullscreenFrameMatches($0.frame, physicalFrame))
-  }) {
-    return true
-  }
-  return !surfaces.contains(where: \.isOnscreen)
+  return coveredThrough >= physicalFrame.y + physicalFrame.height - tolerance
 }
 
 func fullscreenFrameMatches(
