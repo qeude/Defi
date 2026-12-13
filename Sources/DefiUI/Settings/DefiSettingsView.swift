@@ -149,10 +149,14 @@ private struct DefiSettingsPane: View {
       model.startWatching()
     }
     .onAppear {
+      consumeRequestedPage()
       guard managesActivationPolicy else { return }
       NSApplication.shared.setActivationPolicy(.regular)
       NotificationCenter.default.post(name: defiActivationPolicyDidChange, object: nil)
       NSApplication.shared.activate()
+    }
+    .onChange(of: DefiSettingsRuntimeStatus.shared.requestedSettingsPage) { _, _ in
+      consumeRequestedPage()
     }
     .onDisappear {
       model.stopWatching()
@@ -198,6 +202,14 @@ private struct DefiSettingsPane: View {
   private func select(_ destination: SettingsDestination) {
     let exists = SettingsSearchCatalog.contains(destination, config: model.config, shortcuts: model.shortcutRows)
     selection = SettingsRevealRequest(destination: exists ? destination : .page(destination.page))
+  }
+
+  private func consumeRequestedPage() {
+    guard let page = DefiSettingsRuntimeStatus.shared.requestedSettingsPage else { return }
+    DefiSettingsRuntimeStatus.shared.requestedSettingsPage = nil
+    sidebarQuery = ""
+    appliedQuery = ""
+    select(.page(page))
   }
 }
 

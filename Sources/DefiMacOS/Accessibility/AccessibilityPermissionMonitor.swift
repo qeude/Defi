@@ -24,7 +24,7 @@ public final class AccessibilityPermissionMonitor {
     self.checkTrust = checkTrust
   }
 
-  public func start(onGranted: @escaping () -> Void) {
+  public func start(prompt: Bool = true, onGranted: @escaping () -> Void) {
     guard !started else { return }
     started = true
     self.onGranted = onGranted
@@ -40,7 +40,9 @@ public final class AccessibilityPermissionMonitor {
     }
     self.timer = timer
     RunLoop.main.add(timer, forMode: .common)
-    _ = checkTrust(true)
+    if prompt {
+      _ = checkTrust(true)
+    }
     refresh()
   }
 

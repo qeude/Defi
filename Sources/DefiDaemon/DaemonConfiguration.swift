@@ -318,6 +318,9 @@ extension Daemon {
       self?.enqueueHotKey(invocation)
     }
     do {
+      if onboardingVisible {
+        manager.setShortcutsSuspended(true)
+      }
       try manager.start()
       hotKeys = manager
       // Registration finishes asynchronously and reports through registrationHandler; saying

@@ -61,6 +61,7 @@ public final class HotKeyManager {
   private var context: InputMonitor?
   private var thread: Thread?
   private var registration: HotKeyRegistration?
+  private var shortcutsSuspended = false
   private let registrationHandler: @NavigationActor @Sendable (Bool, HotKeyError?, [String]) -> Void
 
   private let resolveBindings: (@MainActor () -> HotKeyResolution?)?
@@ -276,7 +277,9 @@ public final class HotKeyManager {
       self.thread = nil
       throw HotKeyError.eventTapUnavailable
     }
-    registerHotKeys(in: context)
+    if !shortcutsSuspended {
+      registerHotKeys(in: context)
+    }
   }
 
   private func registerHotKeys(in context: InputMonitor) {
@@ -314,6 +317,18 @@ public final class HotKeyManager {
 
   public func setRecentWindowsOpen(_ open: Bool) {
     context?.setRecentWindowsOpen(open)
+  }
+
+  public func setShortcutsSuspended(_ suspended: Bool) {
+    guard shortcutsSuspended != suspended else { return }
+    shortcutsSuspended = suspended
+    guard let context else { return }
+    if suspended {
+      registration?.stop()
+      registration = nil
+    } else if registration == nil {
+      registerHotKeys(in: context)
+    }
   }
 
   public func stop() {

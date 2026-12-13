@@ -95,3 +95,9 @@ public func openDefiSettings() {
   NSApp.activate(ignoringOtherApps: true)
   menu.performActionForItem(at: index)
 }
+
+@MainActor
+func openDefiSettings(page: SettingsPage) {
+  DefiSettingsRuntimeStatus.shared.requestedSettingsPage = page
+  openDefiSettings()
+}
