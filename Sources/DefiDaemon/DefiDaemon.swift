@@ -145,6 +145,7 @@ final class Daemon {
   var lastWorkspacePublishDisplayOrder: [MonitorID] = []
   var lastWorkspacePublishFocusedMonitorID: MonitorID?
   var lastWorkspacePublishIcons: [String: String] = [:]
+  var lastWorkspacePublishOverviewOpen: Bool?
   let workspaceStateEncoder = JSONEncoder()
   var lastMenuBarUpdate: (monitors: [MenuMonitor], config: MenuBarConfig)?
   var timer: DispatchSourceTimer?

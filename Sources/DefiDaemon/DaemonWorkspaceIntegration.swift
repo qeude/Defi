@@ -79,7 +79,9 @@ extension Daemon {
       displayOrder: latestMonitors.map(\.id),
       focusedMonitorID: activeMonitorID,
       workspaceIcons: config.workspaces.icons,
-      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs
+      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
+      scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
+      overviewOpen: overviewState.isOpen
     )
   }
 
@@ -89,6 +91,8 @@ extension Daemon {
       windows: state.windows,
       displayOrder: latestMonitors.map(\.id),
       focusedMonitorID: activeMonitorID,
+      scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
+      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
       appName: { [self] window in
         guard let processID = window.processID else { return nil }
         if let name = applicationNames[processID] { return name }
@@ -115,7 +119,8 @@ extension Daemon {
       lastWorkspacePublishState == state,
       lastWorkspacePublishDisplayOrder == displayOrder,
       lastWorkspacePublishFocusedMonitorID == activeMonitorID,
-      lastWorkspacePublishIcons == config.workspaces.icons
+      lastWorkspacePublishIcons == config.workspaces.icons,
+      lastWorkspacePublishOverviewOpen == overviewState.isOpen
     {
       return
     }
@@ -123,6 +128,7 @@ extension Daemon {
     lastWorkspacePublishDisplayOrder = displayOrder
     lastWorkspacePublishFocusedMonitorID = activeMonitorID
     lastWorkspacePublishIcons = config.workspaces.icons
+    lastWorkspacePublishOverviewOpen = overviewState.isOpen
     let snapshot = currentWorkspaceState()
     if eventStreamHub.hasSubscribers {
       publishEventStream(snapshot)

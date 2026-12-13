@@ -1363,8 +1363,8 @@ CLI-only:
 | Command | Description |
 | --- | --- |
 | `status` | Print Defi's current state. |
-| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, and window layout. `icon` is the configured SF Symbol name, absent when none is set. |
-| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for bundle ID, workspace, display, column, row, floating, and focus. |
+| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, window layout, scratchpad visibility, and whether the Overview is open. `icon` is the configured SF Symbol name, absent when none is set. |
+| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for process ID, bundle ID, workspace, display, column, row, floating, scratchpad, pinned, native fullscreen, tab, and focus. |
 | `focus-window-id <id>` | Focus a window by its `list-windows` ID, switching its display to its workspace. |
 | `close-window <id>` | Close a window by its `list-windows` ID, as its close button does. |
 | `subscribe --json` | Keep the connection open and print one JSON event per line. See [Event stream](#event-stream). |
@@ -1374,8 +1374,9 @@ CLI-only:
 | `triage [--agent <command>]` | Write machine facts and a support playbook to `~/Library/Application Support/Defi/triage/`, then start `claude` or `codex` to investigate a problem and draft an issue. Any other agent command starts in the session directory without a prompt and finds its instructions in `AGENTS.md` there. Never sent to the daemon. |
 
 In `list-workspaces --json`, each workspace has a `windows` array (empty when
-unoccupied). Each entry has `id`, `appID`, `floating`, `selected`, and
-`nativeFullscreen`. A native fullscreen window, tiled or floating, is reported
+unoccupied). Each entry has `id`, `appID`, `floating`, `scratchpad`, `pinned`,
+`selected`, `nativeFullscreen`, and `tab`. `tab` is `"shown"` or `"hidden"` in a
+tabbed column and absent otherwise. A native fullscreen window, tiled or floating, is reported
 as a tiled window at its placeholder column at the end of the strip, with
 `nativeFullscreen: true`. Tiled windows have 1-based `column` and `row` values.
 Floating windows follow tiled windows and omit both fields. On each display, the active workspace reports
@@ -1383,6 +1384,24 @@ Floating windows follow tiled windows and omit both fields. On each display, the
 `selected: true`. Follow `focusedMonitorID`, `activeWorkspace`, and
 `selectedWindowID` to find the focused window. The `workspaceChanged` distributed
 notification uses the same JSON fields.
+
+`pinned: true` marks a window in the monitor's pinned column. It shows on every
+workspace of that monitor but is listed under the active one.
+
+`scratchpad: true` marks a window in the scratchpad. A shown scratchpad window
+floats on the active workspace; a parked one is listed on the workspace that
+holds it. Like a pinned window, a scratchpad window occupies no workspace, so
+it does not count toward `windowCount` or `applications`. Each display reports
+`scratchpadShown` when its active workspace shows at least one scratchpad
+window.
+
+`overviewOpen: true` while the Overview panel is open.
+
+`list-windows --json` reports the same `id`, `appID`, `appName`, `title`,
+`workspace`, `monitorID`, `display`, `column`, `row`, `floating`, `scratchpad`,
+`pinned`, `nativeFullscreen`, `tab`, and `focused` as the event stream's
+per-window entries. `pid` is the window's process identifier, absent when
+unknown.
 
 `list-windows` and the event stream include window titles. They are served only
 over the per-user Unix socket and never written to diagnostics files. See the
@@ -1399,12 +1418,12 @@ over the per-user Unix socket and never written to diagnostics files. See the
 | --- | --- | --- |
 | `snapshot` | `workspaces`, `windows` | on connect |
 | `monitors-changed` | `workspaces` | a display connects, disconnects, or changes order |
-| `workspaces-changed` | `workspaces` | any workspace state changes, including activation, names, icons, order, occupancy, window layout, and selection |
+| `workspaces-changed` | `workspaces` | any workspace state changes, including activation, names, icons, order, occupancy, window layout, selection, scratchpad visibility, and Overview open state |
 | `workspace-activated` | `monitorID`, `display`, `workspace` | a display shows another workspace |
 | `window-opened` | `window` | Defi starts managing a window |
 | `window-closed` | `windowID` | Defi stops managing a window |
 | `window-moved` | `window` | a window's workspace (including its position or name), display, column, row, or floating state changes |
-| `window-changed` | `window` | a window's title or app name changes |
+| `window-changed` | `window` | a window's process ID, title, app name, scratchpad membership, pinned state, native fullscreen state, or tab changes |
 | `focus-changed` | `window`, `windowID`, `monitorID` | the focused window or display changes; `window` is absent on an empty workspace |
 
 Window IDs stay stable while the window exists; pass one to `focus-window-id`.

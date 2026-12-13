@@ -143,6 +143,7 @@ extension Daemon {
       overviewState.isOpen = request.isOpen
       overviewState.usesWorkspaceParking = false
       overviewToggleState.finishApplying(request, actualIsOpen: request.isOpen)
+      publishWorkspaceStateIfNeeded()
       return
     }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
@@ -203,6 +204,7 @@ extension Daemon {
       overviewState.isOpen = false
       overviewState.usesWorkspaceParking = false
       overviewToggleState.finishApplying(request, actualIsOpen: false)
+      publishWorkspaceStateIfNeeded()
       return
     }
     DispatchQueue.main.async { [self] in
@@ -292,6 +294,7 @@ extension Daemon {
             overviewEditedMonitorIDs.removeAll()
             overviewFloatingFrameWriteIDs.removeAll()
           }
+          publishWorkspaceStateIfNeeded()
         }
       },
       presentationChanged: { [weak self] in self?.publishOverviewState() },
