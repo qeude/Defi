@@ -243,7 +243,7 @@ extension Daemon {
   }
 
   func installHotKeys() {
-    guard windowManagementStarted else { return }
+    guard windowManagementStarted, !onboardingVisible else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
     let generation = hotKeyGeneration.withLock { value in

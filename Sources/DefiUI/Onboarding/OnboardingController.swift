@@ -7,8 +7,6 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
   private static var shared: OnboardingController?
   public static var onVisibilityChanged: ((Bool) -> Void)?
 
-  public static var isOpen: Bool { shared != nil }
-
   private let state: OnboardingState
   private let onDismiss: (() -> Void)?
   private var window: NSWindow?

@@ -27,7 +27,7 @@ struct OnboardingView: View {
           case .permissions:
             PermissionsStepView(state: state)
           case .modKey:
-            ModKeyStepView(state: state, onOpenKeyboardSettings: { onOpenSettings(.keyboard) })
+            ModKeyStepView(state: state)
           case .navigation:
             NavigationStepView(state: state, onOpenSettings: { onOpenSettings(.keyboard) })
           }
@@ -211,7 +211,6 @@ private struct OnboardingPermissionRow: View {
 
 private struct ModKeyStepView: View {
   let state: OnboardingState
-  let onOpenKeyboardSettings: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -297,7 +296,7 @@ private struct ModKeyStepView: View {
 
   private func detail(for mission: OnboardingTutorialMission) -> String {
     switch mission {
-    case .cheatsheet: "Hold \(state.modSymbolText) for half a second to see every shortcut anytime."
+    case .cheatsheet: "Hold \(state.modSymbolText) briefly to see every shortcut anytime."
     case .navigate: "Use Left or Right arrow while holding \(state.modSymbolText)."
     case .workspace: "Use Up or Down arrow while holding \(state.modSymbolText) to move between workspaces."
     case .resize: "Press R while holding \(state.modSymbolText) to expand or shrink a column."
@@ -445,7 +444,7 @@ private struct NavigationStepView: View {
           symbol: "menubar.rectangle",
           color: .blue,
           title: "Right-click the menu bar for Settings",
-          detail: "Left-click any workspace pill to switch. Right-click for the menu, Settings (⌘,), or this guide."
+          detail: "Left-click any workspace pill to switch. Right-click for workspaces, Settings (⌘,), or Quit."
         )
         Divider().padding(.leading, 54)
         HStack(alignment: .center, spacing: 12) {

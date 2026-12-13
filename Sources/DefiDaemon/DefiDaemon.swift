@@ -101,6 +101,7 @@ final class Daemon {
   /// Defers tiling open desktop windows until first-launch onboarding finishes.
   var deferringWindowManagementForOnboarding = false
   var accessibilityGrantedWhileOnboarding = false
+  var onboardingVisible = false
   let server: UnixSocketServer
   let topologyStore: WorkspaceTopologyStore
   nonisolated let topologySessionID: String
@@ -364,11 +365,13 @@ final class Daemon {
     if accessibilityGrantedWhileOnboarding || AXIsProcessTrusted() {
       startWindowManagement()
     }
+    suppressInitialPermissionPrompts = false
   }
 
-  /// Suspends global hotkeys while Onboarding is open (including when reopened from the menu bar)
+  /// Suspends global hotkeys while Onboarding is open (including when reopened from Settings)
   /// so interactive tutorial shortcuts never move real windows behind the onboarding window.
   func setOnboardingVisible(_ visible: Bool) {
+    onboardingVisible = visible
     guard windowManagementStarted, !shouldShutdown else { return }
     if visible {
       handleCheatsheetInput(.dismiss)

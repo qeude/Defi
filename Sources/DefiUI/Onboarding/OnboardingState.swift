@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import DefiConfig
+import DefiMacOS
 import Foundation
 import Observation
 
@@ -104,7 +105,7 @@ public final class OnboardingState {
   public init(
     defaults: UserDefaults = .standard,
     checkAccessibility: @escaping () -> Bool = { AXIsProcessTrusted() },
-    checkScreenRecording: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+    checkScreenRecording: (() -> Bool)? = nil,
     onRequestAccessibility: @escaping () -> Void = {
       _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
       openDefiAccessibilitySettings()
@@ -118,11 +119,11 @@ public final class OnboardingState {
   ) {
     self.defaults = defaults
     self.checkAccessibility = checkAccessibility
-    self.checkScreenRecording = checkScreenRecording
+    self.checkScreenRecording = checkScreenRecording ?? { ScreenCaptureAccess.shared.isGranted() }
     self.onRequestAccessibility = onRequestAccessibility
     self.onRequestScreenRecording = onRequestScreenRecording
     accessibilityGranted = checkAccessibility()
-    screenRecordingGranted = checkScreenRecording()
+    screenRecordingGranted = self.checkScreenRecording()
   }
 
   /// Auto-opens only on a genuine first launch of the packaged app, never for existing users
@@ -211,12 +212,6 @@ public final class OnboardingState {
     Self.requiredModFlags(for: config)
   }
 
-  public var isModHeld: Bool {
-    let required = requiredModFlags
-    guard !required.isEmpty else { return false }
-    return activeModifiers.intersection([.control, .option, .shift, .command]) == required
-  }
-
   public func updateModifiers(_ flags: NSEvent.ModifierFlags) {
     let relevant = flags.intersection([.control, .option, .shift, .command])
     activeModifiers = relevant
@@ -300,7 +295,7 @@ public final class OnboardingState {
 
   private func startModHoldIfNeeded() {
     guard holdTask == nil, !playgroundCheatsheetVisible else { return }
-    let duration: Double = 0.45
+    let duration: Double = 0.60
     let started = ProcessInfo.processInfo.systemUptime
     holdTask = Task { [weak self] in
       while !Task.isCancelled {
