@@ -39,7 +39,7 @@ package struct WindowBorderStyle: Equatable, Sendable {
   /// Increase Contrast makes a visible focus ring opaque and deepens a configured dim; the
   /// width stays, since an outside ring reserves layout room.
   package init(config: BordersConfig, increaseContrast: Bool = false) {
-    let activeColor = parseBorderColor(config.color) ?? 0xffc0_99ff
+    let activeColor = parseBorderColor(config.color) ?? 0xff7f_c8ff
     let inactiveDim = Float(config.inactiveDim)
     self.init(
       enabled: config.enabled,
@@ -47,7 +47,7 @@ package struct WindowBorderStyle: Equatable, Sendable {
       activeColor: increaseContrast && windowBorderAlpha(of: activeColor) > 0
         ? activeColor | 0xff00_0000 : activeColor,
       inactiveEnabled: config.inactiveEnabled,
-      inactiveColor: parseBorderColor(config.inactiveColor) ?? 0x66c0_99ff,
+      inactiveColor: parseBorderColor(config.inactiveColor) ?? 0x667f_c8ff,
       inactiveDim: increaseContrast && inactiveDim > 0 ? max(inactiveDim, 0.3) : inactiveDim,
       captureEnabled: config.captureEnabled,
       placement: WindowBorderPlacement(configValue: config.placement)

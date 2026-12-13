@@ -126,9 +126,9 @@ public struct BordersConfig: Codable, Equatable, Sendable {
   public init(
     enabled: Bool = true,
     width: Double = 4,
-    color: String = "#FFC099FF",
+    color: String = "#FF7FC8FF",
     inactiveEnabled: Bool = false,
-    inactiveColor: String = "#66C099FF",
+    inactiveColor: String = "#667FC8FF",
     inactiveDim: Double = 0,
     captureEnabled: Bool = false,
     placement: String = "outside"

@@ -598,14 +598,7 @@ public final class MacOSPlatform {
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
   @MainActor var borderSettleTask: Task<Void, Never>?
   @MainActor var borderConfig: BordersConfig?
-  @MainActor var borderStyle = WindowBorderStyle(
-    enabled: true,
-    width: 4,
-    activeColor: 0xffc0_99ff,
-    inactiveEnabled: false,
-    inactiveColor: 0x66c0_99ff,
-    captureEnabled: false
-  )
+  @MainActor var borderStyle = WindowBorderStyle(config: BordersConfig())
 
   var presentationStatus = PlatformPresentationStatus()
   public var privateWindowIDLookupStatus: String { presentationStatus.windowIDStatus }
