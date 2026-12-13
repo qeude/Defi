@@ -30,6 +30,70 @@ public struct TabIndicatorLabel: Equatable, Sendable {
   }
 }
 
+/// Ownership of the floating tab label between pointer hover and keyboard tab switches.
+struct TabLabelState: Equatable {
+  enum Source: Equatable {
+    case hover
+    case tabSwitch(WindowID)
+  }
+
+  enum Action: Equatable {
+    case none
+    case showSwitch(WindowID, generation: UInt64)
+    case updateSwitch(WindowID)
+    case hide(animated: Bool)
+  }
+
+  private(set) var source: Source?
+  private(set) var generation: UInt64 = 0
+
+  mutating func hoverChanged(isHovering: Bool) -> Bool {
+    if isHovering {
+      source = .hover
+      generation &+= 1
+      return true
+    }
+    guard source == .hover else { return false }
+    source = nil
+    return true
+  }
+
+  mutating func placementsUpdated(
+    visibleFocusedWindowIDs: Set<WindowID>,
+    switchedFocusedWindowID: WindowID?,
+    isHovered: Bool
+  ) -> Action {
+    if isHovered {
+      source = .hover
+      return .none
+    }
+    if let switched = switchedFocusedWindowID {
+      source = .tabSwitch(switched)
+      generation &+= 1
+      return .showSwitch(switched, generation: generation)
+    }
+    switch source {
+    case .tabSwitch(let activeID):
+      if visibleFocusedWindowIDs.contains(activeID) {
+        return .updateSwitch(activeID)
+      }
+      source = nil
+      return .hide(animated: false)
+    case .hover:
+      source = nil
+      return .hide(animated: false)
+    case nil:
+      return .none
+    }
+  }
+
+  mutating func dismissTimerFired(generation: UInt64) -> Action {
+    guard case .tabSwitch = source, self.generation == generation else { return .none }
+    source = nil
+    return .hide(animated: true)
+  }
+}
+
 /// The tab rails of the columns at rest. While an overlay motion draws a column, the
 /// overlay draws its rail too and the panel here stays hidden, as a border does.
 @MainActor
@@ -40,6 +104,11 @@ final class TabIndicatorManager {
   private var placements: [TabIndicatorPlacement] = []
   private var hiddenByDisplay: [UInt32: Set<WindowID>] = [:]
   private lazy var label = TabLabelPanel()
+  private lazy var morphPanel = TabRailMorphPanel()
+  private weak var morphedPanel: TabIndicatorPanel?
+  private var labelState = TabLabelState()
+  private var switchDismissTask: Task<Void, Never>?
+  private static let switchLabelDuration = Duration.milliseconds(800)
   /// While borders are suppressed, as in the Overview, no rail shows either.
   var isSuppressed = false {
     didSet { if isSuppressed != oldValue { render() } }
@@ -66,6 +135,8 @@ final class TabIndicatorManager {
     let hidden = hiddenByDisplay.values.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
     var free = panels
     var used: [TabIndicatorPanel] = []
+    var switchedPanel: TabIndicatorPanel?
+    var visibleFocused: Set<WindowID> = []
     for placement in isSuppressed ? [] : placements where !hidden.contains(placement.indicator.selectedWindowID) {
       // The panel that showed this column keeps it, so a tab switch moves its pill.
       let reused = free.firstIndex { !Set($0.tabs).isDisjoint(with: placement.indicator.tabs) }
@@ -73,18 +144,88 @@ final class TabIndicatorManager {
       let panel = reused.map { free.remove(at: $0) } ?? TabIndicatorPanel(
         onSelect: { [weak self] in self?.onSelect?($0) },
         onHover: { [weak self] in self?.hover($0) })
-      panel.show(placement)
+      if panel.show(placement) { switchedPanel = panel }
+      if placement.focused { visibleFocused.insert(placement.indicator.selectedWindowID) }
       used.append(panel)
     }
     for panel in free { panel.hide() }
-    if !used.contains(where: \.isHovered) { label.hide() }
+    let isHovered = used.contains(where: \.isHovered)
+    let switchedID = switchedPanel?.selectedWindowID
+    switch labelState.placementsUpdated(
+      visibleFocusedWindowIDs: visibleFocused,
+      switchedFocusedWindowID: switchedID,
+      isHovered: isHovered)
+    {
+    case .none:
+      break
+    case .showSwitch(_, let generation):
+      switchDismissTask?.cancel()
+      if let switchedPanel, let placement = switchedPanel.currentPlacement {
+        label.hide()
+        setMorphedPanel(switchedPanel)
+        morphPanel.show(placement: placement, railScreenFrame: switchedPanel.railScreenFrame)
+        switchDismissTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: Self.switchLabelDuration)
+          guard !Task.isCancelled, let self else { return }
+          if case .hide = self.labelState.dismissTimerFired(generation: generation) {
+            self.morphPanel.collapse { [weak self] in
+              self?.restoreMorphedRail()
+            }
+          }
+        }
+      } else {
+        dismissMorphImmediately()
+      }
+    case .updateSwitch(let windowID):
+      if let panel = used.first(where: { $0.selectedWindowID == windowID }),
+        let placement = panel.currentPlacement
+      {
+        setMorphedPanel(panel)
+        morphPanel.show(placement: placement, railScreenFrame: panel.railScreenFrame)
+      }
+    case .hide(let animated):
+      switchDismissTask?.cancel()
+      switchDismissTask = nil
+      if animated {
+        morphPanel.collapse { [weak self] in self?.restoreMorphedRail() }
+      } else {
+        dismissMorphImmediately()
+      }
+      label.hide()
+    }
     // A handful of tabbed columns show at once; spares beyond that are released.
     panels = used + free.prefix(2)
     for panel in free.dropFirst(2) { panel.close() }
   }
 
+  private func setMorphedPanel(_ panel: TabIndicatorPanel) {
+    if morphedPanel !== panel {
+      morphedPanel?.setRailHidden(false)
+      morphedPanel = panel
+    }
+    panel.setRailHidden(true)
+  }
+
+  private func restoreMorphedRail() {
+    morphedPanel?.setRailHidden(false)
+    morphedPanel = nil
+  }
+
+  private func dismissMorphImmediately() {
+    morphPanel.hideImmediately()
+    restoreMorphedRail()
+  }
+
   private func hover(_ hover: TabRailHover?) {
-    if let hover { label.show(hover) } else { label.hide() }
+    if let hover {
+      switchDismissTask?.cancel()
+      switchDismissTask = nil
+      dismissMorphImmediately()
+      _ = labelState.hoverChanged(isHovering: true)
+      label.show(hover)
+    } else if labelState.hoverChanged(isHovering: false) {
+      label.hide()
+    }
   }
 }
 
@@ -104,7 +245,18 @@ private final class TabIndicatorPanel {
   private let view: TabIndicatorView
   private var placement: TabIndicatorPlacement?
   var tabs: [WindowID] { placement?.indicator.tabs ?? [] }
+  var currentPlacement: TabIndicatorPlacement? { placement }
+  var selectedWindowID: WindowID? { placement?.indicator.selectedWindowID }
+  var railScreenFrame: CGRect { panel.frame.insetBy(dx: tabRailHitPadding, dy: tabRailHitPadding) }
   var isHovered: Bool { placement != nil && view.hovered != nil }
+  var selectedLabelAnchor: TabRailHover? {
+    guard let placement else { return nil }
+    return view.labelAnchor(at: placement.indicator.selected)
+  }
+
+  func setRailHidden(_ hidden: Bool) {
+    view.setRailHidden(hidden)
+  }
 
   init(onSelect: @escaping (WindowID) -> Void, onHover: @escaping (TabRailHover?) -> Void) {
     // Recordings and screen sharing show it, as they show the overlay that draws it in motion.
@@ -114,11 +266,12 @@ private final class TabIndicatorPanel {
     panel.contentView = view
   }
 
-  func show(_ placement: TabIndicatorPlacement) {
+  @discardableResult
+  func show(_ placement: TabIndicatorPlacement) -> Bool {
     let previous = self.placement
     // Renders repeat while an overlay motion hides and shows rails; the same rail keeps its
     // running transition instead of jumping to its end.
-    guard placement != previous || !panel.isVisible else { return }
+    guard placement != previous || !panel.isVisible else { return false }
     self.placement = placement
     let frame = placement.frame
     // The rail's frame in a space whose origin is the window's bottom-left corner.
@@ -128,18 +281,20 @@ private final class TabIndicatorPanel {
     let target = CGRect(x: frame.x + rail.minX - tabRailHitPadding, y: bottom + rail.minY - tabRailHitPadding,
       width: rail.width + 2 * tabRailHitPadding, height: rail.height + 2 * tabRailHitPadding)
     if panel.frame != target { panel.setFrame(target, display: false) }
-    let animated = previous.map {
+    let switched = previous.map {
       $0.indicator.tabs == placement.indicator.tabs && $0.indicator.selected != placement.indicator.selected
     } ?? false
-    view.update(placement, animated: animated)
+    view.update(placement, animated: switched)
     if previous?.indicator.tabs != placement.indicator.tabs || !panel.isVisible {
       panel.order(.above, relativeTo: Int(placement.indicator.selectedWindowID.rawValue))
     }
+    return switched && placement.focused
   }
 
   func hide() {
     guard placement != nil else { return }
     placement = nil
+    view.setRailHidden(false)
     view.clearHover()
     view.stopTransition()
     panel.orderOut(nil)
@@ -204,6 +359,10 @@ private final class TabIndicatorView: NSView {
     if hovered != nil { reportHover() }
   }
 
+  func setRailHidden(_ hidden: Bool) {
+    withoutCAAnimation { rail.isHidden = hidden }
+  }
+
   /// An ordered-out panel gets no more refreshes: its spring would never reach the end.
   func stopTransition() {
     transition?.stop()
@@ -264,15 +423,22 @@ private final class TabIndicatorView: NSView {
     onHover(nil)
   }
 
-  private func reportHover() {
-    guard let placement, let window, let hovered, placement.labels.indices.contains(hovered),
-      let icon = placement.indicator.tabs.indices.contains(hovered)
-        ? tabRailIconFrames(count: placement.indicator.tabs.count)[hovered]
-        : nil
-    else { return onHover(nil) }
+  func labelAnchor(at index: Int) -> TabRailHover? {
+    guard let placement, let window,
+      placement.labels.indices.contains(index),
+      placement.indicator.tabs.indices.contains(index)
+    else { return nil }
+    let icon = tabRailIconFrames(count: placement.indicator.tabs.count)[index]
     let local = rail.convert(icon, to: layer)
-    onHover(TabRailHover(label: placement.labels[hovered], icon: window.convertToScreen(convert(local, to: nil)),
-      rail: window))
+    return TabRailHover(
+      label: placement.labels[index],
+      icon: window.convertToScreen(convert(local, to: nil)),
+      rail: window)
+  }
+
+  private func reportHover() {
+    guard let hovered, let anchor = labelAnchor(at: hovered) else { return onHover(nil) }
+    onHover(anchor)
   }
 
   override func mouseDown(with event: NSEvent) {
