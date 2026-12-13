@@ -654,9 +654,131 @@ public func overviewNeighbor(
   return candidates.first(where: survivors.contains)
 }
 
-/// Whether every word of a type-to-filter query appears in `text`, ignoring case, accents and width.
-public func overviewFilterMatches(query: String, text: String) -> Bool {
-  query.split(whereSeparator: \.isWhitespace).allSatisfy {
-    text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+/// Searchable fields for a window in the Overview type-to-filter query.
+public struct OverviewFilterDocument: Equatable, Sendable {
+  public let title: String
+  public let appNames: [String]
+  public let appID: String
+  public let keywords: [String]
+  public let workspaceName: String?
+
+  public init(
+    title: String,
+    appNames: [String] = [],
+    appID: String = "",
+    keywords: [String] = [],
+    workspaceName: String? = nil
+  ) {
+    self.title = title
+    self.appNames = appNames
+    self.appID = appID
+    self.keywords = keywords
+    self.workspaceName = workspaceName
+  }
+}
+
+/// Returns a relevance score (higher is better) when every word in `query` matches `document`,
+/// or `nil` when any word does not match.
+public func overviewFilterScore(query: String, document: OverviewFilterDocument) -> Int? {
+  let terms = query.split(whereSeparator: \.isWhitespace).map { foldFilterText(String($0)) }.filter { !$0.isEmpty }
+  guard !terms.isEmpty else { return 0 }
+
+  let appNames = document.appNames.map(PreparedFilterField.init).filter { !$0.folded.isEmpty }
+  let title = PreparedFilterField(document.title)
+  let keywords = document.keywords.map(PreparedFilterField.init).filter { !$0.folded.isEmpty }
+  let workspace = document.workspaceName.map(PreparedFilterField.init)
+  let appID = PreparedFilterField(document.appID)
+
+  var total = 0
+  for term in terms {
+    var best: Int?
+    func consider(_ score: Int?) {
+      guard let score else { return }
+      best = max(best ?? score, score)
+    }
+
+    for field in appNames {
+      consider(field.score(for: term, exact: 100, prefix: 90, wordPrefix: 80, substring: 65, acronym: 50))
+    }
+    if !title.folded.isEmpty {
+      consider(title.score(for: term, exact: 95, prefix: 85, wordPrefix: 75, substring: 60, acronym: nil))
+    }
+    for field in keywords {
+      consider(field.score(for: term, exact: 75, prefix: 70, wordPrefix: 70, substring: 55, acronym: nil))
+    }
+    if let workspace, !workspace.folded.isEmpty {
+      consider(workspace.score(for: term, exact: 65, prefix: 65, wordPrefix: 60, substring: 50, acronym: nil))
+    }
+    if !appID.folded.isEmpty {
+      consider(appID.score(for: term, exact: 55, prefix: 55, wordPrefix: 55, substring: 40, acronym: nil))
+    }
+
+    guard let best else { return nil }
+    total += best
+  }
+  return total
+}
+
+private func foldFilterText(_ text: String) -> String {
+  text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+}
+
+private struct PreparedFilterField {
+  let folded: String
+  let words: [String]
+  let acronym: String
+
+  init(_ raw: String) {
+    folded = foldFilterText(raw)
+    words = Self.splitWords(raw).map(foldFilterText).filter { !$0.isEmpty }
+    acronym = String(words.compactMap(\.first))
+  }
+
+  func score(
+    for term: String,
+    exact: Int,
+    prefix: Int,
+    wordPrefix: Int,
+    substring: Int,
+    acronym acronymScore: Int?
+  ) -> Int? {
+    if folded == term { return exact }
+    if folded.hasPrefix(term) { return prefix }
+    if words.contains(where: { $0.hasPrefix(term) }) { return wordPrefix }
+    if folded.contains(term) { return substring }
+    if let acronymScore, term.count >= 2, words.count >= 2, acronym.hasPrefix(term) {
+      return acronymScore
+    }
+    return nil
+  }
+
+  private static func splitWords(_ text: String) -> [String] {
+    var result: [String] = []
+    var current = ""
+    var previous: Character?
+    let characters = Array(text)
+    for (index, character) in characters.enumerated() {
+      guard character.isLetter || character.isNumber else {
+        if !current.isEmpty {
+          result.append(current)
+          current = ""
+        }
+        previous = nil
+        continue
+      }
+      if let prev = previous, !current.isEmpty {
+        let next = index + 1 < characters.count ? characters[index + 1] : nil
+        let camelBoundary = (prev.isLowercase && character.isUppercase)
+          || (prev.isUppercase && character.isUppercase && next?.isLowercase == true)
+        if camelBoundary {
+          result.append(current)
+          current = ""
+        }
+      }
+      current.append(character)
+      previous = character
+    }
+    if !current.isEmpty { result.append(current) }
+    return result
   }
 }

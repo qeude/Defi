@@ -125,6 +125,42 @@ struct OverviewNavigationTests {
     #expect(!controller.isOpen && focused().isEmpty)
   }
 
+  @Test func filterMatchesAppBundleNameKeywordsAndWorkspaceWithoutProcessID() {
+    let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
+    let windows = [
+      makeWindow(ids[0], appID: "com.apple.Safari", title: "Reading about messages in Swift"),
+      makeWindow(ids[1], appID: "com.apple.MobileSMS", title: "Alice Martin"),
+      makeWindow(ids[2], appID: "com.apple.Terminal", title: "zsh"),
+    ]
+    let web = Workspace(id: WorkspaceID(rawValue: "web"), name: "web",
+      columns: [Column(window: ids[0], width: .fraction(0.5))])
+    let comms = Workspace(id: WorkspaceID(rawValue: "comms"), name: "comms",
+      columns: [Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))])
+    let focused = Box<[WindowID]>([])
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.value.append(id) })
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    defer { controller.close() }
+
+    type("imessage", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[1]])
+
+    focused.value = []
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    // Start on Terminal so neither candidate is pre-selected; Messages must rank ahead of Safari's title substring.
+    controller.handleKey(.down)
+    controller.handleKey(.right)
+    type("messages", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[1]], "App name 'Messages' should rank ahead of a title substring")
+
+    focused.value = []
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    type("comms zsh", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[2]], "Named workspace should be searchable alongside window title")
+  }
+
   @Test(arguments: [WorkspaceTarget.named("b"), .position(2)])
   func directWorkspaceBindingSelectsItsFocusedWindow(target: WorkspaceTarget) {
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }

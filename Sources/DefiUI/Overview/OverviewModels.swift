@@ -364,3 +364,62 @@ extension OverviewDropTarget {
     }
   }
 }
+
+struct OverviewAppMetadataKey: Hashable {
+  let processID: Int32?
+  let appID: String
+}
+
+struct OverviewAppSearchMetadata: Equatable {
+  let names: [String]
+  let keywords: [String]
+
+  static func resolve(processID: Int32?, appID: String) -> OverviewAppSearchMetadata {
+    let running = processID.flatMap { NSRunningApplication(processIdentifier: $0) }
+    var names: [String] = []
+    var keywords: [String] = []
+
+    if let localized = running?.localizedName, !localized.isEmpty {
+      names.append(localized)
+    }
+    let bundleURL = running?.bundleURL
+      ?? (appID.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID))
+    if let bundleURL {
+      let filename = bundleURL.deletingPathExtension().lastPathComponent
+      if !filename.isEmpty { names.append(filename) }
+      if let bundle = Bundle(url: bundleURL) {
+        let dictionaries = [bundle.localizedInfoDictionary, bundle.infoDictionary].compactMap { $0 }
+        for dictionary in dictionaries {
+          for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let value = dictionary[key] as? String, !value.isEmpty {
+              names.append(value)
+            }
+          }
+          if let value = dictionary["MDItemKeywords"] as? String, !value.isEmpty {
+            keywords.append(value)
+          }
+        }
+        if let alternatives = bundle.infoDictionary?["INAlternativeAppNames"] as? [[String: Any]] {
+          for entry in alternatives {
+            if let key = entry["INAlternativeAppName"] as? String, !key.isEmpty {
+              let resolved = bundle.localizedString(forKey: key, value: "", table: "InfoPlist")
+              if !resolved.isEmpty {
+                keywords.append(resolved)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return OverviewAppSearchMetadata(
+      names: deduplicated(names),
+      keywords: deduplicated(keywords)
+    )
+  }
+
+  private static func deduplicated(_ values: [String]) -> [String] {
+    var seen = Set<String>()
+    return values.filter { seen.insert($0.lowercased()).inserted }
+  }
+}

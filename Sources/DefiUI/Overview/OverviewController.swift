@@ -41,7 +41,7 @@ public final class OverviewController: NSObject {
   private(set) var filterQuery = ""
   private var filterMatches: [OverviewSelection] = []
   private var filterMonitorID: MonitorID?
-  private var appNames: [Int32: String] = [:]
+  private var appMetadata: [OverviewAppMetadataKey: OverviewAppSearchMetadata] = [:]
   private var hasDeferredSelection = false
   private var selectionCommitPending = false
   private var selectionAlignmentFinished = false
@@ -350,7 +350,7 @@ public final class OverviewController: NSObject {
     sessionGeneration &+= 1
     filterQuery = ""
     filterMatches = []
-    appNames = [:]
+    appMetadata = [:]
     for panel in panels.values { panel.view.clearFilter() }
     self.snapshot = snapshot
     self.layout = layout
@@ -1012,32 +1012,50 @@ public final class OverviewController: NSObject {
       filterMatches = []
       return
     }
-    filterMatches = filterCandidates(in: snapshot).filter { candidate in
-      guard let window = candidate.windowID.flatMap({ snapshot.windows[$0] }) else { return false }
-      return overviewFilterMatches(query: filterQuery, text: "\(window.title) \(appName(of: window)) \(window.appID)")
+    var scored: [(selection: OverviewSelection, score: Int, order: Int)] = []
+    for (order, candidate) in filterCandidates(in: snapshot).enumerated() {
+      guard let window = candidate.selection.windowID.flatMap({ snapshot.windows[$0] }) else { continue }
+      let metadata = appSearchMetadata(of: window)
+      let document = OverviewFilterDocument(
+        title: window.title,
+        appNames: metadata.names,
+        appID: window.appID,
+        keywords: metadata.keywords,
+        workspaceName: candidate.workspaceName
+      )
+      if let score = overviewFilterScore(query: filterQuery, document: document) {
+        scored.append((candidate.selection, score, order))
+      }
     }
+    scored.sort { lhs, rhs in
+      lhs.score != rhs.score ? lhs.score > rhs.score : lhs.order < rhs.order
+    }
+    filterMatches = scored.map(\.selection)
   }
 
   /// Every card in reading order: the active monitor first, then workspaces top to bottom,
   /// columns left to right, and floating windows last.
-  private func filterCandidates(in snapshot: OverviewSnapshot) -> [OverviewSelection] {
+  private func filterCandidates(in snapshot: OverviewSnapshot) -> [(selection: OverviewSelection, workspaceName: String?)] {
     let monitors = snapshot.monitors.filter { $0.id == snapshot.activeMonitorID }
       + snapshot.monitors.filter { $0.id != snapshot.activeMonitorID }
     return monitors.flatMap { monitor in
       monitor.workspaces.flatMap { workspace in
         (workspace.columns.flatMap(\.windows) + workspace.floatingWindows).map {
-          OverviewSelection.window(windowID: $0, monitorID: monitor.id, workspaceID: workspace.id)
+          (
+            OverviewSelection.window(windowID: $0, monitorID: monitor.id, workspaceID: workspace.id),
+            workspace.name
+          )
         }
       }
     }
   }
 
-  private func appName(of window: Window) -> String {
-    guard let processID = window.processID else { return "" }
-    if let name = appNames[processID] { return name }
-    let name = NSRunningApplication(processIdentifier: processID)?.localizedName ?? ""
-    appNames[processID] = name
-    return name
+  private func appSearchMetadata(of window: Window) -> OverviewAppSearchMetadata {
+    let key = OverviewAppMetadataKey(processID: window.processID, appID: window.appID)
+    if let cached = appMetadata[key] { return cached }
+    let resolved = OverviewAppSearchMetadata.resolve(processID: window.processID, appID: window.appID)
+    appMetadata[key] = resolved
+    return resolved
   }
 
   private func filterPresentation(snapshot: OverviewSnapshot) -> OverviewFilterPresentation {
