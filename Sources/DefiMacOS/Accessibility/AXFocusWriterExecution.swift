@@ -114,12 +114,20 @@ extension AXFocusWriter {
         isCurrent(queued),
         inputGuardIsCurrent(request)
       {
-        if activationAttempted, !request.foregroundWindowElements.isEmpty {
+        var foreground = request.foregroundWindowElements
+        let verifySelection = activationAttempted && request.selectsSpecificWindow
+        if activationAttempted, request.selectsSpecificWindow || !foreground.isEmpty {
           operations.awaitFrontmostProcess(request.processID, request.targetDisplay) {
             isCurrent(queued) && inputGuardIsCurrent(request)
           }
         }
-        for element in request.foregroundWindowElements {
+        // Activation can restore the app's previous window even after AXMain succeeds.
+        if verifySelection, isCurrent(queued),
+          !operations.targetIsFocused(request.element, request.application)
+        {
+          foreground.insert(request.element, at: 0)
+        }
+        for element in foreground {
           guard isCurrent(queued), inputGuardIsCurrent(request) else {
             cancelled = true
             break
@@ -144,6 +152,7 @@ extension AXFocusWriter {
           raiseDurationMS +=
             (ProcessInfo.processInfo.systemUptime - raiseStartedAt) * 1_000
           retried = retried || outcome.retried
+          if CFEqual(element, request.element) { windowSelectionSucceeded = outcome.succeeded }
           if outcome.cancelled {
             cancelled = true
             break

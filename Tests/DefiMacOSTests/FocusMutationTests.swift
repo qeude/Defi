@@ -9,6 +9,37 @@ import Testing
 
 @Suite(.serialized)
 struct FocusMutationTests {
+  @Test(arguments: [false, true])
+  func activationCanRestoreThePreviousWindowOnAnotherDisplay(restoresPrevious: Bool) {
+    let display = Rect(x: 1200, y: 0, width: 1200, height: 800)
+    var target = request(-71)
+    target.targetDisplay = display
+    let selected = Mutex(false)
+    let raises = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in selected.withLock { $0 } },
+      setMain: { _ in selected.withLock { $0 = true }; return .success },
+      raise: { element in
+        raises.withLock { $0 += 1 }
+        selected.withLock { $0 = CFEqual(element, target.element) }
+        return .success
+      },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, frame, _ in
+        #expect(frame == display)
+      },
+      prepareActivation: { { _ in
+        if restoresPrevious { selected.withLock { $0 = false } }
+        return .success
+      } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { completion in #expect(completion.result == .completed) }
+    writer.queue.sync {}
+    #expect(selected.withLock { $0 })
+    #expect(raises.withLock { $0 } == (restoresPrevious ? 1 : 0))
+  }
+
   private enum Gap: String, CaseIterable {
     case validation, mainAdmission, retryAdmission, foregroundAdmission
     case foregroundRetryAdmission, activationPreparation, inFlightMain
@@ -82,7 +113,7 @@ struct FocusMutationTests {
     let operations = AXFocusOperations(
       targetIsFocused: { element, _ in
         if gap == .validation && CFEqual(element, oldElement) { pause() }
-        return false
+        return state.withLock { $0.selected == (CFEqual(element, oldElement) ? 71 : 72) }
       },
       setMain: { element in
         let old = CFEqual(element, oldElement)

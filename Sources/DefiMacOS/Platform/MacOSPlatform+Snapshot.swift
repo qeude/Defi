@@ -940,6 +940,16 @@ extension SnapshotEngine {
       hasUnknownEventProcess: self.nativeFocusEventHasUnknownProcess,
       focusedProcessID: focusedProcessID
     )
+    // Activation can report the app's previous window before our target takes focus.
+    if nativeFocusIsApplicationActivation, let activation, let focusedWindowID,
+      self.internalFocusSuppressions.contains(where: { id, suppression in
+        id != focusedWindowID && nextProcessIDs[id] == activation.processID
+          && userInput.latestEventTimestamp <= suppression.maximumInputTimestamp
+      })
+    {
+      nativeFocusIsApplicationActivation = false
+      userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
+    }
     var nativeFocusChanged = nativeFocusTargetMatched || nativeFocusIsApplicationActivation
     if nativeFocusChanged,
       let focusedWindowID,
