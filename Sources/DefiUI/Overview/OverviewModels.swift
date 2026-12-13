@@ -403,7 +403,7 @@ struct OverviewAppSearchMetadata: Equatable {
           for entry in alternatives {
             if let key = entry["INAlternativeAppName"] as? String, !key.isEmpty {
               let resolved = bundle.localizedString(forKey: key, value: "", table: "InfoPlist")
-              if !resolved.isEmpty, resolved != key {
+              if !resolved.isEmpty {
                 keywords.append(resolved)
               }
             }
