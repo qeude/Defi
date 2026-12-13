@@ -28,7 +28,7 @@ GitHub Pages by `.github/workflows/site.yml`.
   and the reveals on scroll.
 - `desk.js` is the interactive preview: a Mac 900 points tall and at least 1440 wide, in dark mode,
   drawn in HTML at real size and scaled to fit. It uses Defi's built-in
-  defaults: 8 pt gaps, a 4 pt border outside the focused window (drawn in white rather than the app default `#C099FF`),
+  defaults: 8 pt gaps, a 4 pt border outside the focused window (drawn in white rather than the app default `#7FC8FF`),
   widths cycling through 0.33, 0.5, 0.66 and 0.8, scrolling only as far as
   needed (`center_focused_column = "never"`), one empty trailing workspace, an
   Overview drawn like OverviewView (zoom 0.5, rows 28 pt apart on their

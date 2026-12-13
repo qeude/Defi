@@ -1163,9 +1163,9 @@ Borders around visible tiled windows, and the dim over unfocused ones.
 [decorations.borders]
 enabled = true
 width = 4
-color = "#FFC099FF"
+color = "#FF7FC8FF"
 inactive_enabled = false
-inactive_color = "#66C099FF"
+inactive_color = "#667FC8FF"
 inactive_dim = 0
 capture_enabled = false
 placement = "outside"
@@ -1175,9 +1175,9 @@ placement = "outside"
 | --- | --- | --- | --- |
 | `enabled` | `true` | boolean | Draws a border around the focused tiled window. |
 | `width` | `4` | `0` to `64` | Border width, in points. |
-| `color` | `"#FFC099FF"` | `#AARRGGBB` or `0xAARRGGBB` | Focused-window border color. |
+| `color` | `"#FF7FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Focused-window border color. |
 | `inactive_enabled` | `false` | boolean | Also draws borders around the other visible tiled windows. |
-| `inactive_color` | `"#66C099FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
+| `inactive_color` | `"#667FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
 | `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one by this much; `0` turns it off. Works with borders off. |
 | `placement` | `"outside"` | `"outside"`, `"inside"` | Draws the border just outside the window, or over its outer pixels. |
 | `capture_enabled` | `false` | boolean | Shows borders and the dim in screenshots and screen recordings, for debugging. |
@@ -1488,9 +1488,9 @@ pinch_zoom = false
 [decorations.borders]
 enabled = true
 width = 4
-color = "#FFC099FF"
+color = "#FF7FC8FF"
 inactive_enabled = false
-inactive_color = "#66C099FF"
+inactive_color = "#667FC8FF"
 capture_enabled = false
 placement = "outside"
 

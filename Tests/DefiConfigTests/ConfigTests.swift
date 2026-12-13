@@ -295,6 +295,8 @@ struct ConfigTests {
     #expect(config.decorations.borders.captureEnabled)
     #expect(parseBorderColor(config.decorations.borders.color) == 0xff33_aaff)
     #expect(parseBorderColor(config.decorations.borders.inactiveColor) == 0x4433_aaff)
+    #expect(Config().decorations.borders.color == "#FF7FC8FF")
+    #expect(Config().decorations.borders.inactiveColor == "#667FC8FF")
     #expect(parseBorderColor("#fff") == nil)
     #expect(parseBorderColor("8033aaff") == nil)
     #expect(config.input.focusFollowsMouse)
