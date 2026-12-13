@@ -791,7 +791,9 @@ final class InputMonitor: @unchecked Sendable {
       closeIntent: closeIntent,
       // Caps Lock can switch input sources, which shows the input mode marker.
       typing: (isKeyDown && !commandPressed) || (type == .flagsChanged && code == 57),
+      // Modifier presses also count so switchers that consume the chord key still record human input.
       press: isKeyDown || eventIsMouseButtonDown(type)
+        || (type == .flagsChanged && hotKeyModifierBits(event.flags) != 0)
     )
     if closeIntent {
       capturedModifierReleaseState.capture(

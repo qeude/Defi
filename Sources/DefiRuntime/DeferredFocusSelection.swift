@@ -83,6 +83,25 @@ public func keyboardFocusIntentIsCurrent(
   return keyboardFocusIntentTimestamp > latestCommandInputTimestamp
 }
 
+/// How long after a key, modifier, or button press a same-app native focus change counts as human-initiated.
+public let sameApplicationFocusIntentWindow: Double = 2
+
+public func sameApplicationFocusIntentIsCurrent(
+  sameApplication: Bool,
+  latestPressTimestamp: Double,
+  latestCommandInputTimestamp: Double,
+  now: Double,
+  commandFocusInFlight: Bool = false,
+  overviewOpen: Bool = false
+) -> Bool {
+  sameApplication
+    && !commandFocusInFlight
+    && !overviewOpen
+    && latestPressTimestamp > latestCommandInputTimestamp
+    && now >= latestPressTimestamp
+    && now - latestPressTimestamp <= sameApplicationFocusIntentWindow
+}
+
 public func resolvedLatestCommandInputTimestamp(
   previousTimestamp: Double,
   capturedInputTimestamp: Double?,

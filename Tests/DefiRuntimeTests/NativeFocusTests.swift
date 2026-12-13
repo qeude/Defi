@@ -92,6 +92,37 @@ struct NativeFocusTests {
   }
 
   @Test
+  func sameApplicationNativeFocusRequiresRecentPressAndRespectsGuards() {
+    #expect(sameApplicationFocusIntentIsCurrent(
+      sameApplication: true, latestPressTimestamp: 10.5, latestCommandInputTimestamp: 10, now: 12.0))
+    #expect(!sameApplicationFocusIntentIsCurrent(
+      sameApplication: false, latestPressTimestamp: 10.5, latestCommandInputTimestamp: 10, now: 12.0))
+    #expect(!sameApplicationFocusIntentIsCurrent(
+      sameApplication: true, latestPressTimestamp: 10.0, latestCommandInputTimestamp: 10, now: 11.0))
+    #expect(!sameApplicationFocusIntentIsCurrent(
+      sameApplication: true, latestPressTimestamp: 10.5, latestCommandInputTimestamp: 10, now: 12.6))
+    #expect(!sameApplicationFocusIntentIsCurrent(
+      sameApplication: true, latestPressTimestamp: 10.5, latestCommandInputTimestamp: 10, now: 11.0,
+      commandFocusInFlight: true))
+    #expect(!sameApplicationFocusIntentIsCurrent(
+      sameApplication: true, latestPressTimestamp: 10.5, latestCommandInputTimestamp: 10, now: 11.0,
+      overviewOpen: true))
+
+    #expect(nativeFocusMutationIsReady(
+      nativeFocusChanged: true, mouseInteractionEnded: false, leftMouseButtonDown: false,
+      mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: false,
+      sameApplicationFocusIntentCurrent: true))
+    #expect(!nativeFocusMutationIsReady(
+      nativeFocusChanged: true, mouseInteractionEnded: false, leftMouseButtonDown: true,
+      mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: false,
+      sameApplicationFocusIntentCurrent: true))
+    #expect(!nativeFocusMutationIsReady(
+      nativeFocusChanged: true, mouseInteractionEnded: false, leftMouseButtonDown: false,
+      mouseReleaseFocusIntentCurrent: false, keyboardFocusIntentCurrent: false,
+      nativeFocusSuppressed: true, sameApplicationFocusIntentCurrent: true))
+  }
+
+  @Test
   func currentKeyboardFocusMutatesAndPreemptsAHeldOrSettlingMouseGesture() {
     #expect(keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 12, latestCommandInputTimestamp: 11))
     #expect(!keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 10, latestCommandInputTimestamp: 11))
