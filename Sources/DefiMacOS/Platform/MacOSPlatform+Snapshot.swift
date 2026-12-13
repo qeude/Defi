@@ -428,11 +428,13 @@ extension SnapshotEngine {
       nextElements[id] = nil
       nextProcessIDs[id] = nil
     }
-    let companionFullscreenProcessIDs = elementFullscreenCompanionProcessIDs(
+    let (companionFullscreenProcessIDs, detectedCompanionWindowIDs) = elementFullscreenCompanions(
       cgWindows: fullscreenCGWindows,
       monitors: monitors,
       spaceObserver: .live
     )
+    self.companionFullscreenWindowIDs = detectedCompanionWindowIDs
+      .union(companionFullscreenIDs.intersection(cgRecordIDs))
     let detectedNativeFullscreenProcessIDs = nativeFullscreenProcessIDs(
       cgWindows: fullscreenCGWindows,
       monitors: monitors

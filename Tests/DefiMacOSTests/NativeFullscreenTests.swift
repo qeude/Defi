@@ -608,11 +608,13 @@ struct SkyLightSpaceObserverTests {
         title: "", frame: monitor.physicalFrame, isOnscreen: false),
     ]
     let observer = Self.observer(types: [9: fullscreenSpaceType], windowSpaces: [8868: [9]])
-    #expect(elementFullscreenCompanionProcessIDs(
+    let companions = elementFullscreenCompanions(
       cgWindows: cgRecords, monitors: [monitor], spaceObserver: observer
-    ) == [42])
-    #expect(elementFullscreenCompanionProcessIDs(
+    )
+    #expect(companions.processIDs == [42] && companions.windowIDs == [companionID])
+    let offlineCompanions = elementFullscreenCompanions(
       cgWindows: cgRecords, monitors: [monitor], spaceObserver: Self.offline
-    ).isEmpty)
+    )
+    #expect(offlineCompanions.processIDs.isEmpty && offlineCompanions.windowIDs.isEmpty)
   }
 }
