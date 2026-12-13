@@ -397,6 +397,7 @@ final class InputMonitor: @unchecked Sendable {
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
   private let textInputFocused: @Sendable () -> Bool
+  private let overviewTextInputFocused: @Sendable () -> Bool
   private let keyboardCaptured: @Sendable () -> Bool
 
   init(
@@ -420,10 +421,12 @@ final class InputMonitor: @unchecked Sendable {
     tapReenabled: @escaping @Sendable (TimeInterval) -> Void,
     closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in },
     textInputFocused: @escaping @Sendable () -> Bool = { settingsTextInputFocused.withLock { $0 } },
+    overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
     keyboardCaptured: @escaping @Sendable () -> Bool = { false }
   ) {
     self.bindings = bindings
     self.textInputFocused = textInputFocused
+    self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
     self.cheatsheetModifierBits = cheatsheetModifierBits
     self.deliverCheatsheet = deliverCheatsheet
@@ -677,7 +680,9 @@ final class InputMonitor: @unchecked Sendable {
     // press cancels in-flight focus, or the cancellation reads as typing and rolls back (#210).
     defer {
       if tracksGeneralUserInput {
-        recordGeneralUserInput(type: type, event: event, isDefiTextInput: isDefiTextInput)
+        let suppressCloseIntent = isDefiTextInput
+          || (lock.withLock { overviewModeEnabled } && overviewTextInputFocused())
+        recordGeneralUserInput(type: type, event: event, isDefiTextInput: suppressCloseIntent)
       }
     }
     if isDefiTextInput && (isKeyDown || type == .flagsChanged) {
@@ -837,22 +842,34 @@ final class InputMonitor: @unchecked Sendable {
       deliverCheatsheet(.dismiss)
       return nil
     }
-    if overview, let action = overviewKeyAction(
-      keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
-      closeWindowKeyCode: closeWindowKeyCode
-    ) ?? (bindings[key] != nil ? nil : overviewFilterKey(
-      keyCode: code, modifierBits: key.modifierBits, characters: typedCharacters(event)
-    ).map(OverviewKeyAction.filter)) {
-      capturedModifierReleaseState.reset()
-      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
-      let timestamp = Double(event.timestamp) / 1_000_000_000
-      userInputTracker.recordCapturedCommand(at: timestamp)
-      lock.withLock {
-        captured += 1
-        capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
+    if overview {
+      let boundAction = overviewBoundKeyAction(
+        keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
+        closeWindowKeyCode: closeWindowKeyCode
+      )
+      // When an Overview panel is key, pass unbound keys through so macOS IME can compose them.
+      if boundAction == nil, bindings[key] == nil, overviewTextInputFocused(),
+        targetPID == nil || targetPID == 0 || targetPID == getpid()
+      {
+        return Unmanaged.passUnretained(event)
       }
-      deliverOverview(action)
-      return nil
+      if let action = boundAction ?? overviewKeyAction(
+        keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
+        closeWindowKeyCode: closeWindowKeyCode
+      ) ?? (bindings[key] != nil ? nil : overviewFilterKey(
+        keyCode: code, modifierBits: key.modifierBits, characters: typedCharacters(event)
+      ).map(OverviewKeyAction.filter)) {
+        capturedModifierReleaseState.reset()
+        recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+        let timestamp = Double(event.timestamp) / 1_000_000_000
+        userInputTracker.recordCapturedCommand(at: timestamp)
+        lock.withLock {
+          captured += 1
+          capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
+        }
+        deliverOverview(action)
+        return nil
+      }
     }
     return Unmanaged.passUnretained(event)
   }

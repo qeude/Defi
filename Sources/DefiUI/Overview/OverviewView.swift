@@ -124,6 +124,13 @@ final class OverviewView: NSView {
     setAccessibilityLabel("Defi Overview")
     bandShade.zPosition = 999
     addSubview(filterField)
+    filterField.onMarkedTextChanged = { [weak self] _ in
+      self?.filterMarkedTextChanged()
+    }
+  }
+
+  private func filterMarkedTextChanged() {
+    showFilterField(animated: animatesSelection && !AccessibilityDisplayOptions.shared.reduceMotion)
   }
 
   override func layout() {
@@ -133,7 +140,7 @@ final class OverviewView: NSView {
 
   private func showFilterField(animated: Bool) {
     filterField.compact = !showsSearchBar
-    filterField.setShown(showsSearchBar || !filter.query.isEmpty, animated: animated)
+    filterField.setShown(showsSearchBar || !filter.query.isEmpty || filterField.isComposing, animated: animated)
     layoutFilterField()
   }
 
@@ -522,6 +529,7 @@ final class OverviewView: NSView {
   func clearFilter() {
     let animates = animatesSelection
     animatesSelection = false
+    filterField.discardMarkedText()
     filter = OverviewFilterPresentation()
     animatesSelection = animates
     CATransaction.begin()
