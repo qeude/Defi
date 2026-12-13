@@ -121,7 +121,13 @@ extension MacOSPlatform {
       hasFullscreenCompanion(processID: processID, companionIDs: snapshotEngine.companionFullscreenWindowIDs)
     {
       invalidateFocusRecovery(recoveringTo: nil, preservingCompletedSuppressions: true)
-      activateFullscreenCompanionAsync(processID: processID, windowID: windowID, completion: completion)
+      activateFullscreenCompanionAsync(
+        processID: processID,
+        windowID: windowID,
+        intentGeneration: focusRecoveryIntentGeneration,
+        unlessUserInputAfter: maximumUserInputTimestamp,
+        completion: completion
+      )
       return nil
     }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
@@ -156,18 +162,21 @@ extension MacOSPlatform {
     return descriptions.contains { $0.cgWindowOwnerPID == processID }
   }
 
-  /// Probes and raises an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`)
-  /// off the navigation actor with bounded AX timeouts. When the app does not expose the companion
-  /// in Accessibility (Safari WebKit), leaves the desktop host alone so it does not cover the
-  /// placeholder, keeps the card selected, and reports `.completedWithoutMutation`.
+  /// Probes an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) off the
+  /// navigation actor with bounded AX timeouts, then re-validates focus intent and user input on
+  /// `@NavigationActor` before mutating native focus or presentation so stale completions never
+  /// steal focus. When no `AXFullScreen` window is exposed (Safari WebKit), leaves the desktop
+  /// host alone, keeps the placeholder card selected, and reports `.completedWithoutMutation`.
   private func activateFullscreenCompanionAsync(
     processID: pid_t,
     windowID: WindowID,
+    intentGeneration: UInt64,
+    unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
   ) {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let appElement = AXUIElementCreateApplication(processID)
-      var raised = false
+      var matched: AXUIElement?
       var rawWindows: CFTypeRef?
       let listRead = AXMessagingTimeoutAccess.shared.withTimeout(
         accessibilityReadTimeoutSeconds,
@@ -185,25 +194,42 @@ extension MacOSPlatform {
             AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue)
           } == .success && (fsValue as? Bool == true)
           if isFS {
-            AXMessagingTimeoutAccess.shared.withTimeout(
-              accessibilityReadTimeoutSeconds,
-              elements: [candidate]
-            ) {
-              _ = AXUIElementSetAttributeValue(candidate, kAXMainAttribute as CFString, kCFBooleanTrue)
-              _ = AXUIElementPerformAction(candidate, kAXRaiseAction as CFString)
-            }
-            _ = NSRunningApplication(processIdentifier: processID)?.activate()
-            raised = true
+            matched = candidate
             break
           }
         }
       }
+      let probedCandidate = AssumedThreadSafe(matched)
       NavigationActor.enqueue { [weak self] in
-        if raised {
-          completion?(.completed)
-        } else {
-          self?.enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
+        guard let self else {
+          completion?(.superseded)
+          return
+        }
+        let supersededByInput = maximumUserInputTimestamp.map {
+          self.userInputTracker.latestEventTimestamp > $0
+        } ?? false
+        guard self.focusRecoveryIntentGeneration == intentGeneration, !supersededByInput else {
+          completion?(.superseded)
+          return
+        }
+        guard let candidate = probedCandidate.value else {
+          self.enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
           completion?(.completedWithoutMutation)
+          return
+        }
+        let candidateRef = AssumedThreadSafe(candidate)
+        DispatchQueue.global(qos: .userInitiated).async {
+          AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidateRef.value]
+          ) {
+            _ = AXUIElementSetAttributeValue(candidateRef.value, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementPerformAction(candidateRef.value, kAXRaiseAction as CFString)
+          }
+          _ = NSRunningApplication(processIdentifier: processID)?.activate()
+          NavigationActor.enqueue {
+            completion?(.completed)
+          }
         }
       }
     }
