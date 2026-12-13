@@ -243,6 +243,19 @@ struct OverviewNavigationTests {
     // Next Escape (not composing) clears the committed filter.
     field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     #expect(controller.filterQuery.isEmpty && controller.isOpen)
+
+    // Press-and-Hold / IME replacementRange replaces the specified range instead of appending.
+    field.insertText("cafe", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    field.insertText("é", replacementRange: NSRange(location: 3, length: 1))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(controller.filterQuery == "café")
+
+    // Finalizing composition via unmarkText() commits the marked text to the filter.
+    field.setMarkedText(" ok", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.unmarkText()
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(!field.hasMarkedText() && controller.filterQuery == "café ok")
   }
 
   @Test(arguments: [WorkspaceTarget.named("b"), .position(2)])

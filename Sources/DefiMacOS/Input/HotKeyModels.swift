@@ -64,6 +64,7 @@ public enum OverviewKeyAction: Equatable, Sendable {
 
 public enum OverviewFilterKey: Equatable, Sendable {
   case text(String)
+  case set(String)
   case deleteBackward
   case deleteWord
   case next

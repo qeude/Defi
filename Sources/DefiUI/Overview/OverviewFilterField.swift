@@ -114,7 +114,15 @@ final class OverviewFilterField: NSView {
 
   func discardMarkedText() {
     inputContext?.discardMarkedText()
-    unmarkText()
+    clearMarkedText()
+  }
+
+  private func clearMarkedText() {
+    guard markedText.length > 0 else { return }
+    markedText = NSAttributedString()
+    markedSelectedRange = NSRange(location: 0, length: 0)
+    refreshDisplay()
+    onMarkedTextChanged?(false)
   }
 
   override var fittingSize: NSSize {
@@ -225,17 +233,17 @@ extension OverviewFilterField: @MainActor NSTextInputClient {
 
   func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
-    let wasComposing = markedText.length > 0
-    markedText = NSAttributedString()
-    markedSelectedRange = NSRange(location: 0, length: 0)
-    if wasComposing {
-      refreshDisplay()
-      onMarkedTextChanged?(false)
-    }
+    clearMarkedText()
     let printable = text.unicodeScalars.allSatisfy {
       $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value)
     }
-    if !text.isEmpty && printable {
+    guard printable else { return }
+    if replacementRange.location != NSNotFound {
+      let current = committedQuery as NSString
+      let clamped = NSIntersectionRange(replacementRange, NSRange(location: 0, length: current.length))
+      let updated = current.replacingCharacters(in: clamped, with: text)
+      onAction?(.filter(.set(updated)))
+    } else if !text.isEmpty {
       onAction?(.filter(.text(text)))
     }
   }
@@ -255,10 +263,14 @@ extension OverviewFilterField: @MainActor NSTextInputClient {
 
   func unmarkText() {
     guard markedText.length > 0 else { return }
-    markedText = NSAttributedString()
-    markedSelectedRange = NSRange(location: 0, length: 0)
-    refreshDisplay()
-    onMarkedTextChanged?(false)
+    let text = markedText.string
+    clearMarkedText()
+    let printable = text.unicodeScalars.allSatisfy {
+      $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value)
+    }
+    if !text.isEmpty && printable {
+      onAction?(.filter(.text(text)))
+    }
   }
 
   func selectedRange() -> NSRange {

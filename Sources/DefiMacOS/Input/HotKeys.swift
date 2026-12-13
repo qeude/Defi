@@ -681,7 +681,7 @@ final class InputMonitor: @unchecked Sendable {
     defer {
       if tracksGeneralUserInput {
         let suppressCloseIntent = isDefiTextInput
-          || (lock.withLock { overviewModeEnabled } && overviewTextInputFocused())
+          || (lock.withLock { self.overviewModeEnabled } && overviewTextInputFocused())
         recordGeneralUserInput(type: type, event: event, isDefiTextInput: suppressCloseIntent)
       }
     }

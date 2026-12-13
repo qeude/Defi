@@ -578,7 +578,10 @@ private final class OverviewKeyPanel: NSPanel {
     onKeyStateChanged?(false)
   }
 
-  override func performKeyEquivalent(with event: NSEvent) -> Bool { true }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // Only swallow unbound Command shortcuts; Control chords (e.g. Ctrl-K/J in Japanese IME) must reach keyDown.
+    event.modifierFlags.contains(.command)
+  }
 }
 
 /// Reports when the panel's next frame reaches the screen, through a one-pixel drawable.

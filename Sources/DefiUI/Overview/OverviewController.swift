@@ -364,6 +364,7 @@ public final class OverviewController: NSObject {
     sessionGeneration &+= 1
     filterQuery = ""
     filterMatches = []
+    filterMonitorID = nil
     appMetadata = [:]
     for panel in panels.values { panel.view.clearFilter() }
     self.snapshot = snapshot
@@ -979,6 +980,8 @@ public final class OverviewController: NSObject {
       // A leading space separates nothing.
       guard !query.isEmpty || !text.allSatisfy(\.isWhitespace) else { return }
       query += text
+    case .set(let text):
+      query = text.allSatisfy(\.isWhitespace) ? "" : text
     case .deleteBackward:
       guard !query.isEmpty else { return }
       query.removeLast()
@@ -1792,11 +1795,15 @@ public final class OverviewController: NSObject {
 
   private func focusFilterPanel(activateApplication: Bool = false) {
     guard isOpen, !selectionCommitPending else { return }
-    let targetMonitorID = filterMonitorID
-      ?? selection?.location.monitorID
-      ?? snapshot?.activeMonitorID
-      ?? snapshot?.monitors.first?.id
-    guard let targetMonitorID, let panel = panels[targetMonitorID] else {
+    let candidates = [
+      filterMonitorID,
+      selection?.location.monitorID,
+      snapshot?.activeMonitorID,
+      snapshot?.monitors.first?.id,
+    ].compactMap { $0 }
+    guard let targetMonitorID = candidates.first(where: { panels[$0] != nil }),
+      let panel = panels[targetMonitorID]
+    else {
       syncFilterInputFocusState()
       return
     }
