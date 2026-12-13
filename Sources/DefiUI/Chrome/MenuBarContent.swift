@@ -17,6 +17,14 @@ public struct MenuBarContent: View {
           openDefiAccessibilitySettings()
         }
       }
+      if !state.conflictingWindowManagers.isEmpty {
+        ForEach(state.conflictingWindowManagers) { manager in
+          Button("Quit \(manager.name) (Conflicts with Defi)") {
+            state.quitConflictingWindowManager(manager)
+          }
+        }
+        Divider()
+      }
       if !state.workspaces.isEmpty {
         Menu("Workspaces") {
           ForEach(state.workspaces, id: \.id) { workspace in

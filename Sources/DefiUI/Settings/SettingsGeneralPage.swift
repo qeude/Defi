@@ -11,6 +11,26 @@ struct GeneralSettingsView: View {
 
   var body: some View {
     Form {
+      if !model.conflictingWindowManagers.isEmpty {
+        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
+          ForEach(model.conflictingWindowManagers) { manager in
+            HStack(alignment: .center, spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                Text("\(manager.name) is running")
+                  .fontWeight(.medium)
+                Text("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              Spacer(minLength: 8)
+              Button("Quit \(manager.name)") {
+                model.quitConflictingWindowManager(manager)
+              }
+            }
+          }
+        }
+      }
       Section("Permissions", symbol: "lock.shield", color: .green) {
         HStack(spacing: 10) {
           PermissionTile(

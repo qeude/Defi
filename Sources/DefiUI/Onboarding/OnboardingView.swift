@@ -1,4 +1,5 @@
 import AppKit
+import DefiMacOS
 import SwiftUI
 
 struct OnboardingView: View {
@@ -113,11 +114,16 @@ private struct WelcomeStepView: View {
 private struct PermissionsStepView: View {
   let state: OnboardingState
 
+  private var hasConflicts: Bool {
+    !state.conflictingWindowManagers.isEmpty
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: hasConflicts ? 11 : 16) {
       OnboardingPermissionsStage(
         accessibilityGranted: state.accessibilityGranted,
-        screenRecordingGranted: state.screenRecordingGranted
+        screenRecordingGranted: state.screenRecordingGranted,
+        compact: hasConflicts
       )
 
       VStack(alignment: .leading, spacing: 4) {
@@ -151,7 +157,56 @@ private struct PermissionsStepView: View {
         )
       }
       .background(SettingsCardBackground())
+
+      if hasConflicts {
+        OnboardingConflictingWMsCard(
+          managers: state.conflictingWindowManagers,
+          onQuit: state.quitConflictingWindowManager
+        )
+      }
     }
+    .animation(.spring(response: 0.32, dampingFraction: 0.85), value: state.conflictingWindowManagers)
+  }
+}
+
+private struct OnboardingConflictingWMsCard: View {
+  let managers: [ConflictingWindowManager]
+  let onQuit: (ConflictingWindowManager) -> Void
+
+  private var title: String {
+    let names = managers.map(\.name).formatted(.list(type: .and))
+    return managers.count == 1
+      ? "\(names) is running"
+      : "\(names) are running"
+  }
+
+  var body: some View {
+    HStack(alignment: .center, spacing: 12) {
+      SettingsIcon(symbol: "exclamationmark.triangle.fill", color: .orange, size: 28)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.callout.weight(.semibold))
+        Text("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      Spacer(minLength: 8)
+
+      HStack(spacing: 6) {
+        ForEach(managers.prefix(2)) { manager in
+          Button(managers.count == 1 ? "Quit" : "Quit \(manager.name)") {
+            onQuit(manager)
+          }
+          .controlSize(.small)
+        }
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 9)
+    .background(SettingsCardBackground())
   }
 }
 

@@ -163,4 +163,69 @@ struct OnboardingTests {
     #expect(granted)
     monitor.stop()
   }
+
+  @Test
+  func detectsDedicatedConflictingWindowManagersOnly() {
+    let detected = ConflictingWindowManager.detect(
+      in: [
+        .init(bundleIdentifier: "com.knollsoft.Rectangle", localizedName: "Rectangle", processID: 101),
+        .init(bundleIdentifier: "COM.CROWDCAFE.WINDOWMAGNET", localizedName: "Magnet", processID: 102),
+        .init(bundleIdentifier: "com.crowdcafe.windowmagnet", localizedName: "Magnet", processID: 103),
+        .init(bundleIdentifier: "bobko.aerospace", localizedName: "AeroSpace", processID: 104, isTerminated: true),
+        .init(bundleIdentifier: "com.raycast.macos", localizedName: "Raycast", processID: 105),
+        .init(bundleIdentifier: "com.hegenberg.BetterTouchTool", localizedName: "BetterTouchTool", processID: 106),
+        .init(bundleIdentifier: nil, localizedName: "Unknown", processID: 107),
+      ],
+      processes: [
+        .init(name: "yabai", processID: 201),
+        .init(name: "paneru", processID: 202),
+        .init(name: "zsh", processID: 203),
+      ]
+    )
+
+    #expect(detected.map(\.name) == ["Magnet", "Paneru", "Rectangle", "yabai"])
+    #expect(detected.map(\.processID) == [102, 202, 101, 201])
+  }
+
+  @Test
+  func runningProcessIDsIncludeCurrentProcess() {
+    let pids = ConflictingWindowManager.runningProcessIDs()
+    #expect(pids.contains(ProcessInfo.processInfo.processIdentifier))
+  }
+
+  @Test
+  func onboardingTracksAndQuitsConflictingWindowManagers() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var running = [
+      ConflictingWindowManager(name: "Magnet", bundleIdentifier: "com.crowdcafe.windowmagnet", processID: 42),
+    ]
+    var quitPIDs: [pid_t] = []
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { true },
+      checkScreenRecording: { true },
+      checkConflictingWindowManagers: { running },
+      onRequestAccessibility: {},
+      onRequestScreenRecording: {},
+      onQuitConflictingWindowManager: { manager in
+        quitPIDs.append(manager.processID)
+      }
+    )
+
+    #expect(state.conflictingWindowManagers.map(\.name) == ["Magnet"])
+    // Quit clears optimistically even while termination is still asynchronous.
+    state.quitConflictingWindowManager(state.conflictingWindowManagers[0])
+    #expect(quitPIDs == [42])
+    #expect(state.conflictingWindowManagers.isEmpty)
+
+    // A later refresh restores the warning if termination did not succeed.
+    state.refreshPermissions()
+    #expect(state.conflictingWindowManagers.map(\.name) == ["Magnet"])
+
+    running.removeAll()
+    state.refreshPermissions()
+    #expect(state.conflictingWindowManagers.isEmpty)
+  }
 }
