@@ -111,6 +111,18 @@ extension MacOSPlatform {
       completion?(activated ? .completed : .failed)
       return nil
     }
+    // HTML5 element fullscreen (such as Safari's WKFullScreenWindow) keeps the host window on the
+    // desktop Space while the video lives in a fullscreen companion window on another Space.
+    // Raising the companion window (or activating the app without raising the desktop host) enters
+    // the fullscreen Space instead of staying on the desktop.
+    if activatesNativeFullscreen,
+      !snapshotEngine.companionFullscreenWindowIDs.isEmpty,
+      let processID = processIDs[windowID] ?? snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID],
+      activateFullscreenCompanion(processID: processID, companionIDs: snapshotEngine.companionFullscreenWindowIDs)
+    {
+      completion?(.completed)
+      return nil
+    }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
       enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
       completion?(.completedWithoutMutation)
@@ -134,6 +146,31 @@ extension MacOSPlatform {
       restoresFallbackOnFailure: restoresPreviousFocusOnFailure,
       completion: completion
     )
+  }
+
+  /// Raises an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) on its
+  /// fullscreen Space instead of raising the desktop host window.
+  private func activateFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
+    guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }),
+      descriptions.contains(where: { $0.cgWindowOwnerPID == processID })
+    else { return false }
+    let appElement = AXUIElementCreateApplication(processID)
+    var rawWindows: CFTypeRef?
+    if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows) == .success,
+      let axWindows = rawWindows as? [AXUIElement]
+    {
+      for candidate in axWindows {
+        var fsValue: CFTypeRef?
+        let isFS = AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue) == .success
+          && (fsValue as? Bool == true)
+        if isFS {
+          _ = AXUIElementSetAttributeValue(candidate, kAXMainAttribute as CFString, kCFBooleanTrue)
+          _ = AXUIElementPerformAction(candidate, kAXRaiseAction as CFString)
+          break
+        }
+      }
+    }
+    return NSRunningApplication(processIdentifier: processID)?.activate() == true
   }
 
   @discardableResult

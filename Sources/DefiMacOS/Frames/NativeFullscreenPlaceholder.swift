@@ -243,13 +243,6 @@ final class NativeFullscreenPlaceholderManager {
     }
     for windowID in removedWindowIDs {
       panels.removeValue(forKey: windowID)?.close()
-      livePreviewInFlight.remove(windowID)
-      livePreviewLastAttempt[windowID] = nil
-    }
-    if !removedWindowIDs.isEmpty {
-      nativeFullscreenLivePreviews.withLock { previews in
-        for windowID in removedWindowIDs { previews[windowID] = nil }
-      }
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
@@ -272,23 +265,14 @@ final class NativeFullscreenPlaceholderManager {
         surfacesChanged = true
       }
       panels[placeholder.windowID] = panel
-      let preview = nativeFullscreenPlaceholderPreview(for: placeholder.windowID)
       surfacesChanged = panel.sync(
         placeholder,
         selected: placeholder.windowID == selectedWindowID,
         stackingWindowID: stackingWindowID,
         coverHostWindow: onscreenHostWindowIDs.contains(placeholder.windowID),
         suppressed: suppressedMonitorIDs.contains(placeholder.monitorID),
-        accentColor: accentColor,
-        preview: preview?.image,
-        previewStamp: preview?.stamp ?? 0
+        accentColor: accentColor
       ) || surfacesChanged
-      if !suppressedMonitorIDs.contains(placeholder.monitorID) {
-        refreshLivePreviewIfNeeded(
-          for: placeholder.windowID,
-          processID: fullscreenWindows[placeholder.windowID]
-        )
-      }
     }
     self.suppressedMonitorIDs = suppressedMonitorIDs
     repairPanelsOnWrongSpace(away: suppressedMonitorIDs)
@@ -300,76 +284,14 @@ final class NativeFullscreenPlaceholderManager {
     return surfacesChanged
   }
 
-  private var livePreviewInFlight: Set<WindowID> = []
-  private var livePreviewLastAttempt: [WindowID: TimeInterval] = [:]
-
-  /// Captures the live fullscreen window (or its WebKit/Chromium fullscreen surface) off the main
-  /// thread when Screen Recording is granted, so the placeholder reflects the live video/app
-  /// instead of a stale pre-fullscreen frame.
-  private func refreshLivePreviewIfNeeded(for windowID: WindowID, processID: pid_t?) {
-    guard RibbonProxyStore.shared.isAuthorized,
-      let capture = ribbonProxySpawnedWindowCapture,
-      !livePreviewInFlight.contains(windowID)
-    else { return }
-    let now = ProcessInfo.processInfo.systemUptime
-    if let last = livePreviewLastAttempt[windowID], now - last < 3.0 { return }
-    livePreviewInFlight.insert(windowID)
-    livePreviewLastAttempt[windowID] = now
-    DispatchQueue.global(qos: .utility).async { [weak self] in
-      let captureID = fullscreenSurfaceWindowID(for: windowID, processID: processID)
-        ?? CGWindowID(exactly: windowID.rawValue)
-      let image = captureID.flatMap { capture([$0])?.first }
-      let stamp = ProcessInfo.processInfo.systemUptime
-      if let image {
-        nativeFullscreenLivePreviews.withLock { $0[windowID] = (image, stamp) }
-      }
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          self.livePreviewInFlight.remove(windowID)
-          guard let image, let panel = self.panels[windowID] else { return }
-          panel.updatePreview(image, stamp: stamp)
-        }
-      }
-    }
-  }
-
   func hide() {
     for panel in panels.values {
       panel.close()
     }
     panels.removeAll(keepingCapacity: true)
-    livePreviewInFlight.removeAll()
-    livePreviewLastAttempt.removeAll()
-    nativeFullscreenLivePreviews.withLock { $0.removeAll() }
     anchors.values.forEach { $0.close() }
     anchors.removeAll()
   }
-}
-
-/// Finds a separate fullscreen surface window (such as WebKit's `WKFullScreenWindow` for YouTube)
-/// owned by `processID` in a fullscreen Space, falling back to `windowID` itself.
-private func fullscreenSurfaceWindowID(for windowID: WindowID, processID: pid_t?) -> CGWindowID? {
-  guard let processID,
-    let infos = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]
-  else { return nil }
-  let originalID = CGWindowID(exactly: windowID.rawValue)
-  var candidates: [WindowID] = []
-  for info in infos {
-    guard info.cgWindowLayer == 0,
-      info.cgWindowOwnerPID == processID,
-      let number = info.cgWindowID,
-      number != originalID,
-      let frame = info.cgWindowBounds,
-      frame.width >= 320, frame.height >= 200
-    else { continue }
-    candidates.append(WindowID(rawValue: UInt64(number)))
-  }
-  guard !candidates.isEmpty,
-    let inFullscreen = SkyLightSpaceObserver.live.fullscreenWindowIDs(among: Set(candidates)),
-    let match = candidates.first(where: { inFullscreen.contains($0) })
-  else { return nil }
-  return CGWindowID(exactly: match.rawValue)
 }
 
 /// Monitors whose active Space is one of these fullscreen windows' Spaces. Some apps show their
@@ -470,9 +392,7 @@ private final class NativeFullscreenPlaceholderPanel {
     stackingWindowID: WindowID?,
     coverHostWindow: Bool = false,
     suppressed: Bool,
-    accentColor: UInt32,
-    preview: CGImage?,
-    previewStamp: TimeInterval
+    accentColor: UInt32
   ) -> Bool {
     let wasVisible = isVisible
     let target = appKitRect(for: placeholder.frame)
@@ -483,7 +403,6 @@ private final class NativeFullscreenPlaceholderPanel {
       placeholderView.update(appID: placeholder.appID, title: placeholder.title)
     }
     placeholderView.updateAppearance(selected: selected, accentColor: accentColor)
-    placeholderView.updatePreview(preview, stamp: previewStamp)
     self.placeholder = placeholder
     desiredStackingWindowID = stackingWindowID
     desiredCoverHostWindow = coverHostWindow
@@ -689,22 +608,14 @@ private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
   placeholderAppIdentity(appID).name
 }
 
-private let nativeFullscreenLivePreviews = Mutex<[WindowID: (image: CGImage, stamp: TimeInterval)]>([:])
-
-/// The latest captured picture of a fullscreen window, for its placeholder and its ribbon
-/// proxy: both add it under the same stamp, so they draw the exact same frame.
+/// The latest captured picture of a fullscreen window, kept for callers/tests that pass an
+/// explicit preview image; default placeholders stay crisp and opaque.
 func nativeFullscreenPlaceholderPreview(for windowID: WindowID) -> (image: CGImage, stamp: TimeInterval)? {
-  guard RibbonProxyStore.shared.isAuthorized else { return nil }
-  let live = nativeFullscreenLivePreviews.withLock { $0[windowID] }
-  let stored = WindowCaptureStore.shared.picture(windowID).flatMap { picture in
-    picture.image.map { ($0, picture.capturedAt) }
-  }
-  switch (live, stored) {
-  case let (l?, s?): return l.stamp >= s.1 ? l : s
-  case let (l?, nil): return l
-  case let (nil, s?): return s
-  case (nil, nil): return nil
-  }
+  guard RibbonProxyStore.shared.isAuthorized,
+    let picture = WindowCaptureStore.shared.picture(windowID),
+    let image = picture.image
+  else { return nil }
+  return (image, picture.capturedAt)
 }
 
 private let nativeFullscreenPlaceholderBlurContext = CIContext(options: [.cacheIntermediates: false])
