@@ -243,7 +243,7 @@ extension Daemon {
   }
 
   func installHotKeys() {
-    guard windowManagementStarted, !onboardingVisible else { return }
+    guard windowManagementStarted else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
     let generation = hotKeyGeneration.withLock { value in
@@ -318,6 +318,9 @@ extension Daemon {
       self?.enqueueHotKey(invocation)
     }
     do {
+      if onboardingVisible {
+        manager.setShortcutsSuspended(true)
+      }
       try manager.start()
       hotKeys = manager
       // Registration finishes asynchronously and reports through registrationHandler; saying

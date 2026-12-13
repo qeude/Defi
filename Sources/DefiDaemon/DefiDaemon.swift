@@ -368,18 +368,15 @@ final class Daemon {
     suppressInitialPermissionPrompts = false
   }
 
-  /// Suspends global hotkeys while Onboarding is open (including when reopened from Settings)
-  /// so interactive tutorial shortcuts never move real windows behind the onboarding window.
+  /// Suspends global shortcut registration while Onboarding is open (including when reopened
+  /// from Settings) while keeping InputMonitor and multi-monitor pointer routing active.
   func setOnboardingVisible(_ visible: Bool) {
     onboardingVisible = visible
     guard windowManagementStarted, !shouldShutdown else { return }
     if visible {
       handleCheatsheetInput(.dismiss)
-      hotKeys?.stop()
-      hotKeys = nil
-    } else if hotKeys == nil {
-      installHotKeys()
     }
+    hotKeys?.setShortcutsSuspended(visible)
   }
 
   private func startWindowManagement() {
