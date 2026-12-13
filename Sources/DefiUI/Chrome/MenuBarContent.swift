@@ -46,7 +46,6 @@ public struct MenuBarContent: View {
         .disabled(AppUpdater.shared.status == .checking)
       }
       Divider()
-      Button("Welcome Guide…") { OnboardingController.show() }
       Button("Support Defi…") { SupportPrompt.show() }
       Divider()
       Button("Quit Defi") {
