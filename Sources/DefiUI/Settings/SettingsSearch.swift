@@ -66,6 +66,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case focusedBorder
   case borderWidth
   case focusedBorderColor
+  case floatingBorderColor
   case unfocusedBorders
   case unfocusedBorderColor
   case captureBorders
@@ -142,6 +143,10 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .focusedBorder: (.appearance, "Show focused window border", "decorations.borders.enabled")
     case .borderWidth: (.appearance, "Border width", "decorations.borders.width")
     case .focusedBorderColor: (.appearance, "Focused border color", "decorations.borders.color")
+    case .floatingBorderColor: (
+      .appearance, "Floating border color",
+      "decorations.borders.floating_color separate floating window dialog focus ring color"
+    )
     case .unfocusedBorders: (.appearance, "Show unfocused window borders", "decorations.borders.inactive_enabled")
     case .unfocusedBorderColor: (.appearance, "Unfocused border color", "decorations.borders.inactive_color")
     case .captureBorders: (.appearance, "Include borders in screenshots", "decorations.borders.capture_enabled")

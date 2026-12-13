@@ -1920,7 +1920,7 @@ final class RibbonProxyPresenter {
     }
     if let border = sublayers["border"] {
       if let borderStyle, let appearance = overviewWindowBorderAppearance(isSelected: selected,
-        style: borderStyle, scale: 1) {
+        isFloating: Self.floatingWindowIDs.contains(window.id), style: borderStyle, scale: 1) {
         border.borderColor = srgbCGColor(argb: appearance.color)
         border.borderWidth = appearance.width
         border.isHidden = false

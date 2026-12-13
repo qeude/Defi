@@ -147,6 +147,7 @@ struct ConfigTests {
     ("[overview]\nwindow_corner_radius = 65", .invalidValue("overview.window_corner_radius")),
     ("[decorations.borders]\nwidth = 65", .invalidValue("decorations.borders.width")),
     ("[decorations.borders]\ncolor = \"ffffff\"", .invalidValue("decorations.borders.color")),
+    ("[decorations.borders]\nfloating_color = \"ff0000\"", .invalidValue("decorations.borders.floating_color")),
     ("[decorations.borders]\ninactive_dim = 0.95", .invalidValue("decorations.borders.inactive_dim")),
     ("[input]\nfocus_follows_mouse_delay_ms = -1", .invalidValue("input.focus_follows_mouse_delay_ms")),
     ("[input]\nfocus_follows_mouse_max_scroll_amount = -0.1",
@@ -216,6 +217,7 @@ struct ConfigTests {
       enabled = true
       width = 3.5
       color = "#ff33aaff"
+      floating_color = "0x11ff0000"
       inactive_enabled = true
       inactive_color = "0x4433aaff"
       inactive_dim = 0.25
@@ -294,8 +296,10 @@ struct ConfigTests {
     #expect(Config().decorations.borders.inactiveDim == 0)
     #expect(config.decorations.borders.captureEnabled)
     #expect(parseBorderColor(config.decorations.borders.color) == 0xff33_aaff)
+    #expect(config.decorations.borders.floatingColor.flatMap(parseBorderColor) == 0x11ff_0000)
     #expect(parseBorderColor(config.decorations.borders.inactiveColor) == 0x4433_aaff)
     #expect(Config().decorations.borders.color == "#FF7FC8FF")
+    #expect(Config().decorations.borders.floatingColor == nil)
     #expect(Config().decorations.borders.inactiveColor == "#667FC8FF")
     #expect(parseBorderColor("#fff") == nil)
     #expect(parseBorderColor("8033aaff") == nil)

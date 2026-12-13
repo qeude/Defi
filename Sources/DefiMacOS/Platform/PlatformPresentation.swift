@@ -104,7 +104,8 @@ extension MacOSPlatform {
   /// in the config, one is drawn for the cue and removed after it.
   public nonisolated func showResizeRefusal(on windowID: WindowID) {
     enqueuePresentation { platform in
-      guard !platform.borderStyle.ringsFocusedWindow else {
+      guard !platform.borderStyle.ringsFocusedWindow(
+        floating: platform.borderFloatingWindowIDs.contains(windowID)) else {
         return platform.borderManager.pulseActiveRing(for: windowID)
       }
       platform.refusalRingGeneration &+= 1

@@ -295,6 +295,11 @@ public final class DefiSettingsModel {
     }
   }
 
+  func resetBorderColor(_ key: String) {
+    pendingBorderColors[key] = nil
+    reset(table: "decorations.borders", key: key)
+  }
+
   func setBorderColor(_ key: String, hex: String) {
     pendingBorderColors[key] = hex
     guard borderColorSave == nil else { return }

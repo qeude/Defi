@@ -143,6 +143,17 @@ struct WindowBorderTests {
     #expect(style.ringingFocusedWindow.placement == .outside)
   }
 
+  @Test
+  func refusalRingFollowsTheFocusedWindowsBorderColor() {
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    #expect(!style.ringsFocusedWindow(floating: false))
+    #expect(style.ringsFocusedWindow(floating: true))
+    #expect(style.ringingFocusedWindow(floating: true) == style)
+    let flashing = style.ringingFocusedWindow(floating: false)
+    #expect(flashing.activeColor == 0x01ff_ffff && flashing.floatingColor == 0x01ff_ffff)
+  }
+
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func refocusMovesTheDimAndRingWithoutNewPanels() {
     let manager = WindowBorderManager()
@@ -216,6 +227,50 @@ struct WindowBorderTests {
   }
 
   @Test
+  func floatingBorderColorFollowsColorUntilConfigured() {
+    let fallback = WindowBorderStyle(config: BordersConfig(color: "#80C099FF"))
+    #expect(fallback.floatingColor == fallback.activeColor)
+    #expect(fallback.activeColor(floating: true) == fallback.activeColor)
+
+    let configured = WindowBorderStyle(config: BordersConfig(color: "#80C099FF", floatingColor: "#40112233"))
+    #expect(configured.activeColor == 0x80c0_99ff)
+    #expect(configured.floatingColor == 0x4011_2233)
+    #expect(configured.activeColor(floating: false) == 0x80c0_99ff)
+    #expect(configured.activeColor(floating: true) == 0x4011_2233)
+
+    let contrast = WindowBorderStyle(
+      config: BordersConfig(color: "#80C099FF", floatingColor: "#40112233"), increaseContrast: true)
+    #expect(contrast.floatingColor == 0xff11_2233)
+    let clear = WindowBorderStyle(
+      config: BordersConfig(color: "#00C099FF", floatingColor: "#00112233"), increaseContrast: true)
+    #expect(clear.floatingColor == 0x0011_2233)
+  }
+
+  @Test
+  func floatingBorderColorControlsTheFocusedFloatingRing() {
+    let tiled = FrameAssignment(windowID: WindowID(rawValue: 1), frame: Rect(x: 10, y: 20, width: 500, height: 800))
+    let floating = FrameAssignment(windowID: WindowID(rawValue: 2), frame: Rect(x: 520, y: 20, width: 500, height: 800))
+    let frames = [tiled, floating]
+    let ringsFloating = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff,
+      floatingColor: 0xffff_ffff, inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let floatingPlan = planWindowBorders(frames: frames, selectedWindowID: floating.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsFloating)
+    #expect(floatingPlan.active?.windowID == floating.windowID)
+    let tiledPlan = planWindowBorders(frames: frames, selectedWindowID: tiled.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsFloating)
+    #expect(tiledPlan.active == nil)
+
+    let ringsTiled = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff,
+      floatingColor: 0x00ff_ffff, inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let hiddenFloatingRing = planWindowBorders(frames: frames, selectedWindowID: floating.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsTiled)
+    #expect(hiddenFloatingRing.active == nil)
+    let visibleTiledRing = planWindowBorders(frames: frames, selectedWindowID: tiled.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsTiled)
+    #expect(visibleTiledRing.active?.windowID == tiled.windowID)
+  }
+
+  @Test
   func overviewReusesConfiguredWindowBorderPolicy() {
     let active = overviewWindowBorderAppearance(isSelected: true, style: style, scale: 0.5)
     #expect(active?.color == style.activeColor && active?.width == style.width * 0.5)
@@ -224,6 +279,23 @@ struct WindowBorderTests {
       inactiveEnabled: true, inactiveColor: 0x8044_5566, captureEnabled: false)
     let inactive = overviewWindowBorderAppearance(isSelected: false, style: inactiveStyle, scale: 0.5)
     #expect(inactive?.color == inactiveStyle.inactiveColor && inactive?.width == inactiveStyle.width * 0.5)
+  }
+
+  @Test
+  func overviewUsesTheFloatingBorderColorForFocusedFloatingCards() {
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff11_2233, floatingColor: 0x8044_5566,
+      inactiveEnabled: true, inactiveColor: 0x6600_0000, captureEnabled: false)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: true, style: style, scale: 1)?.color
+      == 0x8044_5566)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: false, style: style, scale: 1)?.color
+      == 0xff11_2233)
+    #expect(overviewWindowBorderAppearance(isSelected: true, style: style, scale: 1)?.color == 0xff11_2233)
+    #expect(overviewWindowBorderAppearance(isSelected: false, isFloating: true, style: style, scale: 1)?.color
+      == 0x6600_0000)
+
+    let hiddenFloating = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff11_2233,
+      floatingColor: 0x0044_5566, inactiveEnabled: true, inactiveColor: 0x6600_0000, captureEnabled: false)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: true, style: hiddenFloating, scale: 1) == nil)
   }
 
   @Test
@@ -737,6 +809,67 @@ struct WindowBorderTests {
     overlay.setStacking(frontmostStacking(for: target))
     #expect(overlay.windowLevelRawValues.allSatisfy { $0 == floating })
     #expect(overlay.upperBoundWindowNumbers.allSatisfy { $0 == nil })
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func floatingBorderColorRingsTheFocusedFloatingWindowInSync() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let floating = WindowID(rawValue: 2)
+    let frame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let plan = planWindowBorders(frames: [FrameAssignment(windowID: floating, frame: frame)],
+      selectedWindowID: floating, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.prepareForSelection(floating, displayedFrame: frame)
+    manager.sync(plan, displayedFrames: [floating: frame], stacking: frontmostStacking(for: floating))
+    manager.revealPendingBorders()
+    #expect(manager.showsActiveRing(for: floating))
+    #expect(manager.performance.activeOpacity == 1)
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func selectionRevealsTheFloatingBorderColorBeforeTheNextPlan() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let tiled = WindowID(rawValue: 1), floating = WindowID(rawValue: 2)
+    let tiledFrame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let floatingFrame = Rect(x: 520, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    manager.prepareForSelection(tiled, displayedFrame: tiledFrame)
+    let plan = planWindowBorders(frames: [
+      FrameAssignment(windowID: tiled, frame: tiledFrame),
+      FrameAssignment(windowID: floating, frame: floatingFrame),
+    ], selectedWindowID: tiled, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.sync(plan, displayedFrames: [tiled: tiledFrame, floating: floatingFrame],
+      stacking: frontmostStacking(for: tiled))
+    manager.prepareForSelection(floating, displayedFrame: floatingFrame)
+    manager.revealPendingBorders()
+    #expect(manager.showsActiveRing(for: floating))
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func tabHandoffUpdatesTheReusedRingToTheFloatingBorderColor() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let tiled = WindowID(rawValue: 1), floating = WindowID(rawValue: 2)
+    let frame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff, floatingColor: 0x55ff_0000,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let plan = planWindowBorders(frames: [FrameAssignment(windowID: tiled, frame: frame)],
+      selectedWindowID: tiled, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.prepareForSelection(tiled, displayedFrame: frame)
+    manager.sync(plan, displayedFrames: [tiled: frame], stacking: frontmostStacking(for: tiled))
+    manager.revealPendingBorders()
+    #expect(manager.performance.activeOpacity == 1)
+    manager.prepareForSelection(
+      floating, displayedFrame: Rect(x: -399, y: 100, width: 400, height: 600),
+      plannedFrame: frame, previousActiveIsHidden: true)
+    #expect(abs(manager.performance.activeOpacity - Double(0x55) / 255) < 0.001)
   }
 
   private func frontmostStacking(for windowID: WindowID) -> WindowBorderStacking {

@@ -644,8 +644,10 @@ extension MacOSPlatform {
 
   /// The configured style, ringing the focused window while it shows a refused resize.
   var drawnBorderStyle: WindowBorderStyle {
-    refusalRingWindowID != nil && refusalRingWindowID == borderSelectedWindowID
-      ? borderStyle.ringingFocusedWindow : borderStyle
+    guard refusalRingWindowID != nil, refusalRingWindowID == borderSelectedWindowID,
+      let selected = borderSelectedWindowID
+    else { return borderStyle }
+    return borderStyle.ringingFocusedWindow(floating: borderFloatingWindowIDs.contains(selected))
   }
 
   public func presentRefreshWindowBorders() {
