@@ -11,7 +11,55 @@ struct OverviewTests {
     ("safari menu", true), ("menu safari", true), ("  menu  ", true), ("safari mail", false), ("x", false),
   ])
   func filterMatchesEveryWordIgnoringCaseAndAccents(query: String, matches: Bool) {
-    #expect(overviewFilterMatches(query: query, text: "Café menu Safari") == matches)
+    let document = OverviewFilterDocument(title: "Café menu", appNames: ["Safari"])
+    #expect((overviewFilterScore(query: query, document: document) != nil) == matches)
+  }
+
+  @Test(arguments: [
+    ("messages", true),
+    ("alice", true),
+    ("alice messages", true),
+    ("imessage", true),
+    ("sms", true),
+    ("comms", true),
+    ("comms alice", true),
+    ("safari", false),
+  ])
+  func filterScoreMatchesAcrossTitleAppNamesKeywordsAndWorkspace(query: String, matches: Bool) {
+    let document = OverviewFilterDocument(
+      title: "Alice Martin",
+      appNames: ["Messages"],
+      appID: "com.apple.MobileSMS",
+      keywords: ["Messages iChat iMessage", "SMS"],
+      workspaceName: "comms"
+    )
+    #expect((overviewFilterScore(query: query, document: document) != nil) == matches)
+  }
+
+  @Test func filterScoreMatchesAcronymsAndRanksAppNameAheadOfTitleSubstring() {
+    let vscode = OverviewFilterDocument(
+      title: "Overview.swift",
+      appNames: ["Visual Studio Code"],
+      appID: "com.microsoft.VSCode"
+    )
+    #expect(overviewFilterScore(query: "vsc", document: vscode) != nil)
+    #expect(overviewFilterScore(query: "vs", document: vscode) != nil)
+    #expect(overviewFilterScore(query: "v", document: vscode) != nil)
+
+    let messagesApp = OverviewFilterDocument(
+      title: "Alice Martin",
+      appNames: ["Messages"],
+      appID: "com.apple.MobileSMS"
+    )
+    let safariArticle = OverviewFilterDocument(
+      title: "Reading about messages in Swift",
+      appNames: ["Safari"],
+      appID: "com.apple.Safari"
+    )
+    let appScore = overviewFilterScore(query: "messages", document: messagesApp)
+    let titleSubstringScore = overviewFilterScore(query: "messages", document: safariArticle)
+    #expect(appScore != nil && titleSubstringScore != nil)
+    #expect(appScore! > titleSubstringScore!)
   }
 
   @Test func floatingMovementUsesWorkspaceRelativePosition() {
