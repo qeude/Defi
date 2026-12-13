@@ -316,7 +316,8 @@ extension SnapshotEngine {
         copied = copyOnScreenAndKnownCGWindows(
           knownWindowIDs: incrementalCGWindowKnownIDs(
             managedWindowIDs: Set(elements.keys),
-            fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys),
+            fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+              .union(self.companionFullscreenWindowIDs),
             hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
           ),
           trackedFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
@@ -416,6 +417,10 @@ extension SnapshotEngine {
       monitors: monitors,
       fullscreenSpaceWindowIDs: spaceFullscreenCandidates
     )
+    let cgRecordIDs = Set(fullscreenCGWindows.map { WindowID(rawValue: UInt64($0.id)) })
+    self.companionFullscreenWindowIDs = self.companionFullscreenWindowIDs
+      .union(companionFullscreenIDs)
+      .intersection(cgRecordIDs)
     let windows = companionFullscreenIDs.isEmpty
       ? discovery.windows
       : discovery.windows.filter { !companionFullscreenIDs.contains($0.id) }

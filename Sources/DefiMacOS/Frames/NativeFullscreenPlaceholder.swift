@@ -253,6 +253,12 @@ final class NativeFullscreenPlaceholderManager {
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
+    let onscreenHostWindowIDs: Set<WindowID> = placeholders.isEmpty
+      ? []
+      : Set((cgWindowInfoList() ?? []).compactMap { info in
+          guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
+          return WindowID(rawValue: UInt64(id))
+        })
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
@@ -271,6 +277,7 @@ final class NativeFullscreenPlaceholderManager {
         placeholder,
         selected: placeholder.windowID == selectedWindowID,
         stackingWindowID: stackingWindowID,
+        coverHostWindow: onscreenHostWindowIDs.contains(placeholder.windowID),
         suppressed: suppressedMonitorIDs.contains(placeholder.monitorID),
         accentColor: accentColor,
         preview: preview?.image,
@@ -461,6 +468,7 @@ private final class NativeFullscreenPlaceholderPanel {
     _ placeholder: NativeFullscreenPlaceholder,
     selected: Bool,
     stackingWindowID: WindowID?,
+    coverHostWindow: Bool = false,
     suppressed: Bool,
     accentColor: UInt32,
     preview: CGImage?,
@@ -478,17 +486,23 @@ private final class NativeFullscreenPlaceholderPanel {
     placeholderView.updatePreview(preview, stamp: previewStamp)
     self.placeholder = placeholder
     desiredStackingWindowID = stackingWindowID
+    desiredCoverHostWindow = coverHostWindow
     // While a fullscreen Space shows, nothing is ordered in: it would land there. Panels
     // already in stay on the desktop, out of sight, ready for the way back; ordering them out
     // mid-switch showed the wallpaper in their slots.
     if suppressed { return false }
-    if !orderedIn || self.stackingWindowID != stackingWindowID {
-      if let stackingWindowID {
+    if !orderedIn || self.stackingWindowID != stackingWindowID || self.coveringHostWindow != coverHostWindow {
+      if coverHostWindow {
+        // WebKit HTML5 fullscreen keeps its host browser window ("Click to Exit Full Screen")
+        // visible on the desktop Space: cover it with the glass placeholder card.
+        panel.order(.above, relativeTo: Int(placeholder.windowID.rawValue))
+      } else if let stackingWindowID {
         panel.order(.below, relativeTo: Int(stackingWindowID.rawValue))
       } else {
         panel.orderBack(nil)
       }
       self.stackingWindowID = stackingWindowID
+      self.coveringHostWindow = coverHostWindow
       orderedIn = true
     }
     return isVisible != wasVisible
@@ -498,6 +512,8 @@ private final class NativeFullscreenPlaceholderPanel {
   var monitorID: MonitorID { placeholder.monitorID }
 
   private var desiredStackingWindowID: WindowID?
+  private var desiredCoverHostWindow = false
+  private var coveringHostWindow = false
 
   func updatePreview(_ preview: CGImage?, stamp: TimeInterval) {
     placeholderView.updatePreview(preview, stamp: stamp)
@@ -505,12 +521,15 @@ private final class NativeFullscreenPlaceholderPanel {
 
   func orderIn() {
     guard !orderedIn else { return }
-    if let desiredStackingWindowID {
+    if desiredCoverHostWindow {
+      panel.order(.above, relativeTo: Int(placeholder.windowID.rawValue))
+    } else if let desiredStackingWindowID {
       panel.order(.below, relativeTo: Int(desiredStackingWindowID.rawValue))
     } else {
       panel.orderBack(nil)
     }
     stackingWindowID = desiredStackingWindowID
+    coveringHostWindow = desiredCoverHostWindow
     orderedIn = true
   }
 
