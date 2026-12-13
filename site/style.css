@@ -63,7 +63,7 @@ kbd{display:inline-grid;place-items:center;min-width:1.7em;height:1.7em;padding:
 .win .app{position:absolute;inset:0;border-radius:inherit;overflow:hidden;box-shadow:0 0 0 .5px #0006,0 26px 60px -10px #000b}
 .win.is-focused{box-shadow:0 0 0 4px #fff}
 .win.is-focused .app{box-shadow:0 0 0 .5px #0006,0 36px 80px -8px #000d}
-.win.is-tab-hidden{opacity:0;pointer-events:none}
+.win.is-tab-hidden{opacity:0;visibility:hidden;pointer-events:none}
 /* Tabbed column rail (macOS 27 Liquid Glass): 20 pt capsule left of the column, 14 pt icons, sliding selection disc. */
 .tab-rail{position:absolute;top:0;left:0;z-index:4;display:flex;flex-direction:column;align-items:center;gap:4px;width:20px;padding:3px 0;border-radius:999px;background:#1c1c2294;-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:inset 0 0 0 .5px #ffffff3d,inset 0 1px 0 #ffffff40,0 6px 18px #0007;pointer-events:auto;transition:transform var(--spring-s) var(--spring)}
 .tab-disc{position:absolute;top:1px;left:1px;width:18px;height:18px;border-radius:50%;background:#ffffff24;box-shadow:inset 0 0 0 .5px #ffffff38;transition:transform .22s cubic-bezier(.2,.9,.3,1),background .18s}

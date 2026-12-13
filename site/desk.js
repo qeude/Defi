@@ -791,7 +791,8 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     switcher.index = (switcher.index + step + n) % n;
     switcherPanel.innerHTML = switcher.list.map((win, i) => `<div class="rw${i === switcher.index ? ' on' : ''}"><div class="rw-shot"><div class="rw-win">${windowMarkup(win)}</div>${appIcon(win.app)}</div><span>${shownTitle(win.title)}</span></div>`).join('');
     switcherPanel.classList.add('on');
-    switcherPanel.children[switcher.index]?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const card = switcherPanel.children[switcher.index];
+    if (card) switcherPanel.scrollLeft = card.offsetLeft - (switcherPanel.clientWidth - card.offsetWidth) / 2;
   }
   function closeSwitcher() {
     switcher = null;
