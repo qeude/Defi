@@ -91,6 +91,7 @@ public final class DefiSettingsModel {
   public private(set) var launchAtLoginEnabled = false
   public private(set) var launchAtLoginNotice: String?
   public private(set) var screenCaptureAvailable = false
+  public internal(set) var conflictingWindowManagers: [ConflictingWindowManager] = []
   public private(set) var applications: [SettingsApplicationOption] = []
   /// Border colors shown at once and saved at most every 0.2 s: the color panel sends one per mouse move.
   private(set) var pendingBorderColors: [String: String] = [:]
@@ -173,23 +174,38 @@ public final class DefiSettingsModel {
     }
   }
 
+  public func quitConflictingWindowManager(_ manager: ConflictingWindowManager) {
+    _ = ConflictingWindowManager.quit(manager)
+    conflictingWindowManagers.removeAll { $0.id == manager.id }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      self?.refreshSystemStatusInBackground()
+    }
+  }
+
   private struct SystemStatus: Sendable {
     let accessibility: Bool
     let screenCapture: Bool
     let launchAtLogin: SMAppService.Status
+    let conflictingWindowManagers: [ConflictingWindowManager]
   }
 
   private static var lastSystemStatus: SystemStatus?
 
   private nonisolated static func readSystemStatus() -> SystemStatus {
-    SystemStatus(accessibility: AXIsProcessTrusted(), screenCapture: CGPreflightScreenCaptureAccess(),
-      launchAtLogin: SMAppService.mainApp.status)
+    SystemStatus(
+      accessibility: AXIsProcessTrusted(),
+      screenCapture: CGPreflightScreenCaptureAccess(),
+      launchAtLogin: SMAppService.mainApp.status,
+      conflictingWindowManagers: ConflictingWindowManager.running()
+    )
   }
 
   private func apply(_ status: SystemStatus) {
     Self.lastSystemStatus = status
     accessibilityGranted = status.accessibility
     screenCaptureAvailable = status.screenCapture
+    conflictingWindowManagers = status.conflictingWindowManagers
     launchAtLoginEnabled = status.launchAtLogin == .enabled
     launchAtLoginNotice = switch status.launchAtLogin {
     case .enabled, .notRegistered: nil

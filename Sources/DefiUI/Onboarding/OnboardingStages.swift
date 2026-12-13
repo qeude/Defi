@@ -146,34 +146,35 @@ private struct StageFeatureTag: View {
 struct OnboardingPermissionsStage: View {
   let accessibilityGranted: Bool
   let screenRecordingGranted: Bool
+  var compact: Bool = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pulse = false
 
   var body: some View {
-    OnboardingStageCard(height: 162) {
+    OnboardingStageCard(height: compact ? 116 : 162) {
       ZStack {
         DefiColumnsLight()
-          .frame(height: 140)
+          .frame(height: compact ? 100 : 140)
           .frame(maxHeight: .infinity, alignment: .bottom)
           .opacity(0.55)
 
-        VStack(spacing: 14) {
+        VStack(spacing: compact ? 8 : 14) {
           ZStack(alignment: .bottomTrailing) {
             // Subtle breathing halo while waiting for Accessibility
             if !accessibilityGranted && !reduceMotion {
               Circle()
                 .fill(Color(hex: 0x2B6DF2).opacity(pulse ? 0.32 : 0.12))
-                .frame(width: 82, height: 82)
+                .frame(width: compact ? 64 : 82, height: compact ? 64 : 82)
                 .blur(radius: 14)
                 .scaleEffect(pulse ? 1.15 : 0.95)
             }
             Image(nsImage: NSApplication.shared.applicationIconImage)
               .resizable()
               .scaledToFit()
-              .frame(width: 68, height: 68)
+              .frame(width: compact ? 48 : 68, height: compact ? 48 : 68)
               .shadow(color: .black.opacity(0.38), radius: 14, y: 5)
             Image(systemName: accessibilityGranted && screenRecordingGranted ? "checkmark.shield.fill" : "lock.shield.fill")
-              .font(.system(size: 24))
+              .font(.system(size: compact ? 19 : 24))
               .symbolRenderingMode(.palette)
               .foregroundStyle(.white, accessibilityGranted ? Color.green : Color(hex: 0x2B6DF2))
               .shadow(color: .black.opacity(0.35), radius: 4, y: 2)

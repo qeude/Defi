@@ -12,7 +12,7 @@ struct MenuBarTests {
   func swiftUIMenuKeepsWorkspaceSelectionAndCommandRouting() throws {
     _ = NSApplication.shared
     var commands: [String] = []
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
     state.update(monitors: [MenuMonitor(id: 1, isFocused: true, activeWorkspace: "dev",
       workspaces: [MenuWorkspace(id: "dev", label: "Dev"), MenuWorkspace(id: "web", label: "Web")])])
     let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { commands.append($0) }))
@@ -34,8 +34,30 @@ struct MenuBarTests {
   }
 
   @Test
+  func swiftUIMenuShowsAndQuitsConflictingWindowManagers() throws {
+    _ = NSApplication.shared
+    var quitNames: [String] = []
+    let magnet = ConflictingWindowManager(
+      name: "Magnet", bundleIdentifier: "com.crowdcafe.windowmagnet", processID: 99)
+    let state = MenuBarState(
+      accessibilityTrusted: { true },
+      detectConflictingWindowManagers: { [magnet] },
+      onQuitConflictingWindowManager: { quitNames.append($0.name) }
+    )
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    let quitIndex = try #require(menu.items.firstIndex { $0.title == "Quit Magnet (Conflicts with Defi)" })
+    menu.performActionForItem(at: quitIndex)
+    let deadline = Date().addingTimeInterval(1)
+    // real-time: NSMenu actions dispatch on the main run loop
+    while quitNames.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    #expect(quitNames == ["Magnet"])
+    #expect(state.conflictingWindowManagers.isEmpty)
+  }
+
+  @Test
   func stripShowsEveryDisplayAndHitsTheClickedWorkspace() throws {
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
     let left = MenuMonitor(id: 1, isFocused: false, activeWorkspace: "1",
       workspaces: [MenuWorkspace(id: "1", label: "1"), MenuWorkspace(id: "2", label: "2", isEmpty: true)])
     let right = MenuMonitor(id: 2, isFocused: true, activeWorkspace: "web",
@@ -108,7 +130,7 @@ struct MenuBarTests {
 
   @Test
   func idleDisplaysAndMissingDisplaysStayReadable() {
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
     let busy = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])
     let idle = MenuMonitor(id: 2, isFocused: false, activeWorkspace: "2",
       workspaces: [MenuWorkspace(id: "2", label: "1", isEmpty: true)])

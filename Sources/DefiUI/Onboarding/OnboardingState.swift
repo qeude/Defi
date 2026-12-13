@@ -51,6 +51,7 @@ public final class OnboardingState {
   public private(set) var navigationDirection: Int = 1
   public private(set) var accessibilityGranted: Bool
   public private(set) var screenRecordingGranted: Bool
+  public private(set) var conflictingWindowManagers: [ConflictingWindowManager]
   public private(set) var activeModifiers: NSEvent.ModifierFlags = []
   public private(set) var modHoldProgress: Double = 0
 
@@ -97,8 +98,10 @@ public final class OnboardingState {
   private let defaults: UserDefaults
   private let checkAccessibility: () -> Bool
   private let checkScreenRecording: () -> Bool
+  private let checkConflictingWindowManagers: () -> [ConflictingWindowManager]
   private let onRequestAccessibility: () -> Void
   private let onRequestScreenRecording: () -> Void
+  private let onQuitConflictingWindowManager: (ConflictingWindowManager) -> Void
   public var onAccessibilityBecameGranted: (() -> Void)?
   private var holdTask: Task<Void, Never>?
 
@@ -106,6 +109,9 @@ public final class OnboardingState {
     defaults: UserDefaults = .standard,
     checkAccessibility: @escaping () -> Bool = { AXIsProcessTrusted() },
     checkScreenRecording: (() -> Bool)? = nil,
+    checkConflictingWindowManagers: @escaping () -> [ConflictingWindowManager] = {
+      ConflictingWindowManager.running()
+    },
     onRequestAccessibility: @escaping () -> Void = {
       _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
       openDefiAccessibilitySettings()
@@ -115,15 +121,21 @@ public final class OnboardingState {
         _ = CGRequestScreenCaptureAccess()
         openDefiScreenRecordingSettings()
       }
+    },
+    onQuitConflictingWindowManager: @escaping (ConflictingWindowManager) -> Void = {
+      _ = ConflictingWindowManager.quit($0)
     }
   ) {
     self.defaults = defaults
     self.checkAccessibility = checkAccessibility
     self.checkScreenRecording = checkScreenRecording ?? { ScreenCaptureAccess.shared.isGranted() }
+    self.checkConflictingWindowManagers = checkConflictingWindowManagers
     self.onRequestAccessibility = onRequestAccessibility
     self.onRequestScreenRecording = onRequestScreenRecording
+    self.onQuitConflictingWindowManager = onQuitConflictingWindowManager
     accessibilityGranted = checkAccessibility()
     screenRecordingGranted = self.checkScreenRecording()
+    conflictingWindowManagers = checkConflictingWindowManagers()
   }
 
   /// Auto-opens only on a genuine first launch of the packaged app, never for existing users
@@ -146,9 +158,15 @@ public final class OnboardingState {
     let wasGranted = accessibilityGranted
     accessibilityGranted = checkAccessibility()
     screenRecordingGranted = checkScreenRecording()
+    conflictingWindowManagers = checkConflictingWindowManagers()
     if !wasGranted && accessibilityGranted {
       onAccessibilityBecameGranted?()
     }
+  }
+
+  public func quitConflictingWindowManager(_ manager: ConflictingWindowManager) {
+    onQuitConflictingWindowManager(manager)
+    conflictingWindowManagers.removeAll { $0.id == manager.id }
   }
 
   public func requestAccessibility() {
