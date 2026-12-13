@@ -35,7 +35,8 @@ final class TabRailMorphPanel {
     panel.contentView = hosting
   }
 
-  func show(placement: TabIndicatorPlacement, railScreenFrame: CGRect) {
+  @discardableResult
+  func show(placement: TabIndicatorPlacement, railScreenFrame: CGRect) -> Bool {
     collapseTask?.cancel()
     collapseTask = nil
     collapseGeneration &+= 1
@@ -47,7 +48,10 @@ final class TabRailMorphPanel {
       let title = (label?.title.isEmpty == false ? label?.title : nil) ?? app?.localizedName ?? ""
       return TabMorphItem(id: id, title: title, icon: app?.icon)
     }
-    guard items.contains(where: { !$0.title.isEmpty }) else { return hideImmediately() }
+    guard items.contains(where: { !$0.title.isEmpty }) else {
+      hideImmediately()
+      return false
+    }
 
     let expandedHeight = Double(items.count) * 25.0 + 16.0
     let canvasHeight = max(expandedHeight, railScreenFrame.height) + 32.0
@@ -85,10 +89,14 @@ final class TabRailMorphPanel {
         model.isExpanded = true
       }
     }
+    return true
   }
 
   func collapse(onFinished: @escaping @MainActor () -> Void) {
-    guard isActive else { return }
+    guard isActive else {
+      onFinished()
+      return
+    }
     collapseTask?.cancel()
     collapseGeneration &+= 1
     let generation = collapseGeneration

@@ -92,6 +92,11 @@ struct TabLabelState: Equatable {
     source = nil
     return .hide(animated: true)
   }
+
+  mutating func clearSwitch() {
+    guard case .tabSwitch = source else { return }
+    source = nil
+  }
 }
 
 /// The tab rails of the columns at rest. While an overlay motion draws a column, the
@@ -160,10 +165,12 @@ final class TabIndicatorManager {
       break
     case .showSwitch(_, let generation):
       switchDismissTask?.cancel()
-      if let switchedPanel, let placement = switchedPanel.currentPlacement {
+      switchDismissTask = nil
+      if let switchedPanel, let placement = switchedPanel.currentPlacement,
+        morphPanel.show(placement: placement, railScreenFrame: switchedPanel.railScreenFrame)
+      {
         label.hide()
         setMorphedPanel(switchedPanel)
-        morphPanel.show(placement: placement, railScreenFrame: switchedPanel.railScreenFrame)
         switchDismissTask = Task { @MainActor [weak self] in
           try? await Task.sleep(for: Self.switchLabelDuration)
           guard !Task.isCancelled, let self else { return }
@@ -178,10 +185,12 @@ final class TabIndicatorManager {
       }
     case .updateSwitch(let windowID):
       if let panel = used.first(where: { $0.selectedWindowID == windowID }),
-        let placement = panel.currentPlacement
+        let placement = panel.currentPlacement,
+        morphPanel.show(placement: placement, railScreenFrame: panel.railScreenFrame)
       {
         setMorphedPanel(panel)
-        morphPanel.show(placement: placement, railScreenFrame: panel.railScreenFrame)
+      } else {
+        dismissMorphImmediately()
       }
     case .hide(let animated):
       switchDismissTask?.cancel()
@@ -212,6 +221,7 @@ final class TabIndicatorManager {
   }
 
   private func dismissMorphImmediately() {
+    labelState.clearSwitch()
     morphPanel.hideImmediately()
     restoreMorphedRail()
   }
@@ -249,10 +259,6 @@ private final class TabIndicatorPanel {
   var selectedWindowID: WindowID? { placement?.indicator.selectedWindowID }
   var railScreenFrame: CGRect { panel.frame.insetBy(dx: tabRailHitPadding, dy: tabRailHitPadding) }
   var isHovered: Bool { placement != nil && view.hovered != nil }
-  var selectedLabelAnchor: TabRailHover? {
-    guard let placement else { return nil }
-    return view.labelAnchor(at: placement.indicator.selected)
-  }
 
   func setRailHidden(_ hidden: Bool) {
     view.setRailHidden(hidden)
