@@ -713,15 +713,32 @@ extension MacOSPlatform {
     var observed = latestObservedFrames
     for (id, window) in windows where observed[id] == nil { observed[id] = window.frame }
     let native = assignments.filter { !skippedWindowIDs.contains($0.windowID) }
-    // Back from full screen: macOS animated the return, and a motion from the window's
-    // last ribbon place would show its full-screen picture.
-    let returning = isLifecycle && native.contains { previousPlaceholderFrames[$0.windowID] != nil }
+    // Back from full screen: capture each returning window's fresh post-exit pixels at its
+    // live AppKit frame before writing AX, so it morphs smoothly into its tiled slot instead
+    // of snapping. Without a fresh capture, fall back to no overlay rather than stale pixels.
+    let returningIDs = isLifecycle
+      ? Set(native.filter { previousPlaceholderFrames[$0.windowID] != nil }.map(\.windowID))
+      : []
     let ribbonTargets = Dictionary(ribbonFrames.filter { !skippedWindowIDs.contains($0.windowID) }
       .map { ($0.windowID, $0.frame) }) { first, _ in first }
+    let returningToCapture = returningIDs.compactMap { id -> RibbonProxyRefresh? in
+      guard let frame = observed[id], let window = windows[id], let processID = window.processID,
+        windowProxyVisibleOverlap(frame, viewport) > 1.01
+      else { return nil }
+      return RibbonProxyRefresh(id: id, appID: window.appID, processID: processID, frame: frame, distance: 0)
+    }
+    let capturedReturning = returningToCapture.isEmpty
+      ? Set<WindowID>()
+      : captureSpawnedWindows(returningToCapture, forceRefresh: true)
+    let returningReady = !returningToCapture.isEmpty && capturedReturning.count == returningToCapture.count
+    let returningMoves = returningReady && returningToCapture.contains { item in
+      ribbonTargets[item.id].map { frameDistance(item.frame, $0) > 1.0 } ?? false
+    }
+    let returningBlocked = !returningIDs.isEmpty && !returningReady
     // Windows discovered by this snapshot grow in at their place instead of sliding.
     let opened = newlyDiscoveredWindowIDs
     // A released scroll gesture settles from the drawn ribbon, even back to where it was.
-    let moves = !returning && (presenter.releasesPan || !toggledScratchpad.isEmpty
+    let moves = !returningBlocked && (returningMoves || presenter.releasesPan || !toggledScratchpad.isEmpty
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
       dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs))
@@ -776,9 +793,11 @@ extension MacOSPlatform {
       return RibbonProxyRefresh(id: plan.id, appID: window.appID, processID: processID, frame: frame, distance: 0)
     }
     captureSpawnedWindows(spawned)
-    // macOS already shows these where they spawned: they travel from there into their slot.
-    // Faded in at the slot instead, they vanished for the first frames of the motion.
+    // macOS already shows these where they spawned or exited fullscreen: they travel from there
+    // into their slot instead of jumping from an old ribbon position.
+    let returningFrames = Dictionary(returningToCapture.map { ($0.id, $0.frame) }) { first, _ in first }
     let spawnedFrames = Dictionary(spawned.map { ($0.id, $0.frame) }) { first, _ in first }
+      .merging(returningFrames) { spawned, _ in spawned }
     var proxies = planned.compactMap { plan -> RibbonProxyWindow? in
       guard let window = windows[plan.id], let processID = window.processID else { return nil }
       let appears = opened.contains(plan.id) && spawnedFrames[plan.id] == nil
@@ -934,18 +953,25 @@ extension MacOSPlatform {
     if opensColumn { RibbonProxyPresenter.extendHolds() } else { RibbonProxyPresenter.releaseHolds() }
   }
 
-  private func captureSpawnedWindows(_ windows: [RibbonProxyRefresh]) {
+  @discardableResult
+  private func captureSpawnedWindows(
+    _ windows: [RibbonProxyRefresh],
+    forceRefresh: Bool = false
+  ) -> Set<WindowID> {
     guard !windows.isEmpty, RibbonProxyStore.shared.isAuthorized,
-      let capture = ribbonProxySpawnedWindowCapture else { return }
+      let capture = ribbonProxySpawnedWindowCapture else { return [] }
     let started = CACurrentMediaTime()
+    var captured: Set<WindowID> = []
     // A window missed here grows in and dissolves its own capture on arrival.
-    for window in windows where WindowCaptureStore.shared.picture(window.id) == nil {
+    for window in windows where forceRefresh || WindowCaptureStore.shared.picture(window.id) == nil {
       guard CACurrentMediaTime() - started < 0.04 else { break }
       guard let number = CGWindowID(exactly: window.id.rawValue), let images = capture([number]),
         images.count == 1, let image = images.first,
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }
       WindowCaptureStore.shared.setPicture(ribbonProxyGrowingPicture(image, scale: scale), for: window)
+      captured.insert(window.id)
     }
-    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) force=\(forceRefresh) captured=\(captured.count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+    return captured
   }
 }

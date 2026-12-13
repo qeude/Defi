@@ -479,6 +479,17 @@ struct SkyLightSpaceObserverTests {
   }
 
   @Test
+  func `A shared Main Space row applies across displays when separate Spaces are off`() {
+    let displays = [MonitorID(rawValue: 1), MonitorID(rawValue: 2)]
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "Main", currentSpaceType: fullscreenSpaceType, currentSpaceID: 9)],
+      displayUUIDs: [displays[0]: "UUID-1", displays[1]: "UUID-2"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: Set(displays)) == Set(displays))
+  }
+
+  @Test
   func `Malformed display rows or unknown Space IDs fall back`() {
     let monitorID = MonitorID(rawValue: 7), mapped = Self.observer(displayUUIDs: [monitorID: "DISPLAY-7"])
     #expect(SkyLightSpaceParser.displaySpaces(from: []) == [])

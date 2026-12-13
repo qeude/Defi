@@ -44,8 +44,9 @@ the animation WindowServer shows an exit surface in place of the window, and
 lists the window again about 140 ms after the animation ends. A write before
 that moment lands inside the exit surface, which then shows its last frame
 again: the window visibly bounces between both sizes. Defi therefore resizes
-the window once it is back, and draws nothing over the return, since its last
-picture shows the content as it was before fullscreen.
+the window once it is back, capturing a fresh post-exit picture at its live
+return frame so the overlay morphs it into its slot (and falling back to an
+unanimated resize when Screen Recording or capture is unavailable).
 
 Defi also reads the WindowServer's read-only Space type metadata, so it knows
 which displays show a native fullscreen Space and which windows live in one

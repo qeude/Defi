@@ -63,10 +63,11 @@ extension SkyLightSpaceObserver {
     }
     var fullscreen: Set<MonitorID> = []
     var matchedAnyDisplay = false
+    let sharedMainSpaceType = typeByDisplayUUID.count == 1 ? typeByDisplayUUID["MAIN"] : nil
     for displayID in displayIDs {
-      guard let uuid = displayUUID(displayID)?.uppercased(),
-        let type = typeByDisplayUUID[uuid]
-      else { continue }
+      let type = displayUUID(displayID).flatMap { typeByDisplayUUID[$0.uppercased()] }
+        ?? sharedMainSpaceType
+      guard let type else { continue }
       matchedAnyDisplay = true
       if type == fullscreenSpaceType { fullscreen.insert(displayID) }
     }
