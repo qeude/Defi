@@ -326,10 +326,10 @@ private func monitorsShowingFullscreenSurfaces(
     var display: CGDirectDisplayID = 0, count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,
       count == 1 else { return nil }
-    let surface = info.cgWindowLayer == 0
-      && info.cgWindowOwnerPID.map(processIDs.contains) == true
+    let coversDisplay = info.cgWindowLayer == 0
       && frame.integral == CGDisplayBounds(display).integral
-    return ids.contains(number) || surface ? MonitorID(rawValue: UInt64(display)) : nil
+    let surface = coversDisplay && info.cgWindowOwnerPID.map(processIDs.contains) == true
+    return (ids.contains(number) && coversDisplay) || surface ? MonitorID(rawValue: UInt64(display)) : nil
   })
 }
 
