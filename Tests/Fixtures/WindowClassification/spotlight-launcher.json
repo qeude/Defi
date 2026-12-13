@@ -1,0 +1,15 @@
+{
+  "disposition" : "ignored",
+  "reason" : "application-policy",
+  "window" : {
+    "appID" : "com.apple.Spotlight",
+    "closeButton" : true,
+    "fullScreenButton" : true,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "Spotlight",
+    "zoomButton" : true
+  }
+}

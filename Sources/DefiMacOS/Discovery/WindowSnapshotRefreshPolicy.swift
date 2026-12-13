@@ -243,7 +243,9 @@ func cgWindowDiscoveryClassification(
   if processIDsByWindowID[windowID] == record.processID,
     let window = windows.first(where: { $0.id == windowID && $0.processID == record.processID })
   {
-    if transientWindowIDs.contains(windowID) || window.isModal || window.role == kAXSheetRole {
+    if transientWindowIDs.contains(windowID) || window.isModal
+      || window.role == kAXSheetRole || window.subrole == kAXSheetRole
+    {
       return (.transient, nil)
     }
     return (window.floating ? .floating : .tiled, nil)
