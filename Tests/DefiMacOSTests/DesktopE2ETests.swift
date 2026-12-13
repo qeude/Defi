@@ -1319,8 +1319,8 @@ final class DesktopE2ETests: XCTestCase {
       Window(id: WindowID(rawValue: UInt64(index + 1)), appID: "test", title: "Vertical window \(index)",
         frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
     }
-    let workspaces = windows.map { window in
-      Workspace(id: WorkspaceID(rawValue: "vertical-\(window.id.rawValue)"),
+    let workspaces = windows.enumerated().map { index, window in
+      Workspace(id: WorkspaceID(rawValue: "vertical-\(index)"),
         columns: [Column(window: window.id, width: .fraction(0.5))])
     }
     func snapshot(_ active: Int) -> OverviewSnapshot {
