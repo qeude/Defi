@@ -12,6 +12,34 @@ private let frameCommitLogger = Logger(
 )
 
 extension SnapshotEngine {
+  func nativeFocusFlags(
+    targetMatched: Bool, isActivation: Bool, activation: UserInputTracker.ApplicationActivation?,
+    focusedWindowID: WindowID?, processIDs: [WindowID: pid_t], userInput: UserInputTracker.Snapshot
+  ) -> (changed: Bool, activation: Bool) {
+    let changed = targetMatched || isActivation
+    guard changed, let focusedWindowID else { return (changed, isActivation) }
+    func consumes(_ suppression: InternalFocusSuppression) -> Bool {
+      internalFocusSuppressionConsumesEvent(
+        suppression, suppressedWindowID: focusedWindowID,
+        latestFocusIntent: userInput.latestFocusIntent, applicationActivation: isActivation)
+    }
+    let suppressions = self.internalFocusSuppressions
+    // Activation can report the app's previous window before our target takes focus.
+    let siblingEcho = isActivation && suppressions.contains { id, suppression in
+      id != focusedWindowID && processIDs[id] == activation?.processID && consumes(suppression)
+    }
+    if siblingEcho || suppressions[focusedWindowID].map(consumes) == true {
+      if let activation {
+        frameCoordinator.recordTrace("native-activation-retired reason=internal-focus-echo target=\(focusedWindowID.rawValue)")
+        userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
+      }
+      return (false, false)
+    }
+    if suppressions[focusedWindowID] != nil {
+      withLockedStorage { _ = $0.internalFocusSuppressions.removeValue(forKey: focusedWindowID) }
+    }
+    return (true, isActivation)
+  }
 
   public func accessibilityTrusted(prompt: Bool) -> Bool {
     let options =
@@ -931,7 +959,7 @@ extension SnapshotEngine {
     let currentActivation = userInputTracker.pendingApplicationActivation(
       frontmostProcessID: frontmostProcessID
     )
-    var nativeFocusIsApplicationActivation = activation != nil
+    let isActivation = activation != nil
       && activation == currentActivation
       && focusedProcessID == activation?.processID
     let nativeFocusTargetMatched = nativeFocusEventMatchesTarget(
@@ -940,40 +968,10 @@ extension SnapshotEngine {
       hasUnknownEventProcess: self.nativeFocusEventHasUnknownProcess,
       focusedProcessID: focusedProcessID
     )
-    // Activation can report the app's previous window before our target takes focus.
-    if nativeFocusIsApplicationActivation, let activation, let focusedWindowID,
-      self.internalFocusSuppressions.contains(where: { id, suppression in
-        id != focusedWindowID && nextProcessIDs[id] == activation.processID
-          && userInput.latestEventTimestamp <= suppression.maximumInputTimestamp
-      })
-    {
-      nativeFocusIsApplicationActivation = false
-      userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
-    }
-    var nativeFocusChanged = nativeFocusTargetMatched || nativeFocusIsApplicationActivation
-    if nativeFocusChanged,
-      let focusedWindowID,
-      let suppression = self.internalFocusSuppressions[focusedWindowID]
-    {
-      if internalFocusSuppressionConsumesEvent(
-        suppression,
-        suppressedWindowID: focusedWindowID,
-        latestFocusIntent: userInput.latestFocusIntent,
-        applicationActivation: nativeFocusIsApplicationActivation
-      ) {
-        nativeFocusChanged = false
-        nativeFocusIsApplicationActivation = false
-        // Retire our own activation echo now; it must not reappear after suppression expires.
-        if let activation {
-          frameCoordinator.recordTrace("native-activation-retired reason=internal-focus-echo target=\(focusedWindowID.rawValue)")
-          userInputTracker.consumeApplicationActivation(
-            processID: activation.processID, at: activation.timestamp
-          )
-        }
-      } else {
-        withLockedStorage { _ = $0.internalFocusSuppressions.removeValue(forKey: focusedWindowID) }
-      }
-    }
+    let (nativeFocusChanged, nativeFocusIsApplicationActivation) = nativeFocusFlags(
+      targetMatched: nativeFocusTargetMatched, isActivation: isActivation,
+      activation: activation, focusedWindowID: focusedWindowID, processIDs: nextProcessIDs, userInput: userInput
+    )
     if !nativeFocusEventShouldRemainPending(
       eventPending: self.nativeFocusEventPending,
       targetMatched: nativeFocusTargetMatched,

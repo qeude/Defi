@@ -9,8 +9,8 @@ import Testing
 
 @Suite(.serialized)
 struct FocusMutationTests {
-  @Test(arguments: [false, true])
-  func activationCanRestoreThePreviousWindowOnAnotherDisplay(restoresPrevious: Bool) {
+  @Test(arguments: [(false, false), (true, false), (true, true)])
+  func activationCanRestoreThePreviousWindowOnAnotherDisplay(restoresPrevious: Bool, raiseFails: Bool) {
     let display = Rect(x: 1200, y: 0, width: 1200, height: 800)
     var target = request(-71)
     target.targetDisplay = display
@@ -21,23 +21,24 @@ struct FocusMutationTests {
       setMain: { _ in selected.withLock { $0 = true }; return .success },
       raise: { element in
         raises.withLock { $0 += 1 }
+        if raiseFails { return .cannotComplete }
         selected.withLock { $0 = CFEqual(element, target.element) }
         return .success
       },
       applicationIsActive: { _ in false },
       awaitFrontmostProcess: { _, frame, _ in
-        #expect(frame == display)
-      },
-      prepareActivation: { { _ in
+        #expect(frame == nil)
         if restoresPrevious { selected.withLock { $0 = false } }
-        return .success
-      } },
+      },
+      prepareActivation: { { _ in .success } },
       withTimeout: { _, _, perform in perform() }
     ))
-    writer.submit(target) { completion in #expect(completion.result == .completed) }
+    writer.submit(target) { completion in
+      #expect(completion.result == (raiseFails ? .failedAfterMutation : .completed))
+    }
     writer.queue.sync {}
-    #expect(selected.withLock { $0 })
-    #expect(raises.withLock { $0 } == (restoresPrevious ? 1 : 0))
+    #expect(selected.withLock { $0 } == !raiseFails)
+    #expect(raises.withLock { $0 } == (raiseFails ? 2 : restoresPrevious ? 1 : 0))
   }
 
   private enum Gap: String, CaseIterable {

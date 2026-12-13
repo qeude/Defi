@@ -24,8 +24,11 @@ read and never reuses a previous window.
 
 An app can restore its previous window during activation even when setting
 AXMain succeeded. For a specific window selection, Defi checks focus again
-after the app comes forward on the target display. Without newer input, an
-activation reporting another window of that app cannot redirect the command.
+after the app comes forward on any display. Waiting for the target display
+can stall until timeout when the target itself needs a corrective raise.
+Only ordering floating windows requires waiting for the target display.
+Without newer focus intent, an activation reporting another window of that
+app cannot redirect the command.
 
 Defi suppresses an activation that matches its own focus request while that
 write is outstanding or has failed; only a click on that window lifts the

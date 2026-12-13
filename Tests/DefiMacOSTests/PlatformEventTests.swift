@@ -62,6 +62,28 @@ struct PlatformEventTests {
   }
 
   @Test
+  func siblingActivationCannotRestoreFocusWithoutNewFocusIntent() {
+    let engine = makeEngine()
+    let target = WindowID(rawValue: 1), sibling = WindowID(rawValue: 2)
+    engine.internalFocusSuppressions[target] = InternalFocusSuppression(
+      requestID: 1, deadline: 30, maximumInputTimestamp: 10, completedAt: 12)
+    let tracker = engine.userInputTracker
+    func flags(at timestamp: TimeInterval) -> (Bool, Bool) {
+      tracker.recordApplicationActivation(processID: 20, at: timestamp)
+      return engine.nativeFocusFlags(
+        targetMatched: true, isActivation: true, activation: tracker.snapshot.applicationActivation,
+        focusedWindowID: sibling, processIDs: [target: 20, sibling: 20], userInput: tracker.snapshot)
+    }
+    #expect(flags(at: 10.5) == (false, false))
+    tracker.record(timestamp: 11, focusIntent: .keyboard)
+    tracker.record(timestamp: 13, typing: true)
+    #expect(flags(at: 13.5) == (false, false))
+    #expect(tracker.snapshot.applicationActivation == nil)
+    tracker.record(timestamp: 14, focusIntent: .mouse(windowID: sibling))
+    #expect(flags(at: 14.5) == (true, true))
+  }
+
+  @Test
   func activationOnlyQueriesFrontmostForLiveIntentAndRejectsSupersededReads() {
     let tracker = UserInputTracker()
     var queries = 0

@@ -30,8 +30,7 @@ struct AXFocusOperations: @unchecked Sendable {
   }
   /// Activation returns before the app orders its windows forward, and a window raised before
   /// that lands under them; waits, at most a quarter second, until the app's window is in front.
-  /// Only the target's display counts: a window in front on another display, or one of Defi's own
-  /// panels, never holds the raise.
+  /// A display limits the check to that display. Defi panels never count.
   var awaitFrontmostProcess: (pid_t, Rect?, () -> Bool) -> Void = { processID, display, isCurrent in
     let deadline = ProcessInfo.processInfo.systemUptime + 0.25
     let ownProcessID = getpid()

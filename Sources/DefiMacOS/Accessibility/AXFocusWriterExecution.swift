@@ -117,7 +117,9 @@ extension AXFocusWriter {
         var foreground = request.foregroundWindowElements
         let verifySelection = activationAttempted && request.selectsSpecificWindow
         if activationAttempted, request.selectsSpecificWindow || !foreground.isEmpty {
-          operations.awaitFrontmostProcess(request.processID, request.targetDisplay) {
+          // Activation may bring a sibling forward elsewhere. Only floating windows need local ordering.
+          let display = foreground.isEmpty ? nil : request.targetDisplay
+          operations.awaitFrontmostProcess(request.processID, display) {
             isCurrent(queued) && inputGuardIsCurrent(request)
           }
         }
