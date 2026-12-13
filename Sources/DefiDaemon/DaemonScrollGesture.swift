@@ -2,6 +2,7 @@ import DefiCore
 import DefiMacOS
 import DefiModel
 import DefiRuntime
+import DefiUI
 import Foundation
 
 /// A scroll gesture moving one monitor's strip (sideways) or workspace stack (vertical),
@@ -10,6 +11,7 @@ import Foundation
 struct ScrollPan {
   let id: UInt64
   let vertical: Bool
+  let fullscreenStep: Bool
   let monitorID: MonitorID
   let workspaceID: WorkspaceID
   let viewport: Rect
@@ -22,9 +24,9 @@ struct ScrollPan {
   /// Sideways: the resting offset, and the strip width offsets are measured in.
   let rest: Double
   let stripWidth: Double
-  /// Vertical: the workspace index the gesture started on, and the height of one step.
-  let workspaceHeight: Double
-  /// Vertical: how many workspaces up (negative) or down it may reach.
+  /// Vertical, or a fullscreen single-step swipe: the distance of one step.
+  let stepSize: Double
+  /// Vertical, or a fullscreen single-step swipe: how many steps back (negative) or forward (positive) it may reach.
   let steps: ClosedRange<Int>
 
   func shift(travel: Double) -> Double {
@@ -41,11 +43,27 @@ struct ScrollPan {
     return min(max(velocity * scale * slope, -10_000), 10_000)
   }
 
-  /// Vertical: the workspace step a release lands on, Niri's projected position rounded to the
-  /// nearest workspace in reach.
+  /// Vertical, or a fullscreen single-step swipe: the step a release lands on, rounded to the
+  /// nearest step in reach.
   func step(travel: Double, momentum: Double = 0) -> Int {
-    min(max(Int(((start + (travel + momentum) * scale) / -workspaceHeight).rounded()), steps.lowerBound),
+    min(max(Int(((start + (travel + momentum) * scale) / -stepSize).rounded()), steps.lowerBound),
       steps.upperBound)
+  }
+
+  /// Fullscreen single-step release: commits once past the threshold (matching the HUD and
+  /// haptic detent), or on a deliberate flick continuing in the swipe direction; slowing down
+  /// or pulling back below the threshold cancels.
+  func fullscreenReleaseStep(travel: Double, velocity: Double) -> Int {
+    let settled = step(travel: travel)
+    if settled != 0 { return settled }
+    let scaledTravel = travel * scale
+    let scaledVelocity = velocity * scale
+    guard scaledTravel * scaledVelocity > 0,
+      abs(scaledTravel) >= stepSize * 0.15,
+      abs(scaledVelocity) >= 450
+    else { return 0 }
+    let direction = scaledTravel < 0 ? 1 : -1
+    return min(max(direction, steps.lowerBound), steps.upperBound)
   }
 
   /// Sideways: where a release at `travel` settles, carrying on by `momentum` travel.
@@ -63,6 +81,8 @@ struct ScrollPan {
 
 /// How far a released flick carries, as seconds of its speed: Niri's deceleration (0.997/ms).
 let scrollPanProjection = -1 / (1_000 * log(0.997))
+/// One full step for a blind fullscreen swipe (commits at half this distance, 120 pts at speed 1).
+let fullscreenStepTravel = 240.0
 
 /// The display under the pointer when the gesture starts, as Niri's output under the cursor.
 func scrollPanMonitorID(at location: CGPoint, displays: [(MonitorID, Rect)]) -> MonitorID? {
@@ -91,9 +111,44 @@ extension Daemon {
 
   /// Another input took over: the windows show where they really are.
   func cancelScrollPan() {
-    guard scrollPan != nil else { return }
+    guard let pan = scrollPan else { return }
     scrollPan = nil
     platform.cancelScrollPan()
+    if pan.fullscreenStep { closeFullscreenSwipeHUD() }
+  }
+
+  private func closeFullscreenSwipeHUD() {
+    guard platform.simulatedBackend == nil else { return }
+    DispatchQueue.main.async { [self] in
+      fullscreenSwipeHUDController?.close()
+    }
+  }
+
+  private func fullscreenSwipeColumnTarget(
+    _ columnIndex: Int, direction: FullscreenSwipeTarget.Direction, in workspace: Workspace
+  ) -> FullscreenSwipeTarget? {
+    guard workspace.columns.indices.contains(columnIndex) else { return nil }
+    let column = workspace.columns[columnIndex]
+    let windowID = column.windows.indices.contains(column.focusedWindow)
+      ? column.windows[column.focusedWindow]
+      : column.windows.first
+    guard let windowID, let window = state.windows[windowID] else { return nil }
+    let fallback = window.title.isEmpty ? window.appID : window.title
+    return FullscreenSwipeTarget(
+      direction: direction,
+      label: fallback,
+      processID: window.processID,
+      isWorkspace: false
+    )
+  }
+
+  private func fullscreenSwipeWorkspaceTarget(
+    _ workspaceIndex: Int, direction: FullscreenSwipeTarget.Direction, in workspaces: [Workspace]
+  ) -> FullscreenSwipeTarget? {
+    guard workspaces.indices.contains(workspaceIndex) else { return nil }
+    let workspace = workspaces[workspaceIndex]
+    let label = workspace.name ?? "Workspace \(workspaceIndex + 1)"
+    return FullscreenSwipeTarget(direction: direction, label: label, isWorkspace: true)
   }
 
   private func beginScrollPan(_ id: UInt64, vertical: Bool, at location: CGPoint) {
@@ -114,6 +169,11 @@ extension Daemon {
       let index = monitor.workspaces.firstIndex(where: { $0.id == monitor.activeWorkspace })
     else { return }
     let workspace = monitor.workspaces[index]
+    let fullscreenStep = nativeFullscreenReturnTarget(
+      on: monitorID,
+      shownWindowIDs: platform.activeNativeFullscreenWindowIDs
+        .subtracting(platform.returnedNativeFullscreenWindowIDs),
+      state: state) != nil
     let stripWidth = scrollingStripWidth(
       workspace.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
     let tiled = workspace.columns.flatMap(\.windows)
@@ -122,8 +182,40 @@ extension Daemon {
       .subtracting(inactiveTabWindowIDs(workspace.columns))
     var neighbors: [WindowID: Rect] = [:]
     let resting: ClosedRange<Double>, scale: Double, dimension: Double, stiffness: Double
+    var stepSize = display.height
     var steps = 0...0
-    if vertical {
+    var negativeTarget: FullscreenSwipeTarget?
+    var positiveTarget: FullscreenSwipeTarget?
+    if fullscreenStep {
+      // A fullscreen Space hides the strip: step at most one column or workspace on release,
+      // sharing the distance threshold with the HUD and haptic detent (a forward flick also commits).
+      if vertical {
+        let lowest = max(index - 1, 0), highest = min(index + 1, monitor.workspaces.count - 1)
+        steps = (lowest - index)...(highest - index)
+        if lowest < index {
+          negativeTarget = fullscreenSwipeWorkspaceTarget(index - 1, direction: .up, in: monitor.workspaces)
+        }
+        if highest > index {
+          positiveTarget = fullscreenSwipeWorkspaceTarget(index + 1, direction: .down, in: monitor.workspaces)
+        }
+      } else {
+        guard !workspace.columns.isEmpty else { return }
+        let focused = workspace.focusedColumn
+        let lowest = max(focused - 1, 0), highest = min(focused + 1, workspace.columns.count - 1)
+        steps = (lowest - focused)...(highest - focused)
+        if lowest < focused {
+          negativeTarget = fullscreenSwipeColumnTarget(focused - 1, direction: .left, in: workspace)
+        }
+        if highest > focused {
+          positiveTarget = fullscreenSwipeColumnTarget(focused + 1, direction: .right, in: workspace)
+        }
+      }
+      resting = 0...0
+      scale = config.input.scrollGestureSpeed
+      stepSize = fullscreenStepTravel
+      dimension = vertical ? 0.05 * display.height : viewport.width
+      stiffness = vertical ? 0.5 : 0.55
+    } else if vertical {
       // Niri's switch: one workspace either way, past which a stiff rubber band holds.
       let height = display.height
       let lowest = max(index - 1, 0), highest = min(index + 1, monitor.workspaces.count - 1)
@@ -168,27 +260,46 @@ extension Daemon {
       dimension = viewport.width
       stiffness = 0.55
     }
-    let start = platform.beginScrollPan(id, viewport: viewport, vertical: vertical, moving: moving,
-      neighbors: neighbors, scale: scale, bounds: resting, dimension: dimension, stiffness: stiffness)
-    scrollPan = ScrollPan(id: id, vertical: vertical, monitorID: monitorID, workspaceID: workspace.id,
-      viewport: viewport, start: start ?? 0, scale: scale,
+    let start = fullscreenStep ? nil : platform.beginScrollPan(id, viewport: viewport, vertical: vertical,
+      moving: moving, neighbors: neighbors, scale: scale, bounds: resting, dimension: dimension,
+      stiffness: stiffness)
+    scrollPan = ScrollPan(id: id, vertical: vertical, fullscreenStep: fullscreenStep, monitorID: monitorID,
+      workspaceID: workspace.id, viewport: viewport, start: start ?? 0, scale: scale,
       bounds: ribbonPanBounds(resting, start: start ?? 0), dimension: dimension, stiffness: stiffness,
-      rest: workspace.targetScrollOffset, stripWidth: stripWidth, workspaceHeight: display.height,
-      steps: steps)
-    if let pan = scrollPan, config.input.haptics {
+      rest: workspace.targetScrollOffset, stripWidth: stripWidth, stepSize: stepSize, steps: steps)
+    if let pan = scrollPan, config.input.haptics || fullscreenStep {
       // The resting places, read once here: each frame of the gesture then only looks its landing up.
       let windows = tiled.compactMap { state.windows[$0] }, settings = state.layout
-      let snapped = vertical || !config.input.scrollGestureSnap ? nil
+      let snapped = vertical || fullscreenStep || !config.input.scrollGestureSnap ? nil
         : ScrollGestureSnapRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings,
           rest: pan.rest)
-      let free = vertical || config.input.scrollGestureSnap ? nil
+      let free = vertical || fullscreenStep || config.input.scrollGestureSnap ? nil
         : ScrollGestureFreeRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings)
-      platform.beginScrollPanDetents(id) { travel in
-        if vertical { return pan.step(travel: travel) }
-        let current = pan.rest - pan.shift(travel: travel) / pan.stripWidth
-        let projected = pan.rest - (pan.start + travel * pan.scale) / pan.stripWidth
-        return snapped?.landing(current: current) ?? free?.column(current: current, projected: projected)
+      var onTravel: (@MainActor @Sendable (Double) -> Void)?
+      if fullscreenStep, platform.simulatedBackend == nil {
+        let scale = pan.scale, stepSize = pan.stepSize, monitorID = pan.monitorID
+        onTravel = { @MainActor [weak self, negativeTarget, positiveTarget] travel in
+          guard let self, self.overviewController?.isOpen != true else { return }
+          let hudState = fullscreenSwipeHUDState(
+            travel: travel, scale: scale, stepSize: stepSize,
+            negative: negativeTarget, positive: positiveTarget)
+          let controller = self.fullscreenSwipeHUDController ?? FullscreenSwipeHUDController()
+          self.fullscreenSwipeHUDController = controller
+          controller.update(hudState, on: monitorID)
+        }
       }
+      platform.beginScrollPanDetents(
+        id,
+        haptics: config.input.haptics,
+        strongHaptics: fullscreenStep,
+        landing: { travel in
+          if vertical || pan.fullscreenStep { return pan.step(travel: travel) }
+          let current = pan.rest - pan.shift(travel: travel) / pan.stripWidth
+          let projected = pan.rest - (pan.start + travel * pan.scale) / pan.stripWidth
+          return snapped?.landing(current: current) ?? free?.column(current: current, projected: projected)
+        },
+        onTravel: onTravel
+      )
     }
     platform.recordPerformanceTrace(
       "scroll-pan-begin id=\(id) vertical=\(vertical) monitor=\(monitorID.rawValue) overlay=\(start != nil)")
@@ -203,6 +314,29 @@ extension Daemon {
       let workspace = monitor.workspaces.first(where: { $0.id == pan.workspaceID })
     else {
       platform.cancelScrollPan()
+      if pan.fullscreenStep { closeFullscreenSwipeHUD() }
+      return
+    }
+    if pan.fullscreenStep {
+      let target = pan.fullscreenReleaseStep(travel: travel, velocity: velocity)
+      platform.recordPerformanceTrace(
+        "scroll-pan-end id=\(id) vertical=\(pan.vertical) fullscreenStep=\(target)")
+      platform.endScrollPan(velocity: 0, vertical: pan.vertical)
+      closeFullscreenSwipeHUD()
+      if target != 0 {
+        activeMonitorID = pan.monitorID
+        let command = pan.vertical
+          ? "focus-workspace \(target > 0 ? "down" : "up")"
+          : "focus-column \(target > 0 ? "right" : "left")"
+        _ = handle(command, inputTimestamp: timestamp)
+        // Start macOS's Space switch right away in parallel with AX unparking when switching workspaces.
+        if pan.vertical,
+          let selected = state.selectedWindowID(on: pan.monitorID),
+          !state.nativeFullscreenWindowIDs.contains(selected)
+        {
+          _ = platform.focus(selected, unlessUserInputAfter: timestamp)
+        }
+      }
       return
     }
     let shift = pan.shift(travel: travel)
