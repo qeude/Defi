@@ -508,7 +508,9 @@ final class OverviewView: NSView {
     }
     layer.setValue(selected, forKey: "selected")
     setFilterOpacity(layer, dimmed: filter.dimmedWindowIDs.contains(card.windowID))
-    guard let border = overviewWindowBorderAppearance(isSelected: selected, style: borderStyle, scale: scale) else {
+    guard let border = overviewWindowBorderAppearance(
+      isSelected: selected, isFloating: card.layer == .floating, style: borderStyle, scale: scale
+    ) else {
       layer.isHidden = true
       return
     }

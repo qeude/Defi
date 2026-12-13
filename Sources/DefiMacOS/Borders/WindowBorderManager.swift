@@ -224,6 +224,8 @@ final class WindowBorderManager {
     guard let style = lastPlan?.style else {
       return false
     }
+    let targetIsFloating = windowID.map { lastPlan?.floating.contains($0) == true } ?? false
+    let targetColor = style.activeColor(floating: targetIsFloating)
     if let previousActiveWindowID,
       let overlay = overlays[previousActiveWindowID],
       overlay.isVisible
@@ -231,7 +233,7 @@ final class WindowBorderManager {
       let canReuseForActive = (!style.inactiveEnabled && style.inactiveDim == 0) || previousActiveIsHidden
       let handoffFrame = plannedFrame ?? displayedFrame
       if canReuseForActive, style.enabled, style.width > 0,
-        windowBorderAlpha(of: style.activeColor) > 0,
+        windowBorderAlpha(of: targetColor) > 0,
         let windowID, let handoffFrame, overlays[windowID]?.isVisible != true
       {
         if let dormant = overlays.removeValue(forKey: windowID) {
@@ -243,6 +245,7 @@ final class WindowBorderManager {
         let sameFrame = previousActiveIsHidden && overlay.opacity > 0
           && (overlay.frame.map { framesMatch($0, handoffFrame) } ?? false)
         overlay.retarget(to: windowID, preservingBacking: true, keepingVisible: sameFrame)
+        if sameFrame { overlay.updateAppearance(to: targetColor) }
         overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
         overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
         overlays[previousActiveWindowID] = nil
@@ -267,7 +270,7 @@ final class WindowBorderManager {
     if let windowID { overlays[windowID]?.setDim(0, animated: false) }
     if !keptVisible, style.enabled,
       style.width > 0,
-      windowBorderAlpha(of: style.activeColor) > 0,
+      windowBorderAlpha(of: targetColor) > 0,
       let windowID,
       let displayedFrame
     {
@@ -287,7 +290,7 @@ final class WindowBorderManager {
         captureEnabled: style.captureEnabled,
         placement: style.placement
       )
-      overlay.prepareReveal(to: style.activeColor)
+      overlay.prepareReveal(to: targetColor)
     }
     compositorCommitPending = true
     return keptVisible
@@ -382,7 +385,7 @@ final class WindowBorderManager {
       let wasShown = overlay.isVisible
       var ringColor: UInt32?
       if isActive {
-        ringColor = plan.style.activeColor
+        ringColor = plan.style.activeColor(floating: plan.floating.contains(windowID))
       } else if inactiveWindowIDs.contains(windowID) {
         ringColor = plan.style.inactiveColor
       }

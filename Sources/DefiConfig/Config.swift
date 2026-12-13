@@ -200,6 +200,11 @@ public struct Config: Equatable, Sendable {
     guard parseBorderColor(decorations.borders.color) != nil else {
       throw ConfigError.invalidValue("decorations.borders.color")
     }
+    if let floatingColor = decorations.borders.floatingColor,
+      parseBorderColor(floatingColor) == nil
+    {
+      throw ConfigError.invalidValue("decorations.borders.floating_color")
+    }
     guard parseBorderColor(decorations.borders.inactiveColor) != nil else {
       throw ConfigError.invalidValue("decorations.borders.inactive_color")
     }

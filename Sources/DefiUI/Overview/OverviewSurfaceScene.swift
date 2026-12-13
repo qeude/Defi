@@ -151,7 +151,8 @@ final class OverviewSurfaceScene {
     ring?.layer.removeFromSuperlayer()
     ring = nil
     guard let borderStyle, let id = focusedWindowID, let (_, item, source, _) = entries.first(where: { $0.0 == id }),
-      let ringLayer = overviewFocusRingLayer(size: source.size, style: borderStyle, cornerRadius: cornerRadius)
+      let ringLayer = overviewFocusRingLayer(size: source.size, isFloating: floatingWindowIDs.contains(id),
+        style: borderStyle, cornerRadius: cornerRadius)
     else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -407,8 +408,12 @@ func overviewDimLayer(size: CGSize) -> CALayer {
 
 /// The desktop's focus ring around a zoom card of `size`, scaled with it; nil without a ring.
 /// It sits beside the card, which clips, so an outside ring is not cut off.
-func overviewFocusRingLayer(size: CGSize, style: WindowBorderStyle, cornerRadius: CGFloat) -> CALayer? {
-  guard let appearance = overviewWindowBorderAppearance(isSelected: true, style: style, scale: 1) else { return nil }
+func overviewFocusRingLayer(
+  size: CGSize, isFloating: Bool = false, style: WindowBorderStyle, cornerRadius: CGFloat
+) -> CALayer? {
+  guard let appearance = overviewWindowBorderAppearance(
+    isSelected: true, isFloating: isFloating, style: style, scale: 1
+  ) else { return nil }
   let holder = CALayer()
   holder.name = "ring"
   holder.anchorPoint = .zero

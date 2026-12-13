@@ -1162,7 +1162,7 @@ sharing one app or window normally does not include Defi's overlay.
 
 ## `[decorations.borders]`
 
-Borders around visible tiled windows, and the dim over unfocused ones.
+Borders around visible windows, and the dim over unfocused ones.
 
 ```toml
 [decorations.borders]
@@ -1178,9 +1178,10 @@ placement = "outside"
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
-| `enabled` | `true` | boolean | Draws a border around the focused tiled window. |
+| `enabled` | `true` | boolean | Draws a border around the focused window. |
 | `width` | `4` | `0` to `64` | Border width, in points. |
 | `color` | `"#FF7FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Focused-window border color. |
+| `floating_color` | `color` | `#AARRGGBB` or `0xAARRGGBB` | Focused floating-window border color. Unset follows `color`; `#00000000` hides the ring. |
 | `inactive_enabled` | `false` | boolean | Also draws borders around the other visible tiled windows. |
 | `inactive_color` | `"#667FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
 | `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one by this much; `0` turns it off. Works with borders off. |
@@ -1190,9 +1191,9 @@ placement = "outside"
 Colors take exactly eight hex digits, alpha first, then red, green, and blue, in
 either case.
 
-With Increase Contrast on in Accessibility › Display, the focused-window border
-is drawn opaque and a nonzero `inactive_dim` is at least `0.3`; the Overview's
-selection ring follows. Width and layout do not change.
+With Increase Contrast on in Accessibility › Display, both focused-window border
+colors are drawn opaque and a nonzero `inactive_dim` is at least `0.3`; the
+Overview's selection ring follows. Width and layout do not change.
 
 With `placement = "outside"`, every tiled window reserves one border width on
 each side, drawn or not, and gaps start at the border's outer edge. With
@@ -1200,7 +1201,9 @@ each side, drawn or not, and gaps start at the border's outer edge. With
 windows sit 8 points apart. Two 50% columns still fill the monitor exactly. With
 `"inside"`, the border covers the window's edge and takes no space.
 
-Parked, inactive-workspace, and floating windows never get borders or the dim.
+Parked and inactive-workspace windows never get borders or the dim. On the
+desktop, floating windows get only the focused-window ring, never unfocused
+borders or the dim.
 Borders and the dim ignore clicks and, with `capture_enabled = false`, need no Screen Recording
 permission.
 

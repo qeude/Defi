@@ -89,7 +89,8 @@ final class OverviewPreviewClosingScene {
       }
       layer.addSublayer(item)
       if card.windowID == focusedWindowID, let borderStyle,
-        let ringLayer = overviewFocusRingLayer(size: source.size, style: borderStyle, cornerRadius: self.cornerRadius) {
+        let ringLayer = overviewFocusRingLayer(size: source.size, isFloating: floatingWindowIDs.contains(card.windowID),
+          style: borderStyle, cornerRadius: self.cornerRadius) {
         ringLayer.position = source.origin
         ringLayer.opacity = 0
         layer.addSublayer(ringLayer)
