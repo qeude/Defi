@@ -317,7 +317,7 @@ extension SnapshotEngine {
           knownWindowIDs: incrementalCGWindowKnownIDs(
             managedWindowIDs: Set(elements.keys),
             fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
-              .union(self.companionFullscreenWindowIDs),
+              .union(self.companionFullscreenHostByCompanionID.keys),
             hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
           ),
           trackedFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
@@ -441,8 +441,16 @@ extension SnapshotEngine {
       monitors: monitors,
       spaceObserver: .live
     )
-    self.companionFullscreenWindowIDs = detectedCompanionWindowIDs
+    let activeCompanionIDs = detectedCompanionWindowIDs
       .union(companionFullscreenIDs.intersection(cgRecordIDs))
+    self.companionFullscreenHostByCompanionID = resolvedCompanionFullscreenHosts(
+      activeCompanionIDs: activeCompanionIDs,
+      previous: self.companionFullscreenHostByCompanionID,
+      cgWindows: fullscreenCGWindows,
+      windows: windows,
+      lastFocusedWindowByProcess: self.lastFocusedWindowByProcess
+    )
+    let companionHostWindowIDs = Set(self.companionFullscreenHostByCompanionID.values)
     let detectedNativeFullscreenProcessIDs = nativeFullscreenProcessIDs(
       cgWindows: fullscreenCGWindows,
       monitors: monitors
@@ -451,10 +459,9 @@ extension SnapshotEngine {
       windows: windows,
       cgWindows: fullscreenCGWindows,
       monitors: monitors,
-      lastFocusedWindowByProcess: self.lastFocusedWindowByProcess,
-      additionalFullscreenProcessIDs: companionFullscreenProcessIDs,
-      previousFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+      lastFocusedWindowByProcess: self.lastFocusedWindowByProcess
     )
+    detectedNativeFullscreenWindowIDs.formUnion(companionHostWindowIDs)
     // Space metadata answers for known windows even while WindowServer lists no fullscreen surface.
     detectedNativeFullscreenWindowIDs.formUnion(
       spaceFullscreenCandidates.intersection(windows.map(\.id))
@@ -478,9 +485,6 @@ extension SnapshotEngine {
     )
     // While WebKit keeps a fullscreen companion window in a fullscreen Space, the host browser
     // window still on the desktop Space ("Click to Exit Full Screen") is not restored yet.
-    let companionHostWindowIDs = Set(self.nativeFullscreenProcessIDsByWindowID.compactMap {
-      companionFullscreenProcessIDs.contains($0.value) ? $0.key : nil
-    })
     let stabilizedNativeFullscreen = stabilizedNativeFullscreenWindowIDs(
       detectedWindowIDs: detectedNativeFullscreenWindowIDs,
       previousExitDeadlines: self.nativeFullscreenExitDeadlines,

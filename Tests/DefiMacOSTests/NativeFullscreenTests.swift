@@ -564,22 +564,38 @@ struct SkyLightSpaceObserverTests {
     )
     #expect(keptOnStartup.isEmpty)
 
-    // Focusing another managed window of the same process preserves the original fullscreen host.
+    // Focusing another managed window of the same process preserves the original companion-to-host
+    // binding, and only that host is exempted from restoration.
     let secondBrowserID = WindowID(rawValue: 8799)
     let secondBrowser = Window(
       id: secondBrowserID, appID: "com.apple.Safari",
       title: "Docs", frame: Rect(x: 1280, y: 25, width: 1270, height: 1344),
       processID: 42
     )
-    let preservedHost = nativeFullscreenWindowIDs(
+    let cgRecordsForHost = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8799, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Docs", frame: secondBrowser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: false),
+    ]
+    let initialHosts = resolvedCompanionFullscreenHosts(
+      activeCompanionIDs: [companionID],
+      previous: [:],
+      cgWindows: cgRecordsForHost,
       windows: [browser, secondBrowser],
-      cgWindows: [],
-      monitors: [monitor],
-      lastFocusedWindowByProcess: [42: secondBrowserID],
-      additionalFullscreenProcessIDs: [42],
-      previousFullscreenWindowIDs: [browserID]
+      lastFocusedWindowByProcess: [42: browserID]
     )
-    #expect(preservedHost == [browserID])
+    #expect(initialHosts == [companionID: browserID])
+    let preservedHosts = resolvedCompanionFullscreenHosts(
+      activeCompanionIDs: [companionID],
+      previous: initialHosts,
+      cgWindows: cgRecordsForHost,
+      windows: [browser, secondBrowser],
+      lastFocusedWindowByProcess: [42: secondBrowserID]
+    )
+    #expect(preservedHosts == [companionID: browserID])
 
     // While the off-Space companion window still lives in a fullscreen Space, its process stays
     // fullscreen even though the host browser window is visible on the desktop Space.

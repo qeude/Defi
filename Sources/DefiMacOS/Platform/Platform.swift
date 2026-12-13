@@ -262,9 +262,7 @@ package func nativeFullscreenWindowIDs(
   windows: [Window],
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot],
-  lastFocusedWindowByProcess: [pid_t: WindowID],
-  additionalFullscreenProcessIDs: Set<pid_t> = [],
-  previousFullscreenWindowIDs: Set<WindowID> = []
+  lastFocusedWindowByProcess: [pid_t: WindowID]
 ) -> Set<WindowID> {
   let physicalFrames = monitors.map(\.physicalFrame)
   guard !physicalFrames.isEmpty else { return [] }
@@ -299,23 +297,52 @@ package func nativeFullscreenWindowIDs(
   let fullscreenProcessIDs = nativeFullscreenProcessIDs(
     cgWindows: cgWindows,
     monitors: monitors
-  ).union(additionalFullscreenProcessIDs)
+  )
   for processID in fullscreenProcessIDs {
     let candidates = windowsByProcess[processID] ?? []
     let exactCandidates = candidates.filter {
       exactFullscreenSurfaceIDs.contains($0.id)
     }
-    let existingCandidates = candidates.filter {
-      previousFullscreenWindowIDs.contains($0.id)
-    }
     if !exactCandidates.isEmpty {
       result.formUnion(exactCandidates.map(\.id))
-    } else if !existingCandidates.isEmpty {
-      result.formUnion(existingCandidates.map(\.id))
     } else if let lastFocusedID = lastFocusedWindowByProcess[processID] {
       result.insert(lastFocusedID)
     } else if candidates.count == 1 {
       result.insert(candidates[0].id)
+    }
+  }
+  return result
+}
+
+/// Binds each active HTML5 fullscreen companion window to its originating host browser window,
+/// preserving existing bindings so focusing another window of the same browser (or returning an
+/// unrelated native-fullscreen window of that browser) never moves or blocks the wrong window.
+func resolvedCompanionFullscreenHosts(
+  activeCompanionIDs: Set<WindowID>,
+  previous: [WindowID: WindowID],
+  cgWindows: [CGWindowRecord],
+  windows: [Window],
+  lastFocusedWindowByProcess: [pid_t: WindowID]
+) -> [WindowID: WindowID] {
+  guard !activeCompanionIDs.isEmpty else { return [:] }
+  let liveWindowIDs = Set(windows.map(\.id))
+  var result: [WindowID: WindowID] = [:]
+  for (companionID, hostID) in previous
+  where activeCompanionIDs.contains(companionID) && liveWindowIDs.contains(hostID) {
+    result[companionID] = hostID
+  }
+  let processByCGID = Dictionary(
+    cgWindows.map { (WindowID(rawValue: UInt64($0.id)), $0.processID) },
+    uniquingKeysWith: { first, _ in first }
+  )
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  for companionID in activeCompanionIDs where result[companionID] == nil {
+    guard let processID = processByCGID[companionID] else { continue }
+    let processWindows = windowsByProcess[processID] ?? []
+    if let focusedID = lastFocusedWindowByProcess[processID], liveWindowIDs.contains(focusedID) {
+      result[companionID] = focusedID
+    } else if processWindows.count == 1 {
+      result[companionID] = processWindows[0].id
     }
   }
   return result

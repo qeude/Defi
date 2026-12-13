@@ -115,16 +115,21 @@ extension MacOSPlatform {
     // desktop Space while the video lives in a fullscreen companion window on another Space.
     // Probe and raise any AXFullScreen companion off the navigation actor; when none is exposed
     // (Safari WebKit), leave the desktop host alone so it does not cover the placeholder.
+    let targetCompanionIDs = Set(
+      snapshotEngine.companionFullscreenHostByCompanionID.compactMap {
+        $0.value == windowID ? $0.key : nil
+      }
+    )
     if activatesNativeFullscreen,
-      !snapshotEngine.companionFullscreenWindowIDs.isEmpty,
+      !targetCompanionIDs.isEmpty,
       let processID = processIDs[windowID] ?? snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID],
-      hasFullscreenCompanion(processID: processID, companionIDs: snapshotEngine.companionFullscreenWindowIDs)
+      hasFullscreenCompanion(processID: processID, companionIDs: targetCompanionIDs)
     {
       invalidateFocusRecovery(recoveringTo: nil, preservingCompletedSuppressions: true)
       activateFullscreenCompanionAsync(
         processID: processID,
         windowID: windowID,
-        companionIDs: snapshotEngine.companionFullscreenWindowIDs,
+        companionIDs: targetCompanionIDs,
         intentGeneration: focusRecoveryIntentGeneration,
         unlessUserInputAfter: maximumUserInputTimestamp,
         completion: completion
@@ -225,7 +230,7 @@ extension MacOSPlatform {
           return
         }
         let candidateRef = AssumedThreadSafe(candidate)
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           AXMessagingTimeoutAccess.shared.withTimeout(
             accessibilityReadTimeoutSeconds,
             elements: [candidateRef.value]
@@ -233,15 +238,19 @@ extension MacOSPlatform {
             _ = AXUIElementSetAttributeValue(candidateRef.value, kAXMainAttribute as CFString, kCFBooleanTrue)
             _ = AXUIElementPerformAction(candidateRef.value, kAXRaiseAction as CFString)
           }
-          let inputArrivedDuringWrite = maximumUserInputTimestamp.map {
-            userInputTracker.latestEventTimestamp > $0
-          } ?? false
-          guard !inputArrivedDuringWrite else {
-            NavigationActor.enqueue { completion?(.superseded) }
-            return
-          }
-          _ = NSRunningApplication(processIdentifier: processID)?.activate()
-          NavigationActor.enqueue {
+          NavigationActor.enqueue { [weak self] in
+            guard let self else {
+              completion?(.superseded)
+              return
+            }
+            let inputArrivedDuringWrite = maximumUserInputTimestamp.map {
+              userInputTracker.latestEventTimestamp > $0
+            } ?? false
+            guard self.focusRecoveryIntentGeneration == intentGeneration, !inputArrivedDuringWrite else {
+              completion?(.superseded)
+              return
+            }
+            _ = NSRunningApplication(processIdentifier: processID)?.activate()
             completion?(.completed)
           }
         }
