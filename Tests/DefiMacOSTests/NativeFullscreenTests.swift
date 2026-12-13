@@ -127,7 +127,7 @@ struct NativeFullscreenTests {
   }
 
   @NavigationActor @Test
-  func `Automatic focus write is skipped for fullscreen window`() {
+  func `Fullscreen skips automatic focus but honors explicit activation after layout`() {
     let windowID = WindowID(rawValue: 1), platform = MacOSPlatform()
     platform.updateNativeFullscreenWindowIDs([windowID])
     var result: NativeFocusResult?
@@ -139,9 +139,10 @@ struct NativeFullscreenTests {
     #expect(platform.nativeFullscreenActivationWindowID == WindowID(rawValue: 2))
 
     platform.nativeFullscreenActivationWindowID = windowID
+    platform.stageWindowBorderSelection(windowID, enqueuePresentation: false)
     result = nil
     // Past the fullscreen guard, an unobserved window fails on its missing AX element.
-    _ = platform.focus(windowID, completion: { result = $0 })
+    platform.apply([], focusWindowIDAfterCommit: windowID, focusCompletionAfterCommit: { result = $0 })
     #expect(result == .failed)
     #expect(platform.nativeFullscreenActivationWindowID == nil)
   }

@@ -59,13 +59,14 @@ extension MacOSPlatform {
       for (windowID, frame) in accepted { latestObservedFrames[windowID] = frame }
       if !accepted.isEmpty { acceptedFrameHandler?(accepted, positionsOnly ? Set(accepted.keys) : []) }
       if let focusWindowIDAfterCommit {
-        focusRequestIDAfterCommit?(focus(
+        let requestID = focus(
           focusWindowIDAfterCommit,
           unlessUserInputAfter: focusInputTimestampAfterCommit,
           cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
           cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
           completion: focusCompletionAfterCommit
-        ))
+        )
+        focusRequestIDAfterCommit?(requestID)
       }
       return
     }
@@ -353,14 +354,15 @@ extension MacOSPlatform {
     let focusIsClaimed: @Sendable () -> Bool = { focusClaim.withLock { $0 } }
     let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID, TimeInterval?) -> Void = {
       platform, targetWindowID, warpTimestamp in
-      focusRequestIDAfterCommit?(platform.focus(
+      let requestID = platform.focus(
         targetWindowID,
         unlessUserInputAfter: focusInputTimestampAfterCommit,
         cursorWarpUnlessPointerMovedAfter: warpTimestamp,
         cursorWarpPrefersTargetFrame: true,
         cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
         completion: focusCompletionAfterCommit
-      ))
+      )
+      focusRequestIDAfterCommit?(requestID)
     }
     let focusInputCurrent: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
       deferredFocusInputIsCurrent(
