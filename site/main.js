@@ -146,25 +146,62 @@ const WS = [
   ['build', '<path d="M14 6l4 4-9 9-4-4zM14 6l2-2 4 4-2 2"/>', [[.5], [.5]]],
   ['tools', '<path d="M5 19l7-7M14 5a4 4 0 0 0 5 5l-3 3-5-5zM5 5l4 4"/>', [[.8], [.33]]],
 ];
-$('[data-menu]').innerHTML = `<div class="x-mb"><span class="x-mb-ws">${WS.map(([n, d]) => `<i title="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg></i>`).join('')}<i class="empty">5</i></span><span class="x-mb-cols"><span></span><b></b></span><svg viewBox="0 0 20 14"><path d="M10 13l2.2-2.6a3 3 0 0 0-4.4 0zM4.5 7.3l1.6 1.8a5.5 5.5 0 0 1 7.8 0l1.6-1.8a8 8 0 0 0-11 0zM1 3.6l1.6 1.8a10.5 10.5 0 0 1 14.8 0L19 3.6a13 13 0 0 0-18 0z" fill="currentColor"/></svg></div><p class="x-mb-tags"><span>Your workspaces</span><span>Your place in the strip</span></p>`;
 {
-  const box = $('[data-menu]'), ws = [...box.querySelectorAll('.x-mb-ws i')], bars = box.querySelector('.x-mb-cols span'), frame = box.querySelector('.x-mb-cols b');
-  // Bars are as wide as their columns, the frame as wide as the screen; the frame scrolls to keep the focused column in.
   const U = 30, GAP = 2;
-  let w = 0, c = 1, view = 0;
+  const rowWidths = WS.map(([, , cols]) => Math.ceil(cols.reduce((a, [f]) => a + f, 0) * U) + 2);
+  const maxW = Math.max(...rowWidths), minW = Math.min(...rowWidths);
+  const rowsMarkup = WS.map(([, , cols], i) =>
+    `<div class="x-mb-row" style="width:${rowWidths[i]}px"><span>${cols.map(([f]) => `<i style="width:${f * U - GAP}px"></i>`).join('')}</span><b style="width:${U + 2}px"></b></div>`
+  ).join('');
+  $('[data-menu]').innerHTML = `<div class="x-mb"><span class="x-mb-ws"><b></b>${WS.map(([n, d]) => `<i title="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg></i>`).join('')}<i class="empty">5</i></span><span class="x-mb-cols" style="width:${maxW}px"><span class="x-mb-track">${rowsMarkup}</span></span><svg viewBox="0 0 20 14"><path d="M10 13l2.2-2.6a3 3 0 0 0-4.4 0zM4.5 7.3l1.6 1.8a5.5 5.5 0 0 1 7.8 0l1.6-1.8a8 8 0 0 0-11 0zM1 3.6l1.6 1.8a10.5 10.5 0 0 1 14.8 0L19 3.6a13 13 0 0 0-18 0z" fill="currentColor"/></svg></div><p class="x-mb-tags"><span>Your workspaces</span><span>Your place in the strip</span></p>`;
+
+  const box = $('[data-menu]'), mb = box.querySelector('.x-mb'), wsWrap = box.querySelector('.x-mb-ws'), ws = [...wsWrap.querySelectorAll('i')], wsHi = wsWrap.querySelector('b');
+  const track = box.querySelector('.x-mb-track'), rows = [...box.querySelectorAll('.x-mb-row')], [tagWs, tagCols] = box.querySelectorAll('.x-mb-tags span');
+  const fit = () => {
+    if (!box.clientWidth) return;
+    const z = Math.min(1.45, box.clientWidth / 270);
+    mb.style.zoom = z;
+    // Anchor each static arrow to the overlap midpoint of its item so it always points at it without moving text.
+    const colsRight = box.clientWidth - (16 + 16 + 12) * z;
+    const colsX = colsRight - (minW / 2) * z;
+    const wsX = colsRight - ((maxW + minW) / 2 + 12 + 66) * z;
+    tagCols.style.left = `${Math.min(colsX, box.clientWidth - tagCols.offsetWidth / 2 - 12)}px`;
+    tagWs.style.left = `${Math.max(wsX, tagWs.offsetWidth / 2 + 12)}px`;
+  };
+  fit();
+  new ResizeObserver(fit).observe(box);
+  // Each workspace keeps its own column bars, focus and scroll position; items stay right-aligned against Wi-Fi.
+  const state = WS.map(([, , cols], i) => {
+    const widths = cols.map(([f]) => f);
+    const lefts = widths.map((_, j) => widths.slice(0, j).reduce((a, b) => a + b, 0));
+    return { widths, lefts, rowW: rowWidths[i], c: i === 0 ? 1 : 0, view: 0, bars: [...rows[i].querySelectorAll('i')], frame: rows[i].querySelector('b') };
+  });
+  let w = 0;
+  const paintRow = i => {
+    const s = state[i];
+    s.view = Math.min(s.lefts[s.c], Math.max(s.view, s.lefts[s.c] + s.widths[s.c] - 1));
+    const seen = j => s.lefts[j] < s.view + 1 - .01 && s.lefts[j] + s.widths[j] > s.view + .01;
+    s.bars.forEach((el, j) => { el.className = j === s.c ? 'on' : seen(j) ? 'in' : ''; });
+    s.frame.style.transform = `translateX(${s.view * U}px)`;
+  };
   const paint = () => {
     ws.forEach((el, i) => el.classList.toggle('on', i === w));
-    const widths = WS[w][2].map(([f]) => f), lefts = widths.map((_, i) => widths.slice(0, i).reduce((a, b) => a + b, 0));
-    view = Math.min(lefts[c], Math.max(view, lefts[c] + widths[c] - 1));
-    const seen = i => lefts[i] < view + 1 - .01 && lefts[i] + widths[i] > view + .01;
-    bars.innerHTML = widths.map((f, i) => `<i class="${i === c ? 'on' : seen(i) ? 'in' : ''}" style="width:${f * U - GAP}px"></i>`).join('');
-    frame.style.cssText = `left:${view * U - 2}px;width:${U + 2}px`;
+    wsWrap.style.transform = `translateX(${maxW - state[w].rowW}px)`;
+    wsHi.style.transform = `translateX(${w * 27}px)`;
+    track.style.transform = `translateY(${-w * 21}px)`;
+    rows.forEach((el, i) => el.classList.toggle('on', i === w));
+    paintRow(w);
   };
+  state.forEach((_, i) => paintRow(i));
   paint();
   if (anim) {
     let t = 0, n = 0;
     // Three column moves, then a workspace switch.
-    const step = () => { if (++n % 4) c = (c + 1) % WS[w][2].length; else { w = (w + 1) % WS.length; c = 0; view = 0; } paint(); };
+    const step = () => {
+      if (++n % 4) state[w].c = (state[w].c + 1) % state[w].widths.length;
+      else w = (w + 1) % WS.length;
+      paint();
+    };
     new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(step, 1300); }, { threshold: .4 }).observe(box);
   }
 }
