@@ -262,7 +262,8 @@ package func nativeFullscreenWindowIDs(
   windows: [Window],
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot],
-  lastFocusedWindowByProcess: [pid_t: WindowID]
+  lastFocusedWindowByProcess: [pid_t: WindowID],
+  additionalFullscreenProcessIDs: Set<pid_t> = []
 ) -> Set<WindowID> {
   let physicalFrames = monitors.map(\.physicalFrame)
   guard !physicalFrames.isEmpty else { return [] }
@@ -297,7 +298,7 @@ package func nativeFullscreenWindowIDs(
   let fullscreenProcessIDs = nativeFullscreenProcessIDs(
     cgWindows: cgWindows,
     monitors: monitors
-  )
+  ).union(additionalFullscreenProcessIDs)
   for processID in fullscreenProcessIDs {
     let candidates = windowsByProcess[processID] ?? []
     let exactCandidates = candidates.filter {
