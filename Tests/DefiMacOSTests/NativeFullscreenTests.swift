@@ -509,6 +509,9 @@ struct SkyLightSpaceObserverTests {
     )
     #expect(observer.fullscreenDisplayIDs(among: [main, secondary], mainDisplayID: main) == [main])
     #expect(observer.fullscreenWindowIDs(among: [WindowID(rawValue: 1), WindowID(rawValue: 99)]) == [WindowID(rawValue: 1)])
+    // When Space IDs resolve but every spaceType lookup fails, return nil so callers fall back.
+    let missingTypes = Self.observer(types: [:], windowSpaces: [1: [6]])
+    #expect(missingTypes.fullscreenWindowIDs(among: [WindowID(rawValue: 1)]) == nil)
   }
 
   @Test
@@ -550,6 +553,33 @@ struct SkyLightSpaceObserverTests {
       fullscreenSpaceWindowIDs: [companionID]
     )
     #expect(keptWhenKnown.isEmpty)
+
+    // On startup or restart (empty previousWindowIDs), untitled fullscreen windows are kept.
+    let keptOnStartup = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(keptOnStartup.isEmpty)
+
+    // Focusing another managed window of the same process preserves the original fullscreen host.
+    let secondBrowserID = WindowID(rawValue: 8799)
+    let secondBrowser = Window(
+      id: secondBrowserID, appID: "com.apple.Safari",
+      title: "Docs", frame: Rect(x: 1280, y: 25, width: 1270, height: 1344),
+      processID: 42
+    )
+    let preservedHost = nativeFullscreenWindowIDs(
+      windows: [browser, secondBrowser],
+      cgWindows: [],
+      monitors: [monitor],
+      lastFocusedWindowByProcess: [42: secondBrowserID],
+      additionalFullscreenProcessIDs: [42],
+      previousFullscreenWindowIDs: [browserID]
+    )
+    #expect(preservedHost == [browserID])
 
     // While the off-Space companion window still lives in a fullscreen Space, its process stays
     // fullscreen even though the host browser window is visible on the desktop Space.

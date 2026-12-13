@@ -124,6 +124,7 @@ extension MacOSPlatform {
       activateFullscreenCompanionAsync(
         processID: processID,
         windowID: windowID,
+        companionIDs: snapshotEngine.companionFullscreenWindowIDs,
         intentGeneration: focusRecoveryIntentGeneration,
         unlessUserInputAfter: maximumUserInputTimestamp,
         completion: completion
@@ -170,10 +171,13 @@ extension MacOSPlatform {
   private func activateFullscreenCompanionAsync(
     processID: pid_t,
     windowID: WindowID,
+    companionIDs: Set<WindowID>,
     intentGeneration: UInt64,
     unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
   ) {
+    let windowIDProvider = self.windowIDProvider
+    let userInputTracker = self.userInputTracker
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let appElement = AXUIElementCreateApplication(processID)
       var matched: AXUIElement?
@@ -186,6 +190,9 @@ extension MacOSPlatform {
       }
       if listRead == .success, let axWindows = rawWindows as? [AXUIElement] {
         for candidate in axWindows {
+          guard let rawID = windowIDProvider.probedWindowID(for: candidate),
+            companionIDs.contains(WindowID(rawValue: UInt64(rawID)))
+          else { continue }
           var fsValue: CFTypeRef?
           let isFS = AXMessagingTimeoutAccess.shared.withTimeout(
             accessibilityReadTimeoutSeconds,
@@ -206,7 +213,7 @@ extension MacOSPlatform {
           return
         }
         let supersededByInput = maximumUserInputTimestamp.map {
-          self.userInputTracker.latestEventTimestamp > $0
+          userInputTracker.latestEventTimestamp > $0
         } ?? false
         guard self.focusRecoveryIntentGeneration == intentGeneration, !supersededByInput else {
           completion?(.superseded)
@@ -225,6 +232,13 @@ extension MacOSPlatform {
           ) {
             _ = AXUIElementSetAttributeValue(candidateRef.value, kAXMainAttribute as CFString, kCFBooleanTrue)
             _ = AXUIElementPerformAction(candidateRef.value, kAXRaiseAction as CFString)
+          }
+          let inputArrivedDuringWrite = maximumUserInputTimestamp.map {
+            userInputTracker.latestEventTimestamp > $0
+          } ?? false
+          guard !inputArrivedDuringWrite else {
+            NavigationActor.enqueue { completion?(.superseded) }
+            return
           }
           _ = NSRunningApplication(processIdentifier: processID)?.activate()
           NavigationActor.enqueue {

@@ -263,7 +263,8 @@ package func nativeFullscreenWindowIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot],
   lastFocusedWindowByProcess: [pid_t: WindowID],
-  additionalFullscreenProcessIDs: Set<pid_t> = []
+  additionalFullscreenProcessIDs: Set<pid_t> = [],
+  previousFullscreenWindowIDs: Set<WindowID> = []
 ) -> Set<WindowID> {
   let physicalFrames = monitors.map(\.physicalFrame)
   guard !physicalFrames.isEmpty else { return [] }
@@ -304,8 +305,13 @@ package func nativeFullscreenWindowIDs(
     let exactCandidates = candidates.filter {
       exactFullscreenSurfaceIDs.contains($0.id)
     }
+    let existingCandidates = candidates.filter {
+      previousFullscreenWindowIDs.contains($0.id)
+    }
     if !exactCandidates.isEmpty {
       result.formUnion(exactCandidates.map(\.id))
+    } else if !existingCandidates.isEmpty {
+      result.formUnion(existingCandidates.map(\.id))
     } else if let lastFocusedID = lastFocusedWindowByProcess[processID] {
       result.insert(lastFocusedID)
     } else if candidates.count == 1 {
@@ -324,6 +330,8 @@ func elementFullscreenCompanionWindowIDs(
   monitors: [MonitorSnapshot],
   fullscreenSpaceWindowIDs: Set<WindowID> = []
 ) -> Set<WindowID> {
+  // On startup or restart every window is unseen; do not drop ordinary untitled fullscreen windows.
+  guard !previousWindowIDs.isEmpty else { return [] }
   let physicalFrames = monitors.map(\.physicalFrame)
   let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
   return Set(windows.compactMap { window in

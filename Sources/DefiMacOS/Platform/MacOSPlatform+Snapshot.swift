@@ -452,7 +452,8 @@ extension SnapshotEngine {
       cgWindows: fullscreenCGWindows,
       monitors: monitors,
       lastFocusedWindowByProcess: self.lastFocusedWindowByProcess,
-      additionalFullscreenProcessIDs: companionFullscreenProcessIDs
+      additionalFullscreenProcessIDs: companionFullscreenProcessIDs,
+      previousFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
     )
     // Space metadata answers for known windows even while WindowServer lists no fullscreen surface.
     detectedNativeFullscreenWindowIDs.formUnion(

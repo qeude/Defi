@@ -84,19 +84,23 @@ extension SkyLightSpaceObserver {
     guard !windowIDs.isEmpty else { return [] }
     var fullscreen: Set<WindowID> = []
     var queriedAny = false
+    var queriedAnySpaceType = false
+    var resolvedAnySpaceType = false
     for windowID in windowIDs {
       guard let rawWindowID = UInt32(exactly: windowID.rawValue),
         let spaceIDs = spaceIDsForWindow(rawWindowID)
       else { continue }
       queriedAny = true
       for spaceID in spaceIDs {
+        queriedAnySpaceType = true
         guard let type = spaceType(spaceID) else { continue }
+        resolvedAnySpaceType = true
         guard type == fullscreenSpaceType else { continue }
         fullscreen.insert(windowID)
         break
       }
     }
-    return queriedAny ? fullscreen : nil
+    return queriedAny && (!queriedAnySpaceType || resolvedAnySpaceType) ? fullscreen : nil
   }
 }
 
