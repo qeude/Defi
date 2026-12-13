@@ -28,11 +28,13 @@ are secondary.
 3. Built for the Mac: a three-column bento of cards of different spans, each
    a title, one line, and an illustration that bleeds off the card's edge:
    120 fps (a window gliding with Defi's spring, drawn like a stroboscope),
-   Command-Tab, app rules (a capture of Settings › App Rules), the trackpad
-   swipe, the cheatsheet, an agent editing `config.toml`, the menu bar item, a
-   MacBook and a Studio Display each with its own layout. A small card says
-   Defi is MIT-licensed, and a grid of eight more features closes the section,
-   from drag to reorder to “Gone in one command”.
+   recent windows switcher (`⌃⌥⇥` with miniature window previews), app rules
+   (a capture of Settings › App Rules), the trackpad swipe, stacked and tabbed
+   columns (Defi's left icon rail toggling full-height tabs and vertical stacks),
+   an agent editing `config.toml`, the menu bar item, a MacBook and a Studio
+   Display each with its own layout. A small card says Defi is MIT-licensed,
+   and a grid of eight more features closes the section, from drag to reorder
+   and Scratchpad to “Gone in one command”.
 4. FAQ, “Fair questions”: answers open with a spring.
 5. Closing: “Always room for one more window”, the two install actions, then
    the footer over Defi's columns drawn as light, which rise as the page ends

@@ -127,7 +127,7 @@ Test Suite 'DefiCoreTests' started
 const DEFAULT_WIDTH = 0.8; // [layout] default_column_width
 // shortcut: Defi refuses a join when the stack would not fit the windows' minimum heights; three windows stand in for that limit.
 const MAX_STACK = 3;
-const col = (app, title, w, mess) => ({ w, wins: [{ app, title, mess }], focus: 0 });
+const col = (app, title, w, mess) => ({ w, wins: [{ app, title, mess }], focus: 0, tabbed: false });
 const workspace = cols => ({ focus: 0, scroll: 0, cols, floats: [], floatFocus: 0, layer: 'tiled' });
 const initialSpaces = () => [
   workspace([col('safari', 'GitHub — qeude/Defi', 0.66, [150, 64, 900, 600, 9]), col('ghostty', '~', 0.33, [700, 330, 560, 400, 6]), col('notes', 'Launch list', 0.5, [300, 230, 520, 480, 3]), col('mail', 'Inbox', 0.5, [830, 96, 560, 500, 4])]),
@@ -143,7 +143,7 @@ const KEYS = {
   KeyU: 'focus-workspace down', KeyI: 'focus-workspace up', PageDown: 'focus-workspace down', PageUp: 'focus-workspace up',
   Minus: 'cycle-width previous', Equal: 'cycle-width next', KeyR: 'cycle-width next', KeyF: 'maximize-column',
   Semicolon: 'join-window left', Quote: 'join-window right', Period: 'unjoin-windows', KeyV: 'toggle-floating',
-  KeyP: 'pin-column left', KeyS: 'toggle-scratchpad',
+  KeyW: 'toggle-column-tabbed-display', KeyP: 'pin-column left', KeyS: 'toggle-scratchpad',
   KeyC: 'center-column', BracketLeft: 'consume-or-expel-window left', BracketRight: 'consume-or-expel-window right',
   Tab: 'recent-windows next', Enter: 'activate-window',
 };
@@ -167,7 +167,7 @@ export const DEMO = ['ArrowRight', 'Semicolon', 'KeyK', 'KeyJ', 'Period', 'Minus
 // columns of sections; each row is a chord, its action, then its companion chord and action.
 const cheatsheet = [
   [
-    ['Columns', [['⌃⌥', '←', 'Column left', '⌃⌥⌘', 'Move column left'], ['⌃⌥', '→', 'Column right', '⌃⌥⌘', 'Move column right'], ['⌃⌥', '↖', 'First column', '⌃⌥⌘', 'Move column to first'], ['⌃⌥', '↘', 'Last column', '⌃⌥⌘', 'Move column to last'], ['⌃⌥', 'C', 'Center column'], ['⌃⌥', 'P', 'Pin column left', '⌃⌥⇧', 'Pin column right']]],
+    ['Columns', [['⌃⌥', '←', 'Column left', '⌃⌥⌘', 'Move column left'], ['⌃⌥', '→', 'Column right', '⌃⌥⌘', 'Move column right'], ['⌃⌥', '↖', 'First column', '⌃⌥⌘', 'Move column to first'], ['⌃⌥', '↘', 'Last column', '⌃⌥⌘', 'Move column to last'], ['⌃⌥', 'C', 'Center column'], ['⌃⌥', 'W', 'Tabs or stack'], ['⌃⌥', 'P', 'Pin column left', '⌃⌥⇧', 'Pin column right']]],
     ['Windows in a column', [['⌃⌥', '↑', 'Window up', '⌃⌥⌘', 'Move window up'], ['⌃⌥', '↓', 'Window down', '⌃⌥⌘', 'Move window down'], ['⌃⌥', '[', 'Join or leave stack left'], ['⌃⌥', ']', 'Join or leave stack right'], ['⌃⌥', '.', 'Unjoin'], ['⌃⌥', ';', 'Join left column'], ['⌃⌥', "'", 'Join right column']]],
   ],
   [
@@ -230,6 +230,8 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   let messy = !reducedMotion.matches; // Before Defi starts, the windows overlap as on any Mac.
   const els = new Map();
   const rows = new Map();
+  const rails = new Map();
+  const TAB_RESERVE = 24; // 20 pt rail + 4 pt gap, matching DefiCore's tabIndicatorReserve
   // The screen's pinned column and the scratchpad live outside every workspace; `outside` says when one holds the focus.
   let pin = null; // { column, side }
   const scratch = { wins: [], focus: 0, shown: false }; // wins: [{ win, frame }]
@@ -367,7 +369,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   const firstVisible = space => Math.max(0, layout(space).findIndex(f => f.x + f.w > space.scroll));
   const shownScroll = (space, frames) => (overview && space.ovOffset != null && frames[space.ovOffset] ? frames[space.ovOffset].x - GAP : space.scroll);
 
-  function place(win, frame, space, { z = '', delay = '', focused = false, floating = false, parent = rows.get(space) }) {
+  function place(win, frame, space, { z = '', delay = '', focused = false, floating = false, hidden = false, parent = rows.get(space) }) {
     const el = windowElement(win);
     if (el.parentElement !== parent) parent.append(el);
     win.frame = frame;
@@ -378,11 +380,49 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     el.style.transitionDelay = delay;
     el.classList.toggle('is-focused', focused);
     el.classList.toggle('is-floating', floating);
+    el.classList.toggle('is-tab-hidden', hidden);
+  }
+
+  // Defi's vertical tab rail left of a tabbed column: capsule with app icons, sliding disc, hover title, click to switch.
+  function placeRail(column, x, { focused, parent }) {
+    let rail = rails.get(column);
+    if (!rail) {
+      rail = document.createElement('div');
+      rail.className = 'tab-rail';
+      rail.addEventListener('click', event => {
+        const btn = event.target.closest('.tab-btn');
+        if (!btn) return;
+        event.stopPropagation();
+        const win = column.wins[Number(btn.dataset.i)];
+        if (!win) return;
+        closeMenu();
+        hideSheet(true);
+        focusWin(win);
+        onCommand(null, 'click');
+        render();
+      });
+      rails.set(column, rail);
+    }
+    if (rail.parentElement !== parent) parent.append(rail);
+    const sig = column.wins.map(w => `${w.app}:${w.title}`).join('|');
+    if (rail.dataset.sig !== sig) {
+      rail.dataset.sig = sig;
+      rail.innerHTML = `<i class="tab-disc" aria-hidden="true"></i>${column.wins.map((w, i) => `<button type="button" class="tab-btn" data-i="${i}" tabindex="-1" aria-label="${shownTitle(w.title)}">${appIcon(w.app)}<span class="tab-tip">${shownTitle(w.title)}</span></button>`).join('')}`;
+    }
+    const count = column.wins.length;
+    const h = 6 + count * 14 + Math.max(0, count - 1) * 4;
+    const y = Math.round(MENU + GAP + (USABLE - h) / 2);
+    rail.style.transform = `translate3d(${x}px,${y}px,0)`;
+    rail.style.height = `${h}px`;
+    rail.classList.toggle('is-focused', focused);
+    rail.querySelector('.tab-disc').style.transform = `translateY(${column.focus * 18}px)`;
+    rail.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('on', i === column.focus));
   }
 
   function render() {
     normalize();
     const tidying = root.classList.contains('is-tidying');
+    const activeRails = new Set();
     spaces.forEach((space, index) => {
       const row = rowFor(space);
       row.style.transform = `translate3d(0,${index * (overview ? OVERVIEW_ROW : H)}px,0)`;
@@ -391,11 +431,23 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
       if (focused) space.scroll = reveal(focused, space.scroll);
       const scroll = shownScroll(space, frames);
       const selected = !messy && index === active ? focusedWin(space) : null;
-      space.cols.forEach((column, i) => column.wins.forEach((win, k) => place(win,
-        messy ? { x: win.mess[0] + (W - MIN_W) / 2, y: win.mess[1] - index * H, w: win.mess[2], h: win.mess[3] } : stackFrame(frames[i].x - scroll + stripX(), frames[i].w, k, column.wins.length),
-        space,
-        { z: messy ? win.mess[4] : '', delay: tidying ? `${(index * 4 + i) * 45}ms` : '', focused: win === selected },
-      )));
+      space.cols.forEach((column, i) => {
+        const colX = frames[i].x - scroll + stripX();
+        const tabbed = column.tabbed && !messy;
+        const reserve = tabbed && !overview ? TAB_RESERVE : 0;
+        const winX = colX + reserve;
+        const winW = reserve ? Math.max(120, frames[i].w - reserve) : frames[i].w;
+        column.wins.forEach((win, k) => place(win,
+          messy ? { x: win.mess[0] + (W - MIN_W) / 2, y: win.mess[1] - index * H, w: win.mess[2], h: win.mess[3] }
+            : stackFrame(winX, winW, tabbed ? 0 : k, tabbed ? 1 : column.wins.length),
+          space,
+          { z: messy ? win.mess[4] : '', delay: tidying ? `${(index * 4 + i) * 45}ms` : '', focused: win === selected, hidden: tabbed && k !== column.focus },
+        ));
+        if (tabbed && !overview) {
+          activeRails.add(column);
+          placeRail(column, colX, { focused: index === active && !outside && space.layer === 'tiled' && i === space.focus, parent: row });
+        }
+      });
       // Floating windows keep their own frame above the columns.
       space.floats.forEach(({ win, frame }) => place(win, frame, space, { z: 20, focused: win === selected, floating: true }));
       // Columns wholly past the panel's edges, counted on the row's pills.
@@ -422,7 +474,21 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     if (pin) {
       const w = pinWidth();
       const x = pin.side === 'left' ? GAP : W - GAP - w;
-      pin.column.wins.forEach((win, k) => place(win, stackFrame(x, w, k, pin.column.wins.length), null, { z: 15, focused: win === current, parent: lift }));
+      const tabbed = pin.column.tabbed && !messy;
+      const reserve = tabbed && !overview ? TAB_RESERVE : 0;
+      const winX = x + reserve;
+      const winW = reserve ? Math.max(120, w - reserve) : w;
+      pin.column.wins.forEach((win, k) => place(win, stackFrame(winX, winW, tabbed ? 0 : k, tabbed ? 1 : pin.column.wins.length), null,
+        { z: 15, focused: win === current, hidden: tabbed && k !== pin.column.focus, parent: lift }));
+      if (tabbed && !overview) {
+        activeRails.add(pin.column);
+        placeRail(pin.column, x, { focused: outside === 'pin', parent: lift });
+      }
+    }
+    for (const [column, rail] of rails) {
+      if (activeRails.has(column)) continue;
+      rail.remove();
+      rails.delete(column);
     }
     // A parked scratchpad window waits above the screen, to drop in from the top.
     scratch.wins.forEach(({ win, frame }, i) => place(win, scratch.shown ? frame : { ...frame, y: -frame.h - 80 }, null,
@@ -464,7 +530,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   // A new column goes right after the focused one, at the default width.
   function insertColumn(space, win, w = DEFAULT_WIDTH) {
     const index = space.cols.length ? Math.min(space.focus + 1, space.cols.length) : 0;
-    space.cols.splice(index, 0, { w, wins: [win], focus: 0 });
+    space.cols.splice(index, 0, { w, wins: [win], focus: 0, tabbed: false });
     Object.assign(space, { focus: index, layer: 'tiled' });
   }
 
@@ -497,7 +563,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     };
     const join = step => {
       const into = space.cols[space.focus + step];
-      if (!column || !into || into.wins.length >= MAX_STACK) return;
+      if (!column || !into || (!into.tabbed && into.wins.length >= MAX_STACK)) return;
       const win = column.wins[column.focus];
       detach(space, win);
       into.wins.push(win);
@@ -577,6 +643,9 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
         if (scratch.shown) outside = 'scratch';
         break;
       }
+      case 'toggle-column-tabbed-display':
+        if (column && (onPin || space.layer !== 'floating')) column.tabbed = !column.tabbed;
+        break;
       case 'focus-window up': if (column) { tiled(); column.focus = Math.max(0, column.focus - 1); } break;
       case 'focus-window down': if (column) { tiled(); column.focus = Math.min(column.wins.length - 1, column.focus + 1); } break;
       case 'move-window up':
@@ -597,7 +666,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
         const win = column.wins[column.focus];
         detach(space, win);
         const at = space.cols.indexOf(column) + (left ? 0 : 1);
-        space.cols.splice(at, 0, { w: DEFAULT_WIDTH, wins: [win], focus: 0 });
+        space.cols.splice(at, 0, { w: DEFAULT_WIDTH, wins: [win], focus: 0, tabbed: false });
         space.focus = at;
         break;
       }
@@ -720,8 +789,9 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     }
     const n = switcher.list.length;
     switcher.index = (switcher.index + step + n) % n;
-    switcherPanel.innerHTML = switcher.list.map((win, i) => `<div class="rw${i === switcher.index ? ' on' : ''}">${appIcon(win.app)}<span>${shownTitle(win.title)}</span></div>`).join('');
+    switcherPanel.innerHTML = switcher.list.map((win, i) => `<div class="rw${i === switcher.index ? ' on' : ''}"><div class="rw-shot"><div class="rw-win">${windowMarkup(win)}</div>${appIcon(win.app)}</div><span>${shownTitle(win.title)}</span></div>`).join('');
     switcherPanel.classList.add('on');
+    switcherPanel.children[switcher.index]?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
   function closeSwitcher() {
     switcher = null;
@@ -792,7 +862,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     if (rel < 0.25) return { space, at: i, frames };
     if (rel > 0.75) return { space, at: i + 1, frames };
     const stack = space.cols[i];
-    const slot = stack.wins.filter(win => win.frame && win.frame.y + win.frame.h / 2 < y).length;
+    const slot = stack.tabbed ? stack.wins.length : stack.wins.filter(win => win.frame && win.frame.y + win.frame.h / 2 < y).length;
     return { space, column: stack, slot, frames, i };
   }
   function showIndicator(target) {
@@ -802,7 +872,8 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     if (target.column) {
       const f = target.frames[target.i];
       const wins = target.column.wins;
-      const y = target.slot < wins.length ? wins[target.slot].frame.y - GAP / 2 - BORDER : wins.at(-1).frame.y + wins.at(-1).frame.h + GAP / 2 + BORDER;
+      const shown = target.column.tabbed ? wins[target.column.focus] : null;
+      const y = shown ? shown.frame.y + shown.frame.h + GAP / 2 + BORDER : target.slot < wins.length ? wins[target.slot].frame.y - GAP / 2 - BORDER : wins.at(-1).frame.y + wins.at(-1).frame.h + GAP / 2 + BORDER;
       indicator.style.cssText = `left:${f.x - scroll}px;top:${y - 4}px;width:${f.w}px;height:9px`;
       indicator.className = 'ov-drop stack';
     } else {
@@ -864,7 +935,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
       } else {
         detach(source, win);
         const at = before ? target.space.cols.indexOf(before) : target.space.cols.length;
-        target.space.cols.splice(at, 0, { w: width, wins: [win], focus: 0 });
+        target.space.cols.splice(at, 0, { w: width, wins: [win], focus: 0, tabbed: false });
       }
       focusWin(win);
       onCommand(null, 'drop');

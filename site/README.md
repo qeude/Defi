@@ -37,8 +37,11 @@ GitHub Pages by `.github/workflows/site.yml`.
   an app's window on its workspace, and holding Control-Option shows the cheatsheet.
   Every built-in Control-Option shortcut drives it while it is on screen, with
   no click needed, following DefiCore: columns, stacks (`J`/`K`, join with `;`
-  and `'`, unjoin with `R`), floating windows (`\`, `,`, `.`), widths, workspaces
-  and 1–9; Shift moves. The monitor shortcuts do nothing, as on a single display.
+  and `'`, unjoin with `.`, consume/expel with `[` and `]`), tabbed columns
+  (`W`, with the clickable left icon rail), floating windows (`V`), scratchpad
+  (`S`), pinned columns (`P`), recent windows switcher (`Tab` with live window
+  previews), widths, workspaces and 1–9; Command moves. The monitor shortcuts
+  do nothing, as on a single display.
   In the Overview, plain arrows put the selected column at the row's left edge,
   the pills page a row by one column, cards drag into a stack or a new column,
   and Return or Escape close it.
