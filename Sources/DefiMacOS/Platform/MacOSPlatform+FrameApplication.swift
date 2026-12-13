@@ -896,8 +896,8 @@ extension MacOSPlatform {
   /// Once every full-screen window has left full screen, the borders on its display
   /// order again: the desktop slides back before the Space change
   /// lands, while the window's own frame events already come in.
-  /// Nothing covers the return: macOS animates it, and a picture of the window would show
-  /// its content as it was before full screen.
+  /// Frame application then captures a fresh post-exit picture at the live return frame
+  /// so the overlay morphs the window into its slot.
   func noteNativeFullscreenReturn() {
     guard !activeNativeFullscreenWindowIDs.isEmpty else { return }
     // One probe at a time; a request during it probes again with the newer state.

@@ -356,8 +356,22 @@ func elementFullscreenCompanions(
   }
   guard !candidates.isEmpty else { return ([], []) }
   let candidateIDs = Set(candidates.map { WindowID(rawValue: UInt64($0.id)) })
-  guard let inFullscreenSpace = spaceObserver.fullscreenWindowIDs(among: candidateIDs) else {
-    return ([], [])
+  let inFullscreenSpace: Set<WindowID>
+  if let spaceWindows = spaceObserver.fullscreenWindowIDs(among: candidateIDs) {
+    inFullscreenSpace = spaceWindows
+  } else {
+    // Public fallback when SkyLight Space metadata is unavailable: an off-Space untitled
+    // full-display layer-0 window whose process also owns another layer-0 window.
+    let processesWithSiblingWindow = Set(
+      cgWindows
+        .filter { $0.layer == 0 && !candidateIDs.contains(WindowID(rawValue: UInt64($0.id))) }
+        .map(\.processID)
+    )
+    inFullscreenSpace = Set(
+      candidates
+        .filter { !$0.isOnscreen && processesWithSiblingWindow.contains($0.processID) }
+        .map { WindowID(rawValue: UInt64($0.id)) }
+    )
   }
   var processIDs: Set<pid_t> = []
   var windowIDs: Set<WindowID> = []

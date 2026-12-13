@@ -49,7 +49,10 @@ struct SkyLightSpaceObserver: Sendable {
 
 extension SkyLightSpaceObserver {
   /// Displays whose current Space is native fullscreen, or `nil` when SkyLight cannot answer.
-  func fullscreenDisplayIDs(among displayIDs: Set<MonitorID>) -> Set<MonitorID>? {
+  func fullscreenDisplayIDs(
+    among displayIDs: Set<MonitorID>,
+    mainDisplayID: MonitorID = MonitorID(rawValue: UInt64(CGMainDisplayID()))
+  ) -> Set<MonitorID>? {
     guard let spaces = displaySpaces() else { return nil }
     var typeByDisplayUUID: [String: Int] = [:]
     for space in spaces {
@@ -63,9 +66,11 @@ extension SkyLightSpaceObserver {
     }
     var fullscreen: Set<MonitorID> = []
     var matchedAnyDisplay = false
-    let sharedMainSpaceType = typeByDisplayUUID.count == 1 ? typeByDisplayUUID["MAIN"] : nil
+    let mainRowType = typeByDisplayUUID["MAIN"]
+    let sharedMainSpaceType = typeByDisplayUUID.count == 1 ? mainRowType : nil
     for displayID in displayIDs {
       let type = displayUUID(displayID).flatMap { typeByDisplayUUID[$0.uppercased()] }
+        ?? (displayID == mainDisplayID ? mainRowType : nil)
         ?? sharedMainSpaceType
       guard let type else { continue }
       matchedAnyDisplay = true
@@ -74,35 +79,25 @@ extension SkyLightSpaceObserver {
     return matchedAnyDisplay ? fullscreen : nil
   }
 
-  /// Windows living in a native fullscreen Space, or `nil` when SkyLight cannot answer for one of them.
+  /// Windows living in a native fullscreen Space, or `nil` when SkyLight cannot answer at all.
   func fullscreenWindowIDs(among windowIDs: Set<WindowID>) -> Set<WindowID>? {
+    guard !windowIDs.isEmpty else { return [] }
     var fullscreen: Set<WindowID> = []
+    var queriedAny = false
     for windowID in windowIDs {
       guard let rawWindowID = UInt32(exactly: windowID.rawValue),
         let spaceIDs = spaceIDsForWindow(rawWindowID)
-      else { return nil }
+      else { continue }
+      queriedAny = true
       for spaceID in spaceIDs {
-        guard let type = spaceType(spaceID) else { return nil }
+        guard let type = spaceType(spaceID) else { continue }
         guard type == fullscreenSpaceType else { continue }
         fullscreen.insert(windowID)
         break
       }
     }
-    return fullscreen
+    return queriedAny ? fullscreen : nil
   }
-}
-
-/// Known windows that SkyLight places in a fullscreen Space, united with the public surface check.
-/// A window outside `knownWindowIDs` is never invented, and `nil` metadata leaves the result alone.
-func nativeFullscreenWindowIDsAddingFullscreenSpaces(
-  _ detected: Set<WindowID>,
-  among knownWindowIDs: Set<WindowID>,
-  spaceObserver: SkyLightSpaceObserver
-) -> Set<WindowID> {
-  guard let fullscreen = spaceObserver.fullscreenWindowIDs(among: knownWindowIDs) else {
-    return detected
-  }
-  return detected.union(fullscreen)
 }
 
 func activeDisplayIDs() -> Set<MonitorID> {

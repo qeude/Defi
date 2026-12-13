@@ -328,8 +328,8 @@ private func monitorsShowingFullscreenSurfaces(
       count == 1 else { return nil }
     let displayBounds = CGDisplayBounds(display)
     let matchesDisplaySize = info.cgWindowLayer == 0
-      && abs(frame.width - displayBounds.width) <= 1
-      && abs(frame.height - displayBounds.height) <= 1
+      && abs(frame.width - displayBounds.width) <= 2
+      && abs(frame.height - displayBounds.height) <= 2
     let coversDisplay = info.cgWindowLayer == 0
       && frame.integral == displayBounds.integral
     let surface = coversDisplay && info.cgWindowOwnerPID.map(processIDs.contains) == true

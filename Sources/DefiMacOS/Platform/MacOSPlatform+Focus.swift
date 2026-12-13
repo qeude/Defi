@@ -113,14 +113,15 @@ extension MacOSPlatform {
     }
     // HTML5 element fullscreen (such as Safari's WKFullScreenWindow) keeps the host window on the
     // desktop Space while the video lives in a fullscreen companion window on another Space.
-    // Raising the companion window (or activating the app without raising the desktop host) enters
-    // the fullscreen Space instead of staying on the desktop.
+    // Probe and raise any AXFullScreen companion off the navigation actor; when none is exposed
+    // (Safari WebKit), leave the desktop host alone so it does not cover the placeholder.
     if activatesNativeFullscreen,
       !snapshotEngine.companionFullscreenWindowIDs.isEmpty,
       let processID = processIDs[windowID] ?? snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID],
-      activateFullscreenCompanion(processID: processID, companionIDs: snapshotEngine.companionFullscreenWindowIDs)
+      hasFullscreenCompanion(processID: processID, companionIDs: snapshotEngine.companionFullscreenWindowIDs)
     {
-      completion?(.completed)
+      invalidateFocusRecovery(recoveringTo: nil, preservingCompletedSuppressions: true)
+      activateFullscreenCompanionAsync(processID: processID, windowID: windowID, completion: completion)
       return nil
     }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
@@ -148,32 +149,64 @@ extension MacOSPlatform {
     )
   }
 
-  /// Raises an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) on its
-  /// fullscreen Space instead of raising the desktop host window. When the app does not expose the
-  /// fullscreen companion in Accessibility (Safari WebKit), activating the app would only raise the
-  /// desktop "Click to Exit Full Screen" host window over our placeholder, so leave it alone.
-  private func activateFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
-    guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }),
-      descriptions.contains(where: { $0.cgWindowOwnerPID == processID })
-    else { return false }
-    let appElement = AXUIElementCreateApplication(processID)
-    var rawWindows: CFTypeRef?
-    if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows) == .success,
-      let axWindows = rawWindows as? [AXUIElement]
-    {
-      for candidate in axWindows {
-        var fsValue: CFTypeRef?
-        let isFS = AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue) == .success
-          && (fsValue as? Bool == true)
-        if isFS {
-          _ = AXUIElementSetAttributeValue(candidate, kAXMainAttribute as CFString, kCFBooleanTrue)
-          _ = AXUIElementPerformAction(candidate, kAXRaiseAction as CFString)
-          _ = NSRunningApplication(processIdentifier: processID)?.activate()
-          return true
+  private func hasFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
+    guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }) else {
+      return false
+    }
+    return descriptions.contains { $0.cgWindowOwnerPID == processID }
+  }
+
+  /// Probes and raises an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`)
+  /// off the navigation actor with bounded AX timeouts. When the app does not expose the companion
+  /// in Accessibility (Safari WebKit), leaves the desktop host alone so it does not cover the
+  /// placeholder, keeps the card selected, and reports `.completedWithoutMutation`.
+  private func activateFullscreenCompanionAsync(
+    processID: pid_t,
+    windowID: WindowID,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let appElement = AXUIElementCreateApplication(processID)
+      var raised = false
+      var rawWindows: CFTypeRef?
+      let listRead = AXMessagingTimeoutAccess.shared.withTimeout(
+        accessibilityReadTimeoutSeconds,
+        elements: [appElement]
+      ) {
+        AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
+      }
+      if listRead == .success, let axWindows = rawWindows as? [AXUIElement] {
+        for candidate in axWindows {
+          var fsValue: CFTypeRef?
+          let isFS = AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidate]
+          ) {
+            AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue)
+          } == .success && (fsValue as? Bool == true)
+          if isFS {
+            AXMessagingTimeoutAccess.shared.withTimeout(
+              accessibilityReadTimeoutSeconds,
+              elements: [candidate]
+            ) {
+              _ = AXUIElementSetAttributeValue(candidate, kAXMainAttribute as CFString, kCFBooleanTrue)
+              _ = AXUIElementPerformAction(candidate, kAXRaiseAction as CFString)
+            }
+            _ = NSRunningApplication(processIdentifier: processID)?.activate()
+            raised = true
+            break
+          }
+        }
+      }
+      NavigationActor.enqueue { [weak self] in
+        if raised {
+          completion?(.completed)
+        } else {
+          self?.enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
+          completion?(.completedWithoutMutation)
         }
       }
     }
-    return true
   }
 
   @discardableResult

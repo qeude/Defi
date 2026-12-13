@@ -496,22 +496,19 @@ struct SkyLightSpaceObserverTests {
   }
 
   @Test
-  func `Space metadata adds only known windows to fullscreen detection`() {
-    let known = WindowID(rawValue: 1), detected = WindowID(rawValue: 2), unmanaged = WindowID(rawValue: 3)
+  func `Main display row maps on two-display setups and partial window query failures do not void the set`() {
+    let main = MonitorID(rawValue: 1), secondary = MonitorID(rawValue: 2)
     let observer = Self.observer(
-      types: [6: fullscreenSpaceType, 7: 0],
-      windowSpaces: [1: [6], 2: [7], 3: [6]]
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "Main", currentSpaceType: fullscreenSpaceType, currentSpaceID: nil),
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-2", currentSpaceType: 0, currentSpaceID: nil),
+      ],
+      types: [6: fullscreenSpaceType],
+      displayUUIDs: [main: "DISPLAY-1", secondary: "DISPLAY-2"],
+      windowSpaces: [1: [6]]
     )
-
-    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
-      [detected], among: [known, detected], spaceObserver: observer
-    ) == [known, detected])
-    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
-      [], among: [unmanaged], spaceObserver: observer
-    ) == [unmanaged])
-    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
-      [detected], among: [known, detected], spaceObserver: Self.offline
-    ) == [detected])
+    #expect(observer.fullscreenDisplayIDs(among: [main, secondary], mainDisplayID: main) == [main])
+    #expect(observer.fullscreenWindowIDs(among: [WindowID(rawValue: 1), WindowID(rawValue: 99)]) == [WindowID(rawValue: 1)])
   }
 
   @Test
@@ -567,10 +564,22 @@ struct SkyLightSpaceObserverTests {
       cgWindows: cgRecords, monitors: [monitor], spaceObserver: observer
     )
     #expect(companions.processIDs == [42] && companions.windowIDs == [companionID])
+    // When SkyLight is unavailable, the public fallback still recognizes an off-Space untitled
+    // full-display layer-0 window whose process owns another window, while ignoring onscreen ones.
     let offlineCompanions = elementFullscreenCompanions(
       cgWindows: cgRecords, monitors: [monitor], spaceObserver: Self.offline
     )
-    #expect(offlineCompanions.processIDs.isEmpty && offlineCompanions.windowIDs.isEmpty)
+    #expect(offlineCompanions.processIDs == [42] && offlineCompanions.windowIDs == [companionID])
+    let onscreenOnly = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: true),
+    ]
+    let offlineOnscreen = elementFullscreenCompanions(
+      cgWindows: onscreenOnly, monitors: [monitor], spaceObserver: Self.offline
+    )
+    #expect(offlineOnscreen.processIDs.isEmpty && offlineOnscreen.windowIDs.isEmpty)
   }
 
   @Test

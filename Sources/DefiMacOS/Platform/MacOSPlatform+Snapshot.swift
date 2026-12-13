@@ -407,8 +407,19 @@ extension SnapshotEngine {
     let transientGeometryWindows = discovery.transientGeometryWindows
     let currentCGWindows = publicCGWindows()
     let fullscreenCGWindows = currentCGWindows ?? []
+    let onscreenCGWindowIDs = Set(
+      fullscreenCGWindows.filter(\.isOnscreen).map { WindowID(rawValue: UInt64($0.id)) }
+    )
+    let monitorPhysicalFrames = monitors.map(\.physicalFrame)
+    let spaceQueryWindowIDs = Set(
+      discovery.windows.compactMap { window -> WindowID? in
+        let plausibleFullscreen = !onscreenCGWindowIDs.contains(window.id)
+          || monitorPhysicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+        return plausibleFullscreen ? window.id : nil
+      }
+    )
     let spaceFullscreenCandidates = SkyLightSpaceObserver.live.fullscreenWindowIDs(
-      among: Set(discovery.windows.map(\.id))
+      among: spaceQueryWindowIDs
     ) ?? []
     let companionFullscreenIDs = elementFullscreenCompanionWindowIDs(
       windows: discovery.windows,
@@ -418,9 +429,6 @@ extension SnapshotEngine {
       fullscreenSpaceWindowIDs: spaceFullscreenCandidates
     )
     let cgRecordIDs = Set(fullscreenCGWindows.map { WindowID(rawValue: UInt64($0.id)) })
-    self.companionFullscreenWindowIDs = self.companionFullscreenWindowIDs
-      .union(companionFullscreenIDs)
-      .intersection(cgRecordIDs)
     let windows = companionFullscreenIDs.isEmpty
       ? discovery.windows
       : discovery.windows.filter { !companionFullscreenIDs.contains($0.id) }
