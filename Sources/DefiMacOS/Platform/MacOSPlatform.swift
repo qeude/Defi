@@ -343,10 +343,14 @@ public final class MacOSPlatform {
       let scale = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.scale ?? 2
       let selected = id == desiredSelectedWindowID
       let accent = RibbonProxyPresenter.borderStyle?.activeColor ?? 0
-      let key = "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)"
+      // The same picture and stamp the placeholder panel draws: the handoff is invisible.
+      let preview = nativeFullscreenPlaceholderPreview(for: id)
+      let key =
+        "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)|\(preview?.stamp ?? 0)"
       let image = nativeFullscreenPictures[id].flatMap { $0.key == key ? $0.image : nil }
         ?? nativeFullscreenPlaceholderImage(appID: window.appID, title: window.title,
-          size: CGSize(width: to.width, height: to.height), scale: scale, selected: selected, accentColor: accent)
+          size: CGSize(width: to.width, height: to.height), scale: scale, selected: selected, accentColor: accent,
+          preview: preview?.image)
       guard let image else { return nil }
       nativeFullscreenPictures[id] = (key, image)
       return RibbonProxyWindow(id: id, appID: window.appID, processID: 0,
