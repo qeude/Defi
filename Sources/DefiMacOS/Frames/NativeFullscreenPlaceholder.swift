@@ -667,7 +667,7 @@ private func drawPlaceholderSurface(_ context: CGContext, in bounds: CGRect) {
     radius: max(bounds.width, bounds.height) * 0.42)
 }
 
-/// A frosted pill over the backdrop: icon, title, status and, when selected, a keycap.
+/// Centered icon, title, status and, when selected, a Return keycap directly on the card surface.
 private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: String, in bounds: CGRect,
   selected: Bool) {
   let identity = placeholderAppIdentity(appID)
@@ -676,10 +676,10 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
   paragraph.alignment = .center
   paragraph.lineBreakMode = .byTruncatingTail
   let titleText = NSAttributedString(string: title.isEmpty ? identity.name : title, attributes: [
-    .font: NSFont.systemFont(ofSize: 16, weight: .semibold), .foregroundColor: NSColor.white,
+    .font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: NSColor.white,
     .paragraphStyle: paragraph,
   ])
-  let statusColor = NSColor.white.withAlphaComponent(0.72)
+  let statusColor = NSColor.white.withAlphaComponent(0.68)
   let statusText = NSAttributedString(string: "Full Screen", attributes: [
     .font: NSFont.systemFont(ofSize: 12), .foregroundColor: statusColor, .paragraphStyle: paragraph,
   ])
@@ -692,78 +692,32 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
       NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
         .applying(NSImage.SymbolConfiguration(paletteColors: [statusColor])))
 
-  let iconSide: CGFloat = 56
-  let horizontalPadding: CGFloat = 26, verticalPadding: CGFloat = 20
+  let iconSide: CGFloat = 72
   let keycapHeight: CGFloat = 24
-  let maximumPillWidth = max(min(bounds.width - 28, 420), 1)
-  let maximumPillHeight = max(bounds.height - 28, 1)
-  let maximumTextWidth = max(maximumPillWidth - 2 * horizontalPadding, 24)
+  let textWidth = max(min(bounds.width - 48, 420), 1)
   let titleSize = titleText.size(), statusSize = statusText.size()
   let symbolSize = symbol?.size ?? .zero
   let statusWidth = statusSize.width + (symbol == nil ? 0 : symbolSize.width + 6)
   let keyWidth = selected ? keyText.size().width + 22 : 0
-  let contentWidth = min(max(iconSide, min(titleSize.width, maximumTextWidth), statusWidth, keyWidth),
-    maximumTextWidth)
-  let pillWidth = min(contentWidth + 2 * horizontalPadding, maximumPillWidth)
   let titleHeight = ceil(titleSize.height)
   let statusHeight = ceil(max(statusSize.height, symbolSize.height))
-  let pillHeight = min(verticalPadding * 2 + iconSide + 12 + titleHeight + 6 + statusHeight
-    + (selected ? 12 + keycapHeight : 0), maximumPillHeight)
-  let pillRect = CGRect(x: ((bounds.width - pillWidth) / 2).rounded(),
-    y: ((bounds.height - pillHeight) / 2).rounded(), width: pillWidth, height: pillHeight)
-  let pillRadius = min(20, pillHeight / 2)
-  let pill = CGPath(roundedRect: pillRect, cornerWidth: pillRadius, cornerHeight: pillRadius, transform: nil)
+  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + (selected ? 14 + keycapHeight : 0)
+  let pillRect = CGRect(x: ((bounds.width - textWidth) / 2).rounded(),
+    y: ((bounds.height - totalHeight) / 2).rounded(), width: textWidth, height: totalHeight)
 
   context.saveGState()
-  context.setShadow(offset: CGSize(width: 0, height: -6), blur: 22,
-    color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.32))
-  context.addPath(pill)
-  context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18))
-  context.fillPath()
-  context.restoreGState()
-
-  // The smoky base keeps white text crisp over a bright picture behind the glass.
-  context.addPath(pill)
-  context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.09))
-  context.fillPath()
-
-  context.saveGState()
-  context.addPath(pill)
-  context.clip()
-  drawVerticalGradient(context, in: pillRect, colors: [
-    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.05),
-    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0),
-  ])
-  context.restoreGState()
-
-  // Top-lit inner stroke: bright along the upper edge, fading toward the bottom.
-  context.saveGState()
-  context.addPath(pill)
-  context.setLineWidth(1)
-  context.replacePathWithStrokedPath()
-  context.clip()
-  drawVerticalGradient(context, in: pillRect, colors: [
-    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.24),
-    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.08),
-  ])
-  context.restoreGState()
-
-  context.saveGState()
-  context.addPath(pill)
-  context.clip()
-  let textWidth = max(pillWidth - 2 * horizontalPadding, 1)
-  var top = pillRect.maxY - verticalPadding
+  var top = pillRect.maxY
   let iconRect = CGRect(x: (pillRect.midX - iconSide / 2).rounded(), y: top - iconSide,
     width: iconSide, height: iconSide)
   if let icon {
     context.saveGState()
-    context.setShadow(offset: CGSize(width: 0, height: -3), blur: 10,
-      color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.36))
+    context.setShadow(offset: CGSize(width: 0, height: -4), blur: 12,
+      color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.4))
     icon.draw(in: iconRect)
     context.restoreGState()
   }
   top -= iconSide + 12
-  titleText.draw(with: CGRect(x: pillRect.minX + horizontalPadding, y: top - titleHeight,
+  titleText.draw(with: CGRect(x: pillRect.minX, y: top - titleHeight,
     width: textWidth, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
   top -= titleHeight + 6
   var x = (pillRect.midX - statusWidth / 2).rounded()
@@ -777,7 +731,7 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
   top -= statusHeight
   if selected {
-    top -= 12
+    top -= 14
     let keycapWidth = min(keyWidth, textWidth)
     let keycapRect = CGRect(x: (pillRect.midX - keycapWidth / 2).rounded(), y: top - keycapHeight,
       width: keycapWidth, height: keycapHeight)
