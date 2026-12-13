@@ -3,6 +3,7 @@ import DefiConfig
 import DefiCore
 import DefiModel
 import DefiRuntime
+import Foundation
 import Testing
 
 @testable import DefiMacOS
@@ -345,5 +346,137 @@ struct NativeFullscreenTests {
     #expect(fullscreenMaskedWindowIDs(
       previousWindowIDs: [visibleID, maskedID], nativeFullscreenWindowIDs: [], explicitlyRemovedWindowIDs: []
     ).isEmpty)
+  }
+}
+
+struct SkyLightSpaceObserverTests {
+  private static func observer(
+    spaces: [SkyLightDisplaySpace]? = nil,
+    types: [UInt64: Int] = [:],
+    displayUUIDs: [MonitorID: String] = [:],
+    windowSpaces: [UInt32: [UInt64]] = [:],
+    windowSpacesAvailable: Bool = true
+  ) -> SkyLightSpaceObserver {
+    SkyLightSpaceObserver(
+      displaySpaces: { spaces },
+      spaceType: { types[$0] },
+      displayUUID: { displayUUIDs[$0] },
+      spaceIDsForWindow: { windowSpacesAvailable ? (windowSpaces[$0] ?? []) : nil }
+    )
+  }
+
+  private static let offline = observer(windowSpacesAvailable: false)
+
+  @Test
+  func `A fullscreen Space is told apart from a desktop Space`() {
+    let desktop = MonitorID(rawValue: 1), fullscreen = MonitorID(rawValue: 2)
+    let observer = Self.observer(
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-1", currentSpaceType: 0, currentSpaceID: 1),
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-2", currentSpaceType: fullscreenSpaceType, currentSpaceID: 2),
+      ],
+      displayUUIDs: [desktop: "display-1", fullscreen: "DISPLAY-2"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: [desktop, fullscreen]) == [fullscreen])
+    #expect(observer.fullscreenDisplayIDs(among: [desktop]) == [])
+  }
+
+  @Test
+  func `Each display reports its own Space type`() {
+    let displays = (1...3).map { MonitorID(rawValue: UInt64($0)) }
+    let observer = Self.observer(
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: fullscreenSpaceType, currentSpaceID: 1),
+        SkyLightDisplaySpace(displayUUID: "B", currentSpaceType: 0, currentSpaceID: 2),
+        SkyLightDisplaySpace(displayUUID: "C", currentSpaceType: fullscreenSpaceType, currentSpaceID: 3),
+      ],
+      displayUUIDs: [displays[0]: "A", displays[1]: "B", displays[2]: "C"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: Set(displays)) == [displays[0], displays[2]])
+    #expect(observer.fullscreenDisplayIDs(among: [displays[1]]) == [])
+  }
+
+  @Test
+  func `A display row without a type reads its Space ID`() {
+    let monitorID = MonitorID(rawValue: 7)
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: nil, currentSpaceID: 42)],
+      types: [42: fullscreenSpaceType],
+      displayUUIDs: [monitorID: "DISPLAY-7"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: [monitorID]) == [monitorID])
+  }
+
+  @Test
+  func `Malformed display rows or unknown Space IDs fall back`() {
+    let monitorID = MonitorID(rawValue: 7), mapped = Self.observer(displayUUIDs: [monitorID: "DISPLAY-7"])
+    #expect(SkyLightSpaceParser.displaySpaces(from: []) == [])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": ["type": 4] as NSDictionary],
+    ]) == [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: 4, currentSpaceID: nil)])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": ["id64": 42] as NSDictionary],
+    ]) == [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: nil, currentSpaceID: 42)])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [["Display Identifier": "DISPLAY-7"]]) == nil)
+    #expect(SkyLightSpaceParser.displaySpaces(from: [["Current Space": ["type": 4] as NSDictionary]]) == nil)
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": NSDictionary()],
+    ]) == nil)
+    #expect(mapped.fullscreenDisplayIDs(among: [monitorID]) == nil)
+    #expect(Self.offline.fullscreenDisplayIDs(among: [monitorID]) == nil)
+  }
+
+  @Test
+  func `Windows in a fullscreen Space are told apart from desktop windows`() {
+    let desktop = WindowID(rawValue: 10), fullscreen = WindowID(rawValue: 20), both = WindowID(rawValue: 30)
+    let observer = Self.observer(
+      types: [5: 0, 6: fullscreenSpaceType],
+      windowSpaces: [10: [5], 20: [6], 30: [5, 6]]
+    )
+
+    #expect(observer.fullscreenWindowIDs(among: [desktop, fullscreen, both]) == [fullscreen, both])
+    #expect(observer.fullscreenWindowIDs(among: [desktop]) == [])
+    #expect(Self.offline.fullscreenWindowIDs(among: [fullscreen]) == nil)
+  }
+
+  @Test
+  func `Space metadata names a fullscreen display the surface list misses`() {
+    let monitorID = MonitorID(rawValue: 42)
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "DISPLAY-42", currentSpaceType: fullscreenSpaceType,
+        currentSpaceID: nil)],
+      displayUUIDs: [monitorID: "DISPLAY-42"]
+    )
+
+    #expect(monitorsShowingFullscreenSpace(
+      [WindowID(rawValue: 1): 10],
+      cgWindowInfos: [], spaceObserver: observer, displayIDs: [monitorID]
+    ) == [monitorID])
+    #expect(monitorsShowingFullscreenSpace(
+      [WindowID(rawValue: 1): 10],
+      cgWindowInfos: [], spaceObserver: Self.offline, displayIDs: [monitorID]
+    ).isEmpty)
+  }
+
+  @Test
+  func `Space metadata adds only known windows to fullscreen detection`() {
+    let known = WindowID(rawValue: 1), detected = WindowID(rawValue: 2), unmanaged = WindowID(rawValue: 3)
+    let observer = Self.observer(
+      types: [6: fullscreenSpaceType, 7: 0],
+      windowSpaces: [1: [6], 2: [7], 3: [6]]
+    )
+
+    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
+      [detected], among: [known, detected], spaceObserver: observer
+    ) == [known, detected])
+    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
+      [], among: [unmanaged], spaceObserver: observer
+    ) == [unmanaged])
+    #expect(nativeFullscreenWindowIDsAddingFullscreenSpaces(
+      [detected], among: [known, detected], spaceObserver: Self.offline
+    ) == [detected])
   }
 }

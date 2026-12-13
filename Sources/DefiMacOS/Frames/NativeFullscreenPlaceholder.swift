@@ -289,11 +289,32 @@ final class NativeFullscreenPlaceholderManager {
 
 /// Monitors whose active Space is one of these fullscreen windows' Spaces. Some apps show their
 /// fullscreen content in another window: with `matchingProcess`, one of theirs covering a display counts.
-func monitorsShowingFullscreenSpace(_ windows: [WindowID: pid_t], matchingProcess: Bool = true) -> Set<MonitorID> {
-  guard !windows.isEmpty, let infos = cgWindowInfoList() else { return [] }
+/// `nil` readers use the live WindowServer lists; tests inject them.
+func monitorsShowingFullscreenSpace(
+  _ windows: [WindowID: pid_t],
+  matchingProcess: Bool = true,
+  cgWindowInfos: [NSDictionary]? = nil,
+  spaceObserver: SkyLightSpaceObserver? = nil,
+  displayIDs: Set<MonitorID>? = nil
+) -> Set<MonitorID> {
+  // Sync calls this with no fullscreen windows far more often than not: skip both lists then.
+  guard !windows.isEmpty else { return [] }
+  let surfaces = monitorsShowingFullscreenSurfaces(
+    windows, matchingProcess: matchingProcess, cgWindowInfos: cgWindowInfos ?? cgWindowInfoList() ?? [])
+  // The Space type names a fullscreen display outright; the surface list only shows what WindowServer lists.
+  let spaceFullscreenDisplays = (spaceObserver ?? .live).fullscreenDisplayIDs(
+    among: displayIDs ?? activeDisplayIDs()) ?? []
+  return surfaces.union(spaceFullscreenDisplays)
+}
+
+private func monitorsShowingFullscreenSurfaces(
+  _ windows: [WindowID: pid_t],
+  matchingProcess: Bool,
+  cgWindowInfos: [NSDictionary]
+) -> Set<MonitorID> {
   let ids = Set(windows.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
   let processIDs = matchingProcess ? Set(windows.values) : []
-  return Set(infos.compactMap { info -> MonitorID? in
+  return Set(cgWindowInfos.compactMap { info -> MonitorID? in
     guard let number = info.cgWindowID, let frame = info.cgWindowBounds else { return nil }
     var display: CGDirectDisplayID = 0, count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,

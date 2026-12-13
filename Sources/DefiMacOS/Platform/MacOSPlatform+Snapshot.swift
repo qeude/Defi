@@ -417,6 +417,12 @@ extension SnapshotEngine {
       monitors: monitors,
       lastFocusedWindowByProcess: self.lastFocusedWindowByProcess
     )
+    // Space metadata answers for known windows even while WindowServer lists no fullscreen surface.
+    detectedNativeFullscreenWindowIDs = nativeFullscreenWindowIDsAddingFullscreenSpaces(
+      detectedNativeFullscreenWindowIDs,
+      among: Set(windows.map(\.id)),
+      spaceObserver: .live
+    )
     // Mission Control scales every window in place: until it closes, frames say nothing about fullscreen.
     let missionControlShown = missionControlIsShown(cgWindows: fullscreenCGWindows, monitors: monitors)
     if !missionControlShown {
