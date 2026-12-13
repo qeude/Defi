@@ -927,9 +927,14 @@ starts with the modifier held works on the display under the pointer:
   direction setting. macOS also scrolls with fingers its swipes leave free;
   Defi keeps that scroll, momentum included, so the app under the pointer does
   not scroll during the swipe. The same holds for the Overview swipe.
-- An app in native full screen has its own macOS Space. A sideways swipe there
-  moves nothing until the fingers lift, then focuses the window it lands on,
-  as the keyboard does, and the macOS Space switch is the only motion.
+- An app in native full screen has its own macOS Space. A swipe there moves
+  nothing until the fingers lift, then steps at most one column sideways or one
+  workspace vertically, as the keyboard does, and the macOS Space switch is the
+  only motion. An edge indicator previews the adjacent window or workspace and
+  lights up at the commit threshold; on a Force Touch trackpad, a tap marks
+  crossing that threshold and pulling back to cancel. A quick flick in the
+  swipe direction also commits one step, while pulling back below the threshold
+  always cancels.
 - Without Screen Recording permission or with animations off, the strip moves
   once the fingers lift.
 - Moving the pointer uses a CoreGraphics API that emits no mouse-moved event.

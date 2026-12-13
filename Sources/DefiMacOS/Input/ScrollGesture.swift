@@ -534,15 +534,31 @@ struct ScrollPanDetent {
 final class ScrollPanDetents: @unchecked Sendable {
   static let shared = ScrollPanDetents()
   private let lock = NSLock()
-  private typealias Pan = (id: UInt64, landing: @Sendable (Double) -> Int?, trace: @Sendable (String) -> Void)
+  private typealias Pan = (
+    id: UInt64,
+    haptics: Bool,
+    strongHaptics: Bool,
+    landing: @Sendable (Double) -> Int?,
+    onTravel: (@MainActor @Sendable (Double) -> Void)?,
+    trace: @Sendable (String) -> Void
+  )
   private var pan: Pan?
   private var travel: (id: UInt64, travel: Double)?
   private var scheduled = false
   private var detent = ScrollPanDetent()
 
-  func begin(_ id: UInt64, landing: @escaping @Sendable (Double) -> Int?,
-    trace: @escaping @Sendable (String) -> Void) {
-    lock.withLock { pan = (id, landing, trace); detent = ScrollPanDetent() }
+  func begin(
+    _ id: UInt64,
+    haptics: Bool = true,
+    strongHaptics: Bool = false,
+    landing: @escaping @Sendable (Double) -> Int?,
+    onTravel: (@MainActor @Sendable (Double) -> Void)? = nil,
+    trace: @escaping @Sendable (String) -> Void
+  ) {
+    lock.withLock {
+      pan = (id, haptics, strongHaptics, landing, onTravel, trace)
+      detent = ScrollPanDetent()
+    }
     schedule()
   }
 
@@ -571,19 +587,26 @@ final class ScrollPanDetents: @unchecked Sendable {
       return (pan, travel.travel)
     }
     guard let (pan, travel) = current else { return }
+    pan.onTravel?(travel)
+    guard pan.haptics else { return }
     let landing = pan.landing(travel)
     let taps = lock.withLock {
       self.pan?.id == pan.id && detent.update(landing: landing, at: ProcessInfo.processInfo.systemUptime)
     }
     guard taps, let landing else { return }
     pan.trace("scroll-pan-haptic id=\(pan.id) landing=\(landing)")
-    playAlignmentHaptic()
+    playScrollDetentHaptic(strong: pan.strongHaptics)
   }
 }
 
 /// A light trackpad tap, as macOS gives when something snaps into place.
 @MainActor func playAlignmentHaptic() {
   NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+}
+
+/// `.generic` gives a firmer tap for blind fullscreen swipes; `.alignment` stays subtle on the desktop.
+@MainActor func playScrollDetentHaptic(strong: Bool) {
+  NSHapticFeedbackManager.defaultPerformer.perform(strong ? .generic : .alignment, performanceTime: .now)
 }
 
 /// How much a pinch zooms, or nil for any other gesture event.

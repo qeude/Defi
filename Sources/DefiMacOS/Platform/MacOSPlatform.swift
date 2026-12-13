@@ -123,14 +123,23 @@ public final class MacOSPlatform {
     DispatchQueue.main.async { playAlignmentHaptic() }
   }
   /// Taps the trackpad each time the column, or workspace, that releasing scroll gesture `id`
-  /// at a travel would land on changes. `landing` runs on the main queue.
-  public func beginScrollPanDetents(_ id: UInt64, landing: @escaping @Sendable (Double) -> Int?) {
+  /// at a travel would land on changes, and optionally reports live travel on the main actor.
+  public func beginScrollPanDetents(
+    _ id: UInt64,
+    haptics: Bool = true,
+    strongHaptics: Bool = false,
+    landing: @escaping @Sendable (Double) -> Int?,
+    onTravel: (@MainActor @Sendable (Double) -> Void)? = nil
+  ) {
     if let simulatedBackend {
       simulatedBackend.beginScrollPanDetents(id, landing: landing)
       return
     }
     let coordinator = frameCoordinator
-    ScrollPanDetents.shared.begin(id, landing: landing) { coordinator.recordTrace($0) }
+    ScrollPanDetents.shared.begin(
+      id, haptics: haptics, strongHaptics: strongHaptics,
+      landing: landing, onTravel: onTravel
+    ) { coordinator.recordTrace($0) }
   }
   private var windowProxyPreview: (frames: [WindowID: Rect], heldWindowID: WindowID, rejectedFrame: Rect?, hint: Rect?)?
   private var windowProxyHostRetryAt: TimeInterval = 0
@@ -223,7 +232,7 @@ public final class MacOSPlatform {
     else { return nil }
     // A fullscreen Space hides the strip: the swipe acts on release, as a key press, and
     // macOS's own Space switch is its only motion.
-    guard vertical || monitor.windowIDs.isDisjoint(
+    guard monitor.windowIDs.isDisjoint(
       with: activeNativeFullscreenWindowIDs.subtracting(returnedNativeFullscreenWindowIDs)) else { return nil }
     scrollPanDisplay = display
     let windows = windowProxyCarryWindows(monitor).filter { neighbors[$0.id] == nil }
