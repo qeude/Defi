@@ -111,6 +111,31 @@ extension MacOSPlatform {
       completion?(activated ? .completed : .failed)
       return nil
     }
+    // HTML5 element fullscreen (such as Safari's WKFullScreenWindow) keeps the host window on the
+    // desktop Space while the video lives in a fullscreen companion window on another Space.
+    // Probe and raise any AXFullScreen companion off the navigation actor; when none is exposed
+    // (Safari WebKit), leave the desktop host alone so it does not cover the placeholder.
+    let targetCompanionIDs = Set(
+      snapshotEngine.companionFullscreenHostByCompanionID.compactMap {
+        $0.value == windowID ? $0.key : nil
+      }
+    )
+    if activatesNativeFullscreen,
+      !targetCompanionIDs.isEmpty,
+      let processID = processIDs[windowID] ?? snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID],
+      hasFullscreenCompanion(processID: processID, companionIDs: targetCompanionIDs)
+    {
+      invalidateFocusRecovery(recoveringTo: nil, preservingCompletedSuppressions: true)
+      activateFullscreenCompanionAsync(
+        processID: processID,
+        windowID: windowID,
+        companionIDs: targetCompanionIDs,
+        intentGeneration: focusRecoveryIntentGeneration,
+        unlessUserInputAfter: maximumUserInputTimestamp,
+        completion: completion
+      )
+      return nil
+    }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
       enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
       completion?(.completedWithoutMutation)
@@ -134,6 +159,103 @@ extension MacOSPlatform {
       restoresFallbackOnFailure: restoresPreviousFocusOnFailure,
       completion: completion
     )
+  }
+
+  private func hasFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
+    guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }) else {
+      return false
+    }
+    return descriptions.contains { $0.cgWindowOwnerPID == processID }
+  }
+
+  /// Probes an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) off the
+  /// navigation actor with bounded AX timeouts, then re-validates focus intent and user input on
+  /// `@NavigationActor` before mutating native focus or presentation so stale completions never
+  /// steal focus. When no `AXFullScreen` window is exposed (Safari WebKit), leaves the desktop
+  /// host alone, keeps the placeholder card selected, and reports `.completedWithoutMutation`.
+  private func activateFullscreenCompanionAsync(
+    processID: pid_t,
+    windowID: WindowID,
+    companionIDs: Set<WindowID>,
+    intentGeneration: UInt64,
+    unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  ) {
+    let windowIDProvider = self.windowIDProvider
+    let userInputTracker = self.userInputTracker
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let appElement = AXUIElementCreateApplication(processID)
+      var matched: AXUIElement?
+      var rawWindows: CFTypeRef?
+      let listRead = AXMessagingTimeoutAccess.shared.withTimeout(
+        accessibilityReadTimeoutSeconds,
+        elements: [appElement]
+      ) {
+        AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
+      }
+      if listRead == .success, let axWindows = rawWindows as? [AXUIElement] {
+        for candidate in axWindows {
+          guard let rawID = windowIDProvider.probedWindowID(for: candidate),
+            companionIDs.contains(WindowID(rawValue: UInt64(rawID)))
+          else { continue }
+          var fsValue: CFTypeRef?
+          let isFS = AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidate]
+          ) {
+            AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue)
+          } == .success && (fsValue as? Bool == true)
+          if isFS {
+            matched = candidate
+            break
+          }
+        }
+      }
+      let probedCandidate = AssumedThreadSafe(matched)
+      NavigationActor.enqueue { [weak self] in
+        guard let self else {
+          completion?(.superseded)
+          return
+        }
+        let supersededByInput = maximumUserInputTimestamp.map {
+          userInputTracker.latestEventTimestamp > $0
+        } ?? false
+        guard self.focusRecoveryIntentGeneration == intentGeneration, !supersededByInput else {
+          completion?(.superseded)
+          return
+        }
+        guard let candidate = probedCandidate.value else {
+          self.enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
+          completion?(.completedWithoutMutation)
+          return
+        }
+        let candidateRef = AssumedThreadSafe(candidate)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidateRef.value]
+          ) {
+            _ = AXUIElementSetAttributeValue(candidateRef.value, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementPerformAction(candidateRef.value, kAXRaiseAction as CFString)
+          }
+          NavigationActor.enqueue { [weak self] in
+            guard let self else {
+              completion?(.superseded)
+              return
+            }
+            let inputArrivedDuringWrite = maximumUserInputTimestamp.map {
+              userInputTracker.latestEventTimestamp > $0
+            } ?? false
+            guard self.focusRecoveryIntentGeneration == intentGeneration, !inputArrivedDuringWrite else {
+              completion?(.superseded)
+              return
+            }
+            _ = NSRunningApplication(processIdentifier: processID)?.activate()
+            completion?(.completed)
+          }
+        }
+      }
+    }
   }
 
   @discardableResult

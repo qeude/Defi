@@ -314,6 +314,111 @@ package func nativeFullscreenWindowIDs(
   return result
 }
 
+/// Binds each active HTML5 fullscreen companion window to its originating host browser window,
+/// preserving existing bindings so focusing another window of the same browser (or returning an
+/// unrelated native-fullscreen window of that browser) never moves or blocks the wrong window.
+func resolvedCompanionFullscreenHosts(
+  activeCompanionIDs: Set<WindowID>,
+  previous: [WindowID: WindowID],
+  cgWindows: [CGWindowRecord],
+  windows: [Window],
+  lastFocusedWindowByProcess: [pid_t: WindowID]
+) -> [WindowID: WindowID] {
+  guard !activeCompanionIDs.isEmpty else { return [:] }
+  let liveWindowIDs = Set(windows.map(\.id))
+  var result: [WindowID: WindowID] = [:]
+  for (companionID, hostID) in previous
+  where activeCompanionIDs.contains(companionID) && liveWindowIDs.contains(hostID) {
+    result[companionID] = hostID
+  }
+  let processByCGID = Dictionary(
+    cgWindows.map { (WindowID(rawValue: UInt64($0.id)), $0.processID) },
+    uniquingKeysWith: { first, _ in first }
+  )
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  for companionID in activeCompanionIDs where result[companionID] == nil {
+    guard let processID = processByCGID[companionID] else { continue }
+    let processWindows = windowsByProcess[processID] ?? []
+    if let focusedID = lastFocusedWindowByProcess[processID], liveWindowIDs.contains(focusedID) {
+      result[companionID] = focusedID
+    } else if processWindows.count == 1 {
+      result[companionID] = processWindows[0].id
+    }
+  }
+  return result
+}
+
+/// Untitled fullscreen companion windows (such as WebKit's `WKFullScreenWindow` for HTML5 video)
+/// spawned directly in native fullscreen while their process already owns another managed window.
+func elementFullscreenCompanionWindowIDs(
+  windows: [Window],
+  previousWindowIDs: Set<WindowID>,
+  lastFocusedWindowByProcess: [pid_t: WindowID],
+  monitors: [MonitorSnapshot],
+  fullscreenSpaceWindowIDs: Set<WindowID> = []
+) -> Set<WindowID> {
+  // On startup or restart every window is unseen; do not drop ordinary untitled fullscreen windows.
+  guard !previousWindowIDs.isEmpty else { return [] }
+  let physicalFrames = monitors.map(\.physicalFrame)
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  return Set(windows.compactMap { window in
+    guard !previousWindowIDs.contains(window.id),
+      window.title.isEmpty,
+      let processID = window.processID
+    else { return nil }
+    let hasSibling = (windowsByProcess[processID]?.contains { $0.id != window.id } ?? false)
+      || lastFocusedWindowByProcess[processID].map { $0 != window.id } == true
+    guard hasSibling else { return nil }
+    let matchesFullscreen = fullscreenSpaceWindowIDs.contains(window.id)
+      || physicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+    return matchesFullscreen ? window.id : nil
+  })
+}
+
+/// Processes and window IDs for untitled full-display layer-0 windows inside a native fullscreen
+/// Space (such as WebKit's `WKFullScreenWindow` for HTML5 video while the host browser window stays
+/// visible on the desktop Space showing "Click to Exit Full Screen").
+func elementFullscreenCompanions(
+  cgWindows: [CGWindowRecord],
+  monitors: [MonitorSnapshot],
+  spaceObserver: SkyLightSpaceObserver = .live
+) -> (processIDs: Set<pid_t>, windowIDs: Set<WindowID>) {
+  let physicalFrames = monitors.map(\.physicalFrame)
+  guard !physicalFrames.isEmpty else { return ([], []) }
+  let candidates = cgWindows.filter { record in
+    record.layer == 0 && record.title.isEmpty
+      && physicalFrames.contains { fullscreenFrameMatches(record.frame, $0) }
+  }
+  guard !candidates.isEmpty else { return ([], []) }
+  let candidateIDs = Set(candidates.map { WindowID(rawValue: UInt64($0.id)) })
+  let inFullscreenSpace: Set<WindowID>
+  if let spaceWindows = spaceObserver.fullscreenWindowIDs(among: candidateIDs) {
+    inFullscreenSpace = spaceWindows
+  } else {
+    // Public fallback when SkyLight Space metadata is unavailable: an off-Space untitled
+    // full-display layer-0 window whose process also owns another layer-0 window.
+    let processesWithSiblingWindow = Set(
+      cgWindows
+        .filter { $0.layer == 0 && !candidateIDs.contains(WindowID(rawValue: UInt64($0.id))) }
+        .map(\.processID)
+    )
+    inFullscreenSpace = Set(
+      candidates
+        .filter { !$0.isOnscreen && processesWithSiblingWindow.contains($0.processID) }
+        .map { WindowID(rawValue: UInt64($0.id)) }
+    )
+  }
+  var processIDs: Set<pid_t> = []
+  var windowIDs: Set<WindowID> = []
+  for record in candidates {
+    let windowID = WindowID(rawValue: UInt64(record.id))
+    guard inFullscreenSpace.contains(windowID) else { continue }
+    processIDs.insert(record.processID)
+    windowIDs.insert(windowID)
+  }
+  return (processIDs, windowIDs)
+}
+
 func nativeFullscreenProcessIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]

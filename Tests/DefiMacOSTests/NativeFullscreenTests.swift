@@ -3,6 +3,7 @@ import DefiConfig
 import DefiCore
 import DefiModel
 import DefiRuntime
+import Foundation
 import Testing
 
 @testable import DefiMacOS
@@ -181,6 +182,29 @@ struct NativeFullscreenTests {
   }
 
   @MainActor @Test
+  func `Placeholder selection draws the accent border`() throws {
+    let size = CGSize(width: 400, height: 300)
+    let plain = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
+      size: size, scale: 2, selected: false, accentColor: 0x7aa2f7))
+    let selected = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
+      size: size, scale: 2, selected: true, accentColor: 0x7aa2f7))
+    let plainEdge = try #require(Self.pixel(plain, x: 400, y: 1))
+    let selectedEdge = try #require(Self.pixel(selected, x: 400, y: 1))
+    #expect(plainEdge != selectedEdge)
+  }
+
+  static func pixel(_ image: CGImage, x: Int, y: Int) -> UInt32? {
+    guard let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = context.data
+    else { return nil }
+    context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let bytes = data.assumingMemoryBound(to: UInt8.self)
+    return UInt32(bytes[0]) << 16 | UInt32(bytes[1]) << 8 | UInt32(bytes[2])
+  }
+
+  @MainActor @Test
   func `Placeholder manager tracks only current fullscreen slots`() {
     let manager = NativeFullscreenPlaceholderManager()
     let windowID = WindowID(rawValue: 1), siblingID = WindowID(rawValue: 2), otherID = WindowID(rawValue: 3)
@@ -344,6 +368,310 @@ struct NativeFullscreenTests {
     ) == [visibleID, maskedID])
     #expect(fullscreenMaskedWindowIDs(
       previousWindowIDs: [visibleID, maskedID], nativeFullscreenWindowIDs: [], explicitlyRemovedWindowIDs: []
+    ).isEmpty)
+  }
+}
+
+struct SkyLightSpaceObserverTests {
+  private static func observer(
+    spaces: [SkyLightDisplaySpace]? = nil,
+    types: [UInt64: Int] = [:],
+    displayUUIDs: [MonitorID: String] = [:],
+    windowSpaces: [UInt32: [UInt64]] = [:],
+    windowSpacesAvailable: Bool = true
+  ) -> SkyLightSpaceObserver {
+    SkyLightSpaceObserver(
+      displaySpaces: { spaces },
+      spaceType: { types[$0] },
+      displayUUID: { displayUUIDs[$0] },
+      spaceIDsForWindow: { windowSpacesAvailable ? (windowSpaces[$0] ?? []) : nil }
+    )
+  }
+
+  private static let offline = observer(windowSpacesAvailable: false)
+
+  @Test
+  func `A fullscreen Space is told apart from a desktop Space`() {
+    let desktop = MonitorID(rawValue: 1), fullscreen = MonitorID(rawValue: 2)
+    let observer = Self.observer(
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-1", currentSpaceType: 0, currentSpaceID: 1),
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-2", currentSpaceType: fullscreenSpaceType, currentSpaceID: 2),
+      ],
+      displayUUIDs: [desktop: "display-1", fullscreen: "DISPLAY-2"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: [desktop, fullscreen]) == [fullscreen])
+    #expect(observer.fullscreenDisplayIDs(among: [desktop]) == [])
+  }
+
+  @Test
+  func `Each display reports its own Space type`() {
+    let displays = (1...3).map { MonitorID(rawValue: UInt64($0)) }
+    let observer = Self.observer(
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: fullscreenSpaceType, currentSpaceID: 1),
+        SkyLightDisplaySpace(displayUUID: "B", currentSpaceType: 0, currentSpaceID: 2),
+        SkyLightDisplaySpace(displayUUID: "C", currentSpaceType: fullscreenSpaceType, currentSpaceID: 3),
+      ],
+      displayUUIDs: [displays[0]: "A", displays[1]: "B", displays[2]: "C"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: Set(displays)) == [displays[0], displays[2]])
+    #expect(observer.fullscreenDisplayIDs(among: [displays[1]]) == [])
+  }
+
+  @Test
+  func `A display row without a type reads its Space ID`() {
+    let monitorID = MonitorID(rawValue: 7)
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: nil, currentSpaceID: 42)],
+      types: [42: fullscreenSpaceType],
+      displayUUIDs: [monitorID: "DISPLAY-7"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: [monitorID]) == [monitorID])
+  }
+
+  @Test
+  func `A shared Main Space row applies across displays when separate Spaces are off`() {
+    let displays = [MonitorID(rawValue: 1), MonitorID(rawValue: 2)]
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "Main", currentSpaceType: fullscreenSpaceType, currentSpaceID: 9)],
+      displayUUIDs: [displays[0]: "UUID-1", displays[1]: "UUID-2"]
+    )
+
+    #expect(observer.fullscreenDisplayIDs(among: Set(displays)) == Set(displays))
+  }
+
+  @Test
+  func `Malformed display rows or unknown Space IDs fall back`() {
+    let monitorID = MonitorID(rawValue: 7), mapped = Self.observer(displayUUIDs: [monitorID: "DISPLAY-7"])
+    #expect(SkyLightSpaceParser.displaySpaces(from: []) == [])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": ["type": 4] as NSDictionary],
+    ]) == [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: 4, currentSpaceID: nil)])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": ["id64": 42] as NSDictionary],
+    ]) == [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: nil, currentSpaceID: 42)])
+    #expect(SkyLightSpaceParser.displaySpaces(from: [["Display Identifier": "DISPLAY-7"]]) == nil)
+    #expect(SkyLightSpaceParser.displaySpaces(from: [["Current Space": ["type": 4] as NSDictionary]]) == nil)
+    #expect(SkyLightSpaceParser.displaySpaces(from: [
+      ["Display Identifier": "DISPLAY-7", "Current Space": NSDictionary()],
+    ]) == nil)
+    #expect(mapped.fullscreenDisplayIDs(among: [monitorID]) == nil)
+    #expect(Self.offline.fullscreenDisplayIDs(among: [monitorID]) == nil)
+  }
+
+  @Test
+  func `Windows in a fullscreen Space are told apart from desktop windows`() {
+    let desktop = WindowID(rawValue: 10), fullscreen = WindowID(rawValue: 20), both = WindowID(rawValue: 30)
+    let observer = Self.observer(
+      types: [5: 0, 6: fullscreenSpaceType],
+      windowSpaces: [10: [5], 20: [6], 30: [5, 6]]
+    )
+
+    #expect(observer.fullscreenWindowIDs(among: [desktop, fullscreen, both]) == [fullscreen, both])
+    #expect(observer.fullscreenWindowIDs(among: [desktop]) == [])
+    #expect(Self.offline.fullscreenWindowIDs(among: [fullscreen]) == nil)
+  }
+
+  @Test
+  func `Space metadata names a fullscreen display the surface list misses`() {
+    let monitorID = MonitorID(rawValue: 42)
+    let observer = Self.observer(
+      spaces: [SkyLightDisplaySpace(displayUUID: "DISPLAY-42", currentSpaceType: fullscreenSpaceType,
+        currentSpaceID: nil)],
+      displayUUIDs: [monitorID: "DISPLAY-42"]
+    )
+
+    #expect(monitorsShowingFullscreenSpace(
+      [WindowID(rawValue: 1): 10],
+      cgWindowInfos: [], spaceObserver: observer, displayIDs: [monitorID]
+    ) == [monitorID])
+    #expect(monitorsShowingFullscreenSpace(
+      [WindowID(rawValue: 1): 10],
+      cgWindowInfos: [], spaceObserver: Self.offline, displayIDs: [monitorID]
+    ).isEmpty)
+  }
+
+  @Test
+  func `Main display row maps on two-display setups and partial window query failures do not void the set`() {
+    let main = MonitorID(rawValue: 1), secondary = MonitorID(rawValue: 2)
+    let observer = Self.observer(
+      spaces: [
+        SkyLightDisplaySpace(displayUUID: "Main", currentSpaceType: fullscreenSpaceType, currentSpaceID: nil),
+        SkyLightDisplaySpace(displayUUID: "DISPLAY-2", currentSpaceType: 0, currentSpaceID: nil),
+      ],
+      types: [6: fullscreenSpaceType],
+      displayUUIDs: [main: "DISPLAY-1", secondary: "DISPLAY-2"],
+      windowSpaces: [1: [6]]
+    )
+    #expect(observer.fullscreenDisplayIDs(among: [main, secondary], mainDisplayID: main) == [main])
+    #expect(observer.fullscreenWindowIDs(among: [WindowID(rawValue: 1), WindowID(rawValue: 99)]) == [WindowID(rawValue: 1)])
+    // When Space IDs resolve but every spaceType lookup fails, return nil so callers fall back.
+    let missingTypes = Self.observer(types: [:], windowSpaces: [1: [6]])
+    #expect(missingTypes.fullscreenWindowIDs(among: [WindowID(rawValue: 1)]) == nil)
+  }
+
+  @Test
+  func `Untitled HTML5 element-fullscreen companion windows are filtered out`() {
+    let monitor = MonitorSnapshot(
+      id: MonitorID(rawValue: 1),
+      frame: Rect(x: 0, y: 25, width: 2560, height: 1415),
+      physicalFrame: Rect(x: 0, y: 0, width: 2560, height: 1440),
+      name: "Main"
+    )
+    let browserID = WindowID(rawValue: 8786)
+    let companionID = WindowID(rawValue: 8868)
+    let browser = Window(
+      id: browserID, appID: "com.apple.Safari",
+      title: "Big Buck Bunny - YouTube", frame: Rect(x: 0, y: 25, width: 1270, height: 1344),
+      processID: 42
+    )
+    let companion = Window(
+      id: companionID, appID: "com.apple.Safari",
+      title: "", frame: monitor.physicalFrame,
+      processID: 42
+    )
+
+    let filtered = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [browserID],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(filtered == [companionID])
+
+    // A previously known desktop window that enters fullscreen is never filtered out.
+    let keptWhenKnown = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [browserID, companionID],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(keptWhenKnown.isEmpty)
+
+    // On startup or restart (empty previousWindowIDs), untitled fullscreen windows are kept.
+    let keptOnStartup = elementFullscreenCompanionWindowIDs(
+      windows: [browser, companion],
+      previousWindowIDs: [],
+      lastFocusedWindowByProcess: [42: browserID],
+      monitors: [monitor],
+      fullscreenSpaceWindowIDs: [companionID]
+    )
+    #expect(keptOnStartup.isEmpty)
+
+    // Focusing another managed window of the same process preserves the original companion-to-host
+    // binding, and only that host is exempted from restoration.
+    let secondBrowserID = WindowID(rawValue: 8799)
+    let secondBrowser = Window(
+      id: secondBrowserID, appID: "com.apple.Safari",
+      title: "Docs", frame: Rect(x: 1280, y: 25, width: 1270, height: 1344),
+      processID: 42
+    )
+    let cgRecordsForHost = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8799, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Docs", frame: secondBrowser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: false),
+    ]
+    let initialHosts = resolvedCompanionFullscreenHosts(
+      activeCompanionIDs: [companionID],
+      previous: [:],
+      cgWindows: cgRecordsForHost,
+      windows: [browser, secondBrowser],
+      lastFocusedWindowByProcess: [42: browserID]
+    )
+    #expect(initialHosts == [companionID: browserID])
+    let preservedHosts = resolvedCompanionFullscreenHosts(
+      activeCompanionIDs: [companionID],
+      previous: initialHosts,
+      cgWindows: cgRecordsForHost,
+      windows: [browser, secondBrowser],
+      lastFocusedWindowByProcess: [42: secondBrowserID]
+    )
+    #expect(preservedHosts == [companionID: browserID])
+
+    // While the off-Space companion window still lives in a fullscreen Space, its process stays
+    // fullscreen even though the host browser window is visible on the desktop Space.
+    let cgRecords = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: false),
+    ]
+    let observer = Self.observer(types: [9: fullscreenSpaceType], windowSpaces: [8868: [9]])
+    let companions = elementFullscreenCompanions(
+      cgWindows: cgRecords, monitors: [monitor], spaceObserver: observer
+    )
+    #expect(companions.processIDs == [42] && companions.windowIDs == [companionID])
+    // When SkyLight is unavailable, the public fallback still recognizes an off-Space untitled
+    // full-display layer-0 window whose process owns another window, while ignoring onscreen ones.
+    let offlineCompanions = elementFullscreenCompanions(
+      cgWindows: cgRecords, monitors: [monitor], spaceObserver: Self.offline
+    )
+    #expect(offlineCompanions.processIDs == [42] && offlineCompanions.windowIDs == [companionID])
+    let onscreenOnly = [
+      CGWindowRecord(id: 8786, processID: 42, ownerName: "Safari", layer: 0,
+        title: "Big Buck Bunny - YouTube", frame: browser.frame, isOnscreen: true),
+      CGWindowRecord(id: 8868, processID: 42, ownerName: "Safari", layer: 0,
+        title: "", frame: monitor.physicalFrame, isOnscreen: true),
+    ]
+    let offlineOnscreen = elementFullscreenCompanions(
+      cgWindows: onscreenOnly, monitors: [monitor], spaceObserver: Self.offline
+    )
+    #expect(offlineOnscreen.processIDs.isEmpty && offlineOnscreen.windowIDs.isEmpty)
+  }
+
+  @Test
+  func `Surface check tracks sliding fullscreen windows and ignores desktop host windows`() {
+    let displayID = CGMainDisplayID()
+    let displayBounds = CGDisplayBounds(displayID)
+    let monitorID = MonitorID(rawValue: UInt64(displayID))
+    let tracked = WindowID(rawValue: 901)
+    let slidingFrame = CGRect(
+      x: displayBounds.minX + displayBounds.width * 0.35,
+      y: displayBounds.minY,
+      width: displayBounds.width,
+      height: displayBounds.height
+    )
+    let slidingInfo: NSDictionary = [
+      kCGWindowNumber as String: 901,
+      kCGWindowLayer as String: 0,
+      kCGWindowOwnerPID as String: 55,
+      kCGWindowBounds as String: CGRectCreateDictionaryRepresentation(slidingFrame) as NSDictionary,
+    ]
+    #expect(monitorsShowingFullscreenSpace(
+      [tracked: 55],
+      matchingProcess: false,
+      cgWindowInfos: [slidingInfo],
+      spaceObserver: Self.offline,
+      displayIDs: [monitorID]
+    ) == [monitorID])
+
+    let hostFrame = CGRect(
+      x: displayBounds.minX,
+      y: displayBounds.minY + 30,
+      width: displayBounds.width * 0.5,
+      height: displayBounds.height - 60
+    )
+    let hostInfo: NSDictionary = [
+      kCGWindowNumber as String: 901,
+      kCGWindowLayer as String: 0,
+      kCGWindowOwnerPID as String: 55,
+      kCGWindowBounds as String: CGRectCreateDictionaryRepresentation(hostFrame) as NSDictionary,
+    ]
+    #expect(monitorsShowingFullscreenSpace(
+      [tracked: 55],
+      matchingProcess: false,
+      cgWindowInfos: [hostInfo],
+      spaceObserver: Self.offline,
+      displayIDs: [monitorID]
     ).isEmpty)
   }
 }

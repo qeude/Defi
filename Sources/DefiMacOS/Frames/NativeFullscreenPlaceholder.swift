@@ -246,6 +246,12 @@ final class NativeFullscreenPlaceholderManager {
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
+    let onscreenHostWindowIDs: Set<WindowID> = placeholders.isEmpty
+      ? []
+      : Set((cgWindowInfoList() ?? []).compactMap { info in
+          guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
+          return WindowID(rawValue: UInt64(id))
+        })
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
@@ -263,6 +269,7 @@ final class NativeFullscreenPlaceholderManager {
         placeholder,
         selected: placeholder.windowID == selectedWindowID,
         stackingWindowID: stackingWindowID,
+        coverHostWindow: onscreenHostWindowIDs.contains(placeholder.windowID),
         suppressed: suppressedMonitorIDs.contains(placeholder.monitorID),
         accentColor: accentColor
       ) || surfacesChanged
@@ -289,19 +296,44 @@ final class NativeFullscreenPlaceholderManager {
 
 /// Monitors whose active Space is one of these fullscreen windows' Spaces. Some apps show their
 /// fullscreen content in another window: with `matchingProcess`, one of theirs covering a display counts.
-func monitorsShowingFullscreenSpace(_ windows: [WindowID: pid_t], matchingProcess: Bool = true) -> Set<MonitorID> {
-  guard !windows.isEmpty, let infos = cgWindowInfoList() else { return [] }
+/// `nil` readers use the live WindowServer lists; tests inject them.
+func monitorsShowingFullscreenSpace(
+  _ windows: [WindowID: pid_t],
+  matchingProcess: Bool = true,
+  cgWindowInfos: [NSDictionary]? = nil,
+  spaceObserver: SkyLightSpaceObserver? = nil,
+  displayIDs: Set<MonitorID>? = nil
+) -> Set<MonitorID> {
+  // The Space type names a fullscreen display on frame 0, even before a snapshot lists its window.
+  let spaceFullscreenDisplays = matchingProcess
+    ? ((spaceObserver ?? .live).fullscreenDisplayIDs(among: displayIDs ?? activeDisplayIDs()) ?? [])
+    : []
+  guard !windows.isEmpty else { return spaceFullscreenDisplays }
+  let surfaces = monitorsShowingFullscreenSurfaces(
+    windows, matchingProcess: matchingProcess, cgWindowInfos: cgWindowInfos ?? cgWindowInfoList() ?? [])
+  return surfaces.union(spaceFullscreenDisplays)
+}
+
+private func monitorsShowingFullscreenSurfaces(
+  _ windows: [WindowID: pid_t],
+  matchingProcess: Bool,
+  cgWindowInfos: [NSDictionary]
+) -> Set<MonitorID> {
   let ids = Set(windows.keys.compactMap { CGWindowID(exactly: $0.rawValue) })
   let processIDs = matchingProcess ? Set(windows.values) : []
-  return Set(infos.compactMap { info -> MonitorID? in
+  return Set(cgWindowInfos.compactMap { info -> MonitorID? in
     guard let number = info.cgWindowID, let frame = info.cgWindowBounds else { return nil }
     var display: CGDirectDisplayID = 0, count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,
       count == 1 else { return nil }
-    let surface = info.cgWindowLayer == 0
-      && info.cgWindowOwnerPID.map(processIDs.contains) == true
-      && frame.integral == CGDisplayBounds(display).integral
-    return ids.contains(number) || surface ? MonitorID(rawValue: UInt64(display)) : nil
+    let displayBounds = CGDisplayBounds(display)
+    let matchesDisplaySize = info.cgWindowLayer == 0
+      && abs(frame.width - displayBounds.width) <= 2
+      && abs(frame.height - displayBounds.height) <= 2
+    let coversDisplay = info.cgWindowLayer == 0
+      && frame.integral == displayBounds.integral
+    let surface = coversDisplay && info.cgWindowOwnerPID.map(processIDs.contains) == true
+    return (ids.contains(number) && matchesDisplaySize) || surface ? MonitorID(rawValue: UInt64(display)) : nil
   })
 }
 
@@ -362,6 +394,7 @@ private final class NativeFullscreenPlaceholderPanel {
     _ placeholder: NativeFullscreenPlaceholder,
     selected: Bool,
     stackingWindowID: WindowID?,
+    coverHostWindow: Bool = false,
     suppressed: Bool,
     accentColor: UInt32
   ) -> Bool {
@@ -376,17 +409,23 @@ private final class NativeFullscreenPlaceholderPanel {
     placeholderView.updateAppearance(selected: selected, accentColor: accentColor)
     self.placeholder = placeholder
     desiredStackingWindowID = stackingWindowID
+    desiredCoverHostWindow = coverHostWindow
     // While a fullscreen Space shows, nothing is ordered in: it would land there. Panels
     // already in stay on the desktop, out of sight, ready for the way back; ordering them out
     // mid-switch showed the wallpaper in their slots.
     if suppressed { return false }
-    if !orderedIn || self.stackingWindowID != stackingWindowID {
-      if let stackingWindowID {
+    if !orderedIn || self.stackingWindowID != stackingWindowID || self.coveringHostWindow != coverHostWindow {
+      if coverHostWindow {
+        // WebKit HTML5 fullscreen keeps its host browser window ("Click to Exit Full Screen")
+        // visible on the desktop Space: cover it with the glass placeholder card.
+        panel.order(.above, relativeTo: Int(placeholder.windowID.rawValue))
+      } else if let stackingWindowID {
         panel.order(.below, relativeTo: Int(stackingWindowID.rawValue))
       } else {
         panel.orderBack(nil)
       }
       self.stackingWindowID = stackingWindowID
+      self.coveringHostWindow = coverHostWindow
       orderedIn = true
     }
     return isVisible != wasVisible
@@ -396,15 +435,20 @@ private final class NativeFullscreenPlaceholderPanel {
   var monitorID: MonitorID { placeholder.monitorID }
 
   private var desiredStackingWindowID: WindowID?
+  private var desiredCoverHostWindow = false
+  private var coveringHostWindow = false
 
   func orderIn() {
     guard !orderedIn else { return }
-    if let desiredStackingWindowID {
+    if desiredCoverHostWindow {
+      panel.order(.above, relativeTo: Int(placeholder.windowID.rawValue))
+    } else if let desiredStackingWindowID {
       panel.order(.below, relativeTo: Int(desiredStackingWindowID.rawValue))
     } else {
       panel.orderBack(nil)
     }
     stackingWindowID = desiredStackingWindowID
+    coveringHostWindow = desiredCoverHostWindow
     orderedIn = true
   }
 
@@ -569,48 +613,142 @@ func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize
   defer { NSGraphicsContext.current = previous }
 
   let bounds = CGRect(origin: .zero, size: size)
-  let borderWidth: CGFloat = selected ? 2 : 1
-  NSColor(srgbRed: 15 / 255, green: 15 / 255, blue: 20 / 255, alpha: 1).setFill()
-  NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
-  let border = NSBezierPath(roundedRect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-    xRadius: 10 - borderWidth / 2, yRadius: 10 - borderWidth / 2)
-  border.lineWidth = borderWidth
-  (selected ? srgbNSColor(argb: accentColor, alpha: 1) : NSColor.white.withAlphaComponent(0.14)).setStroke()
-  border.stroke()
+  let cornerRadius: CGFloat = 12
+  context.saveGState()
+  context.addPath(CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius,
+    transform: nil))
+  context.clip()
+  drawPlaceholderSurface(context, in: bounds)
+  drawPlaceholderBadge(context, appID: appID, title: title, in: bounds, selected: selected)
+  context.restoreGState()
 
+  let borderWidth: CGFloat = selected ? 2 : 1
+  context.addPath(CGPath(
+    roundedRect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+    cornerWidth: cornerRadius - borderWidth / 2, cornerHeight: cornerRadius - borderWidth / 2,
+    transform: nil))
+  context.setLineWidth(borderWidth)
+  context.setStrokeColor(
+    (selected ? srgbNSColor(argb: accentColor, alpha: 1) : NSColor.white.withAlphaComponent(0.14)).cgColor)
+  context.strokePath()
+  return context.makeImage()
+}
+
+private func drawVerticalGradient(_ context: CGContext, in rect: CGRect, colors: [CGColor]) {
+  guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)
+  else { return }
+  context.saveGState()
+  context.clip(to: rect)
+  context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.maxY),
+    end: CGPoint(x: rect.midX, y: rect.minY), options: [])
+  context.restoreGState()
+}
+
+private func drawRadialGlow(_ context: CGContext, in rect: CGRect, color: CGColor, radius: CGFloat) {
+  guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let clear = color.copy(alpha: 0),
+    let gradient = CGGradient(colorsSpace: space, colors: [color, clear] as CFArray, locations: [0, 1])
+  else { return }
+  let center = CGPoint(x: rect.midX, y: rect.midY)
+  context.saveGState()
+  context.clip(to: rect)
+  context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center,
+    endRadius: radius, options: [])
+  context.restoreGState()
+}
+
+/// Without Screen Recording: a lit dark surface rather than a flat slab, so the card reads
+/// as glass in front of the desktop even with nothing to show behind it.
+private func drawPlaceholderSurface(_ context: CGContext, in bounds: CGRect) {
+  context.setFillColor(CGColor(srgbRed: 16 / 255, green: 17 / 255, blue: 23 / 255, alpha: 1))
+  context.fill(bounds)
+  drawVerticalGradient(context, in: bounds, colors: [
+    CGColor(srgbRed: 25 / 255, green: 27 / 255, blue: 34 / 255, alpha: 1),
+    CGColor(srgbRed: 16 / 255, green: 17 / 255, blue: 23 / 255, alpha: 1),
+  ])
+  drawRadialGlow(context, in: bounds, color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.06),
+    radius: max(bounds.width, bounds.height) * 0.42)
+}
+
+/// Centered icon, title, status and, when selected, a Return keycap directly on the card surface.
+private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: String, in bounds: CGRect,
+  selected: Bool) {
   let identity = placeholderAppIdentity(appID)
-  let icon = identity.icon
-    ?? NSImage(named: NSImage.applicationIconName)
+  let icon = identity.icon ?? NSImage(named: NSImage.applicationIconName)
   let paragraph = NSMutableParagraphStyle()
   paragraph.alignment = .center
   paragraph.lineBreakMode = .byTruncatingTail
-  let name = NSAttributedString(string: title.isEmpty ? identity.name : title,
-    attributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: NSColor.white,
-      .paragraphStyle: paragraph])
-  let status = NSAttributedString(string: "macOS Full Screen",
-    attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white.withAlphaComponent(0.68),
-      .paragraphStyle: paragraph])
-  let hint = NSAttributedString(string: selected ? nativeFullscreenPlaceholderHint : "",
-    attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white,
-      .paragraphStyle: paragraph])
-  let textWidth = max(size.width - 48, 0)
-  let nameHeight = ceil(name.size().height), statusHeight = ceil(status.size().height)
-  let hintHeight = selected ? ceil(hint.size().height) : 0
-  let spacing: CGFloat = 8, iconSide: CGFloat = 80
-  var y = ((size.height + iconSide + spacing + nameHeight + spacing + statusHeight
-    + (selected ? spacing + hintHeight : 0)) / 2).rounded()
-  y -= iconSide
-  icon?.draw(in: CGRect(x: ((size.width - iconSide) / 2).rounded(), y: y, width: iconSide, height: iconSide))
-  y -= spacing + nameHeight
-  name.draw(with: CGRect(x: 24, y: y, width: textWidth, height: nameHeight),
-    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-  y -= spacing + statusHeight
-  status.draw(with: CGRect(x: 24, y: y, width: textWidth, height: statusHeight),
-    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-  if selected {
-    y -= spacing + hintHeight
-    hint.draw(with: CGRect(x: 24, y: y, width: textWidth, height: hintHeight),
-      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+  let titleText = NSAttributedString(string: title.isEmpty ? identity.name : title, attributes: [
+    .font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: NSColor.white,
+    .paragraphStyle: paragraph,
+  ])
+  let statusColor = NSColor.white.withAlphaComponent(0.68)
+  let statusText = NSAttributedString(string: "Full Screen", attributes: [
+    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: statusColor, .paragraphStyle: paragraph,
+  ])
+  let keyText = NSAttributedString(string: "↩  Open", attributes: [
+    .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+    .foregroundColor: NSColor.white.withAlphaComponent(0.92), .paragraphStyle: paragraph,
+  ])
+  let symbol = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)?
+    .withSymbolConfiguration(
+      NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        .applying(NSImage.SymbolConfiguration(paletteColors: [statusColor])))
+
+  let iconSide: CGFloat = 72
+  let keycapHeight: CGFloat = 24
+  let textWidth = max(min(bounds.width - 48, 420), 1)
+  let titleSize = titleText.size(), statusSize = statusText.size()
+  let symbolSize = symbol?.size ?? .zero
+  let statusWidth = statusSize.width + (symbol == nil ? 0 : symbolSize.width + 6)
+  let keyWidth = selected ? keyText.size().width + 22 : 0
+  let titleHeight = ceil(titleSize.height)
+  let statusHeight = ceil(max(statusSize.height, symbolSize.height))
+  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + (selected ? 14 + keycapHeight : 0)
+  let pillRect = CGRect(x: ((bounds.width - textWidth) / 2).rounded(),
+    y: ((bounds.height - totalHeight) / 2).rounded(), width: textWidth, height: totalHeight)
+
+  context.saveGState()
+  var top = pillRect.maxY
+  let iconRect = CGRect(x: (pillRect.midX - iconSide / 2).rounded(), y: top - iconSide,
+    width: iconSide, height: iconSide)
+  if let icon {
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -4), blur: 12,
+      color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.4))
+    icon.draw(in: iconRect)
+    context.restoreGState()
   }
-  return context.makeImage()
+  top -= iconSide + 12
+  titleText.draw(with: CGRect(x: pillRect.minX, y: top - titleHeight,
+    width: textWidth, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+  top -= titleHeight + 6
+  var x = (pillRect.midX - statusWidth / 2).rounded()
+  let statusY = top - statusHeight
+  if let symbol {
+    symbol.draw(in: CGRect(x: x, y: statusY + (statusHeight - symbolSize.height) / 2,
+      width: symbolSize.width, height: symbolSize.height))
+    x += symbolSize.width + 6
+  }
+  statusText.draw(with: CGRect(x: x, y: statusY, width: statusSize.width + 1, height: statusHeight),
+    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+  top -= statusHeight
+  if selected {
+    top -= 14
+    let keycapWidth = min(keyWidth, textWidth)
+    let keycapRect = CGRect(x: (pillRect.midX - keycapWidth / 2).rounded(), y: top - keycapHeight,
+      width: keycapWidth, height: keycapHeight)
+    context.addPath(CGPath(roundedRect: keycapRect, cornerWidth: 7, cornerHeight: 7, transform: nil))
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.12))
+    context.fillPath()
+    context.addPath(CGPath(roundedRect: keycapRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6.5,
+      cornerHeight: 6.5, transform: nil))
+    context.setLineWidth(1)
+    context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22))
+    context.strokePath()
+    keyText.draw(with: CGRect(x: keycapRect.minX, y: keycapRect.minY + (keycapHeight - ceil(keyText.size().height)) / 2,
+      width: keycapRect.width, height: ceil(keyText.size().height)), options: [.usesLineFragmentOrigin])
+  }
+  context.restoreGState()
 }
