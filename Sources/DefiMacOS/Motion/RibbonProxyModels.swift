@@ -35,6 +35,8 @@ struct RibbonProxyWindow {
   var floats = false
   /// A tab sent behind the shown one: under every other window until the overlay lifts.
   var tucked = false
+  /// Visible window Defi does not manage, drawn still on the overlay.
+  var unmanaged = false
 }
 
 /// Pictures stay valid only for the native size they were captured at.

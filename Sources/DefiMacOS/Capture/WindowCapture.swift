@@ -22,6 +22,9 @@ package struct WindowPicture: @unchecked Sendable {
   /// picture, which is never scaled up. Read only then: computing it decodes the picture.
   package var edge: CGColor? { edgeColor.value }
   private var edgeColor: WindowPictureEdge
+  /// Whether the picture's interior is opaque: transparent overlays carry no synthetic shadow.
+  package var hasOpaqueInterior: Bool { interiorOpacity.value }
+  private var interiorOpacity: WindowPictureOpacity
 
   /// Set by the store from the capture request; consumers compare it with their window.
   package var appID = ""
@@ -43,6 +46,7 @@ package struct WindowPicture: @unchecked Sendable {
     self.pixelScale = pixelScale
     let image = CFGetTypeID(contents) == CGImage.typeID ? (contents as! CGImage) : nil
     edgeColor = WindowPictureEdge(image)
+    interiorOpacity = WindowPictureOpacity(image)
     byteCost = buffer.map { CVPixelBufferGetBytesPerRow($0) * CVPixelBufferGetHeight($0) }
       ?? image.map { $0.bytesPerRow * $0.height }
       ?? Int(size.width * size.height * pixelScale * pixelScale * 4)
@@ -63,7 +67,7 @@ package struct WindowPicture: @unchecked Sendable {
       var picture = WindowPicture(contents: standIn, size: size, capturedAt: capturedAt,
         pixelScale: CGFloat(standIn.width) / max(size.width, 1))
       picture.appID = appID; picture.processID = processID; picture.isReduced = true
-      picture.full = full; picture.edgeColor = edgeColor
+      picture.full = full; picture.edgeColor = edgeColor; picture.interiorOpacity = interiorOpacity
       return picture
     }
     guard let image, let pixels = windowPictureReducedPixels(image),
@@ -78,6 +82,7 @@ package struct WindowPicture: @unchecked Sendable {
     picture.full = full ?? WindowPixels(source, colorSpace: image.colorSpace)
     // Keeps a colour already read; else the stand-in reads its own, small and cheap.
     if edgeColor.isRead { picture.edgeColor = edgeColor }
+    if interiorOpacity.isRead { picture.interiorOpacity = interiorOpacity }
     return picture
   }
 
@@ -91,6 +96,7 @@ package struct WindowPicture: @unchecked Sendable {
     picture.standIn = self.image
     // Same pixels: the stand-in's colour holds, and decoding the full picture is spared.
     picture.edgeColor = edgeColor
+    picture.interiorOpacity = interiorOpacity
     return picture
   }
 }
@@ -109,6 +115,24 @@ final class WindowPictureEdge: @unchecked Sendable {
     lock.withLock {
       if let image { color = ribbonProxyEdgeColor(image); self.image = nil }
       return color
+    }
+  }
+}
+
+/// Whether a picture's interior is opaque, read on first use and shared by stand-ins of the same pixels.
+final class WindowPictureOpacity: @unchecked Sendable {
+  private let lock = NSLock()
+  private var image: CGImage?
+  private var opaque = true
+
+  init(_ image: CGImage?) { self.image = image }
+
+  var isRead: Bool { lock.withLock { image == nil } }
+
+  var value: Bool {
+    lock.withLock {
+      if let image { opaque = ribbonProxyImageHasOpaqueInterior(image); self.image = nil }
+      return opaque
     }
   }
 }
@@ -246,6 +270,33 @@ func ribbonProxyEdgeColor(_ image: CGImage) -> CGColor? {
   let alpha = max(CGFloat(pixel[3]), 1)
   return CGColor(srgbRed: CGFloat(pixel[0]) / alpha, green: CGFloat(pixel[1]) / alpha,
     blue: CGFloat(pixel[2]) / alpha, alpha: 1)
+}
+
+/// Transparent overlays (cursor layers, annotators) must not receive the filled card shadow.
+func ribbonProxyImageHasOpaqueInterior(_ image: CGImage) -> Bool {
+  switch image.alphaInfo {
+  case .none, .noneSkipFirst, .noneSkipLast: return true
+  default: break
+  }
+  // Nine single-pixel interior crops: avoids decoding and mapping a whole 5K capture.
+  let grid = 3, count = grid * grid * 4
+  let pixels = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+  pixels.initialize(repeating: 0, count: count)
+  defer { pixels.deallocate() }
+  guard image.width > 0, image.height > 0,
+    let context = CGContext(data: pixels, width: grid * grid, height: 1, bitsPerComponent: 8,
+      bytesPerRow: count, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+  context.interpolationQuality = .none
+  for row in 0..<grid {
+    for column in 0..<grid {
+      let point = CGRect(x: (2 * column + 1) * image.width / (2 * grid),
+        y: (2 * row + 1) * image.height / (2 * grid), width: 1, height: 1)
+      guard let sample = image.cropping(to: point) else { return true }
+      context.draw(sample, in: CGRect(x: row * grid + column, y: 0, width: 1, height: 1))
+    }
+  }
+  return stride(from: 3, to: count, by: 4).allSatisfy { pixels[$0] >= 128 }
 }
 
 /// A single-window capture as a picture, or nil when it does not match the window.

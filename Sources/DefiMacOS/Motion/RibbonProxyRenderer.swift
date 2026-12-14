@@ -218,7 +218,7 @@ final class RibbonProxyPresenter {
   static var onMotionStopped: (@NavigationActor @Sendable () -> Void)?
 
   let display: CGDirectDisplayID
-  private init(display: CGDirectDisplayID) { self.display = display }
+  init(display: CGDirectDisplayID) { self.display = display }
   private var borderStyle: WindowBorderStyle? { Self.borderStyle }
   private var cornerRadii: [WindowID: Double] {
     get { Self.cornerRadii }
@@ -394,7 +394,7 @@ final class RibbonProxyPresenter {
     let missingIDs = Set(missing.map(\.id))
     let unmanagedShown = unmanaged.filter { !missingIDs.contains($0.id) }
     shown += unmanagedShown.map {
-      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.frame, to: $0.frame)
+      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.frame, to: $0.frame, unmanaged: true)
     }
     stills = unmanaged.map {
       RibbonProxyRefresh(id: $0.id, appID: "", processID: $0.processID, frame: $0.frame, distance: 0)
@@ -1811,7 +1811,7 @@ final class RibbonProxyPresenter {
     windowLayers = [:]
   }
 
-  private func makeLayer() -> CALayer {
+  func makeLayer() -> CALayer {
     let layer = CALayer()
     // A stretched, pre-blurred image: a live layer shadow cost the compositor a blur
     // per window per frame, enough to miss 120 Hz on a 5K display.
@@ -1851,8 +1851,11 @@ final class RibbonProxyPresenter {
 
   /// Styles the proxy; returns whether it shows a picture and whether the app
   /// icon is laid over it.
-  private func style(_ layer: CALayer, for window: RibbonProxyWindow,
-    selected: Bool, dimFrom: Float, leaves: Bool) -> (pictured: Bool, badged: Bool) {
+  func style(_ layer: CALayer, for window: RibbonProxyWindow,
+    selected: Bool, dimFrom: Float, leaves: Bool,
+    picture suppliedPicture: WindowPicture? = nil,
+    borderStyle: WindowBorderStyle? = nil) -> (pictured: Bool, badged: Bool) {
+    let borderStyle = borderStyle ?? self.borderStyle
     let sublayers = Dictionary((layer.sublayers ?? []).compactMap { sublayer in
       sublayer.name.map { ($0, sublayer) } }) { first, _ in first }
     if let fresh = sublayers["fresh"] {
@@ -1882,11 +1885,13 @@ final class RibbonProxyPresenter {
           colors: colors)
       }
     }
-    sublayers["shadow"]?.isHidden = false
-    let picture = WindowCaptureStore.shared.picture(window.id)
+    let picture = suppliedPicture ?? WindowCaptureStore.shared.picture(window.id)
+    // Transparent unmanaged overlays carry no window shadow; drawing the filled shadow card
+    // behind them darkens the whole backdrop for the duration of every motion.
+    sublayers["shadow"]?.isHidden = window.unmanaged && picture?.hasOpaqueInterior == false
     // Any picture reads as the window: an icon popped over an old or reduced one at every
     // workspace switch, then faded. Only a window without a picture gets its icon.
-    let badged = window.appID != "" && picture == nil
+    let badged = !window.unmanaged && window.appID != "" && picture == nil
     let radius = cornerRadii[window.id] ?? defaultWindowCornerRadius
     layer.setValue(radius, forKey: ribbonProxyRadiusKey)
     sublayers["content"]?.cornerRadius = radius
@@ -1897,29 +1902,34 @@ final class RibbonProxyPresenter {
         || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
     } ?? false
     sublayers["content"]?.contentsScale = picture?.pixelScale ?? 1
-    sublayers["content"]?.backgroundColor = picture.map {
+    sublayers["content"]?.backgroundColor = window.unmanaged ? nil : picture.map {
       ribbonProxyEdgeFill($0, covering: CGSize(width: max(window.from.width, window.to.width),
         height: max(window.from.height, window.to.height)))
     } ?? CGColor(gray: 0.16, alpha: 1)
     setContents(sublayers["icon"], badged ? WindowCaptureStore.shared.icon(window.processID) : nil)
     sublayers["icon"]?.opacity = 1
     if let dim = sublayers["dim"] {
-      // Starts as the desktop shows the window, then darkens like the native dim: the card
-      // leaving focus stays lit while the next one slides in. One leaving the screen keeps
-      // its look, as a Space does: darkening it on its way out left a frame with no lit window.
-      let target = leaves ? dimFrom : selected || Self.floatingWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
-      dim.opacity = target
-      if target > dimFrom {
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = dimFrom
-        fade.toValue = target
-        fade.duration = windowDimFadeDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ribbonProxyStartNow(fade, on: dim, key: "dim")
+      // Unmanaged stills have no native dim at rest.
+      if window.unmanaged {
+        dim.opacity = 0
+      } else {
+        // Starts as the desktop shows the window, then darkens like the native dim: the card
+        // leaving focus stays lit while the next one slides in. One leaving the screen keeps
+        // its look, as a Space does: darkening it on its way out left a frame with no lit window.
+        let target = leaves ? dimFrom : selected || Self.floatingWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
+        dim.opacity = target
+        if target > dimFrom {
+          let fade = CABasicAnimation(keyPath: "opacity")
+          fade.fromValue = dimFrom
+          fade.toValue = target
+          fade.duration = windowDimFadeDuration
+          fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+          ribbonProxyStartNow(fade, on: dim, key: "dim")
+        }
       }
     }
     if let border = sublayers["border"] {
-      if let borderStyle, let appearance = overviewWindowBorderAppearance(isSelected: selected,
+      if !window.unmanaged, let borderStyle, let appearance = overviewWindowBorderAppearance(isSelected: selected,
         isFloating: Self.floatingWindowIDs.contains(window.id), style: borderStyle, scale: 1) {
         border.borderColor = srgbCGColor(argb: appearance.color)
         border.borderWidth = appearance.width
@@ -2199,14 +2209,16 @@ func ribbonProxyNativeFrames(_ ids: Set<WindowID>) -> [WindowID: Rect] {
 /// Front-to-back on-screen windows, for unmanaged stills and stacking order.
 typealias RibbonProxyOnScreenWindow = (id: WindowID, processID: Int32, layer: Int, frame: Rect)
 
+func ribbonProxyOnScreenWindow(from info: NSDictionary) -> RibbonProxyOnScreenWindow? {
+  guard let id = info.cgWindowNumber, let owner = info.cgWindowOwnerPID,
+    let layer = info.cgWindowLayer, let frame = info.cgWindowRect,
+    info.cgWindowAlpha > 0.01, frame.width > 1, frame.height > 1
+  else { return nil }
+  return (id, owner, layer, frame)
+}
+
 func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
-  (cgWindowInfoList() ?? []).compactMap { info in
-    guard let id = info.cgWindowNumber, let owner = info.cgWindowOwnerPID,
-      let layer = info.cgWindowLayer, let frame = info.cgWindowRect,
-      frame.width > 1, frame.height > 1
-    else { return nil }
-    return (id, owner, layer, frame)
-  }
+  (cgWindowInfoList() ?? []).compactMap(ribbonProxyOnScreenWindow)
 }
 
 extension AnimationConfig {
