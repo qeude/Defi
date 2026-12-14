@@ -1087,6 +1087,11 @@ struct WindowSnapshotStabilityTests {
       )
     }
 
+    engine.unmatchedWindowElementsByProcess[processID] = [hiddenElement]
+    engine.unmatchedWindowRetryAttemptsByProcess[processID] = 0
+    engine.windowListReadRetryAttemptsByProcess[processID] = 0
+    engine.processWindowRetryDeadlines[processID] = 0
+
     let hiddenResult = engine.testDiscoverWindows(
       incrementalProcessIDs: [processID],
       publicCGWindows: { [self.makeCGWindow(id: 42)] }
@@ -1096,6 +1101,9 @@ struct WindowSnapshotStabilityTests {
     #expect(hiddenResult.ignoredProcessReasonsByProcess[processID] == "application-hidden")
     #expect(hiddenResult.nextApplications[processID] != nil)
     #expect(hiddenResult.applicationWindows[processID]?.isEmpty == true)
+    #expect(engine.unmatchedWindowElementsByProcess[processID] == nil)
+    #expect(engine.windowListReadRetryAttemptsByProcess[processID] == nil)
+    #expect(engine.dueProcessWindowRetryIDs(now: 100).isEmpty)
     #expect(axReads.withLock { $0 } == 0)
 
     engine.applyDiscoveryResult(hiddenResult)

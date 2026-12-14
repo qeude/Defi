@@ -358,6 +358,10 @@ extension SnapshotEngine {
           ignoredProcessReasonsByProcess[processID] = "application-hidden"
           refreshedProcessIDs.insert(processID)
           applicationWindows[processID] = []
+          self.unmatchedWindowElementsByProcess[processID] = nil
+          self.unmatchedWindowRetryAttemptsByProcess[processID] = nil
+          self.windowListReadRetryAttemptsByProcess[processID] = nil
+          self.processWindowRetryDeadlines[processID] = nil
           for windowID in (previousWindowsByProcess[processID] ?? []).map(\.id) {
             self.retainedWindowDeadlines[windowID] = nil
           }
