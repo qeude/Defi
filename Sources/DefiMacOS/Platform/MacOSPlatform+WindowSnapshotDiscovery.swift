@@ -279,10 +279,11 @@ extension SnapshotEngine {
         .filter { !baseProcessIDs.contains($0) }.sorted().map { ($0, nil) }
       let readProcessIDs = Set(runningApplications.filter { candidate in
         guard candidate.processID > 0, candidate.processID != ownProcessID || readsOwnProcess else { return false }
-        if let application = candidate.application,
-          let facts = applicationFacts(candidate.processID, application, refresh: forceApplicationInventoryRefresh) {
-          return !facts.terminated && facts.regular
+        let facts = applicationFacts(candidate.processID, candidate.application, refresh: forceApplicationInventoryRefresh)
+        if candidate.application != nil {
+          return facts.map { !$0.terminated && $0.regular && !$0.hidden } ?? false
         }
+        if facts?.hidden == true { return false }
         return previousApplicationIDs[candidate.processID] != nil || fallbackApplicationIDs[candidate.processID] != nil
       }.map(\.processID)).intersection(previousApplications.keys)
       let listReadProcessIDs = readProcessIDs.filter { processID in
@@ -328,10 +329,13 @@ extension SnapshotEngine {
         minimizedWindows[processID] = []
         transientGeometryWindows[processID] = []
         let appID: String
-        if let application = runningApplication.application {
-          guard let facts = applicationFacts(processID, application, refresh: forceApplicationInventoryRefresh),
-            !facts.terminated, facts.regular
-          else {
+        let facts = applicationFacts(
+          processID,
+          runningApplication.application,
+          refresh: forceApplicationInventoryRefresh
+        )
+        if runningApplication.application != nil {
+          guard let facts, !facts.terminated, facts.regular else {
             ignoredProcessReasonsByProcess[processID] = "non-regular-application"
             continue
           }
@@ -350,6 +354,15 @@ extension SnapshotEngine {
           ?? AXUIElementCreateApplication(processID)
         nextApplications[processID] = appElement
         nextApplicationIDs[processID] = appID
+        if facts?.hidden == true {
+          ignoredProcessReasonsByProcess[processID] = "application-hidden"
+          refreshedProcessIDs.insert(processID)
+          applicationWindows[processID] = []
+          for windowID in (previousWindowsByProcess[processID] ?? []).map(\.id) {
+            self.retainedWindowDeadlines[windowID] = nil
+          }
+          continue
+        }
         if self.enhancedUIByProcess[processID] == nil {
           let observedEnhancedUI = AXMessagingTimeoutAccess.shared
             .withTimeout(

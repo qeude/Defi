@@ -1042,6 +1042,80 @@ struct WindowSnapshotStabilityTests {
     #expect(!windowHasExternalFrameChange(emitted, pendingFrameWindowIDs: [emitted], matchesRecentInternalWrite: true))
   }
 
+  @Test func hiddenApplicationExcludesWindowsWithoutRetentionAndRediscoversOnUnhide() {
+    let platform = makeTestPlatform()
+    let engine = platform.snapshotEngine
+    let otherPID: pid_t = processID + 1
+    let hiddenWindow = makeWindow(id: 42)
+    let visibleWindow = Window(
+      id: WindowID(rawValue: 99), appID: "com.example.other", title: "Other",
+      frame: frame, processID: otherPID, monitorID: MonitorID(rawValue: 1)
+    )
+    let hiddenElement = AXUIElementCreateApplication(-1)
+    let visibleElement = AXUIElementCreateApplication(-2)
+    let hiddenElementBox = AssumedThreadSafe(hiddenElement)
+    let frame = self.frame
+    engine.primeCachedWindows(
+      processIDs: [processID, otherPID],
+      appID: { $0 == processID ? hiddenWindow.appID : visibleWindow.appID },
+      windows: [hiddenWindow, visibleWindow],
+      elementsByID: [hiddenWindow.id: hiddenElement, visibleWindow.id: visibleElement],
+      applicationWindows: [processID: [hiddenElement], otherPID: [visibleElement]]
+    )
+    let axReads = Mutex(0)
+    engine.discoveryMeasurementAccess = DiscoveryMeasurementAccess(
+      now: { 100 },
+      applicationWindows: { _, pid in
+        axReads.withLock { $0 += 1 }
+        return pid == self.processID ? [hiddenElementBox.value] : []
+      },
+      windowAttributes: { _, _ in
+        AXWindowAttributes(
+          minimized: false, frame: frame, title: "Window", role: kAXWindowRole, subrole: kAXStandardWindowSubrole
+        )
+      },
+      relationships: { _ in (nil, []) }
+    )
+    var isHidden = true
+    engine.readApplicationFacts = { pid, _ in
+      RunningApplicationFacts(
+        terminated: false,
+        regular: true,
+        hidden: pid == self.processID ? isHidden : false,
+        bundleIdentifier: pid == self.processID ? hiddenWindow.appID : visibleWindow.appID,
+        localizedName: pid == self.processID ? "HiddenApp" : "VisibleApp"
+      )
+    }
+
+    let hiddenResult = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID],
+      publicCGWindows: { [self.makeCGWindow(id: 42)] }
+    )
+    #expect(hiddenResult.windows.map(\.id) == [visibleWindow.id])
+    #expect(hiddenResult.nextRetainedWindowIDs.isEmpty)
+    #expect(hiddenResult.ignoredProcessReasonsByProcess[processID] == "application-hidden")
+    #expect(hiddenResult.nextApplications[processID] != nil)
+    #expect(hiddenResult.applicationWindows[processID]?.isEmpty == true)
+    #expect(axReads.withLock { $0 } == 0)
+
+    engine.applyDiscoveryResult(hiddenResult)
+    isHidden = false
+    engine.recordObservation(.applicationVisibility, processID: processID)
+
+    var config = Config()
+    config.rules = [Rule(appID: hiddenWindow.appID, window: .forceTiled)]
+
+    let unhiddenResult = engine.testDiscoverWindows(
+      config: config,
+      incrementalProcessIDs: [processID],
+      topologyProcessIDs: [processID],
+      publicCGWindows: { [self.makeCGWindow(id: 42)] }
+    )
+    #expect(Set(unhiddenResult.windows.map { $0.id }) == [hiddenWindow.id, visibleWindow.id])
+    #expect(unhiddenResult.ignoredProcessReasonsByProcess[processID] == nil)
+    #expect(axReads.withLock { $0 } == 1)
+  }
+
   private func makeWindow(id: UInt64) -> Window {
     Window(id: WindowID(rawValue: id), appID: "com.example.app", title: "Window",
       frame: frame, processID: processID, monitorID: MonitorID(rawValue: 1))
