@@ -57,7 +57,7 @@ final class SnapshotEngine: @unchecked Sendable {
   var readApplicationFacts: (pid_t, NSRunningApplication?) -> RunningApplicationFacts? = { processID, application in
     (application ?? NSRunningApplication(processIdentifier: processID)).map {
       RunningApplicationFacts(terminated: $0.isTerminated, regular: $0.activationPolicy == .regular,
-        bundleIdentifier: $0.bundleIdentifier, localizedName: $0.localizedName)
+        hidden: $0.isHidden, bundleIdentifier: $0.bundleIdentifier, localizedName: $0.localizedName)
     }
   }
 

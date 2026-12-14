@@ -7,8 +7,23 @@ import DefiModel
 struct RunningApplicationFacts: Equatable {
   let terminated: Bool
   let regular: Bool
+  let hidden: Bool
   let bundleIdentifier: String?
   let localizedName: String?
+
+  init(
+    terminated: Bool,
+    regular: Bool,
+    hidden: Bool = false,
+    bundleIdentifier: String?,
+    localizedName: String?
+  ) {
+    self.terminated = terminated
+    self.regular = regular
+    self.hidden = hidden
+    self.bundleIdentifier = bundleIdentifier
+    self.localizedName = localizedName
+  }
 }
 
 struct Storage {
