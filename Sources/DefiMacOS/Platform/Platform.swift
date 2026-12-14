@@ -81,6 +81,7 @@ extension NSDictionary {
   var cgWindowNumber: WindowID? { (self[kCGWindowNumber as String] as? NSNumber).map { WindowID(rawValue: $0.uint64Value) } }
   var cgWindowOwnerPID: pid_t? { (self[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value }
   var cgWindowLayer: Int? { (self[kCGWindowLayer as String] as? NSNumber)?.intValue }
+  var cgWindowAlpha: Double { (self[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 }
   var cgWindowIsOnscreen: Bool { (self[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false }
   var cgWindowBounds: CGRect? {
     (self[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))

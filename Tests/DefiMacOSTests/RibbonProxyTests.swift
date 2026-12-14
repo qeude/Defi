@@ -671,5 +671,112 @@ struct RibbonProxyTests {
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
   }
 
+  @Test @NavigationActor func transparentUnmanagedStillDrawsNoShadowDimBorderOrEdgeFill() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(alpha: CGFloat, centerDot: Bool = false) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+      }
+      if centerDot {
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+      }
+      return try #require(context.makeImage())
+    }
+    let presenter = RibbonProxyPresenter(display: 0)
+    let borderStyle = WindowBorderStyle(config: BordersConfig(
+      enabled: true, inactiveEnabled: true, inactiveDim: 0.25))
+    let frame = Rect(x: 0, y: 0, width: 120, height: 120)
+    // Captured 1 pt smaller than native frame (still accepted by ribbonProxyPictureMatches).
+    let transparent = WindowPicture(contents: try makeImage(alpha: 0, centerDot: true),
+      size: CGSize(width: 119, height: 119), capturedAt: 0)
+    let unmanaged = RibbonProxyWindow(id: WindowID(rawValue: 86), appID: "", processID: 42,
+      from: frame, to: frame, unmanaged: true)
+    let layer = presenter.makeLayer()
+    _ = presenter.style(layer, for: unmanaged, selected: false, dimFrom: 0.25, leaves: false,
+      picture: transparent, borderStyle: borderStyle)
+    let sublayers = Dictionary((layer.sublayers ?? []).compactMap { s in s.name.map { ($0, s) } }) { a, _ in a }
+    #expect(sublayers["shadow"]?.isHidden == true)
+    #expect(sublayers["dim"]?.opacity == 0)
+    #expect(sublayers["border"]?.isHidden == true)
+    #expect(sublayers["content"]?.backgroundColor == nil)
+
+    // An opaque unmanaged window (e.g. a dialog or floating app) keeps its shadow,
+    // while still getting no Defi dim or border.
+    let opaque = WindowPicture(contents: try makeImage(alpha: 1),
+      size: CGSize(width: 120, height: 120), capturedAt: 0)
+    _ = presenter.style(layer, for: unmanaged, selected: false, dimFrom: 0.25, leaves: false,
+      picture: opaque, borderStyle: borderStyle)
+    #expect(sublayers["shadow"]?.isHidden == false)
+    #expect(sublayers["dim"]?.opacity == 0)
+    #expect(sublayers["border"]?.isHidden == true)
+
+    // A managed inactive window keeps shadow, dim, and inactive border.
+    let managed = RibbonProxyWindow(id: WindowID(rawValue: 87), appID: "com.example.app", processID: 43,
+      from: frame, to: frame)
+    _ = presenter.style(layer, for: managed, selected: false, dimFrom: 0.25, leaves: false,
+      picture: opaque, borderStyle: borderStyle)
+    #expect(sublayers["shadow"]?.isHidden == false)
+    #expect(sublayers["dim"]?.opacity == 0.25)
+    #expect(sublayers["border"]?.isHidden == false)
+  }
+
+  @Test func opaqueInteriorDistinguishesNormalWindowsFromTransparentOverlays() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(
+      alpha: CGFloat,
+      cornerRadius: CGFloat = 0,
+      centerDot: Bool = false,
+      bitmapInfo: CGImageAlphaInfo = .premultipliedLast
+    ) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 120)
+        if cornerRadius > 0 {
+          context.addPath(CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+          context.fillPath()
+        } else {
+          context.fill(rect)
+        }
+      }
+      if centerDot {
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+      }
+      return try #require(context.makeImage())
+    }
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1, cornerRadius: 16)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0.85)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1, bitmapInfo: .noneSkipLast)))
+    #expect(!ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0)))
+    #expect(!ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0, centerDot: true)))
+  }
+
+  @Test func onScreenWindowListSkipsZeroAlphaWindows() {
+    let bounds: NSDictionary = ["X": 0.0, "Y": 0.0, "Width": 1440.0, "Height": 900.0]
+    let invisible: NSDictionary = [
+      kCGWindowNumber as String: 86,
+      kCGWindowOwnerPID as String: 42,
+      kCGWindowLayer as String: 0,
+      kCGWindowBounds as String: bounds,
+      kCGWindowAlpha as String: 0.0,
+    ]
+    let visible: NSDictionary = [
+      kCGWindowNumber as String: 87,
+      kCGWindowOwnerPID as String: 42,
+      kCGWindowLayer as String: 0,
+      kCGWindowBounds as String: bounds,
+      kCGWindowAlpha as String: 1.0,
+    ]
+    #expect(ribbonProxyOnScreenWindow(from: invisible) == nil)
+    #expect(ribbonProxyOnScreenWindow(from: visible)?.id == WindowID(rawValue: 87))
+  }
+
 }
 
