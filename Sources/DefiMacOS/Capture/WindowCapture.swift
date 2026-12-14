@@ -279,11 +279,13 @@ func ribbonProxyImageHasOpaqueInterior(_ image: CGImage) -> Bool {
   default: break
   }
   // Nine single-pixel interior crops: avoids decoding and mapping a whole 5K capture.
-  let grid = 3
-  var pixels = [UInt8](repeating: 0, count: grid * grid * 4)
+  let grid = 3, count = grid * grid * 4
+  let pixels = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+  pixels.initialize(repeating: 0, count: count)
+  defer { pixels.deallocate() }
   guard image.width > 0, image.height > 0,
-    let context = CGContext(data: &pixels, width: grid * grid, height: 1, bitsPerComponent: 8,
-      bytesPerRow: grid * grid * 4, space: CGColorSpaceCreateDeviceRGB(),
+    let context = CGContext(data: pixels, width: grid * grid, height: 1, bitsPerComponent: 8,
+      bytesPerRow: count, space: CGColorSpaceCreateDeviceRGB(),
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
   context.interpolationQuality = .none
   for row in 0..<grid {
@@ -294,7 +296,7 @@ func ribbonProxyImageHasOpaqueInterior(_ image: CGImage) -> Bool {
       context.draw(sample, in: CGRect(x: row * grid + column, y: 0, width: 1, height: 1))
     }
   }
-  return stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] >= 128 }
+  return stride(from: 3, to: count, by: 4).allSatisfy { pixels[$0] >= 128 }
 }
 
 /// A single-window capture as a picture, or nil when it does not match the window.
