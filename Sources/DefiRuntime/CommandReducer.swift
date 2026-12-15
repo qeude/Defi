@@ -237,7 +237,7 @@ public func reduce(
           let window = state.windows[before.windows[before.focusedWindow]]
         {
           let decision = Config.decision(
-            appID: window.appID, title: window.title, role: window.role, rules: state.windowRules
+            appID: window.appID, title: window.title, role: window.role, subrole: window.subrole, rules: state.windowRules
           )
           if decision.includeInitialWidthInCycle, let width = decision.initialColumnWidth, !presets.contains(width) {
             presets.insert(width, at: presets.firstIndex(where: { $0 > width }) ?? presets.endIndex)

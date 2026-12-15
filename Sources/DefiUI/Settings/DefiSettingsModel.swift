@@ -818,6 +818,7 @@ public final class DefiSettingsModel {
       ("title", rule.title.map(tomlString)),
       ("title_regex", rule.titleRegex.map(tomlString)),
       ("role", rule.role.map(tomlString)),
+      ("subrole", rule.subrole.map(tomlString)),
       ("workspace", rule.workspace.map(tomlString)),
       ("monitor", rule.monitor.map(tomlString)),
       ("window", rule.window.map { tomlString($0.rawValue) }),

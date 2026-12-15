@@ -483,6 +483,47 @@ struct ConfigTests {
   }
 
   @Test
+  func `Subrole matcher is exact and unset is a wildcard`() throws {
+    let config = try Config.decode(Data("""
+      [[rules]]
+      app_id = "device"
+      role = "AXWindow"
+      subrole = "AXStandardWindow"
+      window = "force-tiled"
+      [[rules]]
+      app_id = "other"
+      role = "AXWindow"
+      window = "force-floating"
+      """.utf8))
+    #expect(config.rules[0].subrole == "AXStandardWindow")
+    #expect(config.rules[1].subrole == nil)
+    #expect(config.decision(appID: "device", title: "", role: "AXWindow", subrole: "AXStandardWindow").forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: "AXSystemDialog").forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: nil).forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: "axstandardwindow").forceTiling)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: "AXStandardWindow").floating)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: "AXSystemDialog").floating)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: nil).floating)
+
+    #expect(throws: ConfigError.invalidValue("rules.subrole needs app_id, title, title_regex, or role")) {
+      try Config.decode(Data("[[rules]]\nsubrole = \"AXStandardWindow\"\nwindow = \"force-tiled\"".utf8))
+    }
+    // Even when constructed without validation, a subrole-only rule never matches.
+    #expect(!Config(rules: [Rule(subrole: "AXStandardWindow", window: .forceTiled)])
+      .decision(appID: "anything", title: "", role: nil, subrole: "AXStandardWindow").forceTiling)
+
+    let window = Window(
+      id: WindowID(rawValue: 1),
+      appID: "device",
+      title: "",
+      frame: Rect(x: 0, y: 0, width: 500, height: 600),
+      role: "AXWindow",
+      subrole: "AXStandardWindow"
+    )
+    #expect(config.decision(for: window).forceTiling)
+  }
+
+  @Test
   func `Repository example decodes`() throws {
     let repository = URL(filePath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -508,6 +508,7 @@ public struct Rule: Codable, Equatable, Sendable {
   public var title: String?
   public var titleRegex: String?
   public var role: String?
+  public var subrole: String?
   public var workspace: String?
   public var monitor: String?
   public var followFocus: Bool
@@ -523,6 +524,7 @@ public struct Rule: Codable, Equatable, Sendable {
     title: String? = nil,
     titleRegex: String? = nil,
     role: String? = nil,
+    subrole: String? = nil,
     workspace: String? = nil,
     monitor: String? = nil,
     followFocus: Bool = false,
@@ -537,6 +539,7 @@ public struct Rule: Codable, Equatable, Sendable {
     self.title = title
     self.titleRegex = titleRegex
     self.role = role
+    self.subrole = subrole
     self.workspace = workspace
     self.monitor = monitor
     self.followFocus = followFocus
@@ -553,6 +556,7 @@ public struct Rule: Codable, Equatable, Sendable {
     case title
     case titleRegex = "title_regex"
     case role
+    case subrole
     case workspace
     case monitor
     case followFocus = "follow_focus"
@@ -571,6 +575,7 @@ public struct Rule: Codable, Equatable, Sendable {
     title = try values.decodeIfPresent(String.self, forKey: .title)
     titleRegex = try values.decodeIfPresent(String.self, forKey: .titleRegex)
     role = try values.decodeIfPresent(String.self, forKey: .role)
+    subrole = try values.decodeIfPresent(String.self, forKey: .subrole)
     workspace = try values.decodeIfPresent(String.self, forKey: .workspace)
     if values.contains(.monitor) {
       guard let name = try? values.decode(String.self, forKey: .monitor) else {
@@ -593,7 +598,7 @@ public struct Rule: Codable, Equatable, Sendable {
     }
   }
 
-  func matches(appID actualAppID: String, title actualTitle: String, role actualRole: String?)
+  func matches(appID actualAppID: String, title actualTitle: String, role actualRole: String?, subrole actualSubrole: String?)
     -> Bool
   {
     if let appID {
@@ -618,6 +623,9 @@ public struct Rule: Codable, Equatable, Sendable {
       else { return false }
     }
     if let role, actualRole != role {
+      return false
+    }
+    if let subrole, actualSubrole != subrole {
       return false
     }
     return appID != nil || title != nil || titleRegex != nil || role != nil
