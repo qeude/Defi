@@ -336,6 +336,7 @@ intrinsic_size = true
 | `title` | unset | string | Case-insensitive substring of the window title. |
 | `title_regex` | unset | regular expression | Case-insensitive search in the window title, in ICU syntax. An invalid expression fails config load. |
 | `role` | unset | string | Exact, case-sensitive Accessibility role, such as `AXWindow`. |
+| `subrole` | unset | string | Exact, case-sensitive Accessibility subrole, such as `AXStandardWindow`. Unset matches any subrole. It cannot be the only matcher. |
 | `workspace` | unset | a name from `[workspaces].names` | Opens matching windows on this workspace. |
 | `monitor` | unset | display name | Opens matching windows on the active workspace of this display. The name is the one in System Settings, matched ignoring case; the first display wins when names repeat. While that display is disconnected, windows open where they would without this rule. Cannot be combined with `workspace` in one rule. |
 | `follow_focus` | `false` | boolean | Switches to that workspace when the new window has focus. |
@@ -347,7 +348,8 @@ intrinsic_size = true
 | `pin` | unset | `"left"`, `"right"` | Pins the window's new column to that edge of its screen, unless a column is already pinned there. See [Pinned columns](#pinned-columns). |
 
 A rule needs at least one of `app_id`, `title`, `title_regex`, or `role`, and
-all the ones it sets must match. When several rules match, they combine in file
+`subrole` only narrows those and cannot be the only matcher. All the ones it sets
+must match. When several rules match, they combine in file
 order: the last `workspace` or `monitor` wins, replacing an earlier one of the
 other kind; the last `window`, `initial_column_width`, `pin`, and set
 `open_focused` win; and booleans combine with OR, so a later `false` cannot clear an earlier

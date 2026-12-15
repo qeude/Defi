@@ -168,6 +168,7 @@ struct AppRulesSettingsView: View {
     if let title = rule.title { conditions.append("title contains ‘\(title)’") }
     if let pattern = rule.titleRegex { conditions.append("title matches ‘\(pattern)’") }
     if let role = rule.role { conditions.append("role \(role)") }
+    if let subrole = rule.subrole { conditions.append("subrole \(subrole)") }
     var actions: [String] = []
     if let workspace = rule.workspace { actions.append("workspace \(workspace)") }
     if let monitor = rule.monitor { actions.append("display \(ruleDisplayTitle(monitor))") }
@@ -230,7 +231,7 @@ struct SettingsRuleEditor: View {
     _originalIndex = State(initialValue: index)
     _draft = State(initialValue: rule ?? Rule())
     _customApplication = State(initialValue: false)
-    _conditionsExpanded = State(initialValue: rule?.title != nil || rule?.titleRegex != nil || rule?.role != nil)
+    _conditionsExpanded = State(initialValue: rule?.title != nil || rule?.titleRegex != nil || rule?.role != nil || rule?.subrole != nil)
     _originalRuleCount = State(initialValue: model.config.rules.count)
     _originalWasRemoved = State(initialValue: false)
   }
@@ -295,6 +296,9 @@ struct SettingsRuleEditor: View {
           TextField(text: optionalStringBinding(\.role), prompt: nil) {
             SettingsInfoLabel("Accessibility role",
               "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed.")
+          }
+          TextField(text: optionalStringBinding(\.subrole), prompt: nil) {
+            SettingsInfoLabel("Accessibility subrole", "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs.")
           }
         }
       }
@@ -404,6 +408,7 @@ struct SettingsRuleEditor: View {
         rules[index].appID == original.appID
           && rules[index].title == original.title
           && rules[index].role == original.role
+          && rules[index].subrole == original.subrole
       }
       let currentIndex: Int?
       if let exactIndex = rules.firstIndex(of: original) {

@@ -295,6 +295,11 @@ public struct Config: Equatable, Sendable {
       if let pattern = rule.titleRegex, Rule.titleExpression(pattern) == nil {
         throw ConfigError.invalidValue("rules.title_regex")
       }
+      if rule.subrole != nil,
+        rule.appID == nil, rule.title == nil, rule.titleRegex == nil, rule.role == nil
+      {
+        throw ConfigError.invalidValue("rules.subrole needs app_id, title, title_regex, or role")
+      }
       if let monitor = rule.monitor {
         guard !monitor.isEmpty else { throw ConfigError.invalidValue("rules.monitor") }
         // A named workspace already decides its monitor.
@@ -306,22 +311,23 @@ public struct Config: Equatable, Sendable {
   }
 
   public func decision(for window: Window) -> RuleDecision {
-    decision(appID: window.appID, title: window.title, role: window.role)
+    decision(appID: window.appID, title: window.title, role: window.role, subrole: window.subrole)
   }
 
   public func decision(
     appID: String,
     title: String,
-    role: String?
+    role: String?,
+    subrole: String? = nil
   ) -> RuleDecision {
-    Self.decision(appID: appID, title: title, role: role, rules: rules)
+    Self.decision(appID: appID, title: title, role: role, subrole: subrole, rules: rules)
   }
 
   public static func decision(
-    appID: String, title: String, role: String?, rules: [Rule]
+    appID: String, title: String, role: String?, subrole: String? = nil, rules: [Rule]
   ) -> RuleDecision {
     var result = RuleDecision()
-    for rule in rules where rule.matches(appID: appID, title: title, role: role) {
+    for rule in rules where rule.matches(appID: appID, title: title, role: role, subrole: subrole) {
       if let workspace = rule.workspace {
         result.workspace = WorkspaceID(rawValue: workspace)
         result.monitor = nil
