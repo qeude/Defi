@@ -445,21 +445,15 @@ struct PlatformEventTests {
         return true
       }
     }
-    DispatchQueue.global(qos: .userInitiated).asyncAfter(
-      deadline: .now() + 0.15
-    ) {
-      release.signal()
-    }
+    defer { release.signal() }
     #expect(entered.wait(timeout: .now() + 1) == .success)
-    let startedAt = ProcessInfo.processInfo.systemUptime
-    _ = AXMessagingTimeoutAccess.shared.withTimeout(
+    let returnedWhileFirstHeld = AXMessagingTimeoutAccess.shared.withTimeout(
       0.05,
       elements: [element.value, secondary.value]
     ) {
       true
     }
-    let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-    #expect(elapsed < 0.1)
+    #expect(returnedWhileFirstHeld)
   }
 
   @Test
