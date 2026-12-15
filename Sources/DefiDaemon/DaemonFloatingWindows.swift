@@ -53,7 +53,14 @@ func updateFloatingWindowFrames(
         continue
       }
       guard floatingWindowFrames[window.id] != nil else {
-        floatingWindowFrames[window.id] = window.frame
+        if platform.isWindowHidden(window.id),
+          let monitorID = state.monitorID(containing: window.id),
+          let viewport = viewportsByMonitor[monitorID]
+        {
+          floatingWindowFrames[window.id] = constrainedFloatingFrame(window.frame, to: viewport)
+        } else {
+          floatingWindowFrames[window.id] = window.frame
+        }
         continue
       }
       // Once the move lands, the size is the app's: Finder grows its Settings after they move.
@@ -126,7 +133,11 @@ func updateFloatingWindowFrames(
     if let frame = floatingWindowFrames[windowID] {
       return frame
     }
-    guard let frame = state.windows[windowID]?.frame else { return nil }
+    guard let rawFrame = state.windows[windowID]?.frame else { return nil }
+    let frame = state.monitorID(containing: windowID)
+      .flatMap { viewportsByMonitor[$0] }
+      .map { constrainedFloatingFrame(rawFrame, to: $0) }
+      ?? rawFrame
     floatingWindowFrames[windowID] = frame
     return frame
   }
@@ -195,7 +206,7 @@ func rebasedFloatingWindowFrames(
   })
 }
 
-private func constrainedFloatingFrame(_ frame: Rect, to viewport: Rect) -> Rect {
+func constrainedFloatingFrame(_ frame: Rect, to viewport: Rect) -> Rect {
   let width = min(frame.width, viewport.width)
   let height = min(frame.height, viewport.height)
   return Rect(

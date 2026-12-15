@@ -192,6 +192,45 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Toggling floating on a tiled window with a stale parked frame keeps it on screen`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      _ = desktop.openWindow()
+      let finder = desktop.openWindow()
+      let tiledFrame = try #require(desktop.frame(of: finder))
+      let viewport = try #require(desktop.daemon.viewportsByMonitor[desktop.monitors[0].id])
+      let parkedFrame = Rect(
+        x: viewport.x + viewport.width - 1,
+        y: tiledFrame.y,
+        width: tiledFrame.width,
+        height: tiledFrame.height
+      )
+      // Simulate a stale parked frame in runtime state (e.g. from cache retention or an in-flight unpark).
+      desktop.daemon.state.updateWindowFrame(parkedFrame, for: finder)
+
+      let response = desktop.daemon.handle("toggle-floating")
+      #expect(response.ok)
+      #expect(desktop.daemon.state.windows[finder]?.floating == true)
+      let floatingFrame = try #require(desktop.daemon.floatingWindowFrames[finder])
+      #expect(abs(floatingFrame.x - tiledFrame.x) <= 1 && floatingFrame.y == tiledFrame.y)
+      #expect(floatingFrame.width == tiledFrame.width && floatingFrame.height == tiledFrame.height)
+      #expect(desktop.daemon.state.windows[finder]?.frame == tiledFrame)
+      #expect(desktop.frame(of: finder) == tiledFrame)
+
+      // Switching away and back parks and unparks the floating window at its on-screen frame.
+      desktop.sync()
+      try desktop.run("workspace b")
+      try desktop.run("workspace a")
+      #expect(desktop.frame(of: finder) == tiledFrame)
+
+      // Toggling back to tiled restores it on screen.
+      try desktop.run("toggle-floating")
+      #expect(desktop.daemon.state.windows[finder]?.floating == false)
+      #expect(desktop.frame(of: finder) == tiledFrame)
+    }
+  }
+
+  @Test @NavigationActor
   func `Pinned column stays in place across scrolls, swipes, and workspace switches`() async throws {
     let config = "[workspaces]\nnames = [\"a\", \"b\"]\n[input]\nscroll_gestures = true\nscroll_gesture_modifier = \"ctrl+alt\"\n"
     try await withDesktop(config: config) { desktop in
