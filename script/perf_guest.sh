@@ -58,6 +58,7 @@ restore() {
 }
 trap restore EXIT
 printf '[layout]\ndefault_column_width = 0.6\n\n[menu_bar]\nenabled = false\n' > "$CONFIG"
+defaults write com.qeude.defi hasCompletedOnboarding -bool true
 
 for round in $(seq 1 "$ROUNDS"); do
   order=("$BASE" "$CANDIDATE")
