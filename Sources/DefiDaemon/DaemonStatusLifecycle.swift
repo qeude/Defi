@@ -448,7 +448,7 @@ extension Daemon {
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
     configReloadTask?.cancel()
-    await configWatcher?.stop()
+    configWatcher?.stop()
     timer?.cancel()
     ipcSource?.cancel()
     flushPendingTopologyWrite()

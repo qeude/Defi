@@ -171,7 +171,7 @@ final class Daemon {
   var restorationInFlight = false
   var shutdownTask: Task<Void, Never>?
   var signalSources: [DispatchSourceSignal] = []
-  @MainActor var configWatcher: ConfigFileWatcher?
+  var configWatcher: ConfigFileWatcher?
   var configReloadTask: Task<Void, Never>?
   var configGeneration: UInt64 = 0
   var pendingHotKeyCommands: [HotKeyInvocation] = []

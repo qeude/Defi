@@ -543,8 +543,9 @@ struct HotKeyRegistrationStatusTests {
       registration.stop()
     }
     registration.start()
-    // real-time: start() hops through the main queue, which drains only when this actor yields
-    try await Task.sleep(for: .milliseconds(100))
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      DispatchQueue.main.async { continuation.resume() }
+    }
     #expect(reports.withLock { $0 } == 1)
     ShortcutCapture.captureHandler.withLock { $0 = { _, _, _ in } }
     registration.refresh()
