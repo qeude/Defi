@@ -741,7 +741,14 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           guard let previousElement = previousElements[previousWindow.id] else {
             continue
           }
-          windows.append(previousWindow)
+          windows.append(
+            retainedWindowWithLiveFrame(
+              previousWindow,
+              processID: processID,
+              cgWindows: retentionCGWindows,
+              monitors: monitors
+            )
+          )
           nextElements[previousWindow.id] = previousElement
           nextProcessIDs[previousWindow.id] = processID
           nextNativeTabHiddenMembers[previousWindow.id] =

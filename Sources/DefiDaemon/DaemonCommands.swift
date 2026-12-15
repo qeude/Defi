@@ -655,7 +655,39 @@ extension Daemon {
           .map { scratchpadFloatingFrame(in: $0, cascade: state.scratchpadWindowIDs.count - 1) }
           ?? state.windows[windowID]?.frame
       }
-      let forcedFloatingWindowIDs = movedFloatingWindowIDs.union(joinedScratchpadWindowIDs)
+      let newlyFloatingWindowIDs = Set(state.windows.filter(\.value.floating).keys)
+        .subtracting(preCommandFloatingWindowIDs)
+        .subtracting(joinedScratchpadWindowIDs)
+      var rescuedFloatingWindowIDs = Set<WindowID>()
+      for windowID in newlyFloatingWindowIDs {
+        guard let currentFrame = state.windows[windowID]?.frame else { continue }
+        let monitorID = nextWindowMonitorIDsMap[windowID]?.monitorID
+        guard let viewport = monitorID.flatMap({ commandViewports[$0] }) else {
+          floatingWindowFrames[windowID] = currentFrame
+          continue
+        }
+        let constrained = constrainedFloatingFrame(currentFrame, to: viewport)
+        let frame: Rect
+        if constrained == currentFrame {
+          frame = currentFrame
+        } else if let monitorID,
+          let tiledFrame = layoutPlansByMonitor[monitorID]?.assignments
+            .first(where: { $0.windowID == windowID })?.frame,
+          constrainedFloatingFrame(tiledFrame, to: viewport) == tiledFrame
+        {
+          frame = tiledFrame
+        } else {
+          frame = constrained
+        }
+        floatingWindowFrames[windowID] = frame
+        if frame != currentFrame {
+          state.updateWindowFrame(frame, for: windowID)
+          rescuedFloatingWindowIDs.insert(windowID)
+        }
+      }
+      let forcedFloatingWindowIDs = movedFloatingWindowIDs
+        .union(joinedScratchpadWindowIDs)
+        .union(rescuedFloatingWindowIDs)
       let commandTransfersFocus: Bool
       if switchesWorkspace {
         commandTransfersFocus = true

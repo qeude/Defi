@@ -970,6 +970,31 @@ struct WindowSnapshotStabilityTests {
     #expect(result.nextRetainedWindowIDs == (isOnscreen ? [window.id] : []))
   }
 
+  @Test func retainedWindowRefreshesStaleFrameFromWindowServer() {
+    let engine = makeEngine()
+    let parkedFrame = Rect(x: 1_799, y: 51, width: 1_418, height: 1_106)
+    let liveFrame = Rect(x: 370, y: 51, width: 1_418, height: 1_106)
+    let window = Window(
+      id: WindowID(rawValue: 42), appID: "com.apple.finder", title: "Finder",
+      frame: parkedFrame, role: kAXWindowRole, subrole: kAXStandardWindowSubrole,
+      processID: processID, monitorID: MonitorID(rawValue: 1)
+    )
+    let stale = AXUIElementCreateApplication(-1)
+    engine.primeCachedWindows(
+      processIDs: [processID], appID: { _ in window.appID }, windows: [window],
+      elementsByID: [window.id: stale], applicationWindows: [processID: [stale]]
+    )
+    engine.applications = [processID: stale]
+    let result = engine.testDiscoverWindows(
+      incrementalProcessIDs: [processID],
+      preparedWindowAttributes: [window.id: AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)],
+      preparedApplicationWindows: [processID: PreparedAXApplicationWindows(elements: [], durationMS: 0)],
+      publicCGWindows: { [.test(id: 42, processID: processID, title: "Finder", frame: liveFrame, isOnscreen: true)] }
+    )
+    #expect(result.nextRetainedWindowIDs == [window.id])
+    #expect(result.windows.first?.frame == liveFrame)
+  }
+
   @Test func reusedAccessibilityElementCannotRetainTwoWindowIdentities() {
     let old = makeWindow(id: 42), replacement = makeWindow(id: 43)
     let staleElement = AXUIElementCreateApplication(processID)

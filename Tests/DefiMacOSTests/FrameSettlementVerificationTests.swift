@@ -271,7 +271,7 @@ struct FrameSettlementVerificationTests {
     setNow(start + 0.9, reads: reads)
     engine.recordObservation(.windows, processID: 41)
     let retained = snap(engine)
-    #expect(retained.windows.first { $0.id == id }?.frame == Rect(x: 1000, y: 37, width: 752, height: 902))
+    #expect(retained.windows.first { $0.id == id }?.frame == (moved ? target : rollback))
     #expect(!retained.freshFrameObservationIDs.contains(id) && engine.frameCommitExpectations[id] == nil)
     #expect(engine.pendingFrameCorrections[id] == (moved ? nil : rollback))
     #expect(engine.pendingFrameDebtWindowIDs.contains(id) == !moved)

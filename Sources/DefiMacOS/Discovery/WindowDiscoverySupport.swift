@@ -740,6 +740,29 @@ func retainedWindowIDsWithinGracePeriod(
   return (retained, deadlines)
 }
 
+func retainedWindowWithLiveFrame(
+  _ previousWindow: Window,
+  processID: pid_t,
+  cgWindows: [CGWindowRecord]?,
+  monitors: [MonitorSnapshot]
+) -> Window {
+  guard let record = cgWindows?.first(where: {
+    $0.processID == processID
+      && UInt64($0.id) == previousWindow.id.rawValue
+      && $0.isOnscreen
+      && $0.frame.width > 0
+      && $0.frame.height > 0
+  }) else {
+    return previousWindow
+  }
+  var updated = previousWindow
+  updated.frame = record.frame
+  if let monitorID = monitor(containing: record.frame, monitors: monitors)?.id {
+    updated.monitorID = monitorID
+  }
+  return updated
+}
+
 func consistentFocusedProcessID(
   accessibilityProcessID: pid_t?,
   frontmostProcessID: pid_t?,
