@@ -19,6 +19,8 @@ private struct DesktopPreflightFailure: Error, CustomStringConvertible {
 }
 
 /// Every test drives Defi-owned fixture windows only, never the user's windows.
+/// XCTest, not Swift Testing: AppKit's `CFRunLoopStop(CFRunLoopGetMain())` while pumping desktop
+/// events exits `swiftpm-testing-helper`'s `CFMainExecutor` with status 0 mid-suite.
 @MainActor
 final class DesktopE2ETests: XCTestCase {
   // MARK: Focus

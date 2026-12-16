@@ -56,7 +56,7 @@ swift=""
 if [[ ${#bundles[@]} -gt 0 ]]; then
   # Some toolchains build one package bundle, whose name matches no test: filter only to skip.
   filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
-  DEFI_E2E=0 swift test --skip-build --skip DesktopE2ETests ${filter[@]+"${filter[@]}"} &
+  DEFI_E2E=0 swift test --skip-build --disable-xctest --skip DesktopE2ETests ${filter[@]+"${filter[@]}"} &
   swift=$!
 fi
 workflow_pid=""
