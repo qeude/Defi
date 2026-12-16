@@ -513,6 +513,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   function detach(space, win) {
     const float = space.floats.findIndex(f => f.win === win);
     if (float >= 0) {
+      win.lastFloat = { ...space.floats[float].frame };
       space.floats.splice(float, 1);
       space.floatFocus = Math.max(0, Math.min(space.floatFocus, space.floats.length - 1));
       if (!space.floats.length) space.layer = 'tiled';
@@ -526,6 +527,27 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
       space.cols.splice(index, 1);
       space.focus = Math.max(0, Math.min(space.focus, space.cols.length - 1));
     }
+  }
+  // A window leaving the strip centers on the screen, or returns to its last floating frame.
+  function toggleFloatingFrame(win) {
+    const viewport = { x: 0, y: MENU, width: W, height: H - MENU - DOCK };
+    const fit = frame => {
+      const w = Math.min(frame.w, viewport.width), h = Math.min(frame.h, viewport.height);
+      return {
+        x: Math.min(Math.max(frame.x, viewport.x), viewport.x + viewport.width - w),
+        y: Math.min(Math.max(frame.y, viewport.y), viewport.y + viewport.height - h),
+        w, h,
+      };
+    };
+    const last = win.lastFloat;
+    if (last
+      && last.x + last.w / 2 >= viewport.x && last.x + last.w / 2 < viewport.x + viewport.width
+      && last.y + last.h / 2 >= viewport.y && last.y + last.h / 2 < viewport.y + viewport.height) {
+      return fit(last);
+    }
+    const frame = win.frame;
+    const w = Math.min(frame.w, viewport.width), h = Math.min(frame.h, viewport.height);
+    return { x: viewport.x + (viewport.width - w) / 2, y: viewport.y + (viewport.height - h) / 2, w, h };
   }
   // A new column goes right after the focused one, at the default width.
   function insertColumn(space, win, w = DEFAULT_WIDTH) {
@@ -702,8 +724,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
         detach(space, win);
         if (floating) insertColumn(space, win);
         else {
-          // A window that starts floating keeps the frame it had in its column.
-          space.floats.push({ win, frame: { ...win.frame } });
+          space.floats.push({ win, frame: toggleFloatingFrame(win) });
           Object.assign(space, { floatFocus: space.floats.length - 1, layer: 'floating' });
         }
         break;

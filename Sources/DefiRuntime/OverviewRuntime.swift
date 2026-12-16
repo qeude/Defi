@@ -77,14 +77,8 @@ public func applyOverviewLayoutCommand(
   else { throw OverviewRuntimeError.unknownWorkspace(intent.sourceWorkspaceID) }
   var floatingFrames: [WindowID: Rect] = [:]
   if command == .toggleFloating, state.windows[intent.windowID]?.floating == false,
-    let viewport = viewports[intent.sourceMonitorID],
-    let tiledFrame = computeLayout(
-      workspace: state.monitors[source.monitorIndex].workspaces[source.workspaceIndex],
-      viewport: viewport, windows: Array(state.windows.values),
-      settings: state.layout(on: intent.sourceMonitorID)
-    ).first(where: { $0.windowID == intent.windowID })?.frame {
-    let frame = rebasedFloatingFrame(tiledFrame, from: viewport, to: viewport)
-    next.windows[intent.windowID]?.frame = frame
+    let frame = next.windows[intent.windowID]?.frame
+  {
     floatingFrames[intent.windowID] = frame
   }
   // Local edits cannot transfer windows or workspaces. Preserve the original
@@ -94,6 +88,7 @@ public func applyOverviewLayoutCommand(
   state.windows = next.windows
   state.pendingNativeFullscreenWidthResetWindowIDs = next.pendingNativeFullscreenWidthResetWindowIDs
   state.suspendedTiledPlacements[intent.windowID] = next.suspendedTiledPlacements[intent.windowID]
+  state.lastFloatingFrames = next.lastFloatingFrames
   return floatingFrames
 }
 

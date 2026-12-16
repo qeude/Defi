@@ -219,6 +219,7 @@ public func reconcileWindows(
     state.nativeFullscreenTiledPlacements[existingID] = nil
     state.pendingNativeFullscreenWidthResetWindowIDs.remove(existingID)
     state.suspendedTiledPlacements[existingID] = nil
+    state.lastFloatingFrames[existingID] = nil
   }
   // Native fullscreen saves a placement that a late rule would not update, so it ends the candidate.
   state.lateTitleRuleCandidates = state.lateTitleRuleCandidates.filter {
@@ -518,6 +519,9 @@ private func applyWindowIDReplacements(
       }
     }
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
+    if let frame = state.lastFloatingFrames.removeValue(forKey: previousID) {
+      state.lastFloatingFrames[replacementID] = frame
+    }
     for windowID in state.windows.keys where state.windows[windowID]?.transientOwnerID == previousID {
       state.windows[windowID]?.transientOwnerID = replacementID
     }

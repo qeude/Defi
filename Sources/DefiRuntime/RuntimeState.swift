@@ -26,6 +26,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var nativeFullscreenTiledPlacements: [WindowID: SuspendedTiledPlacement]
   public var pendingNativeFullscreenWidthResetWindowIDs: Set<WindowID>
   public var suspendedTiledPlacements: [WindowID: SuspendedTiledPlacement]
+  // A new key: stores written before floating position memory decode and start empty.
+  public var lastFloatingFrames: [WindowID: Rect]?
   // A new key: stores with the former single-entry history decode and start empty.
   public var recentWindowIDs: [WindowID]?
   public var latestWindowID: WindowID?
@@ -50,6 +52,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     pendingNativeFullscreenWidthResetWindowIDs =
       state.pendingNativeFullscreenWidthResetWindowIDs
     suspendedTiledPlacements = state.suspendedTiledPlacements
+    lastFloatingFrames = state.lastFloatingFrames
     recentWindowIDs = state.recentWindowIDs
     latestWindowID = state.latestWindowID
     scratchpadWindowIDs = state.scratchpadWindowIDs
@@ -78,6 +81,8 @@ public struct RuntimeState: Equatable, Sendable {
   public var nativeFullscreenTiledPlacements: [WindowID: SuspendedTiledPlacement]
   public var pendingNativeFullscreenWidthResetWindowIDs: Set<WindowID>
   public var suspendedTiledPlacements: [WindowID: SuspendedTiledPlacement]
+  /// Where each window last sat while floating, restored when it leaves the strip again.
+  public var lastFloatingFrames: [WindowID: Rect] = [:]
   public var reservedEdgesByMonitor: [MonitorID: ReservedEdges]
   /// Managed windows by latest committed focus, the current one first.
   public var recentWindowIDs: [WindowID] = []
@@ -137,6 +142,7 @@ public struct RuntimeState: Equatable, Sendable {
     pendingNativeFullscreenWidthResetWindowIDs =
       topology.pendingNativeFullscreenWidthResetWindowIDs
     suspendedTiledPlacements = topology.suspendedTiledPlacements
+    lastFloatingFrames = topology.lastFloatingFrames ?? [:]
     recentWindowIDs = topology.recentWindowIDs ?? []
     latestWindowID = topology.latestWindowID
     scratchpadWindowIDs = topology.scratchpadWindowIDs ?? []
