@@ -80,7 +80,8 @@ public func applyOverviewLayoutCommand(
     let viewport = viewports[intent.sourceMonitorID],
     let tiledFrame = computeLayout(
       workspace: state.monitors[source.monitorIndex].workspaces[source.workspaceIndex],
-      viewport: viewport, windows: Array(state.windows.values), settings: state.layout
+      viewport: viewport, windows: Array(state.windows.values),
+      settings: state.layout(on: intent.sourceMonitorID)
     ).first(where: { $0.windowID == intent.windowID })?.frame {
     let frame = rebasedFloatingFrame(tiledFrame, from: viewport, to: viewport)
     next.windows[intent.windowID]?.frame = frame
@@ -349,11 +350,11 @@ public func applyOverviewDrop(
   }
   repairWorkspaceScroll(
     &next.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-    settings: next.layout
+    settings: next.layout(on: sourceLocation.monitorID)
   )
   repairWorkspaceScroll(
     &next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex],
-    settings: next.layout
+    settings: next.layout(on: destination.monitorID)
   )
   _ = focusWindow(intent.windowID, state: &next)
   next.monitors[targetMonitorIndex].activeWorkspace = destination.workspaceID

@@ -491,6 +491,73 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Per-monitor outer gaps isolate displays and live reload reflows only the overridden display`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, width: 1_920, name: "Right")
+    let base = """
+      [layout]
+      default_column_width = 0.8
+      gaps = 8
+      outer_bottom_gap = 16
+      [layout.monitors.Right]
+      outer_left_gap = 64
+      outer_right_gap = 64
+      outer_top_gap = 12
+      [workspaces]
+      names = ["a"]
+      [decorations.borders]
+      enabled = false
+      """
+    try await withDesktop(config: base, monitors: [left, right]) { desktop in
+      let leftWindow = desktop.openWindow(on: left.id)
+      let rightWindow = desktop.openWindow(on: right.id)
+      let leftFrame = try #require(desktop.frame(of: leftWindow))
+      let rightFrame = try #require(desktop.frame(of: rightWindow))
+      #expect(abs(leftFrame.x - 8) < 0.5 && abs(leftFrame.width - 1_137.6) < 0.5)
+      #expect(abs(leftFrame.y - 33) < 0.5 && abs(leftFrame.height - 851) < 0.5)
+      #expect(abs(rightFrame.x - 1_504) < 0.5 && abs(rightFrame.width - 1_432) < 0.5)
+      #expect(abs(rightFrame.y - 37) < 0.5 && abs(rightFrame.height - 847) < 0.5)
+
+      let changed = """
+        [layout]
+        default_column_width = 0.8
+        gaps = 8
+        outer_bottom_gap = 16
+        [layout.monitors.Right]
+        outer_left_gap = 20
+        outer_right_gap = 20
+        outer_top_gap = 12
+        [workspaces]
+        names = ["a"]
+        [decorations.borders]
+        enabled = false
+        """
+      try desktop.updateConfig(changed)
+      await desktop.reloadConfig()
+      #expect(desktop.frame(of: leftWindow) == leftFrame)
+      let narrowed = try #require(desktop.frame(of: rightWindow))
+      #expect(abs(narrowed.x - 1_460) < 0.5 && abs(narrowed.width - 1_502.4) < 0.5)
+      #expect(abs(narrowed.y - 37) < 0.5 && abs(narrowed.height - 847) < 0.5)
+
+      let inherited = """
+        [layout]
+        default_column_width = 0.8
+        gaps = 8
+        outer_bottom_gap = 16
+        [workspaces]
+        names = ["a"]
+        [decorations.borders]
+        enabled = false
+        """
+      try desktop.updateConfig(inherited)
+      await desktop.reloadConfig()
+      #expect(desktop.frame(of: leftWindow) == leftFrame)
+      let reset = try #require(desktop.frame(of: rightWindow))
+      #expect(abs(reset.x - 1_448) < 0.5 && abs(reset.width - 1_521.6) < 0.5)
+      #expect(abs(reset.y - 33) < 0.5 && abs(reset.height - 851) < 0.5)
+    }
+  }
+
+  @Test @NavigationActor
   func `Empty trailing workspace resists stale native focus and prunes vacated ordinary workspaces`() async throws {
     try await withDesktop { desktop in
       let w1 = desktop.openWindow()

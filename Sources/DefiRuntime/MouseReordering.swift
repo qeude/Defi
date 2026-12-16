@@ -243,11 +243,14 @@ private func activeTiledLocation(
 }
 
 private func workspaceLayoutFrames(
-  _ workspace: Workspace, viewport: Rect, state: RuntimeState
+  _ workspace: Workspace, viewport: Rect, monitorID: MonitorID, state: RuntimeState
 ) -> [WindowID: Rect] {
   let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
   return Dictionary(
-    computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout)
+    computeLayout(
+      workspace: workspace, viewport: viewport, windows: windows,
+      settings: state.layout(on: monitorID)
+    )
       .map { ($0.windowID, $0.frame) }
   ) { first, _ in first }
 }
@@ -290,7 +293,8 @@ public func mouseTranslatedTiledWindowID(
       let viewport = viewports[state.monitors[loc.monitorIndex].id]
     else { continue }
     let monitor = state.monitors[loc.monitorIndex]
-    let targets = workspaceLayoutFrames(monitor.workspaces[loc.workspaceIndex], viewport: viewport, state: state)
+    let targets = workspaceLayoutFrames(
+      monitor.workspaces[loc.workspaceIndex], viewport: viewport, monitorID: monitor.id, state: state)
     guard let actual = externallyChangedFrames[windowID], let target = targets[windowID],
       (abs(actual.width - target.width) <= sizeTolerance && abs(actual.height - target.height) <= sizeTolerance)
         || (mouseDropMonitor(actual, monitorFrames: monitorFrames).map({ $0 != monitor.id }) == true
@@ -337,8 +341,9 @@ public func reorderTiledWindowAfterMouseDrag(
     let viewport = viewports[state.monitors[loc.monitorIndex].id]
   else { return false }
   let (monitorIndex, workspaceIndex, sourceColumnIndex) = loc
+  let monitorID = state.monitors[monitorIndex].id
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-  let frames = workspaceLayoutFrames(workspace, viewport: viewport, state: state)
+  let frames = workspaceLayoutFrames(workspace, viewport: viewport, monitorID: monitorID, state: state)
   guard let sourceFrame = frames[windowID] else { return false }
   let sizeReferenceFrame = initialFrame ?? sourceFrame
   guard abs(actualFrame.width - sizeReferenceFrame.width) <= 2,
@@ -359,7 +364,7 @@ public func reorderTiledWindowAfterMouseDrag(
     let insertAt = draggedCenterX > sourceFrame.x + sourceFrame.width ? sourceColumnIndex + 1 : sourceColumnIndex
     removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
     workspace.columns.insert(Column(window: windowID, width: workspace.columns[sourceColumnIndex].width,
-      display: state.layout(on: state.monitors[monitorIndex].id).newColumnDisplay), at: insertAt)
+      display: state.layout(on: monitorID).newColumnDisplay), at: insertAt)
     return commit(insertAt)
   }
   var horizontalTargetIndex = sourceColumnIndex
@@ -528,7 +533,7 @@ private func mouseDropLayout(
   let monitor = state.monitors[loc.monitorIndex]
   let workspace = monitor.workspaces[loc.workspaceIndex]
   let closed = mouseDropClosedWorkspace(workspace, without: windowID)
-  let frames = workspaceLayoutFrames(closed, viewport: viewport, state: state)
+  let frames = workspaceLayoutFrames(closed, viewport: viewport, monitorID: monitor.id, state: state)
   return MouseDropLayout(monitorID: monitor.id, viewport: viewport, workspace: workspace,
     sourceColumnIndex: loc.columnIndex, leavesColumn: workspace.columns[loc.columnIndex].windows == [windowID],
     columns: closed.columns, frames: frames)
@@ -722,7 +727,8 @@ private func rawMouseDropTarget(
       pointer: pointer, sourceMonitorID: layout.monitorID, state: state,
       viewports: viewports, monitorFrames: monitorFrames)
   }
-  let gaps = mouseDropGapCenters(layout.columns, frames: layout.frames, settings: state.layout)
+  let settings = state.layout(on: layout.monitorID)
+  let gaps = mouseDropGapCenters(layout.columns, frames: layout.frames, settings: settings)
   guard let gap = closestIndex(gaps, to: pointer.x) else { return .column(index: 0) }
   // At a strip's edge every column passes under the pointer: only new columns are offered.
   guard allowsStacking,
@@ -740,7 +746,7 @@ private func rawMouseDropTarget(
       columnIndex: columnIndex, row: windows.firstIndex(of: windowID) ?? windows.count))
   }
   let tiles = mouseDropColumnTiles(layout.columns[index], frames: layout.frames)
-  let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
+  let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: settings))
   // A held title bar runs along every other column's top while it crosses: that top counts
   // only once the hand pushes the window above it. In its own stack it counts as any border.
   // Pushed above, the pointer's own height measures how far: a crossing hand drifts a few
@@ -758,7 +764,7 @@ private func rawMouseDropTarget(
     columnIndex: layout.workspaceColumnIndex(index), row: row)
   var stacked = layout.columns[index].windows
   stacked.insert(windowID, at: row)
-  let fits = stackFit(stacked, windowsByID: state.windows, viewport: viewport, settings: state.layout) == .fits
+  let fits = stackFit(stacked, windowsByID: state.windows, viewport: viewport, settings: settings) == .fits
   return fits ? .stack(target) : .rejectedStack(target)
 }
 
@@ -814,10 +820,11 @@ public func mouseDropPreviewFrames(in state: RuntimeState, viewports: [MonitorID
     else { continue }
     // The drop scrolls to keep the window in view; the preview shows that final scroll.
     workspace.scrollOffset = workspace.targetScrollOffset
+    let settings = state.layout(on: monitor.id)
     for placement in computeLayout(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout
+      settings: settings
     ) where frames[placement.windowID] == nil {
       frames[placement.windowID] = placement.frame
     }
@@ -855,8 +862,8 @@ public func mouseDropHintFrame(
   func columns(_ monitorID: MonitorID, _ workspaceID: WorkspaceID) -> [Column] {
     held.monitors.first { $0.id == monitorID }?.workspaces.first { $0.id == workspaceID }?.columns ?? []
   }
-  func gapBand(_ columns: [Column], _ gap: Int) -> Rect? {
-    let gaps = mouseDropGapCenters(columns, frames: frames, settings: state.layout)
+  func gapBand(_ monitorID: MonitorID, _ columns: [Column], _ gap: Int) -> Rect? {
+    let gaps = mouseDropGapCenters(columns, frames: frames, settings: state.layout(on: monitorID))
     let tiles = columns.flatMap { mouseDropColumnTiles($0, frames: frames) }
     guard gaps.indices.contains(gap), let top = tiles.map(\.y).min(),
       let bottom = tiles.map({ $0.y + $0.height }).max()
@@ -882,7 +889,8 @@ public func mouseDropHintFrame(
     guard target.indices.contains(index) else { return nil }
     let tiles = mouseDropColumnTiles(target[index], frames: frames)
     if target[index].isTabbed { return tiles.first }
-    let borders = mouseDropRowBorders(tiles, spacing: horizontalGaps(settings: state.layout))
+    let borders = mouseDropRowBorders(
+      tiles, spacing: horizontalGaps(settings: state.layout(on: stack.monitorID)))
     guard let first = tiles.first, let last = tiles.last, borders.indices.contains(stack.row) else { return nil }
     let y: Double, height: Double
     if stack.row == 0 {
@@ -895,9 +903,9 @@ public func mouseDropHintFrame(
     return Rect(x: first.x, y: y, width: first.width, height: height)
   case .column(let index):
     guard let location = state.location(containing: windowID) else { return nil }
-    return gapBand(columns(location.monitorID, location.workspaceID), index)
+    return gapBand(location.monitorID, columns(location.monitorID, location.workspaceID), index)
   case .display(let monitorID, let workspaceID, let gap):
-    return gapBand(columns(monitorID, workspaceID), gap)
+    return gapBand(monitorID, columns(monitorID, workspaceID), gap)
   }
 }
 
@@ -934,7 +942,7 @@ private func mouseDisplayDropTarget(
     let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
     let viewport = viewports[monitorID]
   else { return nil }
-  let frames = workspaceLayoutFrames(workspace, viewport: viewport, state: state)
+  let frames = workspaceLayoutFrames(workspace, viewport: viewport, monitorID: monitorID, state: state)
   let gap = workspace.columns.firstIndex {
     centerX(for: $0, frames: frames).map { $0 >= pointer.x } ?? false
   } ?? workspace.columns.count

@@ -99,6 +99,8 @@ func moveFocusedSelection(
 ) {
   let sourceMonitorID = state.monitors[sourceMonitorIndex].id
   let targetMonitorID = state.monitors[targetMonitorIndex].id
+  let sourceSettings = state.layout(on: sourceMonitorID)
+  let targetSettings = state.layout(on: targetMonitorID)
 
   let sourceWorkspace = state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex]
   // A floating window has no column, so a column move carries the window alone.
@@ -175,13 +177,13 @@ func moveFocusedSelection(
         )
     repairWorkspaceScroll(
       &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-      settings: state.layout
+      settings: sourceSettings
     )
   } else {
     removeWindow(
       rootWindowID,
       from: &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-      settings: state.layout
+      settings: sourceSettings
     )
   }
   for windowID in orderedMovedWindowIDs where !primaryWindowIDs.contains(windowID) {
@@ -251,7 +253,7 @@ func moveFocusedSelection(
       insertNewWindow(
         windowID,
         into: &state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex],
-        settings: state.layout(on: state.monitors[targetMonitorIndex].id),
+        settings: targetSettings,
         focusInsertedWindow: windowID == selectedWindowID
       )
     }
@@ -274,7 +276,7 @@ func moveFocusedSelection(
   }
   repairWorkspaceScroll(
     &state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex],
-    settings: state.layout
+    settings: targetSettings
   )
   for windowID in orderedMovedWindowIDs {
     if let placement = state.suspendedTiledPlacements[windowID] {
@@ -405,7 +407,7 @@ func moveActiveWorkspaceToMonitor(
     if let pinned {
       insertPinnedColumn(
         pinned, into: &state.monitors[sourceMonitorIndex].workspaces[activeIndex],
-        settings: state.layout)
+        settings: state.layout(on: sourceMonitorID))
     }
   }
   let movedWindowIDs = workspace.columns.flatMap(\.windows) + workspace.floatingWindows

@@ -164,14 +164,28 @@ public struct Config: Equatable, Sendable {
     guard (0...256).contains(layout.gaps) else {
       throw ConfigError.invalidValue("layout.gaps")
     }
-    for (key, value) in [
-      ("outer_top_gap", layout.outerTopGap),
-      ("outer_right_gap", layout.outerRightGap),
-      ("outer_bottom_gap", layout.outerBottomGap),
-      ("outer_left_gap", layout.outerLeftGap),
-    ] {
-      if let value, value.isFinite == false || (0...256).contains(value) == false {
-        throw ConfigError.invalidValue("layout.\(key)")
+    let outerGaps: [(String, MonitorLayoutConfig?)] =
+      [("layout", nil)]
+      + layout.monitors.sorted { $0.key < $1.key }.map {
+        ("layout.monitors.\($0.key)", $0.value)
+      }
+    for (table, monitor) in outerGaps {
+      let values: [(String, Double?)] =
+        monitor.map { [
+          ("outer_top_gap", $0.outerTopGap),
+          ("outer_right_gap", $0.outerRightGap),
+          ("outer_bottom_gap", $0.outerBottomGap),
+          ("outer_left_gap", $0.outerLeftGap),
+        ] } ?? [
+          ("outer_top_gap", layout.outerTopGap),
+          ("outer_right_gap", layout.outerRightGap),
+          ("outer_bottom_gap", layout.outerBottomGap),
+          ("outer_left_gap", layout.outerLeftGap),
+        ]
+      for (key, value) in values {
+        if let value, value.isFinite == false || (0...256).contains(value) == false {
+          throw ConfigError.invalidValue("\(table).\(key)")
+        }
       }
     }
     guard layout.reservedTop.isFinite, (0...512).contains(layout.reservedTop) else {

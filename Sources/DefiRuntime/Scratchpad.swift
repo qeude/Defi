@@ -23,10 +23,11 @@ func toggleScratchpadWindow(monitorIndex: Int, state: inout RuntimeState) throws
     state.scratchpadWindowIDs.remove(at: index)
     return
   }
+  let settings = state.layout(on: state.monitors[monitorIndex].id)
   let shown = state.scratchpadWindowIDs.contains(where: workspace.floatingWindows.contains)
   if !workspace.floatingWindows.contains(windowID) {
     state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: state.layout)
+    removeWindow(windowID, from: &workspace, settings: settings)
     workspace.floatingWindows.append(windowID)
     state.windows[windowID]?.floating = true
     state.windows[windowID]?.floatingOrigin = .user
@@ -36,7 +37,7 @@ func toggleScratchpadWindow(monitorIndex: Int, state: inout RuntimeState) throws
     workspace.focusedFloatingWindow = workspace.floatingWindows.firstIndex(of: windowID)!
     workspace.focusedLayer = .floating
   } else {
-    hideScratchpadWindows([windowID], in: &workspace, settings: state.layout)
+    hideScratchpadWindows([windowID], in: &workspace, settings: settings)
   }
   state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
 }
@@ -49,12 +50,13 @@ func toggleScratchpad(monitorIndex: Int, state: inout RuntimeState) throws {
     throw ReducerError.noMonitor
   }
   let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
+  let settings = state.layout(on: state.monitors[monitorIndex].id)
   if state.scratchpadWindowIDs.allSatisfy(workspace.floatingWindows.contains),
     workspace.selectedWindowID.map(state.scratchpadWindowIDs.contains) == true
   {
     hideScratchpadWindows(
       state.scratchpadWindowIDs, in: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-      settings: state.layout)
+      settings: settings)
   } else {
     showScratchpad(on: monitorIndex, focusing: nil, state: &state)
   }
@@ -66,11 +68,12 @@ func showScratchpad(on monitorIndex: Int, focusing: WindowID?, state: inout Runt
   guard let workspaceIndex = activeWorkspaceIndex(monitorIndex, state: state) else { return }
   let members = state.scratchpadWindowIDs
   for sourceMonitorIndex in state.monitors.indices {
+    let settings = state.layout(on: state.monitors[sourceMonitorIndex].id)
     for sourceWorkspaceIndex in state.monitors[sourceMonitorIndex].workspaces.indices {
       for windowID in members {
         removeWindow(
           windowID, from: &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-          settings: state.layout)
+          settings: settings)
       }
     }
   }

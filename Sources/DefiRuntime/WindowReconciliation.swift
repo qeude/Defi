@@ -71,12 +71,12 @@ public func discoverWindow(
     }
   } else {
     let previousSelection = state.monitors[monitorIndex].workspaces[workspaceIndex].selectedWindowID
+    let settings = state.layout(on: state.monitors[monitorIndex].id)
     insertNewWindow(
       window.id,
-      width: .fraction(
-        decision.initialColumnWidth ?? state.layout(on: state.monitors[monitorIndex].id).defaultColumnWidth),
+      width: .fraction(decision.initialColumnWidth ?? settings.defaultColumnWidth),
       into: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-      settings: state.layout,
+      settings: settings,
       focusInsertedWindow: followsFocus
     )
     // One pinned column per monitor: a rule pins only while the monitor has none.
@@ -159,7 +159,7 @@ public func moveFloatingWindow(
   removeWindow(
     windowID,
     from: &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-    settings: state.layout
+    settings: state.layout(on: state.monitors[sourceMonitorIndex].id)
   )
   state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].floatingWindows.append(
     windowID
@@ -465,7 +465,7 @@ private func applyLateTitleRules(
       let focusedWindow = workspace.columns[workspace.focusedColumn].windows
       workspace.columns.insert(workspace.columns.remove(at: newIndex), at: oldIndex)
       workspace.focusedColumn = workspace.columns.firstIndex { $0.windows == focusedWindow } ?? oldIndex
-      repairWorkspaceScroll(&workspace, settings: state.layout)
+      repairWorkspaceScroll(&workspace, settings: state.layout(on: location.monitorID))
       state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
     }
   }

@@ -67,9 +67,10 @@ extension Daemon {
     var oversizedWindowIDs: [WindowID] = []
     for monitor in state.monitors {
       guard let viewport = viewports[monitor.id] else { continue }
+      let settings = state.layout(on: monitor.id)
       for workspace in monitor.workspaces {
         oversizedWindowIDs += oversizedStackWindowIDs(
-          in: workspace, windowsByID: state.windows, viewport: viewport, settings: state.layout)
+          in: workspace, windowsByID: state.windows, viewport: viewport, settings: settings)
       }
     }
     let oversizedWindows = oversizedWindowIDs
@@ -259,10 +260,11 @@ extension Daemon {
     guard let viewport = viewportsByMonitor[monitor.id],
       let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
     else { return nil }
-    let inner = max(state.layout.innerHorizontalGap, 0)
+    let settings = state.layout(on: monitor.id)
+    let inner = max(settings.innerHorizontalGap, 0)
     var heading = workspace
     heading.scrollOffset = workspace.targetScrollOffset
-    let slots = columnSlots(heading, viewport: viewport, windowsByID: state.windows, settings: state.layout)
+    let slots = columnSlots(heading, viewport: viewport, windowsByID: state.windows, settings: settings)
     var columns: [MenuColumn] = []
     var focused: Int?
     for (index, (column, slot)) in zip(workspace.columns, slots).enumerated() {
@@ -517,12 +519,13 @@ func windowRestorationAssignments(
     viewport.y += physical.y - previous.physicalFrame.y
     viewport.width += physical.width - previous.physicalFrame.width
     viewport.height += physical.height - previous.physicalFrame.height
+    let settings = state.layout(on: monitor.id)
     for var workspace in monitor.workspaces {
       workspace.scrollOffset = 0
       let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
       assignments.append(contentsOf: computeLayout(
         workspace: workspace, viewport: viewport, windows: windows,
-        settings: state.layout
+        settings: settings
       ).filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) })
       for windowID in workspace.floatingWindows + (workspace.scratchpadWindows ?? []) {
         guard !state.nativeFullscreenWindowIDs.contains(windowID),

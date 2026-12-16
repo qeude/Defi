@@ -412,12 +412,30 @@ public final class DefiSettingsModel {
     return "layout.monitors.\(LosslessTOMLDocument.quotedKey(key))"
   }
 
+  private static let monitorLayoutKeys = [
+    "default_column_width", "preset_column_widths",
+    "outer_top_gap", "outer_right_gap", "outer_bottom_gap", "outer_left_gap",
+  ]
+
+  private func monitorLayoutHasOverride(_ override: MonitorLayoutConfig, key: String) -> Bool {
+    switch key {
+    case "default_column_width": override.defaultColumnWidth != nil
+    case "preset_column_widths": override.presetColumnWidths != nil
+    case "outer_top_gap": override.outerTopGap != nil
+    case "outer_right_gap": override.outerRightGap != nil
+    case "outer_bottom_gap": override.outerBottomGap != nil
+    case "outer_left_gap": override.outerLeftGap != nil
+    default: false
+    }
+  }
+
   /// Sets one override key; clearing the last one removes the display's table.
   public func setMonitorLayout(_ name: String, key: String, value: String?) {
     let table = monitorLayoutTable(name)
     let override = monitorLayout(name) ?? MonitorLayoutConfig()
-    let othersSet = key == "default_column_width"
-      ? override.presetColumnWidths != nil : override.defaultColumnWidth != nil
+    let othersSet = Self.monitorLayoutKeys.contains {
+      $0 != key && monitorLayoutHasOverride(override, key: $0)
+    }
     save([value == nil && !othersSet ? .removeTable(table) : .set(table: table, key: key, value: value)])
   }
 
@@ -1045,6 +1063,15 @@ public enum ScreenEdge: CaseIterable, Sendable {
   }
 
   func override(in layout: LayoutConfig) -> Double? {
+    switch self {
+    case .top: layout.outerTopGap
+    case .right: layout.outerRightGap
+    case .bottom: layout.outerBottomGap
+    case .left: layout.outerLeftGap
+    }
+  }
+
+  func override(in layout: MonitorLayoutConfig) -> Double? {
     switch self {
     case .top: layout.outerTopGap
     case .right: layout.outerRightGap

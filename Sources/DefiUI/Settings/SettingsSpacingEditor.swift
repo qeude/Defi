@@ -429,7 +429,7 @@ private func hatch(_ rect: CGRect, in context: GraphicsContext) {
   layer.stroke(lines, with: .color(.accentColor), lineWidth: 0.75)
 }
 
-private extension ScreenEdge {
+extension ScreenEdge {
   var name: String {
     switch self {
     case .top: "Top"

@@ -47,10 +47,12 @@ public struct DragEdgeScroll: Equatable, Sendable {
     self.offset = anchor.scrollOffset
     let workspace = state.monitors.first { $0.id == anchor.monitorID }?.workspaces
       .first { $0.id == anchor.workspaceID }
-    bounds = Self.scrollBounds(workspace, start: anchor.scrollOffset, viewport: viewport, state: state)
+    let settings = state.layout(on: anchor.monitorID)
+    bounds = Self.scrollBounds(
+      workspace, start: anchor.scrollOffset, viewport: viewport, settings: settings, state: state)
     strip = workspace.map {
-      scrollingStripWidth($0.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
-    } ?? stripViewport(viewport, settings: state.layout).width
+      scrollingStripWidth($0.columns, viewport: viewport, windowsByID: state.windows, settings: settings)
+    } ?? stripViewport(viewport, settings: settings).width
     guard isCurrent(state: state, viewports: viewports, monitorFrames: monitorFrames) else { return nil }
   }
 
@@ -149,13 +151,13 @@ public struct DragEdgeScroll: Equatable, Sendable {
   /// The offsets that keep the strip on screen, and never past where the drag started. The
   /// dragged window counts: a drop at either end makes room for it there.
   private static func scrollBounds(
-    _ workspace: Workspace?, start: Double, viewport: Rect, state: RuntimeState
+    _ workspace: Workspace?, start: Double, viewport: Rect, settings: LayoutSettings, state: RuntimeState
   ) -> ClosedRange<Double> {
     guard let workspace else { return start...start }
     let extents = scrollGestureExtents(
       workspace: workspace, viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout)
+      settings: settings)
     guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
     else { return start...start }
     return min(lowest, start)...max(highest, start)
