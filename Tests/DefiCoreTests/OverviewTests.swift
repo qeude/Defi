@@ -135,6 +135,33 @@ struct OverviewTests {
   }
 
   @Test
+  func `Projection uses the monitor's layout override`() {
+    let windowID = WindowID(rawValue: 1)
+    let workspace = Workspace(
+      id: WorkspaceID(rawValue: "dev"),
+      columns: [Column(window: windowID, width: .fraction(1))],
+      focusedColumn: 0
+    )
+    let snapshot = makeSnapshot(
+      workspaces: [workspace], active: workspace.id,
+      windows: [windowID: Window(id: windowID, appID: "app", title: "one", frame: monitorFrame)]
+    )
+    let global = LayoutSettings(outerRightGap: 40, outerLeftGap: 40)
+    let monitor = LayoutSettings(outerRightGap: 10, outerLeftGap: 10)
+    let overridden = projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
+      viewport: OverviewViewport(), layout: global, monitorLayouts: [monitorID: monitor])
+    let expected = projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
+      viewport: OverviewViewport(), layout: monitor)
+    let globalOnly = projectOverview(
+      snapshot: snapshot, monitorID: monitorID, bounds: monitorFrame,
+      viewport: OverviewViewport(), layout: global)
+    #expect(overridden == expected)
+    #expect(overridden != globalOnly)
+  }
+
+  @Test
   func `Projection culls workspaces without mutating real scroll`() {
     let workspaceIDs = (1...9).map { WorkspaceID(rawValue: String($0)) }
     var active = Workspace(

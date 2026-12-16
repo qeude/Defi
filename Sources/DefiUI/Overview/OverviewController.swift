@@ -30,6 +30,12 @@ public final class OverviewController: NSObject {
   private var panels: [MonitorID: OverviewPanel] = [:]
   private var snapshot: OverviewSnapshot? { didSet { maximumOffsets.removeAll(keepingCapacity: true) } }
   private var layout = LayoutSettings() { didSet { maximumOffsets.removeAll(keepingCapacity: true) } }
+  private var monitorLayouts: [MonitorID: LayoutSettings] = [:] {
+    didSet { maximumOffsets.removeAll(keepingCapacity: true) }
+  }
+  private func layout(on monitorID: MonitorID) -> LayoutSettings {
+    monitorLayouts[monitorID] ?? layout
+  }
   // Each strip's end, read for every workspace on every free-pan scroll event.
   private var maximumOffsets: [WorkspaceID: Double?] = [:]
   private var borderStyle = OverviewStyle.standard.borderStyle
@@ -253,6 +259,7 @@ public final class OverviewController: NSObject {
   public func toggle(
     snapshot: OverviewSnapshot,
     layout: LayoutSettings,
+    monitorLayouts: [MonitorID: LayoutSettings]? = nil,
     borders: BordersConfig = OverviewStyle.standard.borders,
     animation: AnimationConfig = OverviewStyle.standard.animation,
     zoom: Double = OverviewStyle.standard.zoom,
@@ -272,7 +279,8 @@ public final class OverviewController: NSObject {
         CGRequestScreenCaptureAccess()
         return
       }
-      open(snapshot: snapshot, layout: layout, borders: borders, animation: animation, zoom: zoom,
+      open(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts, borders: borders,
+        animation: animation, zoom: zoom,
         windowCornerRadius: windowCornerRadius, windowPreviewsEnabled: windowPreviewsEnabled)
     }
   }
@@ -349,6 +357,7 @@ public final class OverviewController: NSObject {
   public func open(
     snapshot: OverviewSnapshot,
     layout: LayoutSettings,
+    monitorLayouts: [MonitorID: LayoutSettings]? = nil,
     borders: BordersConfig = OverviewStyle.standard.borders,
     animation: AnimationConfig = OverviewStyle.standard.animation,
     zoom: Double = OverviewStyle.standard.zoom,
@@ -369,6 +378,7 @@ public final class OverviewController: NSObject {
     for panel in panels.values { panel.view.clearFilter() }
     self.snapshot = snapshot
     self.layout = layout
+    self.monitorLayouts = monitorLayouts ?? [:]
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     previewCacheExpiry?.cancel()
@@ -485,6 +495,7 @@ public final class OverviewController: NSObject {
   public func update(
     snapshot: OverviewSnapshot,
     layout: LayoutSettings,
+    monitorLayouts: [MonitorID: LayoutSettings]? = nil,
     borders: BordersConfig = OverviewStyle.standard.borders,
     animation: AnimationConfig = OverviewStyle.standard.animation,
     zoom: Double = OverviewStyle.standard.zoom,
@@ -522,6 +533,7 @@ public final class OverviewController: NSObject {
       snapshot.windows[id].map { $0.processID == picture.processID && $0.appID == picture.appID } == true
     }
     self.layout = layout
+    self.monitorLayouts = monitorLayouts ?? [:]
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     animationsEnabled = animation.enabled
@@ -825,7 +837,8 @@ public final class OverviewController: NSObject {
             workspace.scrollOffset = committedOffsets?[workspace.id] ?? workspace.scrollOffset
             return workspace
           }(), viewport: viewport,
-            windows: Array(snapshot.windows.values), settings: layout), windows: snapshot.windows,
+            windows: Array(snapshot.windows.values), settings: layout(on: monitor.id)),
+          windows: snapshot.windows,
           dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
           floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
       {
@@ -1123,7 +1136,8 @@ public final class OverviewController: NSObject {
       if let column = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) }) {
         workspace.focusedColumn = column
         viewport.horizontalOffsets[workspace.id] = focusedColumnLeftScrollOffset(
-          workspace: workspace, viewport: frame, windows: Array(snapshot.windows.values), settings: layout)
+          workspace: workspace, viewport: frame, windows: Array(snapshot.windows.values),
+          settings: layout(on: monitor.id))
       }
     }
     animateViewport(on: monitor.id, to: viewport)
@@ -1381,7 +1395,8 @@ public final class OverviewController: NSObject {
     return projectOverview(
       snapshot: snapshot, monitorID: panel.monitorID,
       bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
-      viewport: viewports[panel.monitorID] ?? OverviewViewport(), layout: layout, zoom: overviewZoom,
+      viewport: viewports[panel.monitorID] ?? OverviewViewport(), layout: layout,
+      monitorLayouts: monitorLayouts, zoom: overviewZoom,
       includeOffscreenContent: includeOffscreenContent, shownTab: selection?.windowID
     )
   }
@@ -1879,7 +1894,7 @@ public final class OverviewController: NSObject {
       workspace: workspace,
       viewport: Rect(x: 0, y: 0, width: monitorFrame.width, height: monitorFrame.height),
       windows: Array(snapshot.windows.values),
-      settings: layout
+      settings: layout(on: monitor.id)
     )
   }
 }

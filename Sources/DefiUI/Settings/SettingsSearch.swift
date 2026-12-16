@@ -40,8 +40,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case newColumns
   case widthPresets
   case heightPresets
-  case displayLayouts
   case screenMargins
+  case displayLayouts
   case animations
   case animationStiffness
   case animationDamping
@@ -112,8 +112,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
       .layout, "Height presets", "layout.preset_window_heights switch stacked window height preset add remove"
     )
     case .displayLayouts: (
-      .layout, "Per-display column widths",
-      "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths"
+      .layout, "Per-display layout",
+      "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths per-display column widths gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap edges struts"
     )
     case .screenMargins: (
       .layout, "Spacing",

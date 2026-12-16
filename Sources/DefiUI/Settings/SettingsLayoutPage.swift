@@ -175,11 +175,11 @@ struct DisplayLayoutsSection: View {
           }
         }
         .buttonStyle(.settingsNavigation)
-        .accessibilityHint("Customize widths on this display")
+        .accessibilityHint("Customize widths and outer gaps on this display")
       }
     } header: {
       SettingsSectionTitle("Displays", symbol: "display", color: .cyan,
-        info: "Give a display its own column widths. Other displays use the values above.")
+        info: "Give a display its own column widths and outer gaps. Other displays use the values above.")
     }
   }
 
@@ -188,11 +188,19 @@ struct DisplayLayoutsSection: View {
     guard let override = model.monitorLayout(name) else { return connection + "Same as all displays" }
     let width = override.defaultColumnWidth.map(percentage) ?? "same width"
     let presets = override.presetColumnWidths.map { "presets \(percentages($0))" } ?? "same presets"
-    return connection + "\(width) · \(presets)"
+    let gaps = ScreenEdge.allCases.compactMap { edge in
+      edge.override(in: override).map { "\(edge.name.lowercased()) \(gapPoints($0))" }
+    }
+    return connection + ([width, presets] + (gaps.isEmpty ? [] : ["gaps \(gaps.joined(separator: ", "))"]))
+      .joined(separator: " · ")
   }
 }
 
-/// Each value inherits the global one until customized; inheriting both removes the display's table.
+private func gapPoints(_ value: Double) -> String {
+  "\(value.formatted(.number.precision(.fractionLength(0...2)))) pt"
+}
+
+/// Each value inherits the global one until customized; clearing the last one removes the display's table.
 @MainActor
 struct DisplayLayoutEditor: View {
   let model: DefiSettingsModel
@@ -241,7 +249,40 @@ struct DisplayLayoutEditor: View {
               .foregroundStyle(.secondary)
           }
         } header: {
-          SettingsInfoLabel("Width presets", "Cycle Width steps through these on \(name). Spacing stays the same on every display.")
+          SettingsInfoLabel("Width presets", "Cycle Width steps through these on \(name).")
+        }
+        Section {
+          ForEach(ScreenEdge.allCases, id: \.self) { edge in
+            let value = override.flatMap { edge.override(in: $0) }
+            let inherited = edge.value(in: layout)
+            Toggle(isOn: Binding(
+              get: { value != nil },
+              set: { isOn in
+                model.setMonitorLayout(
+                  name, key: edge.key, value: isOn ? String(inherited) : nil)
+              }
+            )) {
+              HStack {
+                Text(edge.name)
+                Spacer()
+                Text(gapPoints(value ?? inherited)).foregroundStyle(.secondary)
+              }
+            }
+            if let value {
+              SettingsNumberRow(
+                title: "\(edge.name) gap", value: value, range: 0...256, step: 1, unit: "pt",
+                onChange: {
+                  // Unmounting a focused field commits on blur; ignore if the toggle just cleared the override.
+                  guard model.monitorLayout(name).flatMap({ edge.override(in: $0) }) != nil else { return }
+                  model.setMonitorLayout(name, key: edge.key, value: String($0))
+                }
+              )
+            }
+          }
+        } header: {
+          SettingsInfoLabel(
+            "Outer gaps",
+            "Each edge uses the same value as all displays until you turn it on for \(name).")
         }
     }
     .formStyle(.settingsCards)

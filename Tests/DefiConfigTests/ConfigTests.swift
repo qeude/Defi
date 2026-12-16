@@ -170,6 +170,10 @@ struct ConfigTests {
     ("[layout.monitors.\"DELL U3818DW\"]\ndefault_column_width = 0", .invalidValue("layout.monitors.DELL U3818DW.default_column_width")),
     ("[layout.monitors.LG]\npreset_column_widths = []", .invalidValue("layout.monitors.LG.preset_column_widths")),
     ("[layout.monitors.LG]\npreset_column_widths = [1.5]", .invalidValue("layout.monitors.LG.preset_column_widths")),
+    ("[layout.monitors.LG]\nouter_left_gap = -1", .invalidValue("layout.monitors.LG.outer_left_gap")),
+    ("[layout.monitors.LG]\nouter_right_gap = 257", .invalidValue("layout.monitors.LG.outer_right_gap")),
+    ("[layout.monitors.\"DELL U3818DW\"]\nouter_top_gap = 257", .invalidValue("layout.monitors.DELL U3818DW.outer_top_gap")),
+    ("[layout.monitors.LG]\nouter_bottom_gap = nan", .invalidValue("layout.monitors.LG.outer_bottom_gap")),
     ("[layout]\ndefault_column_display = \"tabs\"", .invalidValue("layout.default_column_display")),
     ("[layout]\nreserved_top = -1", .invalidValue("layout.reserved_top")),
     ("[layout]\nreserved_top = 513", .invalidValue("layout.reserved_top")),
@@ -243,6 +247,10 @@ struct ConfigTests {
       [layout.monitors."DELL U3818DW"]
       default_column_width = 0.5
       preset_column_widths = [0.25, 0.5]
+      outer_top_gap = 12
+      outer_right_gap = 24
+      outer_bottom_gap = 0
+      outer_left_gap = 64
 
       [layout.monitors.LG]
       default_column_width = 0.6
@@ -313,7 +321,9 @@ struct ConfigTests {
     #expect(config.layout.reservedTop == 11)
     #expect(config.layout.reservedBottom == 4)
     #expect(config.layout.monitors == [
-      "DELL U3818DW": MonitorLayoutConfig(defaultColumnWidth: 0.5, presetColumnWidths: [0.25, 0.5]),
+      "DELL U3818DW": MonitorLayoutConfig(
+        defaultColumnWidth: 0.5, presetColumnWidths: [0.25, 0.5],
+        outerTopGap: 12, outerRightGap: 24, outerBottomGap: 0, outerLeftGap: 64),
       "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6),
     ])
     #expect(!config.menuBar.enabled)

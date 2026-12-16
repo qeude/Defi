@@ -76,6 +76,37 @@ struct DefiSettingsModelTests {
     }
   }
 
+  @Test
+  func displayOuterGapOverridesKeepTableUntilTheLastKeyIsCleared() throws {
+    try withConfig("[layout]\ngaps = 8\n") { url, model in
+      model.setMonitorLayout("DELL U3818DW", key: "outer_left_gap", value: "64")
+      model.setMonitorLayout("DELL U3818DW", key: "outer_right_gap", value: "0")
+      model.setMonitorLayout("DELL U3818DW", key: "outer_top_gap", value: "12")
+      model.setMonitorLayout("DELL U3818DW", key: "outer_bottom_gap", value: "16")
+      #expect(model.message == nil)
+      #expect(model.config.layout.monitors["DELL U3818DW"] == MonitorLayoutConfig(
+        outerTopGap: 12, outerRightGap: 0, outerBottomGap: 16, outerLeftGap: 64))
+      let written = try String(contentsOf: url, encoding: .utf8)
+      #expect(written.contains("[layout.monitors.\"DELL U3818DW\"]"))
+      #expect(written.contains("outer_left_gap = 64"))
+
+      model.setMonitorLayout("DELL U3818DW", key: "outer_left_gap", value: nil)
+      model.setMonitorLayout("DELL U3818DW", key: "outer_right_gap", value: nil)
+      model.setMonitorLayout("DELL U3818DW", key: "outer_top_gap", value: nil)
+      #expect(model.config.layout.monitors["DELL U3818DW"] == MonitorLayoutConfig(outerBottomGap: 16))
+      model.setMonitorLayout("DELL U3818DW", key: "outer_bottom_gap", value: nil)
+      #expect(model.config.layout.monitors.isEmpty)
+      try #expect(!String(contentsOf: url, encoding: .utf8).contains("layout.monitors"))
+
+      model.setMonitorLayout("DELL U3818DW", key: "default_column_width", value: "0.5")
+      model.setMonitorLayout("DELL U3818DW", key: "outer_left_gap", value: "24")
+      model.setMonitorLayout("DELL U3818DW", key: "default_column_width", value: nil)
+      #expect(model.config.layout.monitors["DELL U3818DW"] == MonitorLayoutConfig(outerLeftGap: 24))
+      model.setMonitorLayout("DELL U3818DW", key: "outer_left_gap", value: nil)
+      #expect(model.config.layout.monitors.isEmpty)
+    }
+  }
+
   @Test(arguments: ["up", "down", "1"])
   func workspaceRenamePreservesDirectionalAndPositionalShortcuts(name: String) throws {
     let relative = name == "1" ? "move-window-to-workspace-position 1" : "move-window-to-workspace \(name)"

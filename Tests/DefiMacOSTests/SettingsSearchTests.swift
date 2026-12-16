@@ -26,6 +26,12 @@ struct SettingsSearchTests {
     #expect(results.first?.destination == destination)
   }
 
+  @Test(arguments: ["display gaps", "monitor outer gap", "per-display layout", "layout.monitors"])
+  func findsPerDisplayLayout(query: String) {
+    let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])
+    #expect(results.first?.destination == .option(.displayLayouts))
+  }
+
   @Test(arguments: ["  RESERVED_TOP \n", "Layout.reserved_top", "reserved top area"])
   func findsOptionByLabelAndConfigKey(query: String) throws {
     let results = SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: [])

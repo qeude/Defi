@@ -340,11 +340,13 @@ public func projectOverview(
   bounds: Rect,
   viewport: OverviewViewport,
   layout: LayoutSettings,
+  monitorLayouts: [MonitorID: LayoutSettings]? = nil,
   zoom: Double = overviewDefaultZoom,
   workspaceGap: Double = overviewDefaultWorkspaceGap,
   includeOffscreenContent: Bool = false,
   shownTab: WindowID? = nil
 ) -> OverviewProjection {
+  let settings = monitorLayouts?[monitorID] ?? layout
   guard let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
     let monitorFrame = snapshot.monitorFrames[monitorID],
     monitorFrame.width > 0,
@@ -402,7 +404,7 @@ public func projectOverview(
         workspace: workspace,
         viewport: sourceViewport,
         windows: windows,
-        settings: layout
+        settings: settings
       ).map { ($0.windowID, $0.frame) }
     )
     let visibleFrame = Rect(

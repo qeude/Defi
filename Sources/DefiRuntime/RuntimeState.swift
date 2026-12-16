@@ -62,6 +62,7 @@ public struct RuntimeState: Equatable, Sendable {
   /// The global layout; `layout(on:)` applies a display's overrides.
   public var layout: LayoutSettings
   public var monitorLayouts: [String: MonitorLayoutConfig]
+  private var layoutBorderWidth: Double
   /// Display names by monitor, as the last display snapshot reported them.
   public var monitorNames: [MonitorID: String]
   public var windowRules: [Rule]
@@ -93,6 +94,7 @@ public struct RuntimeState: Equatable, Sendable {
     self.windows = [:]
     self.layout = LayoutSettings(config: config)
     self.monitorLayouts = config.layout.monitors
+    self.layoutBorderWidth = LayoutSettings.borderWidth(in: config)
     self.monitorNames = [:]
     self.windowRules = config.rules
     self.workspaceNames = config.workspaces.names.map(WorkspaceID.init(rawValue:))
@@ -147,15 +149,20 @@ public struct RuntimeState: Equatable, Sendable {
     reconcileConfiguredWorkspaces()
   }
 
-  /// The layout for new columns and width presets on a monitor. A display without
-  /// an override, or a monitor whose name is unknown, uses the global layout.
+  /// The layout for a monitor, with its display's overrides applied over the global
+  /// layout. A display without an override, or a monitor whose name is unknown, uses
+  /// the global layout.
   public func layout(on monitorID: MonitorID?) -> LayoutSettings {
     guard let name = monitorID.flatMap({ monitorNames[$0] }),
       let override = monitorLayouts.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame })?.value
     else { return layout }
     var result = layout
-    result.defaultColumnWidth = override.defaultColumnWidth ?? result.defaultColumnWidth
-    result.presetColumnWidths = override.presetColumnWidths ?? result.presetColumnWidths
+    if let width = override.defaultColumnWidth { result.defaultColumnWidth = width }
+    if let presets = override.presetColumnWidths { result.presetColumnWidths = presets }
+    if let gap = override.outerTopGap { result.outerTopGap = gap + layoutBorderWidth }
+    if let gap = override.outerRightGap { result.outerRightGap = gap + layoutBorderWidth }
+    if let gap = override.outerBottomGap { result.outerBottomGap = gap + layoutBorderWidth }
+    if let gap = override.outerLeftGap { result.outerLeftGap = gap + layoutBorderWidth }
     return result
   }
 
@@ -165,7 +172,7 @@ public struct RuntimeState: Equatable, Sendable {
 
   @discardableResult
   public mutating func applyConfiguration(_ config: Config) -> Bool {
-    let previousLayout = layout
+    let previous = self
     let nextWorkspaceNames = config.workspaces.names.map(WorkspaceID.init(rawValue:))
     let nextWorkspaceMonitorPositions = Self.workspaceMap(config.workspaces.monitors)
     let nextWorkspaceMonitorIDs = Self.workspaceMap(config.workspaces.monitorIDs)
@@ -179,13 +186,19 @@ public struct RuntimeState: Equatable, Sendable {
     )
     layout = LayoutSettings(config: config)
     monitorLayouts = config.layout.monitors
+    layoutBorderWidth = LayoutSettings.borderWidth(in: config)
     windowRules = config.rules
     workspaceNames = nextWorkspaceNames
     defaultWorkspace = config.workspaces.defaultName.map(WorkspaceID.init(rawValue:))
     workspaceMonitorPositions = nextWorkspaceMonitorPositions
     workspaceMonitorIDs = nextWorkspaceMonitorIDs
     if workspacesChanged { reconcileConfiguredWorkspaces() }
-    return workspacesChanged || previousLayout.requiresImmediateReflow(comparedTo: layout)
+    let reflows =
+      previous.layout.requiresImmediateReflow(comparedTo: layout)
+      || monitors.contains { monitor in
+        previous.layout(on: monitor.id).requiresImmediateReflow(comparedTo: layout(on: monitor.id))
+      }
+    return workspacesChanged || reflows
   }
 
   private mutating func clearChangedWorkspaceAffinities(
@@ -444,6 +457,7 @@ public struct RuntimeState: Equatable, Sendable {
     guard let activeIndex = monitors[monitorIndex].workspaces.firstIndex(where: {
       $0.id == monitors[monitorIndex].activeWorkspace
     }) else { return }
+    let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
       guard let columnIndex = pinnedColumnIndices(
         monitors[monitorIndex].workspaces[workspaceIndex].columns).values.first
@@ -451,7 +465,7 @@ public struct RuntimeState: Equatable, Sendable {
       if pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns).isEmpty {
         let column = removePinnedColumn(from: &monitors[monitorIndex].workspaces[workspaceIndex])!
         insertPinnedColumn(
-          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: layout)
+          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: settings)
       } else {
         monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = nil
       }
@@ -467,6 +481,7 @@ public struct RuntimeState: Equatable, Sendable {
       })
     else { return }
     let lastTrailingIndex = monitors[monitorIndex].workspaces.lastIndex { $0.kind == .trailing }
+    let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
       let workspace = monitors[monitorIndex].workspaces[workspaceIndex]
       let shown = workspace.floatingWindows.filter(scratchpadWindowIDs.contains)
@@ -475,7 +490,7 @@ public struct RuntimeState: Equatable, Sendable {
         || (workspace.kind == .trailing && workspaceIndex != lastTrailingIndex)
       let hidden = leaving ? workspace.scratchpadWindows ?? [] : []
       for windowID in shown + hidden {
-        removeWindow(windowID, from: &monitors[monitorIndex].workspaces[workspaceIndex], settings: layout)
+        removeWindow(windowID, from: &monitors[monitorIndex].workspaces[workspaceIndex], settings: settings)
       }
       monitors[monitorIndex].workspaces[activeIndex].floatingWindows += shown
       if !hidden.isEmpty {
@@ -940,13 +955,16 @@ private func scalePixelWidth(_ width: inout ColumnWidth, by scale: Double) {
 }
 
 extension LayoutSettings {
-  public init(config: Config) {
+  fileprivate static func borderWidth(in config: Config) -> Double {
     // An outside border belongs to its window, so gaps separate the outer border edges.
-    let border =
-      config.decorations.borders.enabled
-        && config.decorations.borders.placement == "outside"
+    config.decorations.borders.enabled
+      && config.decorations.borders.placement == "outside"
       ? config.decorations.borders.width
       : 0
+  }
+
+  public init(config: Config) {
+    let border = Self.borderWidth(in: config)
     let gaps = config.layout.gaps
     self.init(
       defaultColumnWidth: config.layout.defaultColumnWidth,

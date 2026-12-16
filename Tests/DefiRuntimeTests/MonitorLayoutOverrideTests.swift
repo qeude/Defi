@@ -115,4 +115,85 @@ struct MonitorLayoutOverrideTests {
     #expect(width(of: 1, in: restarted) == .fraction(0.4))
     #expect(restarted.layout(on: wideID) == state.layout(on: wideID))
   }
+
+  @Test
+  func `Display outer gaps override their edges and inherit the rest`() {
+    let config = Config(
+      layout: LayoutConfig(
+        gaps: 8, outerTopGap: 12, outerRightGap: 14, outerBottomGap: 16, outerLeftGap: 18,
+        monitors: ["DELL U3818DW": MonitorLayoutConfig(outerRightGap: 0, outerLeftGap: 64)]
+      ),
+      decorations: DecorationsConfig(borders: BordersConfig(enabled: false))
+    )
+    let state = state(
+      config, names: [laptopID: "Built-in Retina Display", wideID: "DELL U3818DW"])
+    let wide = state.layout(on: wideID)
+    #expect(wide.outerLeftGap == 64 && wide.outerRightGap == 0)
+    #expect(wide.outerTopGap == 12 && wide.outerBottomGap == 16)
+    let laptop = state.layout(on: laptopID)
+    #expect(laptop.outerLeftGap == 18 && laptop.outerRightGap == 14)
+    #expect(laptop.outerTopGap == 12 && laptop.outerBottomGap == 16)
+  }
+
+  @Test
+  func `Outside borders add to display outer gaps`() {
+    let config = Config(
+      layout: LayoutConfig(
+        gaps: 4, outerLeftGap: 10,
+        monitors: ["DELL U3818DW": MonitorLayoutConfig(outerLeftGap: 64)]),
+      decorations: DecorationsConfig(borders: BordersConfig(width: 3, placement: "outside"))
+    )
+    let state = state(
+      config, names: [laptopID: "Built-in Retina Display", wideID: "DELL U3818DW"])
+    #expect(state.layout(on: wideID).outerLeftGap == 67)
+    #expect(state.layout(on: wideID).outerRightGap == 7)
+    #expect(state.layout(on: laptopID).outerLeftGap == 13)
+    #expect(state.layout(on: laptopID).outerRightGap == 7)
+  }
+
+  @Test
+  func `Width commands measure the display's outer gaps`() throws {
+    let config = Config(
+      layout: LayoutConfig(
+        gaps: 8, monitors: ["DELL U3818DW": MonitorLayoutConfig(
+          defaultColumnWidth: 0.4, outerRightGap: 64, outerLeftGap: 64)]
+      ),
+      decorations: DecorationsConfig(borders: BordersConfig(enabled: false))
+    )
+    var state = state(config)
+    open(1, on: wideID, config: config, state: &state)
+    let settings = state.layout(on: wideID)
+    let strip = stripViewport(frames[wideID]!, settings: settings).width
+    try reduce(.setColumnWidth(.adjust(.pixels(100))), on: wideID, state: &state, viewports: frames)
+    guard case .pixels(let pixels) = width(of: 1, in: state) else {
+      Issue.record("expected a pixel column width")
+      return
+    }
+    #expect(abs(pixels - (0.4 * strip + 100)) < 0.001)
+  }
+
+  @Test
+  func `Reloading a display's outer gaps requests reflow and updates its layout`() {
+    let noBorders = DecorationsConfig(borders: BordersConfig(enabled: false))
+    let initial = Config(
+      layout: LayoutConfig(monitors: ["DELL U3818DW": MonitorLayoutConfig(outerLeftGap: 64)]),
+      decorations: noBorders)
+    var state = state(initial)
+    #expect(state.layout(on: wideID).outerLeftGap == 64)
+    let changed = state.applyConfiguration(Config(
+      layout: LayoutConfig(monitors: ["DELL U3818DW": MonitorLayoutConfig(outerLeftGap: 80)]),
+      decorations: noBorders))
+    #expect(changed)
+    #expect(state.layout(on: wideID).outerLeftGap == 80)
+    let widthOnly = state.applyConfiguration(Config(
+      layout: LayoutConfig(monitors: ["DELL U3818DW": MonitorLayoutConfig(
+        defaultColumnWidth: 0.5, outerLeftGap: 80)]),
+      decorations: noBorders))
+    #expect(!widthOnly)
+    let inherited = state.applyConfiguration(Config(
+      layout: LayoutConfig(outerLeftGap: 12), decorations: noBorders))
+    #expect(inherited)
+    #expect(state.layout(on: wideID).outerLeftGap == 12)
+    #expect(state.layout(on: laptopID).outerLeftGap == 12)
+  }
 }

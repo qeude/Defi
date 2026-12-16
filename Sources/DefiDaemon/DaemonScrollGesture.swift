@@ -183,13 +183,14 @@ extension Daemon {
       let index = monitor.workspaces.firstIndex(where: { $0.id == monitor.activeWorkspace })
     else { return }
     let workspace = monitor.workspaces[index]
+    let settings = state.layout(on: monitorID)
     let fullscreenStep = nativeFullscreenReturnTarget(
       on: monitorID,
       shownWindowIDs: platform.activeNativeFullscreenWindowIDs
         .subtracting(platform.returnedNativeFullscreenWindowIDs),
       state: state) != nil
     let stripWidth = scrollingStripWidth(
-      workspace.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
+      workspace.columns, viewport: viewport, windowsByID: state.windows, settings: settings)
     let tiled = workspace.columns.flatMap(\.windows)
     // The pinned column holds its edge while the strip scrolls and stays for every workspace.
     var moving = Set(tiled).subtracting(pinnedWindowIDs(workspace.columns))
@@ -217,13 +218,13 @@ extension Daemon {
         let windows = tiled.compactMap { state.windows[$0] }
         var minStep = 0, maxStep = 0
         if let leftColumn = fullscreenColumnDestination(
-          .left, in: workspace, viewport: viewport, windows: windows, settings: state.layout)
+          .left, in: workspace, viewport: viewport, windows: windows, settings: settings)
         {
           minStep = -1
           negativeTarget = fullscreenSwipeColumnTarget(leftColumn, direction: .left, in: workspace)
         }
         if let rightColumn = fullscreenColumnDestination(
-          .right, in: workspace, viewport: viewport, windows: windows, settings: state.layout)
+          .right, in: workspace, viewport: viewport, windows: windows, settings: settings)
         {
           maxStep = 1
           positiveTarget = fullscreenSwipeColumnTarget(rightColumn, direction: .right, in: workspace)
@@ -251,12 +252,12 @@ extension Daemon {
         // Laid out as it will show, beside the pinned column that stays put.
         if let pinned {
           insertPinnedColumn(
-            pinned, into: &other, settings: state.layout)
+            pinned, into: &other, settings: settings)
         }
         let shift = Double(neighbor - index) * height
         let frames = computeLayout(workspace: other, viewport: viewport,
           windows: other.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-          settings: state.layout)
+          settings: settings)
           + floatingAssignments(in: other)
         let inactiveTabs = inactiveTabWindowIDs(other.columns)
         for assignment in frames where !(pinned?.windows.contains(assignment.windowID) ?? false)
@@ -271,7 +272,7 @@ extension Daemon {
       guard !workspace.columns.isEmpty else { return }
       // The native fullscreen placeholders end the strip, as for key presses.
       let extents = scrollGestureExtents(workspace: workspace, viewport: viewport,
-        windows: tiled.compactMap { state.windows[$0] }, settings: state.layout)
+        windows: tiled.compactMap { state.windows[$0] }, settings: settings)
       guard let lowest = extents.map(\.lowerBound).min(), let highest = extents.map(\.upperBound).max()
       else { return }
       let rest = workspace.targetScrollOffset
@@ -289,7 +290,7 @@ extension Daemon {
       rest: workspace.targetScrollOffset, stripWidth: stripWidth, stepSize: stepSize, steps: steps)
     if let pan = scrollPan, config.input.haptics || fullscreenStep {
       // The resting places, read once here: each frame of the gesture then only looks its landing up.
-      let windows = tiled.compactMap { state.windows[$0] }, settings = state.layout
+      let windows = tiled.compactMap { state.windows[$0] }
       let snapped = vertical || fullscreenStep || !config.input.scrollGestureSnap ? nil
         : ScrollGestureSnapRests(workspace: workspace, viewport: viewport, windows: windows, settings: settings,
           rest: pan.rest)
@@ -379,7 +380,7 @@ extension Daemon {
     let offset = pan.rest - shift / pan.stripWidth
     let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
     guard let snap = pan.landing(travel: travel, momentum: momentum, workspace: workspace, windows: windows,
-        settings: state.layout, snaps: config.input.scrollGestureSnap),
+        settings: state.layout(on: pan.monitorID), snaps: config.input.scrollGestureSnap),
       settleScrollGesture(monitorID: pan.monitorID, workspaceID: pan.workspaceID,
         column: snap.column, offset: snap.offset, focus: snap.focus, state: &state)
     else {

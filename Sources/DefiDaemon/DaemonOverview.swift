@@ -147,6 +147,8 @@ extension Daemon {
       return
     }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
+    let monitorLayouts = Dictionary(
+      uniqueKeysWithValues: state.monitors.map { ($0.id, state.layout(on: $0.id)) })
     DispatchQueue.main.async { [self] in
       guard overviewToggleState.beginApplying(request) else { return }
       let controller = overviewController ?? makeOverviewController()
@@ -155,13 +157,13 @@ extension Daemon {
       controller.freeScroll = config.overview.freeScroll
       if request.isOpen {
         if controller.isOpen {
-          controller.update(snapshot: snapshot, layout: layout,
+          controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
             borders: config.decorations.borders, animation: config.animation,
             zoom: config.overview.zoom,
             windowCornerRadius: config.overview.windowCornerRadius,
             windowPreviewsEnabled: config.overview.windowPreviews)
         } else {
-          controller.toggle(snapshot: snapshot, layout: layout,
+          controller.toggle(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
             borders: config.decorations.borders, animation: config.animation,
             zoom: config.overview.zoom,
             windowCornerRadius: config.overview.windowCornerRadius,
@@ -178,13 +180,15 @@ extension Daemon {
   private func presentOverview() {
     guard platform.simulatedBackend == nil else { return }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
+    let monitorLayouts = Dictionary(
+      uniqueKeysWithValues: state.monitors.map { ($0.id, state.layout(on: $0.id)) })
     DispatchQueue.main.async { [self] in
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
       controller.freeScroll = config.overview.freeScroll
       if controller.isOpen {
-        controller.update(snapshot: snapshot, layout: layout,
+        controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
           borders: config.decorations.borders, animation: config.animation,
           zoom: config.overview.zoom,
           windowCornerRadius: config.overview.windowCornerRadius,

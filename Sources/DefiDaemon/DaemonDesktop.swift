@@ -76,6 +76,7 @@ extension Daemon {
         continue
       }
       guard let viewport = viewports[monitor.id] else { continue }
+      let settings = state.layout(on: monitor.id)
       let otherDisplays = latestMonitors.filter { $0.id != monitor.id }.map(\.physicalFrame)
       // Parking moves a window without resizing it, so its spot follows its real size;
       // the layout size would leave a lasting size mismatch, learnt as width rounding.
@@ -106,7 +107,7 @@ extension Daemon {
           workspace: workspace,
           viewport: viewport,
           windows: workspaceWindows,
-          settings: state.layout
+          settings: settings
         )
         let layout = fullLayout.filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) }
         let sizedFrames = layout.map(preserveIntrinsicSize)
@@ -117,7 +118,7 @@ extension Daemon {
             sizedFrames,
             viewport: scrollingViewport(
               workspace.columns, viewport: viewport, windowsByID: state.windows,
-              settings: state.layout),
+              settings: settings),
             pinned: pinnedWindowIDs(workspace.columns),
             focused: Set(workspace.columns.indices.contains(workspace.focusedColumn)
               ? workspace.columns[workspace.focusedColumn].windows : []),

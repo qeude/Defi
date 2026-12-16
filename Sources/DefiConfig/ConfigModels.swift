@@ -362,15 +362,34 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
 public struct MonitorLayoutConfig: Codable, Equatable, Sendable {
   public var defaultColumnWidth: Double?
   public var presetColumnWidths: [Double]?
+  public var outerTopGap: Double?
+  public var outerRightGap: Double?
+  public var outerBottomGap: Double?
+  public var outerLeftGap: Double?
 
-  public init(defaultColumnWidth: Double? = nil, presetColumnWidths: [Double]? = nil) {
+  public init(
+    defaultColumnWidth: Double? = nil,
+    presetColumnWidths: [Double]? = nil,
+    outerTopGap: Double? = nil,
+    outerRightGap: Double? = nil,
+    outerBottomGap: Double? = nil,
+    outerLeftGap: Double? = nil
+  ) {
     self.defaultColumnWidth = defaultColumnWidth
     self.presetColumnWidths = presetColumnWidths
+    self.outerTopGap = outerTopGap
+    self.outerRightGap = outerRightGap
+    self.outerBottomGap = outerBottomGap
+    self.outerLeftGap = outerLeftGap
   }
 
   enum CodingKeys: String, CodingKey {
     case defaultColumnWidth = "default_column_width"
     case presetColumnWidths = "preset_column_widths"
+    case outerTopGap = "outer_top_gap"
+    case outerRightGap = "outer_right_gap"
+    case outerBottomGap = "outer_bottom_gap"
+    case outerLeftGap = "outer_left_gap"
   }
 }
 

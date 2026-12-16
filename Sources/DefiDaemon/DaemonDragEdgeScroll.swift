@@ -166,7 +166,7 @@ extension Daemon {
     } ?? []
     let strip = viewports[edge.anchor.monitorID].map {
       scrollingStripWidth(workspace?.columns ?? [], viewport: $0, windowsByID: state.windows,
-        settings: state.layout)
+        settings: state.layout(on: edge.anchor.monitorID))
     } ?? 0
     return ((offset - edge.offset) * strip, windowIDs)
   }

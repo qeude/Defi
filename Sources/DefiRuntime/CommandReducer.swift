@@ -230,8 +230,9 @@ public func reduce(
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex) {
         let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        let stripWidth = viewports[monitorID].map { stripViewport($0, settings: state.layout).width }
-        let (minimumFraction, maximumFraction) = columnWidthBounds(before, stripWidth: stripWidth, state: &state)
+        let stripWidth = viewports[monitorID].map { stripViewport($0, settings: layout).width }
+        let (minimumFraction, maximumFraction) = columnWidthBounds(
+          before, stripWidth: stripWidth, settings: layout, state: &state)
         var presets = layout.presetColumnWidths
         if before.windows.indices.contains(before.focusedWindow),
           let window = state.windows[before.windows[before.focusedWindow]]
@@ -272,7 +273,8 @@ public func reduce(
         let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let stripWidth = stripViewport(viewport, settings: layout).width
-        let (minimumFraction, maximumFraction) = columnWidthBounds(before, stripWidth: stripWidth, state: &state)
+        let (minimumFraction, maximumFraction) = columnWidthBounds(
+          before, stripWidth: stripWidth, settings: layout, state: &state)
         setWidth(of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex], change,
           stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout),
           minimumFraction: minimumFraction, maximumFraction: maximumFraction)
@@ -287,7 +289,8 @@ public func reduce(
       {
         let column = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         let stripWidth = stripViewport(viewport, settings: layout).width
-        let (_, maximumFraction) = columnWidthBounds(column, stripWidth: stripWidth, state: &state)
+        let (_, maximumFraction) = columnWidthBounds(
+          column, stripWidth: stripWidth, settings: layout, state: &state)
         let workspace = state.monitors[monitorIndex].workspaces[index]
         // The available width counts in the room a pinned column leaves; fractions count
         // in the whole strip.
@@ -314,7 +317,7 @@ public func reduce(
     case .setWindowHeight, .resetWindowHeight, .switchPresetWindowHeight:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       setFocusedWindowHeight(command, workspace: &state.monitors[monitorIndex].workspaces[index],
-        viewport: viewports[monitorID], state: state)
+        viewport: viewports[monitorID], settings: layout, state: state)
     case .centerColumn:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let workspace = state.monitors[monitorIndex].workspaces[index]
@@ -557,7 +560,8 @@ public func resizeRefusal(
   let layout = state.layout(on: monitor.id)
   let stripWidth = stripViewport(viewport, settings: layout).width
   var scratch = state
-  let (minimum, maximum) = columnWidthBounds(column, stripWidth: stripWidth, state: &scratch)
+  let (minimum, maximum) = columnWidthBounds(
+    column, stripWidth: stripWidth, settings: layout, state: &scratch)
   switch command {
   case .setColumnWidth(let change):
     switch setWidth(
@@ -583,6 +587,7 @@ public func resizeRefusal(
 private func columnWidthBounds(
   _ column: Column,
   stripWidth: Double?,
+  settings: LayoutSettings,
   state: inout RuntimeState
 ) -> (minimum: Double?, maximum: Double?) {
   for windowID in column.windows
@@ -591,7 +596,7 @@ private func columnWidthBounds(
     state.windows[windowID]?.maximumTiledWidth = nil
   }
   guard let stripWidth else { return (nil, nil) }
-  let gaps = columnHorizontalGaps(column, settings: state.layout)
+  let gaps = columnHorizontalGaps(column, settings: settings)
   let minimum = column.windows.compactMap { state.windows[$0]?.minimumTiledWidth }.max()
   let maximumWidths = column.windows.compactMap { state.windows[$0]?.maximumTiledWidth }
   // One unbounded window leaves the column unbounded.
@@ -608,6 +613,7 @@ private func setFocusedWindowHeight(
   _ command: Command,
   workspace: inout Workspace,
   viewport: Rect?,
+  settings: LayoutSettings,
   state: RuntimeState
 ) {
   guard workspace.focusedLayer == .tiled,
@@ -622,7 +628,7 @@ private func setFocusedWindowHeight(
   guard windowIDs.count > 1, let index = windowIDs.firstIndex(of: focusedID) else { return }
   let current = stackWindowShares(
     windowIDs, proportions: column.windowHeights,
-    windowsByID: state.windows, viewport: viewport, settings: state.layout
+    windowsByID: state.windows, viewport: viewport, settings: settings
   )
   let share: Double
   switch command {
@@ -638,16 +644,16 @@ private func setFocusedWindowHeight(
     guard let viewport, viewport.height > 0 else { return }
     share = stackWindowShare(
       height: points, index: index, count: windowIDs.count,
-      viewportHeight: viewport.height, settings: state.layout
+      viewportHeight: viewport.height, settings: settings
     )
   case .switchPresetWindowHeight:
-    let presets = state.layout.presetWindowHeights
+    let presets = settings.presetWindowHeights
     guard !presets.isEmpty else { return }
     // Match what was asked for, not what constraints allowed, and each preset as the
     // stack can hold it, so cycling never sticks.
     let requested = stackWindowShares(
       windowIDs, proportions: column.windowHeights,
-      windowsByID: state.windows, viewport: nil, settings: state.layout
+      windowsByID: state.windows, viewport: nil, settings: settings
     )[index]
     let reachable = presets.map { clampedStackWindowShare($0, count: windowIDs.count) }
     let tolerance = 0.005
@@ -796,15 +802,17 @@ func removeWindowFromEveryWorkspace(
   state: inout RuntimeState
 ) {
   for monitorIndex in state.monitors.indices {
+    let monitorID = state.monitors[monitorIndex].id
+    let settings = state.layout(on: monitorID)
+    let viewport = viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       removeWindow(
         windowID,
         from: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-        settings: state.layout,
-        viewport: viewports[state.monitors[monitorIndex].id]
-          ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
+        settings: settings,
+        viewport: viewport,
         // Window bounds are in points: on the default viewport they would overstate the shift.
-        windowsByID: viewports[state.monitors[monitorIndex].id] == nil ? [:] : state.windows
+        windowsByID: viewports[monitorID] == nil ? [:] : state.windows
       )
     }
   }
@@ -819,11 +827,11 @@ private func toggleFocusedFloating(
   )
   guard let workspaceIndex else { throw ReducerError.noMonitor }
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
+  let settings = state.layout(on: state.monitors[monitorIndex].id)
   if let windowID = effectiveSelectedFloatingWindowID(in: workspace) {
     state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: state.layout)
-    insertNewWindow(
-      windowID, into: &workspace, settings: state.layout(on: state.monitors[monitorIndex].id))
+    removeWindow(windowID, from: &workspace, settings: settings)
+    insertNewWindow(windowID, into: &workspace, settings: settings)
     state.windows[windowID]?.floating = false
     state.windows[windowID]?.floatingOrigin = .user
     workspace.focusedLayer = .tiled
@@ -834,7 +842,7 @@ private func toggleFocusedFloating(
     }
     let windowID = column.windows[column.focusedWindow]
     state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: state.layout)
+    removeWindow(windowID, from: &workspace, settings: settings)
     workspace.floatingWindows.append(windowID)
     workspace.focusedFloatingWindow = workspace.floatingWindows.count - 1
     state.windows[windowID]?.floating = true
