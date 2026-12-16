@@ -318,6 +318,7 @@ private struct PresetEditor: View {
         Text("%").foregroundStyle(.secondary)
       }
       Button(role: .destructive) {
+        guard !removed, values.indices.contains(index) else { return }
         var values = values
         values.remove(at: index)
         removed = true
