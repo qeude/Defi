@@ -58,6 +58,35 @@ struct OverviewRuntimeTests {
     #expect(state.windows[id]?.frame == moved)
   }
 
+  @Test func overviewFloatingAfterResizeUsesEditedTileDimensions() throws {
+    var state = makeState()
+    let id = wid(1)
+    state.monitors[0].workspaces[0].columns = [Column(window: id, width: .fraction(0.5))]
+    state.windows[id] = window(id, monitorID: firstMonitor)
+    let initialFrame = try #require(computeLayout(
+      workspace: state.monitors[0].workspaces[0], viewport: vp1,
+      windows: Array(state.windows.values), settings: state.layout(on: firstMonitor)
+    ).first?.frame)
+    state.windows[id]?.frame = initialFrame
+
+    try applyOverviewLayoutCommand(
+      .setColumnWidth(.set(.fraction(0.3))), intent: intent(for: id),
+      viewports: [firstMonitor: vp1], state: &state)
+    let editedWorkspace = state.monitors[0].workspaces[0]
+    let editedFrame = try #require(computeLayout(
+      workspace: editedWorkspace, viewport: vp1,
+      windows: Array(state.windows.values), settings: state.layout(on: firstMonitor)
+    ).first?.frame)
+    #expect(editedFrame != initialFrame)
+    #expect(state.windows[id]?.frame == initialFrame)
+
+    let updates = try applyOverviewLayoutCommand(
+      .toggleFloating, intent: intent(for: id), viewports: [firstMonitor: vp1], state: &state)
+    let expected = centeredFloatingFrame(editedFrame, in: vp1)
+    #expect(updates[id] == expected)
+    #expect(state.windows[id]?.frame == expected)
+  }
+
   @Test func overviewWidthEditClearsNativeFullscreenWidthReset() throws {
     var state = makeState()
     state.windows[wid(99)] = window(wid(99), monitorID: firstMonitor)

@@ -312,13 +312,21 @@ struct FloatingWindowTests {
   func `A remembered floating frame outside the current display centers instead`() throws {
     let viewport = Rect(x: 0, y: 0, width: 1_000, height: 800)
     var state = try makeState([window(113)])
-    state.windows[wid(113)]?.frame = Rect(x: 10, y: 20, width: 600, height: 500)
+    let tiledFrame = try #require(
+      layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport)[wid(113)])
+    state.windows[wid(113)]?.frame = tiledFrame
     state.lastFloatingFrames[wid(113)] = Rect(x: 1_500, y: 100, width: 400, height: 300)
 
     try reduce(
       .toggleFloating, on: monitorID, state: &state, viewports: [monitorID: viewport])
 
-    #expect(state.windows[wid(113)]?.frame == Rect(x: 200, y: 150, width: 600, height: 500))
+    #expect(
+      state.windows[wid(113)]?.frame
+        == Rect(
+          x: viewport.x + (viewport.width - tiledFrame.width) / 2,
+          y: viewport.y + (viewport.height - tiledFrame.height) / 2,
+          width: tiledFrame.width,
+          height: tiledFrame.height))
   }
 
   @Test

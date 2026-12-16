@@ -22,8 +22,8 @@ public func centeredFloatingFrame(_ frame: Rect, in viewport: Rect) -> Rect {
   )
 }
 
-/// Restores a window's last floating frame on the same display; otherwise centers the frame it
-/// leaves the strip with. A stale out-of-viewport frame falls back to the tiled layout size.
+/// Restores a window's last floating frame on the same display; otherwise centers the tiled
+/// layout frame it leaves the strip with.
 public func toggledFloatingFrame(
   currentFrame: Rect,
   tiledFrame: Rect?,
@@ -33,15 +33,5 @@ public func toggledFloatingFrame(
   if let lastFloatingFrame, viewport.contains(centerOf: lastFloatingFrame) {
     return constrainedFloatingFrame(lastFloatingFrame, to: viewport)
   }
-  let source: Rect
-  if currentFrame.width > 0, currentFrame.height > 0,
-    currentFrame.width <= viewport.width, currentFrame.height <= viewport.height
-  {
-    source = currentFrame
-  } else if let tiledFrame {
-    source = tiledFrame
-  } else {
-    source = currentFrame
-  }
-  return centeredFloatingFrame(source, in: viewport)
+  return centeredFloatingFrame(tiledFrame ?? currentFrame, in: viewport)
 }
