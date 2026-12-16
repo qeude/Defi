@@ -334,8 +334,13 @@ extension Daemon {
     }
     if command == .closeWindow(nil) { return closeWindow(intent.windowID) }
     do {
+      let wasFloating = state.windows[intent.windowID]?.floating == true
+      let previousFloatingFrame = floatingWindowFrames[intent.windowID]
       let floatingUpdates = try applyOverviewLayoutCommand(command, intent: intent,
         viewports: viewportsByMonitor, state: &state)
+      if command == .toggleFloating, wasFloating, let previousFloatingFrame {
+        state.lastFloatingFrames[intent.windowID] = previousFloatingFrame
+      }
       overviewEditedMonitorIDs.insert(intent.sourceMonitorID)
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       overviewFloatingFrameWriteIDs.formUnion(floatingUpdates.keys)

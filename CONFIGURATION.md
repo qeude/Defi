@@ -699,7 +699,7 @@ that window alone.
 | `unjoin-windows` | Split the focused window out of its stack into a new column. | `mod-period` |
 | `consume-or-expel-window left\|right` | Alone in its column, the focused window joins the stack on that side, like `join-window`. In a stack, it leaves as a new column on that side. | `mod-leftbracket` / `mod-rightbracket` |
 | `swap-window left\|right` | Swap the focused window with the one at the same row of the adjacent column, or its last window when that column is shorter. Columns keep their widths. | unset |
-| `toggle-floating` | Switch the focused window between tiled and floating. | `mod-v` |
+| `toggle-floating` | Switch the focused window between tiled and floating. A window leaving the strip centers on its monitor, or returns to its last floating position. | `mod-v` |
 | `toggle-scratchpad` | Show and focus the scratchpad's windows on the focused screen, or park them. See [Scratchpad](#scratchpad). | `mod-s` |
 | `toggle-scratchpad-window` | Add the focused window to the scratchpad, or take it out. | `mod-shift-s` |
 | `close-window` | Close the focused window, tiled, stacked, or floating, as its close button does. An app that asks to save first keeps the window, and Defi keeps it in place. | unset |

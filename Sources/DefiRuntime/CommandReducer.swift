@@ -481,7 +481,8 @@ public func reduce(
         )
       }
     case .toggleFloating:
-      try toggleFocusedFloating(monitorIndex: monitorIndex, state: &state)
+      try toggleFocusedFloating(
+        monitorIndex: monitorIndex, viewport: viewports[monitorID], state: &state)
     case .toggleScratchpadWindow:
       try toggleScratchpadWindow(monitorIndex: monitorIndex, state: &state)
     case .toggleScratchpad:
@@ -820,6 +821,7 @@ func removeWindowFromEveryWorkspace(
 
 private func toggleFocusedFloating(
   monitorIndex: Int,
+  viewport: Rect?,
   state: inout RuntimeState
 ) throws {
   let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(
@@ -829,6 +831,9 @@ private func toggleFocusedFloating(
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let settings = state.layout(on: state.monitors[monitorIndex].id)
   if let windowID = effectiveSelectedFloatingWindowID(in: workspace) {
+    if let frame = state.windows[windowID]?.frame {
+      state.lastFloatingFrames[windowID] = frame
+    }
     state.suspendedTiledPlacements[windowID] = nil
     removeWindow(windowID, from: &workspace, settings: settings)
     insertNewWindow(windowID, into: &workspace, settings: settings)
@@ -841,12 +846,26 @@ private func toggleFocusedFloating(
       throw ReducerError.noFocusedWindow
     }
     let windowID = column.windows[column.focusedWindow]
+    let tiledFrame = viewport.flatMap { viewport in
+      computeLayout(
+        workspace: workspace, viewport: viewport, windows: Array(state.windows.values),
+        settings: settings
+      ).first(where: { $0.windowID == windowID })?.frame
+    }
     state.suspendedTiledPlacements[windowID] = nil
     removeWindow(windowID, from: &workspace, settings: settings)
     workspace.floatingWindows.append(windowID)
     workspace.focusedFloatingWindow = workspace.floatingWindows.count - 1
     state.windows[windowID]?.floating = true
     state.windows[windowID]?.floatingOrigin = .user
+    if let viewport, let currentFrame = state.windows[windowID]?.frame {
+      state.windows[windowID]?.frame = toggledFloatingFrame(
+        currentFrame: currentFrame,
+        tiledFrame: tiledFrame,
+        lastFloatingFrame: state.lastFloatingFrames[windowID],
+        viewport: viewport
+      )
+    }
     workspace.focusedLayer = .floating
   } else {
     throw ReducerError.noFocusedWindow

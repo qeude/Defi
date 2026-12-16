@@ -615,6 +615,13 @@ extension Daemon {
       }
       let previousWindowMonitorIDs = movesAcrossMonitors ? preCommandWindowMonitorIDs.mapValues(\.monitorID) : [:]
       if let validationState { state = validationState }
+      let toggledToTiledWindowIDs = preCommandFloatingWindowIDs.subtracting(
+        Set(state.windows.filter(\.value.floating).keys))
+      for windowID in toggledToTiledWindowIDs {
+        if let frame = floatingWindowFrames[windowID] ?? state.windows[windowID]?.frame {
+          state.lastFloatingFrames[windowID] = frame
+        }
+      }
       let nextWindowMonitorIDsMap = state.windowLocationMap()
       let resultMonitorID =
         intendedWorkspaceID.flatMap {
@@ -658,36 +665,20 @@ extension Daemon {
       let newlyFloatingWindowIDs = Set(state.windows.filter(\.value.floating).keys)
         .subtracting(preCommandFloatingWindowIDs)
         .subtracting(joinedScratchpadWindowIDs)
-      var rescuedFloatingWindowIDs = Set<WindowID>()
       for windowID in newlyFloatingWindowIDs {
         guard let currentFrame = state.windows[windowID]?.frame else { continue }
-        let monitorID = nextWindowMonitorIDsMap[windowID]?.monitorID
-        guard let viewport = monitorID.flatMap({ commandViewports[$0] }) else {
-          floatingWindowFrames[windowID] = currentFrame
-          continue
+        let viewport = nextWindowMonitorIDsMap[windowID].flatMap {
+          commandViewports[$0.monitorID]
         }
-        let constrained = constrainedFloatingFrame(currentFrame, to: viewport)
-        let frame: Rect
-        if constrained == currentFrame {
-          frame = currentFrame
-        } else if let monitorID,
-          let tiledFrame = layoutPlansByMonitor[monitorID]?.assignments
-            .first(where: { $0.windowID == windowID })?.frame,
-          constrainedFloatingFrame(tiledFrame, to: viewport) == tiledFrame
-        {
-          frame = tiledFrame
-        } else {
-          frame = constrained
-        }
+        let frame = viewport.map { constrainedFloatingFrame(currentFrame, to: $0) } ?? currentFrame
         floatingWindowFrames[windowID] = frame
         if frame != currentFrame {
           state.updateWindowFrame(frame, for: windowID)
-          rescuedFloatingWindowIDs.insert(windowID)
         }
       }
       let forcedFloatingWindowIDs = movedFloatingWindowIDs
         .union(joinedScratchpadWindowIDs)
-        .union(rescuedFloatingWindowIDs)
+        .union(newlyFloatingWindowIDs)
       let commandTransfersFocus: Bool
       if switchesWorkspace {
         commandTransfersFocus = true

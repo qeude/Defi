@@ -23,6 +23,41 @@ struct OverviewRuntimeTests {
     #expect(state == original)
   }
 
+  @Test func overviewToggleFloatingCentersAndRemembersTheFloatingFrame() throws {
+    var state = makeState()
+    let id = wid(1)
+    state.monitors[0].workspaces[0].columns = [Column(window: id, width: .fraction(0.5))]
+    state.windows[id] = window(id, monitorID: firstMonitor)
+    let tiledFrame = try #require(computeLayout(
+      workspace: state.monitors[0].workspaces[0], viewport: vp1,
+      windows: Array(state.windows.values), settings: state.layout(on: firstMonitor)
+    ).first?.frame)
+    state.windows[id]?.frame = tiledFrame
+
+    let centered = try applyOverviewLayoutCommand(
+      .toggleFloating, intent: intent(for: id), viewports: [firstMonitor: vp1], state: &state)
+    let expected = Rect(
+      x: vp1.x + (vp1.width - tiledFrame.width) / 2,
+      y: vp1.y + (vp1.height - tiledFrame.height) / 2,
+      width: tiledFrame.width,
+      height: tiledFrame.height
+    )
+    #expect(centered[id] == expected)
+    #expect(state.windows[id]?.frame == expected)
+
+    let moved = Rect(x: 120, y: 90, width: 360, height: 280)
+    state.windows[id]?.frame = moved
+    _ = try applyOverviewLayoutCommand(
+      .toggleFloating, intent: intent(for: id), viewports: [firstMonitor: vp1], state: &state)
+    #expect(state.windows[id]?.floating == false)
+    #expect(state.lastFloatingFrames[id] == moved)
+
+    let restored = try applyOverviewLayoutCommand(
+      .toggleFloating, intent: intent(for: id), viewports: [firstMonitor: vp1], state: &state)
+    #expect(restored[id] == moved)
+    #expect(state.windows[id]?.frame == moved)
+  }
+
   @Test func overviewWidthEditClearsNativeFullscreenWidthReset() throws {
     var state = makeState()
     state.windows[wid(99)] = window(wid(99), monitorID: firstMonitor)

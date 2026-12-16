@@ -212,21 +212,66 @@ struct SimulatedDaemonJourneyTests {
       #expect(response.ok)
       #expect(desktop.daemon.state.windows[finder]?.floating == true)
       let floatingFrame = try #require(desktop.daemon.floatingWindowFrames[finder])
-      #expect(abs(floatingFrame.x - tiledFrame.x) <= 1 && floatingFrame.y == tiledFrame.y)
+      let expected = Rect(
+        x: (viewport.x + (viewport.width - tiledFrame.width) / 2).rounded(),
+        y: (viewport.y + (viewport.height - tiledFrame.height) / 2).rounded(),
+        width: tiledFrame.width,
+        height: tiledFrame.height
+      )
+      #expect(abs(floatingFrame.x - expected.x) <= 1 && abs(floatingFrame.y - expected.y) <= 1)
       #expect(floatingFrame.width == tiledFrame.width && floatingFrame.height == tiledFrame.height)
-      #expect(desktop.daemon.state.windows[finder]?.frame == tiledFrame)
-      #expect(desktop.frame(of: finder) == tiledFrame)
+      #expect(abs((desktop.daemon.state.windows[finder]?.frame.x ?? 0) - expected.x) <= 1)
+      #expect(desktop.frame(of: finder) == desktop.daemon.state.windows[finder]?.frame)
 
       // Switching away and back parks and unparks the floating window at its on-screen frame.
       desktop.sync()
+      let shownFloatingFrame = try #require(desktop.frame(of: finder))
       try desktop.run("workspace b")
       try desktop.run("workspace a")
-      #expect(desktop.frame(of: finder) == tiledFrame)
+      #expect(desktop.frame(of: finder) == shownFloatingFrame)
 
       // Toggling back to tiled restores it on screen.
       try desktop.run("toggle-floating")
       #expect(desktop.daemon.state.windows[finder]?.floating == false)
-      #expect(desktop.frame(of: finder) == tiledFrame)
+      #expect(!desktop.isParked(finder))
+    }
+  }
+
+  @Test @NavigationActor
+  func `Toggling floating centers a tiled window and restores its moved floating frame`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\"]\n") { desktop in
+      try desktop.run("workspace a")
+      _ = desktop.openWindow()
+      let target = desktop.openWindow()
+      try desktop.run("focus-window-id \(target.rawValue)")
+      let viewport = try #require(desktop.daemon.viewportsByMonitor[desktop.monitors[0].id])
+      let tiledFrame = try #require(desktop.frame(of: target))
+
+      try desktop.run("toggle-floating")
+      let centered = Rect(
+        x: (viewport.x + (viewport.width - tiledFrame.width) / 2).rounded(),
+        y: (viewport.y + (viewport.height - tiledFrame.height) / 2).rounded(),
+        width: tiledFrame.width,
+        height: tiledFrame.height
+      )
+      #expect(abs(try #require(desktop.frame(of: target)).x - centered.x) <= 1)
+      #expect(abs(try #require(desktop.frame(of: target)).y - centered.y) <= 1)
+
+      let moved = Rect(
+        x: viewport.x + 120, y: viewport.y + 90, width: 520, height: 360)
+      desktop.windows[target]?.frame = moved
+      desktop.sync(externallyChangedFrames: [target: moved])
+      #expect(desktop.frame(of: target) == moved)
+
+      try desktop.run("toggle-floating")
+      #expect(desktop.daemon.state.windows[target]?.floating == false)
+      #expect(desktop.daemon.state.lastFloatingFrames[target] == moved)
+      #expect(desktop.frame(of: target) != moved)
+
+      try desktop.run("toggle-floating")
+      #expect(desktop.daemon.state.windows[target]?.floating == true)
+      #expect(desktop.daemon.floatingWindowFrames[target] == moved)
+      #expect(desktop.frame(of: target) == moved)
     }
   }
 

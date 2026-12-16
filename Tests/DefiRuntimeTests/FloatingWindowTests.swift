@@ -1,5 +1,6 @@
 import DefiConfig
 import DefiModel
+import Foundation
 import Testing
 
 @testable import DefiRuntime
@@ -257,6 +258,81 @@ struct FloatingWindowTests {
     reconcileWindows([tiledObs], config: config, state: &s3)
     #expect(s3.monitors[0].workspaces[0].floatingWindows == [userFloater.id])
     #expect(s3.windows[userFloater.id]?.floating == true && s3.windows[userFloater.id]?.floatingOrigin == .user)
+  }
+
+  @Test
+  func `Toggling a tiled window to floating centers it in the viewport`() throws {
+    let viewport = Rect(x: 100, y: 40, width: 1_000, height: 800)
+    var state = try makeState([window(110), window(111)])
+    let tiledFrames = layoutFrames(
+      for: state.monitors[0].workspaces[0], in: state, viewport: viewport)
+    for id in [wid(110), wid(111)] {
+      state.windows[id]?.frame = try #require(tiledFrames[id])
+    }
+    state.monitors[0].workspaces[0].focusedColumn = 1
+    let tiledFrame = try #require(tiledFrames[wid(111)])
+
+    try reduce(
+      .toggleFloating, on: monitorID, state: &state, viewports: [monitorID: viewport])
+
+    #expect(state.windows[wid(111)]?.floating == true)
+    #expect(state.monitors[0].workspaces[0].floatingWindows == [wid(111)])
+    #expect(state.monitors[0].workspaces[0].columns.flatMap(\.windows) == [wid(110)])
+    #expect(
+      state.windows[wid(111)]?.frame
+        == Rect(
+          x: viewport.x + (viewport.width - tiledFrame.width) / 2,
+          y: viewport.y + (viewport.height - tiledFrame.height) / 2,
+          width: tiledFrame.width,
+          height: tiledFrame.height))
+  }
+
+  @Test
+  func `Toggling a window back to floating restores its last floating frame`() throws {
+    let viewport = Rect(x: 0, y: 0, width: 1_000, height: 800)
+    var state = try makeState([window(112, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    let remembered = Rect(x: 620, y: 80, width: 300, height: 420)
+    state.windows[wid(112)]?.frame = remembered
+
+    try reduce(.toggleFloating, on: monitorID, state: &state)
+
+    #expect(state.windows[wid(112)]?.floating == false)
+    #expect(state.lastFloatingFrames[wid(112)] == remembered)
+    state.windows[wid(112)]?.frame = Rect(x: 40, y: 40, width: 900, height: 720)
+
+    try reduce(
+      .toggleFloating, on: monitorID, state: &state, viewports: [monitorID: viewport])
+
+    #expect(state.windows[wid(112)]?.floating == true)
+    #expect(state.windows[wid(112)]?.frame == remembered)
+  }
+
+  @Test
+  func `A remembered floating frame outside the current display centers instead`() throws {
+    let viewport = Rect(x: 0, y: 0, width: 1_000, height: 800)
+    var state = try makeState([window(113)])
+    state.windows[wid(113)]?.frame = Rect(x: 10, y: 20, width: 600, height: 500)
+    state.lastFloatingFrames[wid(113)] = Rect(x: 1_500, y: 100, width: 400, height: 300)
+
+    try reduce(
+      .toggleFloating, on: monitorID, state: &state, viewports: [monitorID: viewport])
+
+    #expect(state.windows[wid(113)]?.frame == Rect(x: 200, y: 150, width: 600, height: 500))
+  }
+
+  @Test
+  func `Remembered floating frames survive a topology round trip`() throws {
+    var state = try makeState([window(114, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    let remembered = Rect(x: 310, y: 120, width: 420, height: 360)
+    state.windows[wid(114)]?.frame = remembered
+    try reduce(.toggleFloating, on: monitorID, state: &state)
+
+    let data = try JSONEncoder().encode(state.topology)
+    let restored = RuntimeState(
+      config: Config(), topology: try JSONDecoder().decode(WorkspaceTopology.self, from: data))
+    #expect(restored.lastFloatingFrames[wid(114)] == remembered)
   }
 
   @Test

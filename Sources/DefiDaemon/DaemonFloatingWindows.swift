@@ -205,14 +205,3 @@ func rebasedFloatingWindowFrames(
     )
   })
 }
-
-func constrainedFloatingFrame(_ frame: Rect, to viewport: Rect) -> Rect {
-  let width = min(frame.width, viewport.width)
-  let height = min(frame.height, viewport.height)
-  return Rect(
-    x: min(max(frame.x, viewport.x), viewport.x + viewport.width - width),
-    y: min(max(frame.y, viewport.y), viewport.y + viewport.height - height),
-    width: width,
-    height: height
-  )
-}
