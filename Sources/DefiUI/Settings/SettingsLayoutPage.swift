@@ -211,7 +211,11 @@ struct DisplayLayoutEditor: View {
           if let width = override?.defaultColumnWidth {
             SettingsNumberRow(
               title: "Width", value: width * 100, range: 5...100, step: 5, unit: "%",
-              onChange: { model.setMonitorLayout(name, key: "default_column_width", value: String($0 / 100)) }
+              onChange: {
+                // Unmounting a focused field commits on blur; ignore if the toggle just cleared the override.
+                guard model.monitorLayout(name)?.defaultColumnWidth != nil else { return }
+                model.setMonitorLayout(name, key: "default_column_width", value: String($0 / 100))
+              }
             )
           } else {
             LabeledContent("Width", value: percentage(layout.defaultColumnWidth))

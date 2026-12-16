@@ -358,8 +358,11 @@ struct SettingsRuleEditor: View {
         if let width = draft.initialColumnWidth {
           SettingsNumberRow(
             title: "Initial width", value: width * 100, range: 5...100, step: 5, unit: "%",
-
-            onChange: { draft.initialColumnWidth = $0 / 100 }
+            onChange: {
+              // Unmounting a focused field commits on blur; ignore if the toggle just cleared the width.
+              guard draft.initialColumnWidth != nil else { return }
+              draft.initialColumnWidth = $0 / 100
+            }
           )
           settingsDraftToggle("Include this width in Cycle Width",
             "Adds this width to the sizes Cycle Width steps through.", value: \Rule.includeInitialWidthInCycle)
