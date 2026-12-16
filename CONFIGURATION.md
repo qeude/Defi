@@ -830,7 +830,9 @@ with `/bin/sh -c` in your home folder and does not wait for it. A script drives
 Defi with `defi` commands and reads its state with `defi list-workspaces --json`
 or `defi subscribe --json`. Its `PATH` starts with the folder holding `defi`,
 then `/opt/homebrew/bin` and `/usr/local/bin`. macOS treats the command as part
-of Defi, so it shares Defi's Accessibility and Screen Recording permissions.
+of Defi, so it shares Defi's window-control permission (Accessibility, or
+System & App Protection Override on macOS 27.3 and later) and Screen Recording
+permission.
 That is why `spawn-sh` runs only from a shortcut: the `defi` CLI refuses it, so
 another program cannot borrow those permissions through Defi's socket.
 
@@ -1126,7 +1128,8 @@ second Escape closes the Overview. Shortcuts, arrows, and keys with Command or
 Control keep their action, and while the Overview is open, typed keys never
 reach the app underneath.
 
-Defi asks for Screen Recording right after Accessibility. If it is still missing
+Defi asks for Screen Recording right after Accessibility (System & App
+Protection Override on macOS 27.3 and later). If it is still missing
 and `window_previews = true`, it asks once more before the first Overview, so the
 panel does not cover the prompt. If access is denied, revoked, or unavailable, the
 Overview opens with plain cards, without an error, and Defi does not ask again

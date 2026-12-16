@@ -45,7 +45,7 @@ func withTestDaemon<T>(
   defer { try? FileManager.default.removeItem(at: directory) }
   let configURL = directory.appending(path: "config.toml")
   try config.write(to: configURL, atomically: true, encoding: .utf8)
-  let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+  let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }) }
   let daemon = try makeTestDaemon(
     in: directory,
     configURL: configURL,

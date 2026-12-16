@@ -34,13 +34,18 @@ struct GeneralSettingsView: View {
       Section("Permissions", symbol: "lock.shield", color: .green) {
         HStack(spacing: 10) {
           PermissionTile(
-            title: SettingsOption.accessibility.title, symbol: "accessibility", purpose: "Moves and focuses windows",
-            granted: model.accessibilityGranted, grant: model.openAccessibilitySettings)
+            title: AccessibilityPermissionCopy.displayName, symbol: "accessibility", purpose: "Moves and focuses windows",
+            granted: model.accessibilityState == .granted,
+            buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
+            grant: model.openAccessibilitySettings)
             .settingsSearchTarget(.accessibility)
           PermissionTile(
             title: SettingsOption.screenRecording.title, symbol: "record.circle", purpose: "Animations and previews",
             granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
             .settingsSearchTarget(.screenRecording)
+        }
+        if let note = AccessibilityPermissionCopy.settingsNote(for: model.accessibilityState) {
+          Text(note).settingsNote()
         }
       }
       Section("Startup", symbol: "power", color: .green) {
@@ -162,6 +167,7 @@ struct PermissionTile: View {
   let symbol: String
   let purpose: String
   let granted: Bool
+  var buttonTitle: String = "Grant…"
   let grant: () -> Void
 
   var body: some View {
@@ -181,7 +187,7 @@ struct PermissionTile: View {
           .foregroundStyle(.green)
           .accessibilityLabel("Granted")
       } else {
-        Button("Grant…", action: grant)
+        Button(buttonTitle, action: grant)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
       }

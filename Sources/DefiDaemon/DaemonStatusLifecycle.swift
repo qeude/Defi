@@ -213,7 +213,7 @@ extension Daemon {
       + " inputFocusN/P50/P95/P99=\(latencyStatus(commandLatency.focus))"
       + " windowDiscovery{\(platform.windowDiscoveryStatus)}"
       + " version=\(bundle.version)+\(bundle.build)"
-      + " accessibility=\(platform.accessibilityTrustedForStatus ? "granted" : "denied")"
+      + " accessibility=\(platform.accessibilityStateForStatus.statusName)"
       + " conflictingWindowManagers=[\(conflictingWindowManagers)]"
   }
 

@@ -12,7 +12,7 @@ struct MenuBarTests {
   func swiftUIMenuKeepsWorkspaceSelectionAndCommandRouting() throws {
     _ = NSApplication.shared
     var commands: [String] = []
-    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     state.update(monitors: [MenuMonitor(id: 1, isFocused: true, activeWorkspace: "dev",
       workspaces: [MenuWorkspace(id: "dev", label: "Dev"), MenuWorkspace(id: "web", label: "Web")])])
     let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { commands.append($0) }))
@@ -40,7 +40,7 @@ struct MenuBarTests {
     let magnet = ConflictingWindowManager(
       name: "Magnet", bundleIdentifier: "com.crowdcafe.windowmagnet", processID: 99)
     let state = MenuBarState(
-      accessibilityTrusted: { true },
+      accessibilityState: { .granted },
       detectConflictingWindowManagers: { [magnet] },
       onQuitConflictingWindowManager: { quitNames.append($0.name) }
     )
@@ -57,7 +57,7 @@ struct MenuBarTests {
 
   @Test
   func stripShowsEveryDisplayAndHitsTheClickedWorkspace() throws {
-    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     let left = MenuMonitor(id: 1, isFocused: false, activeWorkspace: "1",
       workspaces: [MenuWorkspace(id: "1", label: "1"), MenuWorkspace(id: "2", label: "2", isEmpty: true)])
     let right = MenuMonitor(id: 2, isFocused: true, activeWorkspace: "web",
@@ -130,7 +130,7 @@ struct MenuBarTests {
 
   @Test
   func idleDisplaysAndMissingDisplaysStayReadable() {
-    let state = MenuBarState(accessibilityTrusted: { true }, detectConflictingWindowManagers: { [] })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     let busy = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])
     let idle = MenuMonitor(id: 2, isFocused: false, activeWorkspace: "2",
       workspaces: [MenuWorkspace(id: "2", label: "1", isEmpty: true)])
@@ -172,17 +172,40 @@ struct MenuBarTests {
 
   @Test
   func refreshesAccessibilityPermissionWhenMenuOpens() {
-    var trusted = false
-    let state = MenuBarState(accessibilityTrusted: { trusted })
+    var access = AccessibilityPermissionState.denied
+    let state = MenuBarState(accessibilityState: { access })
     #expect(state.needsAccessibilityPermission)
 
-    trusted = true
+    access = .limited
+    state.refreshAccessibilityPermission()
+    #expect(state.needsAccessibilityPermission)
+    #expect(state.accessibilityState == .limited)
+
+    access = .granted
     state.refreshAccessibilityPermission()
     #expect(!state.needsAccessibilityPermission)
+  }
 
-    trusted = false
-    state.refreshAccessibilityPermission()
-    #expect(state.needsAccessibilityPermission)
+  @Test
+  func menuOffersToAllowAllAppsWhenAccessIsLimited() throws {
+    _ = NSApplication.shared
+    let state = MenuBarState(accessibilityState: { .limited }, detectConflictingWindowManagers: { [] })
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    #expect(menu.items.first?.title == "Allow Defi to Control All Apps…")
+  }
+
+  @Test
+  func menuOffersSetupWhenAccessIsDenied() throws {
+    _ = NSApplication.shared
+    let state = MenuBarState(accessibilityState: { .denied }, detectConflictingWindowManagers: { [] })
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    if #available(macOS 27.3, *) {
+      #expect(menu.items.first?.title == "Set Up System & App Protection Override…")
+    } else {
+      #expect(menu.items.first?.title == "Grant Accessibility Permission…")
+    }
   }
 
 

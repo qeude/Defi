@@ -1,5 +1,6 @@
 import AppKit
 import DefiConfig
+import DefiMacOS
 import SwiftUI
 
 /// Rounded, luminous showcase stage framed like a flagship Settings preview card.
@@ -184,7 +185,7 @@ struct OnboardingPermissionsStage: View {
 
           HStack(spacing: 10) {
             PermissionStageBadge(
-              title: "Accessibility",
+              title: AccessibilityPermission.displayName,
               symbol: "accessibility",
               granted: accessibilityGranted
             )

@@ -12,8 +12,8 @@ public struct MenuBarContent: View {
 
   public var body: some View {
     Group {
-      if state.needsAccessibilityPermission {
-        Button("Grant Accessibility Permission…") {
+      if let title = AccessibilityPermissionCopy.menuActionTitle(for: state.accessibilityState) {
+        Button(title) {
           openDefiAccessibilitySettings()
         }
       }

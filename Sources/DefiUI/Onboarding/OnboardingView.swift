@@ -129,7 +129,7 @@ private struct PermissionsStepView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text("Two quick permissions")
           .font(.title2.weight(.semibold))
-        Text("Accessibility lets Defi arrange windows. Screen Recording is optional for smooth 120fps motion and Overview previews.")
+        Text("\(AccessibilityPermissionCopy.displayName) lets Defi arrange windows. Screen Recording is optional for smooth 120fps motion and Overview previews.")
           .font(.callout)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -139,10 +139,11 @@ private struct PermissionsStepView: View {
         OnboardingPermissionRow(
           symbol: "accessibility",
           color: .blue,
-          title: "Accessibility",
-          badge: "Required",
-          detail: "Moves, focuses, and arranges windows. Picks up automatically with no restart needed.",
+          title: AccessibilityPermissionCopy.displayName,
+          badge: state.accessibilityState == .limited ? "Limited" : "Required",
+          detail: AccessibilityPermissionCopy.onboardingDetail(for: state.accessibilityState),
           granted: state.accessibilityGranted,
+          buttonTitle: state.accessibilityState == .limited ? "Fix…" : "Grant…",
           action: state.requestAccessibility
         )
         Divider().padding(.leading, 54)
@@ -153,6 +154,7 @@ private struct PermissionsStepView: View {
           badge: "Optional",
           detail: "Used only for 120fps window animations and Overview previews. macOS calls this \"Screen & System Audio Recording\", but Defi never records audio.",
           granted: state.screenRecordingGranted,
+          buttonTitle: "Grant…",
           action: state.requestScreenRecording
         )
       }
@@ -217,6 +219,7 @@ private struct OnboardingPermissionRow: View {
   let badge: String
   let detail: String
   let granted: Bool
+  let buttonTitle: String
   let action: () -> Void
 
   var body: some View {
@@ -252,7 +255,7 @@ private struct OnboardingPermissionRow: View {
           .padding(.vertical, 4)
           .background(Color.green.opacity(0.14), in: Capsule())
       } else {
-        Button("Grant…", action: action)
+        Button(buttonTitle, action: action)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
       }

@@ -629,7 +629,7 @@ extension MacOSPlatform {
     }
     guard borderTrustTimer == nil else { return }
     let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.applyBorderAccessibility(trusted: AXIsProcessTrusted()) }
+      MainActor.assumeIsolated { self?.applyBorderAccessibility(trusted: AccessibilityPermission.isTrusted()) }
     }
     timer.tolerance = 1
     borderTrustTimer = timer

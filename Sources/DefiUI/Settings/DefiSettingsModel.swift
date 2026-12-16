@@ -87,7 +87,7 @@ public final class DefiSettingsModel {
   public private(set) var displays: [SettingsDisplayOption] = []
   public private(set) var displayNames: [String] = []
   public private(set) var message: String?
-  public private(set) var accessibilityGranted = false
+  public private(set) var accessibilityState: AccessibilityPermissionState = .denied
   public private(set) var launchAtLoginEnabled = false
   public private(set) var launchAtLoginNotice: String?
   public private(set) var screenCaptureAvailable = false
@@ -184,7 +184,7 @@ public final class DefiSettingsModel {
   }
 
   private struct SystemStatus: Sendable {
-    let accessibility: Bool
+    let accessibility: AccessibilityPermissionState
     let screenCapture: Bool
     let launchAtLogin: SMAppService.Status
     let conflictingWindowManagers: [ConflictingWindowManager]
@@ -194,7 +194,7 @@ public final class DefiSettingsModel {
 
   private nonisolated static func readSystemStatus() -> SystemStatus {
     SystemStatus(
-      accessibility: AXIsProcessTrusted(),
+      accessibility: AccessibilityPermission.state(),
       screenCapture: CGPreflightScreenCaptureAccess(),
       launchAtLogin: SMAppService.mainApp.status,
       conflictingWindowManagers: ConflictingWindowManager.running()
@@ -203,7 +203,7 @@ public final class DefiSettingsModel {
 
   private func apply(_ status: SystemStatus) {
     Self.lastSystemStatus = status
-    accessibilityGranted = status.accessibility
+    accessibilityState = status.accessibility
     screenCaptureAvailable = status.screenCapture
     conflictingWindowManagers = status.conflictingWindowManagers
     launchAtLoginEnabled = status.launchAtLogin == .enabled

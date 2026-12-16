@@ -15,9 +15,7 @@ public final class AccessibilityPermissionMonitor {
   public init(
     center: NotificationCenter = DistributedNotificationCenter.default(),
     checkTrust: @escaping (Bool) -> Bool = { prompt in
-      AXIsProcessTrustedWithOptions(
-        ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
-      )
+      AccessibilityPermission.isTrusted(prompt: prompt)
     }
   ) {
     self.center = center

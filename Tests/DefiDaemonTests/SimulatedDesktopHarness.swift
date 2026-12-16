@@ -196,7 +196,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       )
     ]
   ) async throws -> SimulatedDesktop {
-    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { true }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .granted }) }
     return try SimulatedDesktop(config: config, monitors: monitors, menuBar: menuBar)
   }
 
