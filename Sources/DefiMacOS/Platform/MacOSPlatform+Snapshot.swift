@@ -42,11 +42,7 @@ extension SnapshotEngine {
   }
 
   public func accessibilityTrusted(prompt: Bool) -> Bool {
-    let options =
-      [
-        "AXTrustedCheckOptionPrompt": prompt
-      ] as CFDictionary
-    return AXIsProcessTrustedWithOptions(options)
+    AccessibilityPermission.isTrusted(prompt: prompt)
   }
 
   public func snapshot(config: Config) -> DesktopSnapshot {

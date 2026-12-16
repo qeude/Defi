@@ -86,7 +86,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
 
   private var metadata: (page: SettingsPage, title: String, terms: String) {
     switch self {
-    case .accessibility: (.general, "Accessibility", "permissions accessibility settings")
+    case .accessibility: (.general, "Accessibility", "permissions accessibility settings system app protection override control all apps")
     case .screenRecording: (.general, "Screen Recording", "permissions screen recording capture animations previews")
     case .launchAtLogin: (.general, "Launch Defi at login", "startup launch login")
     case .automaticUpdates: (.general, "Automatically check for updates", "updates automatic check")

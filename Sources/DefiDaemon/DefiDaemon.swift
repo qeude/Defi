@@ -344,7 +344,7 @@ final class Daemon {
       }
     }
     if !windowManagementStarted {
-      log("Accessibility permission pending. Grant Defi access in System Settings.")
+      log("\(AccessibilityPermission.displayName) permission pending. Grant Defi access in System Settings.")
     }
     log("running; socket=\(server.url.path)")
   }
@@ -362,7 +362,7 @@ final class Daemon {
   func finishOnboarding() {
     guard deferringWindowManagementForOnboarding else { return }
     deferringWindowManagementForOnboarding = false
-    if accessibilityGrantedWhileOnboarding || AXIsProcessTrusted() {
+    if accessibilityGrantedWhileOnboarding || AccessibilityPermission.isTrusted() {
       startWindowManagement()
     }
     suppressInitialPermissionPrompts = false

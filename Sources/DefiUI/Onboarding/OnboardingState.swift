@@ -49,7 +49,8 @@ public final class OnboardingState {
   public var step: OnboardingStep = .welcome
   /// +1 moving forward, -1 moving back, used for directional spring transitions.
   public private(set) var navigationDirection: Int = 1
-  public private(set) var accessibilityGranted: Bool
+  public private(set) var accessibilityState: AccessibilityPermissionState
+  public var accessibilityGranted: Bool { accessibilityState == .granted }
   public private(set) var screenRecordingGranted: Bool
   public private(set) var conflictingWindowManagers: [ConflictingWindowManager]
   public private(set) var activeModifiers: NSEvent.ModifierFlags = []
@@ -96,7 +97,7 @@ public final class OnboardingState {
   }
 
   private let defaults: UserDefaults
-  private let checkAccessibility: () -> Bool
+  private let checkAccessibility: () -> AccessibilityPermissionState
   private let checkScreenRecording: () -> Bool
   private let checkConflictingWindowManagers: () -> [ConflictingWindowManager]
   private let onRequestAccessibility: () -> Void
@@ -107,13 +108,17 @@ public final class OnboardingState {
 
   public init(
     defaults: UserDefaults = .standard,
-    checkAccessibility: @escaping () -> Bool = { AXIsProcessTrusted() },
+    checkAccessibility: @escaping () -> AccessibilityPermissionState = {
+      AccessibilityPermission.state()
+    },
     checkScreenRecording: (() -> Bool)? = nil,
     checkConflictingWindowManagers: @escaping () -> [ConflictingWindowManager] = {
       ConflictingWindowManager.running()
     },
     onRequestAccessibility: @escaping () -> Void = {
-      _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+      if AccessibilityPermission.state() != .limited {
+        _ = AccessibilityPermission.isTrusted(prompt: true)
+      }
       openDefiAccessibilitySettings()
     },
     onRequestScreenRecording: @escaping () -> Void = {
@@ -133,7 +138,7 @@ public final class OnboardingState {
     self.onRequestAccessibility = onRequestAccessibility
     self.onRequestScreenRecording = onRequestScreenRecording
     self.onQuitConflictingWindowManager = onQuitConflictingWindowManager
-    accessibilityGranted = checkAccessibility()
+    accessibilityState = checkAccessibility()
     screenRecordingGranted = self.checkScreenRecording()
     conflictingWindowManagers = checkConflictingWindowManagers()
   }
@@ -156,7 +161,7 @@ public final class OnboardingState {
 
   public func refreshPermissions() {
     let wasGranted = accessibilityGranted
-    accessibilityGranted = checkAccessibility()
+    accessibilityState = checkAccessibility()
     screenRecordingGranted = checkScreenRecording()
     conflictingWindowManagers = checkConflictingWindowManagers()
     if !wasGranted && accessibilityGranted {

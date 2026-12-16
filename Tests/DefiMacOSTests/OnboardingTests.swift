@@ -38,7 +38,7 @@ struct OnboardingTests {
 
     let state = OnboardingState(
       defaults: defaults,
-      checkAccessibility: { false },
+      checkAccessibility: { .denied },
       checkScreenRecording: { false },
       onRequestAccessibility: {},
       onRequestScreenRecording: {}
@@ -118,7 +118,7 @@ struct OnboardingTests {
     var srPromptCount = 0
     let state = OnboardingState(
       defaults: defaults,
-      checkAccessibility: { true },
+      checkAccessibility: { .granted },
       checkScreenRecording: { true },
       onRequestAccessibility: { axPromptCount += 1 },
       onRequestScreenRecording: { srPromptCount += 1 }
@@ -127,6 +127,40 @@ struct OnboardingTests {
     state.requestScreenRecording()
     #expect(axPromptCount == 0)
     #expect(srPromptCount == 0)
+  }
+
+  @Test
+  func limitedChooseAppsAccessIsNotGranted() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var access = AccessibilityPermissionState.limited
+    var requests = 0
+    var becameGranted = 0
+    let state = OnboardingState(
+      defaults: defaults,
+      checkAccessibility: { access },
+      checkScreenRecording: { false },
+      onRequestAccessibility: { requests += 1 },
+      onRequestScreenRecording: {}
+    )
+    state.onAccessibilityBecameGranted = { becameGranted += 1 }
+    #expect(state.accessibilityState == .limited)
+    #expect(!state.accessibilityGranted)
+
+    state.requestAccessibility()
+    #expect(requests == 1)
+
+    access = .granted
+    state.refreshPermissions()
+    #expect(state.accessibilityGranted)
+    #expect(becameGranted == 1)
+
+    access = .limited
+    state.refreshPermissions()
+    #expect(state.accessibilityState == .limited)
+    #expect(!state.accessibilityGranted)
+    #expect(becameGranted == 1)
   }
 
   @Test
@@ -215,7 +249,7 @@ struct OnboardingTests {
     var quitPIDs: [pid_t] = []
     let state = OnboardingState(
       defaults: defaults,
-      checkAccessibility: { true },
+      checkAccessibility: { .granted },
       checkScreenRecording: { true },
       checkConflictingWindowManagers: { running },
       onRequestAccessibility: {},

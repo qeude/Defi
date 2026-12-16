@@ -382,11 +382,13 @@ public final class MacOSPlatform {
   }
 
   /// For `status`: the last answer, asked again off the navigation actor for the next call.
-  nonisolated public var accessibilityTrustedForStatus: Bool {
+  nonisolated public var accessibilityStateForStatus: AccessibilityPermissionState {
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      self?.statusAccessibilityTrust.store(AXIsProcessTrusted(), ordering: .relaxed)
+      self?.statusAccessibilityState.store(AccessibilityPermission.state().rawValue, ordering: .relaxed)
     }
-    return statusAccessibilityTrust.load(ordering: .relaxed)
+    return AccessibilityPermissionState(
+      rawValue: statusAccessibilityState.load(ordering: .relaxed)
+    ) ?? .denied
   }
 
   @MainActor public func snapshot(config: Config) -> DesktopSnapshot {
@@ -470,7 +472,7 @@ public final class MacOSPlatform {
   nonisolated var windowManagementMetadataReuseCount: Int { get { snapshotEngine.windowManagementMetadataReuseCount } set { snapshotEngine.windowManagementMetadataReuseCount = newValue } }
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
-  nonisolated let statusAccessibilityTrust = Atomic<Bool>(AXIsProcessTrusted())
+  nonisolated let statusAccessibilityState = Atomic<UInt8>(AccessibilityPermission.state().rawValue)
   nonisolated let focusWriter = AXFocusWriter()
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
   nonisolated let windowIDProvider = AXWindowIDProvider()

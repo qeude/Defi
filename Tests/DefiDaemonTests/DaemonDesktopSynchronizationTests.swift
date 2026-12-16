@@ -49,7 +49,7 @@ struct DaemonDesktopSynchronizationTests {
       [animation]
       enabled = false
       """.write(to: configURL, atomically: true, encoding: .utf8)
-    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }) }
     let publications = Mutex<[Data]>([])
 
     func exerciseSnapshot() throws {
@@ -184,7 +184,7 @@ struct DaemonDesktopSynchronizationTests {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     try "[animation]\nenabled = false\n".write(to: directory.appending(path: "config.toml"), atomically: true, encoding: .utf8)
-    let menuBar = await MainActor.run { MenuBarState(accessibilityTrusted: { false }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }) }
     let frame = Rect(x: 300, y: 200, width: 400, height: 300)
     let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
     // Parked at the screen edge, as on an inactive workspace.

@@ -69,15 +69,18 @@ public final class MenuBarState {
   public private(set) var config = MenuBarConfig()
   /// Monitors in desk order, left to right.
   public private(set) var monitors: [MenuMonitor] = []
-  public private(set) var needsAccessibilityPermission: Bool
+  public private(set) var accessibilityState: AccessibilityPermissionState
+  public var needsAccessibilityPermission: Bool { accessibilityState != .granted }
   public private(set) var conflictingWindowManagers: [ConflictingWindowManager] = []
   @ObservationIgnored var onChange: (() -> Void)?
-  private let accessibilityTrusted: () -> Bool
+  private let readAccessibilityState: () -> AccessibilityPermissionState
   private let detectConflictingWindowManagers: () -> [ConflictingWindowManager]
   private let onQuitConflictingWindowManager: (ConflictingWindowManager) -> Void
 
   public init(
-    accessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+    accessibilityState: @escaping () -> AccessibilityPermissionState = {
+      AccessibilityPermission.state()
+    },
     detectConflictingWindowManagers: @escaping () -> [ConflictingWindowManager] = {
       ConflictingWindowManager.running()
     },
@@ -85,15 +88,15 @@ public final class MenuBarState {
       _ = ConflictingWindowManager.quit($0)
     }
   ) {
-    self.accessibilityTrusted = accessibilityTrusted
+    self.readAccessibilityState = accessibilityState
     self.detectConflictingWindowManagers = detectConflictingWindowManagers
     self.onQuitConflictingWindowManager = onQuitConflictingWindowManager
-    needsAccessibilityPermission = !accessibilityTrusted()
+    self.accessibilityState = accessibilityState()
     conflictingWindowManagers = detectConflictingWindowManagers()
   }
 
   public func refreshAccessibilityPermission() {
-    needsAccessibilityPermission = !accessibilityTrusted()
+    accessibilityState = readAccessibilityState()
     conflictingWindowManagers = detectConflictingWindowManagers()
   }
 
