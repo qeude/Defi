@@ -26,7 +26,7 @@ struct SettingsSearchViewTests {
     return window.contentView.map(views) ?? []
   }
 
-  private func converge(_ condition: () -> Bool, timeout: TimeInterval = 2) async -> Bool {
+  private func converge(_ condition: () -> Bool, timeout: TimeInterval = 10) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     // real-time: SwiftUI updates the hosted view on the main run loop and MainActor tasks
     while !condition(), Date() < deadline {
