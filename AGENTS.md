@@ -200,8 +200,8 @@ The scrolling workspace is one continuous horizontal strip.
   edge nearest the window, the other side edge, its bottom-right corner,
   bottom-left corner, top-right corner, top-left corner, and bottom edge that
   stays clear of every other display, else the one with the least overlap;
-  macOS pulls a window onto the display under most of its width and
-  keeps its title bar above that display's visible bottom, so judge each spot
+  macOS pulls a window onto a display sharing its rows and most of its
+  width, keeping its title bar above its visible bottom; judge each spot
   where macOS will leave it
 - when display heights overlap, apply the temporary display staircase so
   partially visible columns never spill onto another display; commands and

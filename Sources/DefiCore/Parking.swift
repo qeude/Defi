@@ -10,8 +10,9 @@ public let parkingVerticalSlack = 60.0
 /// just before the bottom edge; the first spot clear of every other display wins.
 ///
 /// macOS keeps a window's title bar between the menu bar and the visible bottom
-/// of the display under most of its width, so a spot under another display would
-/// be pulled onto it.
+/// of the display under most of its width, so a spot under another display that
+/// shares its rows would be pulled onto it. Measured in the VM: a spot wholly above
+/// or below that display, such as beside a display centered under a wider one, stays.
 public func parkedFrame(
   _ frame: Rect, display: Rect, visibleFrame: Rect, otherDisplays: [Rect]
 ) -> Rect {
@@ -33,15 +34,14 @@ public func parkedFrame(
   let candidates = (spots.filter { $0.0 != dockX } + spots.filter { $0.0 == dockX } + [(left, bottom)])
     .map { Rect(x: $0.0, y: $0.1, width: width, height: height) }
   func overlap(_ candidate: Rect) -> Double {
-    let probe = Rect(
-      x: candidate.x, y: candidate.y - parkingVerticalSlack,
-      width: width, height: height + parkingVerticalSlack
-    )
+    // Only a spot near the visible bottom may stop higher, for an app with a tall title bar.
+    let highest = min(candidate.y, bottom - parkingVerticalSlack)
+    let probe = Rect(x: candidate.x, y: highest, width: width, height: candidate.y + height - highest)
     let own = horizontalOverlap(candidate, display)
     return otherDisplays.reduce(0) { total, other in
       let shared = horizontalOverlap(candidate, other)
-      // A display under most of the width pulls the window onto it, unless the window sits wholly above it.
-      let pulled = shared > own && candidate.y + height > other.y
+      // A display under most of the width pulls the window onto it, unless the window sits wholly above or below it.
+      let pulled = shared > own && probe.y + probe.height > other.y && probe.y < other.y + other.height
       return total + (pulled ? shared * height : intersectionArea(probe, other))
     }
   }
