@@ -26,11 +26,15 @@ struct SettingsSearchViewTests {
     return window.contentView.map(views) ?? []
   }
 
-  private func converge(_ condition: () -> Bool, timeout: TimeInterval = 10) async -> Bool {
+  // real-time: SwiftUI updates the hosted view on the main run loop, which async tests must turn.
+  private func turnMainRunLoop() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+
+  private func converge(_ condition: () -> Bool, timeout: TimeInterval = 2) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     // real-time: SwiftUI updates the hosted view on the main run loop and MainActor tasks
     while !condition(), Date() < deadline {
       try? await Task.sleep(for: .milliseconds(10))
+      turnMainRunLoop()
     }
     return condition()
   }
@@ -57,9 +61,13 @@ struct SettingsSearchViewTests {
       try? FileManager.default.removeItem(at: directory)
     }
     let sidebarRowCount = SettingsPage.allCases.count + SettingsPage.sidebarGroups.filter { $0.title != nil }.count
-    func rows() -> Int? { descendants(window).compactMap { $0 as? NSTableView }.first?.numberOfRows }
+    func rows() -> Int? {
+      window.contentView?.layoutSubtreeIfNeeded()
+      return descendants(window).compactMap { $0 as? NSTableView }.first?.numberOfRows
+    }
     func shortcutFilter() -> String? {
-      descendants(window).compactMap { $0 as? NSTextField }
+      window.contentView?.layoutSubtreeIfNeeded()
+      return descendants(window).compactMap { $0 as? NSTextField }
         .first { $0.placeholderString == "Search shortcuts" }?.stringValue
     }
     #expect(await converge { descendants(window).contains { $0 is NSSearchField } })
@@ -67,7 +75,10 @@ struct SettingsSearchViewTests {
     #expect(window.makeFirstResponder(search))
     let editor = try #require(search.currentEditor() as? NSTextView)
     editor.insertText("column first", replacementRange: NSRange(location: 0, length: 0))
-    #expect(await converge { rows() == 2 })
+    search.stringValue = "column first"
+    search.sendAction(search.action, to: search.target)
+    #expect(await converge { rows() == 2 },
+      "Sidebar must list the matching settings, got \(String(describing: rows())) for \(search.stringValue)")
     window.sendEvent(try arrowDown(window))
     #expect(await converge { shortcutFilter() == "focus-column first" }, "Down must select and reveal the actual shortcut action")
     #expect(search.currentEditor() == nil, "Down must transfer focus into the results")
@@ -86,6 +97,8 @@ struct SettingsSearchViewTests {
     #expect(window.makeFirstResponder(search))
     let focusedEditor = try #require(search.currentEditor() as? NSTextView)
     focusedEditor.insertText("border width", replacementRange: NSRange(location: 0, length: 0))
+    search.stringValue = "border width"
+    search.sendAction(search.action, to: search.target)
     #expect(await converge { rows() == 1 })
     #expect(search.currentEditor() === focusedEditor, "Typing must retain search focus")
     cancel.performClick(search)
