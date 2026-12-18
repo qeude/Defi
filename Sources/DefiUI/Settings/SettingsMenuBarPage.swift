@@ -49,7 +49,7 @@ struct MenuBarSettingsView: View {
             Text("Focused display").tag(MenuBarDisplays.current)
             Text("Active workspace").tag(MenuBarDisplays.active)
           }
-          .help("Every display's menu bar shows this same item. A click switches the display the workspace belongs to.")
+          .help("Every display's menu bar shows this same item. With All displays, a click switches the display the workspace belongs to.")
           .settingsSearchTarget(.menuBarDisplays)
         }
         settingsToggle(model, title: SettingsOption.menuBarColumns.title, table: "menu_bar", key: "columns", value: menuBar.columns)
