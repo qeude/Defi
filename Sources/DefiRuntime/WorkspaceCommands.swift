@@ -192,13 +192,12 @@ func moveFocusedSelection(
 
   let sourceViewport = viewports[sourceMonitorID] ?? monitorFrames[sourceMonitorID]
   let targetViewport = viewports[targetMonitorID] ?? monitorFrames[targetMonitorID]
-  let widthScale =
-    sourceViewport.flatMap { source in
-      targetViewport.map { $0.width / max(source.width, 1) }
-    } ?? 1
+  let widthScale = state.displayWidthScale(
+    from: sourceMonitorID, to: targetMonitorID,
+    sourceViewport: sourceViewport, targetViewport: targetViewport)
   var transferredColumnIndex: Int?
   if var column = transferredColumn {
-    scalePixelWidths(in: &column, by: widthScale)
+    widthScale.apply(to: &column)
     // The target monitor's own pinned column keeps its place.
     if column.pin != nil, !pinnedColumnIndices(
       state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].columns).isEmpty
@@ -232,7 +231,7 @@ func moveFocusedSelection(
       state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .floatingWindows.append(windowID)
     } else if var column = auxiliaryTiledColumns.byFirstWindowID[windowID] {
-      scalePixelWidths(in: &column, by: widthScale)
+      widthScale.apply(to: &column)
       let insertionIndex = min(
         auxiliaryColumnInsertionIndex
           ?? state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
@@ -284,7 +283,7 @@ func moveFocusedSelection(
         || state.windows[windowID]?.floatingOrigin == .automatic
       {
         var column = placement.column
-        scalePixelWidths(in: &column, by: widthScale)
+        widthScale.apply(to: &column)
         state.suspendedTiledPlacements[windowID] = placement.relocated(
           monitorID: targetMonitorID,
           workspaceID: state.monitors[targetMonitorIndex]
@@ -385,13 +384,10 @@ func moveActiveWorkspaceToMonitor(
   let pinned = removePinnedColumn(from: &workspace)
   let sourceViewport = viewports[sourceMonitorID] ?? monitorFrames[sourceMonitorID]
   let targetViewport = viewports[targetMonitorID] ?? monitorFrames[targetMonitorID]
-  let scale =
-    targetViewport.flatMap { target in
-      sourceViewport.map { target.width / max($0.width, 1) }
-    } ?? 1
-  for columnIndex in workspace.columns.indices {
-    scalePixelWidths(in: &workspace.columns[columnIndex], by: scale)
-  }
+  let widthScale = state.displayWidthScale(
+    from: sourceMonitorID, to: targetMonitorID,
+    sourceViewport: sourceViewport, targetViewport: targetViewport)
+  widthScale.apply(to: &workspace)
   workspace.affinity = targetMonitorID
   workspace.affinityPosition = state.monitors[targetMonitorIndex].workspaces.count - 1
   let targetWorkspaceIndex =
@@ -423,7 +419,7 @@ func moveActiveWorkspaceToMonitor(
     }
     if let placement = state.suspendedTiledPlacements[windowID] {
       var column = placement.column
-      scalePixelWidths(in: &column, by: scale)
+      widthScale.apply(to: &column)
       state.suspendedTiledPlacements[windowID] = placement.relocated(
         monitorID: targetMonitorID,
         workspaceID: workspace.id,
@@ -432,7 +428,7 @@ func moveActiveWorkspaceToMonitor(
     }
     if let placement = state.nativeFullscreenTiledPlacements[windowID] {
       var column = placement.column
-      scalePixelWidths(in: &column, by: scale)
+      widthScale.apply(to: &column)
       state.nativeFullscreenTiledPlacements[windowID] = placement.relocated(
         monitorID: targetMonitorID,
         workspaceID: workspace.id,
