@@ -151,11 +151,11 @@ public let commandSpecs: [CommandSpec] = [
   layout("move-window", .window, .keywords( ["up", "down"])) { arguments, _ in
     .moveWindow(try verticalDirection(arguments))
   },
-  layout("move-column-to-monitor", .monitor, .keywords( ["left", "right", "up", "down"])) { arguments, _ in
-    .moveColumnToMonitor(try spatialDirection(arguments))
+  layout("move-column-to-monitor", .monitor, .keywords( ["left", "right", "up", "down", "next", "previous"])) { arguments, _ in
+    .moveColumnToMonitor(try monitorDirection(arguments))
   },
-  layout("move-window-to-monitor", .monitor, .keywords( ["left", "right", "up", "down"])) { arguments, _ in
-    .moveWindowToMonitor(try spatialDirection(arguments))
+  layout("move-window-to-monitor", .monitor, .keywords( ["left", "right", "up", "down", "next", "previous"])) { arguments, _ in
+    .moveWindowToMonitor(try monitorDirection(arguments))
   },
   layout("focus-window", .window, .keywords( ["previous", "next", "first", "last"])) { arguments, _ in
     .focusWindow(try parseDirection(arguments, label: "direction"))
@@ -265,11 +265,11 @@ public let commandSpecs: [CommandSpec] = [
   layout("reorder-workspace", .workspace, .keywords( ["up", "down"])) { arguments, _ in
     .reorderWorkspace(try verticalDirection(arguments))
   },
-  layout("move-workspace-to-monitor", .monitor, .keywords( ["left", "right", "up", "down"])) { arguments, _ in
-    .moveWorkspaceToMonitor(try spatialDirection(arguments))
+  layout("move-workspace-to-monitor", .monitor, .keywords( ["left", "right", "up", "down", "next", "previous"])) { arguments, _ in
+    .moveWorkspaceToMonitor(try monitorDirection(arguments))
   },
-  layout("focus-monitor", .monitor, .keywords( ["left", "right", "up", "down"])) { arguments, _ in
-    .focusMonitor(try spatialDirection(arguments))
+  layout("focus-monitor", .monitor, .keywords( ["left", "right", "up", "down", "next", "previous"])) { arguments, _ in
+    .focusMonitor(try monitorDirection(arguments))
   },
   layout("cycle-width", .size, .keywords( ["previous", "next"])) { arguments, _ in
     .cycleWidth(try parseDirection(arguments, label: "direction"))
@@ -522,9 +522,9 @@ private func horizontalDirection(_ arguments: [String]) throws -> Direction {
   return direction
 }
 
-private func spatialDirection(_ arguments: [String]) throws -> Direction {
+private func monitorDirection(_ arguments: [String]) throws -> Direction {
   let direction = try parseDirection(arguments, label: "direction")
-  guard [.left, .right, .up, .down].contains(direction) else {
+  guard [.left, .right, .up, .down, .next, .previous].contains(direction) else {
     throw invalidDirection(arguments)
   }
   return direction

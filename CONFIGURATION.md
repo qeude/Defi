@@ -656,7 +656,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `focus-floating first\|last` | Focus the first or last floating window. | unset |
 | `activate-floating` | Select the floating layer and bring its selected window forward. | `mod-shift-v` |
 | `activate-window` | Bring the selected window forward. On a [native fullscreen](#native-macos-fullscreen) placeholder, switch to its Space; inside that Space, return to the placeholder. | `mod-return` |
-| `focus-monitor left\|right\|up\|down` | Focus the nearest monitor in that direction. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
+| `focus-monitor left\|right\|up\|down\|next\|previous` | Focus the nearest monitor in that direction, or the next or previous monitor of the desk, wrapping. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
 | `focus-column-or-monitor left\|right` | Like `focus-column`, but past the first or last column, focus the next monitor. | unset |
 
 **Workspaces**
@@ -668,7 +668,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `workspace <name>` or `focus-workspace-name <name>` | Focus a named workspace, on any monitor. | `mod-1` … `mod-9` for named ones |
 | `focus-workspace-previous` | Go back to the workspace this monitor showed before. | unset |
 | `reorder-workspace up\|down` | Move the active workspace up or down its monitor's stack. | `mod-shift-i` / `mod-shift-u`, `mod-shift-pageup` / `mod-shift-pagedown` |
-| `move-workspace-to-monitor left\|right\|up\|down` | Move the active workspace to another monitor and remember it there. | unset |
+| `move-workspace-to-monitor left\|right\|up\|down\|next\|previous` | Move the active workspace to another monitor and remember it there. | unset |
 
 **Move columns and windows**
 
@@ -685,9 +685,9 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `move-window-or-to-workspace up\|down` | Like `move-window`, but past the top or bottom of the stack, move the window to the adjacent workspace and follow it. | unset |
 | `send-window-to-workspace up\|down\|<name>` | Move only the focused window, without following it. | unset |
 | `send-window-to-workspace-position <n>` | Same, by position. | unset |
-| `move-column-to-monitor left\|right\|up\|down` | Move the focused column to the nearest monitor. | `mod-shift-cmd-<arrow>`, `mod-shift-cmd-h/j/k/l` |
+| `move-column-to-monitor left\|right\|up\|down\|next\|previous` | Move the focused column to the nearest monitor, or the next or previous one. | `mod-shift-cmd-<arrow>`, `mod-shift-cmd-h/j/k/l` |
 | `move-column-or-to-monitor left\|right` | Like `move-column`, but past the first or last column, move it to the next monitor. | unset |
-| `move-window-to-monitor left\|right\|up\|down` | Move only the focused window to the nearest monitor. | unset |
+| `move-window-to-monitor left\|right\|up\|down\|next\|previous` | Move only the focused window to the nearest monitor, or the next or previous one. | unset |
 
 When a workspace is named `up` or `down`, use `move-column-to-workspace-name
 <name>` or `move-window-to-workspace-name <name>`.

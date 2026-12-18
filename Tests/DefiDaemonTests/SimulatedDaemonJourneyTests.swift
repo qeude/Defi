@@ -498,6 +498,26 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Next and previous monitor targets cycle through the displays`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, width: 1_920, height: 1_080, name: "Right")
+    try await withDesktop(monitors: [left, right]) { desktop in
+      let window = desktop.openWindow(on: left.id)
+      try desktop.run("move-window-to-monitor next")
+      #expect(desktop.monitorID(containing: window) == right.id)
+      try desktop.run("move-column-to-monitor next")
+      #expect(desktop.monitorID(containing: window) == left.id)
+      try desktop.run("focus-monitor previous")
+      #expect(desktop.daemon.activeMonitorID == right.id)
+
+      try desktop.run("toggle-overview")
+      try desktop.run("focus-monitor next")
+      try desktop.run("move-window-to-monitor previous")
+      try desktop.run("toggle-overview")
+      #expect(desktop.monitorID(containing: window) == right.id)
+    }
+  }
+
+  @Test @NavigationActor
   func `Display disconnect migrates workspaces and reconnect returns them cleanly`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, width: 1_920, height: 1_080, name: "Right")
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
