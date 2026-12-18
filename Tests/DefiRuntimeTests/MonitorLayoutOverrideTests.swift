@@ -1,3 +1,4 @@
+import Foundation
 import DefiConfig
 import DefiCore
 import DefiModel
@@ -68,15 +69,64 @@ struct MonitorLayoutOverrideTests {
   }
 
   @Test
-  func `A moved column keeps its width and then cycles through the new display's presets`() throws {
+  func `A moved column keeps its size relative to each display's default width`() throws {
     let config = config()
     var state = state(config)
     open(1, on: laptopID, config: config, state: &state)
     try reduce(.moveColumnToMonitor(.right), on: laptopID, state: &state, monitorFrames: frames, viewports: frames)
     #expect(state.monitorID(containing: WindowID(rawValue: 1)) == wideID)
-    #expect(width(of: 1, in: state) == .fraction(0.80))
+    #expect(width(of: 1, in: state) == .fraction(0.4))
     try reduce(.cycleWidth(.next), on: wideID, state: &state, viewports: frames)
-    #expect(width(of: 1, in: state) == .fraction(0.25))
+    #expect(width(of: 1, in: state) == .fraction(0.6))
+    try reduce(.moveColumnToMonitor(.left), on: wideID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .fraction(1))
+
+    let window = WindowID(rawValue: 1)
+    let source = try #require(state.location(containing: window))
+    let target = try #require(state.monitors.first { $0.id == wideID }?.activeWorkspace)
+    _ = try applyOverviewDrop(
+      OverviewWindowIntent(
+        windowID: window, expectedAppID: try #require(state.windows[window]?.appID),
+        sourceMonitorID: source.monitorID, sourceWorkspaceID: source.workspaceID),
+      target: .newColumn(monitorID: wideID, workspaceID: target, columnIndex: 0),
+      viewports: frames, state: &state)
+    #expect(state.monitorID(containing: window) == wideID)
+    #expect(width(of: 1, in: state) == .fraction(0.5))
+  }
+
+  @Test
+  func `A column moved away and back lands exactly on its preset`() throws {
+    var config = config()
+    config.layout.monitors["Built-in Retina Display"] = MonitorLayoutConfig(defaultColumnWidth: 0.25)
+    var state = state(config)
+    open(1, on: wideID, config: config, state: &state)
+    try reduce(.cycleWidth(.next), on: wideID, state: &state, viewports: frames)
+    try reduce(.moveColumnToMonitor(.left), on: wideID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .fraction(0.375))
+    try reduce(.moveColumnToMonitor(.right), on: laptopID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .fraction(0.6))
+  }
+
+  @Test
+  func `A workspace that follows its display away and back keeps its widths relative to each default`() throws {
+    let config = config()
+    var state = state(config)
+    open(1, on: wideID, config: config, state: &state)
+    open(2, on: wideID, config: config, state: &state)
+    try reduce(.setColumnWidth(.set(.fraction(0.3))), on: wideID, state: &state, viewports: frames)
+    try reduce(.focusColumn(.right), on: wideID, state: &state, viewports: frames)
+    try reduce(.maximizeColumn, on: wideID, state: &state, viewports: frames)
+
+    state.retainMonitors([laptopID])
+    #expect(state.monitorID(containing: WindowID(rawValue: 1)) == laptopID)
+    #expect(width(of: 1, in: state) == .fraction(0.6))
+    #expect(width(of: 2, in: state) == .fraction(1))
+
+    state.retainMonitors([laptopID, wideID])
+    #expect(state.monitorID(containing: WindowID(rawValue: 1)) == wideID)
+    #expect(width(of: 1, in: state) == .fraction(0.3))
+    try reduce(.maximizeColumn, on: wideID, state: &state, viewports: frames)
+    #expect(width(of: 2, in: state) == .fraction(0.4))
   }
 
   @Test
@@ -105,15 +155,34 @@ struct MonitorLayoutOverrideTests {
   }
 
   @Test
-  func `A restart keeps column widths and restores the override once displays report`() {
+  func `A restart keeps column widths and each display's override`() throws {
     let config = config()
     var state = state(config)
     open(1, on: wideID, config: config, state: &state)
-    var restarted = RuntimeState(config: config, topology: state.topology)
-    #expect(restarted.layout(on: wideID).defaultColumnWidth == 0.80)
-    restarted.retainMonitors([laptopID, wideID], names: [wideID: "DELL U3818DW"])
-    #expect(width(of: 1, in: restarted) == .fraction(0.4))
+    let saved = try JSONDecoder().decode(WorkspaceTopology.self, from: JSONEncoder().encode(state.topology))
+    var restarted = RuntimeState(config: config, topology: saved)
     #expect(restarted.layout(on: wideID) == state.layout(on: wideID))
+    // The wide display was unplugged while the daemon was stopped.
+    restarted.retainMonitors([laptopID])
+    #expect(width(of: 1, in: restarted) == .fraction(0.8))
+    restarted.retainMonitors([laptopID, wideID])
+    #expect(width(of: 1, in: restarted) == .fraction(0.4))
+  }
+
+  @Test
+  func `A narrow point width comes back at its own width`() throws {
+    let config = config()
+    var state = state(config)
+    open(1, on: wideID, config: config, state: &state)
+    let location = try #require(state.location(containing: WindowID(rawValue: 1)))
+    let monitorIndex = try #require(state.monitors.firstIndex { $0.id == location.monitorID })
+    let workspaceIndex = try #require(
+      state.monitors[monitorIndex].workspaces.firstIndex { $0.id == location.workspaceID })
+    state.monitors[monitorIndex].workspaces[workspaceIndex].columns[0].width = .pixels(180)
+    try reduce(.moveColumnToMonitor(.left), on: wideID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .pixels(120))
+    try reduce(.moveColumnToMonitor(.right), on: laptopID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .pixels(180))
   }
 
   @Test

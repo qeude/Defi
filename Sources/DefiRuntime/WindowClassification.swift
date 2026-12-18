@@ -26,6 +26,9 @@ func relocateTransientIfNeeded(
   else { return false }
 
   let wasSelected = state.selectedWindowID(on: current.monitorID) == windowID
+  let widthScale = state.displayWidthScale(
+    from: current.monitorID, to: target.monitorID,
+    sourceViewport: viewports[current.monitorID], targetViewport: viewports[target.monitorID])
   var relocatedTiledColumn = state.monitors.first {
     $0.id == current.monitorID
   }?.workspaces.first {
@@ -39,14 +42,8 @@ func relocateTransientIfNeeded(
       preMaximizedWidth: $0.preMaximizedWidth
     )
   }
-  if var column = relocatedTiledColumn,
-    let sourceViewport = viewports[current.monitorID],
-    let targetViewport = viewports[target.monitorID]
-  {
-    scalePixelWidths(
-      in: &column,
-      by: targetViewport.width / max(sourceViewport.width, 1)
-    )
+  if var column = relocatedTiledColumn {
+    widthScale.apply(to: &column)
     relocatedTiledColumn = column
   }
   removeWindowFromEveryWorkspace(windowID, state: &state)
@@ -89,14 +86,7 @@ func relocateTransientIfNeeded(
   }
   if let placement = state.suspendedTiledPlacements[windowID] {
     var column = placement.column
-    if let sourceViewport = viewports[current.monitorID],
-      let targetViewport = viewports[target.monitorID]
-    {
-      scalePixelWidths(
-        in: &column,
-        by: targetViewport.width / max(sourceViewport.width, 1)
-      )
-    }
+    widthScale.apply(to: &column)
     state.suspendedTiledPlacements[windowID] = placement.relocated(
       monitorID: target.monitorID,
       workspaceID: target.workspaceID,

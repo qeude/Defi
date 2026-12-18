@@ -200,9 +200,9 @@ public func applyOverviewDrop(
   let sourceColumnWasRemoved = sourceColumn?.windows.count == 1
   let sourceViewport = viewports[sourceLocation.monitorID]
   let targetViewport = viewports[destination.monitorID]
-  let widthScale = sourceViewport.flatMap { source in
-    targetViewport.map { $0.width / max(source.width, 1) }
-  } ?? 1
+  let widthScale = next.displayWidthScale(
+    from: sourceLocation.monitorID, to: destination.monitorID,
+    sourceViewport: sourceViewport, targetViewport: targetViewport)
   var floatingFrameUpdates: [WindowID: Rect] = [:]
 
   switch target {
@@ -222,7 +222,7 @@ public func applyOverviewDrop(
       preMaximizedWidth: sourceColumn?.preMaximizedWidth,
       display: sourceColumnWasRemoved ? sourceColumn?.display : next.layout(on: destination.monitorID).newColumnDisplay
     )
-    scalePixelWidths(in: &column, by: widthScale)
+    if sourceColumn != nil { widthScale.apply(to: &column) }
     next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
       .columns.insert(column, at: insertionIndex)
   case .stack(_, _, let requestedColumnIndex, let requestedWindowIndex):
@@ -311,7 +311,7 @@ public func applyOverviewDrop(
         floatingFrameUpdates[windowID] = frame
       }
     } else if var column = movedTiledColumns.byFirstWindowID[windowID] {
-      scalePixelWidths(in: &column, by: widthScale)
+      widthScale.apply(to: &column)
       next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .columns.insert(column, at: auxiliaryColumnInsertionIndex)
       auxiliaryColumnInsertionIndex += 1
@@ -332,7 +332,7 @@ public func applyOverviewDrop(
     if let placement = next.suspendedTiledPlacements[windowID] {
       if next.windows[windowID]?.floatingOrigin == .automatic {
         var column = placement.column
-        scalePixelWidths(in: &column, by: widthScale)
+        widthScale.apply(to: &column)
         next.suspendedTiledPlacements[windowID] = placement.relocated(
           monitorID: destination.monitorID,
           workspaceID: destination.workspaceID,
