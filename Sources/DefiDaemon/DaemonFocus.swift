@@ -28,9 +28,7 @@ extension Daemon {
   func handlePointerMotion(_ invocation: PointerMotionInvocation) {
     // The strip is drawn panned over windows that have not moved yet.
     guard !shouldShutdown, !restorationInFlight, scrollPan == nil else { return }
-    defer {
-      if pendingPointerFocus != nil { scheduleTick() }
-    }
+    defer { if focus.pendingPointerFocus != nil { scheduleTick() } }
     if pointerRawWindowTransitionRequiresRefresh(
       previousRawWindowID: lastRawPointerWindowID,
       currentRawWindowID: invocation.windowID
@@ -93,7 +91,7 @@ extension Daemon {
   }
 
   func applyPointerMotion(_ invocation: PointerMotionInvocation, pointerWindowID: WindowID?) {
-    defer { if pendingPointerFocus != nil { scheduleTick() } }
+    defer { if focus.pendingPointerFocus != nil { scheduleTick() } }
     // Left unrecorded, so the window under the pointer focuses on the next motion
     // once the popup closes.
     if config.input.focusFollowsMouse, platform.nativeFocusIsAppPopup {
@@ -200,7 +198,7 @@ extension Daemon {
   }
 
   func finishPendingPointerFocusIfReady() {
-    guard let pendingPointerFocus, pointerResumeTask == nil,
+    guard let pendingPointerFocus = focus.pendingPointerFocus, pointerResumeTask == nil,
       pointerFocusIsReady(for: pendingPointerFocus.windowID) else { return }
     pointerResumeTask = Task { [weak self] in
       guard let self else { return }
@@ -210,13 +208,13 @@ extension Daemon {
         pointerFocusIntentIsCurrent(pointerTimestamp: pendingPointerFocus.timestamp,
           latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp,
           latestPointerMotionTimestamp: platform.pointerMotionTracker.latestTimestamp),
-        self.pendingPointerFocus == pendingPointerFocus else { return }
+        self.focus.pendingPointerFocus == pendingPointerFocus else { return }
       resumePointerFocus(windowUnderPointerID: hit)
     }
   }
 
   private func resumePointerFocus(windowUnderPointerID: WindowID?) {
-    guard let pendingPointerFocus else { return }
+    guard let pendingPointerFocus = focus.pendingPointerFocus else { return }
     let ready = pointerFocusIsReady(for: pendingPointerFocus.windowID)
     switch focus.resumePointer(
       latestInputTimestamp: platform.userInputTracker.latestEventTimestamp,

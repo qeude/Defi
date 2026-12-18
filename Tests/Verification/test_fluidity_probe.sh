@@ -38,6 +38,15 @@ check "close hitches" equal "$(field '.close.hitches')" '0'
 # First render, from the mark: 10 ms before the motion plus its first 8 ms gap; 100 + 8 ms.
 check "first renders" equal "$(field '[.open.first_ms, .close.first_ms] == [[18], [108]]')" true
 
+CURRENT=late-gaps-measure-against-the-rendered-rate-and-defi-spikes-are-severe
+# Same motions; the median gap reads 8 ms, so late means over 16 ms: open's 20 and close's 42.
+# Only close's spike overlaps Defi work.
+attribute '{"marks": [[9.99, "open"], [10.9, "close"]], "windows": [[10, 10.05], [11, 11.06]],
+  "renders": [10.008, 10.0085, 10.016, 10.036, 10.044, 10.1, 11.008, 11.05], "hitches": [],
+  "causes": [["menubar", 11.015, 11.02], ["ax", 10.02, 10.03]]}'
+check "hitch time" equal "$(field '[.open.hitch_time_ms, .close.hitch_time_ms] == [12, 34]')" true
+check "severe gaps" equal "$(field '[.open.severe_gaps, .close.severe_gaps, .close.spikes]')" '[0,1,1]'
+
 CURRENT=a-motion-without-renders-is-one-gap-and-teardown-belongs-to-no-action
 attribute '{"marks": [[9.99, "open"], [10.5, null]], "windows": [[10, 10.02], [10.6, 10.7]], "renders": [],
   "hitches": [[10.01, 10], [10.65, 12]]}'

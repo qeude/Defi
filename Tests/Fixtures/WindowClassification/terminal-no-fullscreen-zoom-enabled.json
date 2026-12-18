@@ -1,0 +1,14 @@
+{
+  "disposition" : "tiled",
+  "reason" : "standard-window",
+  "window" : {
+    "appID" : "com.mitchellh.ghostty",
+    "closeButton" : true,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "zsh",
+    "zoomButton" : true
+  }
+}

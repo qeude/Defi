@@ -12,10 +12,10 @@ public func computeLayout(
   let pinned = !pinnedColumnIndices(workspace.columns).isEmpty
   let viewport = stripViewport(viewport, settings: settings)
   var frames: [FrameAssignment] = []
-  let gaps = horizontalGaps(settings: settings)
 
   for (columnIndex, column) in workspace.columns.enumerated() {
     let (x, width) = slots[columnIndex]
+    let gaps = columnHorizontalGaps(column, settings: settings)
     // Beside a pin a slot can be narrower than its fraction: an accepted size cached for
     // the wider width must not restore it.
     let preferred = preferredColumnLayoutWidth(
@@ -29,13 +29,14 @@ public func computeLayout(
       windowsByID: windowsByID,
       settings: settings
     )
+    for stack in layoutStacks(column) {
     let heights = stackSlotHeights(
-      column.windows, windowsByID: windowsByID, viewport: viewport, settings: settings,
+      stack, windowsByID: windowsByID, viewport: viewport, settings: settings,
       proportions: column.windowHeights
     )
     var slotY = viewport.y
 
-    for (windowIndex, windowID) in column.windows.enumerated() {
+    for (windowIndex, windowID) in stack.enumerated() {
       let height = heights[windowIndex]
       let slot = Rect(x: x, y: slotY, width: width, height: height)
       slotY += height
@@ -56,7 +57,7 @@ public func computeLayout(
         )
         let constrainedHeight = constrainedStackWindowHeight(
           slotHeight: height, window: window, windowIndex: windowIndex,
-          windowCount: column.windows.count, settings: settings
+          windowCount: stack.count, settings: settings
         )
         frame = Rect(
           x: x + (width - constrainedWidth) / 2,
@@ -71,7 +72,8 @@ public func computeLayout(
       var target = cappedStackFrame(applyGaps(
         frame,
         windowIndex: windowIndex,
-        windowCount: column.windows.count,
+        windowCount: stack.count,
+        reserve: column.isTabbed ? tabIndicatorReserve : 0,
         settings: settings
       ), window: windowsByID[windowID])
       if let acceptance = acceptedSizes[windowID] {
@@ -81,6 +83,7 @@ public func computeLayout(
         target.height = acceptance.accepted.height
       }
       frames.append(FrameAssignment(windowID: windowID, frame: target))
+    }
     }
   }
 
@@ -113,8 +116,8 @@ public func columnLayoutWidths(
   settings: LayoutSettings
 ) -> [Double] {
   let viewport = stripViewport(viewport, settings: settings)
-  let gaps = horizontalGaps(settings: settings)
   let sizes = columns.indices.map { columnIndex -> (preferred: Double, width: Double) in
+    let gaps = columnHorizontalGaps(columns[columnIndex], settings: settings)
     let preferredWidth = preferredColumnLayoutWidth(
       columns[columnIndex], viewport: viewport, windowsByID: windowsByID, gaps: gaps
     )
@@ -198,14 +201,14 @@ private func acceptedTiledSizes(
   windowsByID: [WindowID: Window],
   settings: LayoutSettings
 ) -> [WindowID: TiledSizeAcceptance] {
-  let heights = stackSlotHeights(
-    column.windows, windowsByID: windowsByID, viewport: viewport, settings: settings,
-    proportions: column.windowHeights
-  )
-  let offsets = heights.reduce(into: [0.0]) { $0.append($0.last! + $1) }
-  let gaps = horizontalGaps(settings: settings)
-  return Dictionary(
-    uniqueKeysWithValues: column.windows.enumerated().compactMap { windowIndex, windowID in
+  let gaps = columnHorizontalGaps(column, settings: settings)
+  return Dictionary(uniqueKeysWithValues: layoutStacks(column).flatMap { stack in
+    let heights = stackSlotHeights(
+      stack, windowsByID: windowsByID, viewport: viewport, settings: settings,
+      proportions: column.windowHeights
+    )
+    let offsets = heights.reduce(into: [0.0]) { $0.append($0.last! + $1) }
+    return stack.enumerated().compactMap { windowIndex, windowID -> (WindowID, TiledSizeAcceptance)? in
       guard let window = windowsByID[windowID], !window.intrinsicSize,
         let acceptance = window.tiledSizeAcceptance,
         window.maximumTiledHeight != nil || isTiledSizeSnap(acceptance)
@@ -222,13 +225,14 @@ private func acceptedTiledSizes(
         width: constrainedWidth,
         height: constrainedStackWindowHeight(
           slotHeight: heights[windowIndex], window: window, windowIndex: windowIndex,
-          windowCount: column.windows.count, settings: settings
+          windowCount: stack.count, settings: settings
         )
       )
       let requested = cappedStackFrame(applyGaps(
         frame,
         windowIndex: windowIndex,
-        windowCount: column.windows.count,
+        windowCount: stack.count,
+        reserve: column.isTabbed ? tabIndicatorReserve : 0,
         settings: settings
       ), window: window)
       // Moving a window across a stack edge shifts the request by exactly an
@@ -247,7 +251,7 @@ private func acceptedTiledSizes(
       }
       return (windowID, TiledSizeAcceptance(requested: requested, accepted: acceptance.accepted))
     }
-  )
+  })
 }
 
 /// Request changes a window sees only by gaining or losing outer gap edges.
@@ -280,11 +284,12 @@ private func applyGaps(
   _ rect: Rect,
   windowIndex: Int,
   windowCount: Int,
+  reserve: Double = 0,
   settings: LayoutSettings
 ) -> Rect {
   // Outer horizontal gaps are in the strip, so every column has inner gaps.
-  let left = max(settings.innerHorizontalGap, 0)
-  let right = left
+  let right = max(settings.innerHorizontalGap, 0)
+  let left = right + reserve
   let edges = stackVerticalEdgeGaps(
     windowIndex: windowIndex, windowCount: windowCount, settings: settings)
   let top = edges.top

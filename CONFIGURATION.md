@@ -75,6 +75,7 @@ preset_column_widths = [0.33, 0.50, 0.66, 0.80]
 preset_window_heights = [0.33, 0.50, 0.66]
 center_focused_column = "never"
 always_center_single_column = false
+default_column_display = "normal"
 gaps = 8
 outer_top_gap = 8
 outer_right_gap = 8
@@ -91,6 +92,7 @@ reserved_bottom = 0
 | `preset_window_heights` | `[0.33, 0.50, 0.66]` | non-empty list, `0.05` to `0.95` | Shares of the column height that `switch-preset-window-height` steps through for a stacked window, wrapping after the last. |
 | `center_focused_column` | `"never"` | `"never"`, `"always"`, `"on-overflow"` | Where the focused column lands. See [Focused column centering](#focused-column-centering). |
 | `always_center_single_column` | `false` | boolean | Centers a workspace's only column, in every mode. |
+| `default_column_display` | `"normal"` | `"normal"`, `"tabbed"` | How new columns show their windows: stacked, or as tabs. See [Tabbed columns](#tabbed-columns). |
 | `gaps` | `8` | `0` to `256` | Space between windows and around the monitor edges, in points. An outside border counts as part of its window. |
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one monitor edge. |
 | `reserved_top` | `0` | `0` to `512` | Extra top inset below the macOS menu bar, for a status bar such as SketchyBar. |
@@ -106,29 +108,34 @@ with the monitor.
 Reserved values are extra insets, not bar heights. See the
 [SketchyBar integration](contrib/sketchybar/README.md) to compute them.
 
-### Per-display column widths
+### Per-display layout
 
-A `[layout.monitors."<display name>"]` table overrides column widths on one
-display, like Niri's per-output `layout`. Its name matches the display name
-macOS shows in System Settings, as `rules.monitor` does, ignoring case. Settings
-lists the connected displays under Layout.
+A `[layout.monitors."<display name>"]` table overrides column widths and outer
+gaps on one display, like Niri's per-output `layout` and `struts`. Its name
+matches the display name macOS shows in System Settings, as `rules.monitor`
+does, ignoring case. Settings lists the connected displays under Layout.
 
 ```toml
 [layout.monitors."DELL U3818DW"]
 default_column_width = 0.40
 preset_column_widths = [0.25, 0.40, 0.60]
+outer_left_gap = 64
+outer_right_gap = 64
 ```
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
 | `default_column_width` | `layout.default_column_width` | `0.05` to `1.0` | Width of each new column on this display. |
 | `preset_column_widths` | `layout.preset_column_widths` | non-empty list, `0.05` to `1.0` | Widths that `cycle-width` steps through on this display. |
+| `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | the `[layout]` value for that edge | `0` to `256` | Override the outer gap on one display edge. |
 
 The display a column is on decides: a window opens at that display's width, and
 `cycle-width` and `maximize-column` use its presets and default. A column or
 workspace moved to another display keeps its width until you change it there.
-A display with no table, or one that is disconnected, uses `[layout]`. A reload
-changes new columns only. Gaps and other `[layout]` keys stay global.
+Outer gap overrides apply to that display's strip, scrolling, pinned columns,
+and edge calculations, and reflow that display when reloaded. A display with no
+table, or one that is disconnected, uses `[layout]`. Column width overrides
+apply to new columns only. Inner gaps and other `[layout]` keys stay global.
 
 ### Focused column centering
 
@@ -156,7 +163,10 @@ changes new columns only. Gaps and other `[layout]` keys stay global.
   column. A second column ends it and the mode's normal rule takes over.
 - `center-column` centers the focused column once, in any mode, and keeps it
   centered while the selection stays in that column, through width changes and
-  focus moves inside a stack. Selecting another column drops it. Pressing it
+  focus moves inside a stack. Selecting another column ends the centering, but
+  under `"never"` and `"on-overflow"` the strip stays put while the selected
+  column is fully in view, as Niri does; selecting a column outside the screen
+  hands back to the mode's normal rule. Pressing it
   again changes nothing. It does nothing on an empty workspace or for a window in
   native fullscreen, and it leaves a floating selection in the floating layer.
 - `center-visible-columns` scrolls once so the columns fully in view, taken
@@ -207,6 +217,23 @@ shortcut again returns the column to the strip of the workspace you are on.
 - `move-column` refuses the pinned column. Dragging it into the strip with the
   mouse unpins it.
 
+### Tabbed columns
+
+`toggle-column-tabbed-display` shows the focused column's windows as tabs: each
+takes the full column height and only the selected one is on screen. A narrow
+rail left of the column shows each tab's app icon and highlights the selected
+one; hover an icon for the window's title, click it to switch tabs. The same
+command stacks the windows again, at the heights they had.
+
+- `focus-window up|down` switches tabs. Joining a window into the column
+  (`join-window`, `consume-or-expel-window`, or a mouse drop on the column) adds a
+  tab; expelling or unjoining takes one out.
+- Window heights and `set-window-height` do not apply while a column is tabbed.
+- With `default_column_display = "tabbed"`, every new column starts tabbed.
+- The Overview shows a tabbed column as one card, with its tabs' app icons;
+  click an icon to open that tab. The menu bar columns item marks a tabbed
+  column with a line left of its bar.
+
 ### Scratchpad
 
 The scratchpad holds floating windows you call up and put away together.
@@ -247,8 +274,8 @@ icons = { dev = "terminal", web = "globe" }
 | --- | --- | --- | --- |
 | `names` | `[]` | unique strings | Named workspaces, usable by rules and shortcuts. They stay even when empty. |
 | `default` | first of `names` | a name from `names` | Workspace shown at startup on its monitor. |
-| `monitors` | `{}` | name → 1-based display index | Puts a named workspace on a display by position. Others use the primary display. |
-| `monitor_ids` | `{}` | name → display UUID | Same, by display identity. Settings writes it when you pick a screen there. |
+| `monitors` | `{}` | name → 1-based display index | Puts a named workspace on a display by position. Others use the primary display. Cannot be combined with `monitor_ids` for the same workspace. |
+| `monitor_ids` | `{}` | name → display UUID, or ordered list of UUIDs | Same, by display identity. A list tries its displays in order. Settings writes it when you pick screens there. |
 | `icons` | `{}` | name → SF Symbol name | Icon shown in the menu bar, see [`[menu_bar]`](#menu_bar), and reported as `icon` by `list-workspaces --json` and the event stream. |
 | `show_name_on_switch` | `false` | boolean | Shows the workspace's name, or its number, briefly in the middle of the display that switched. Not while the Overview is open. |
 
@@ -281,9 +308,21 @@ workspace.
 
 Settings shows each screen's localized name and stores its ColorSync display
 UUID in `monitor_ids`, so reordering screens does not move the workspace.
-Existing `monitors` entries keep using their display position; choosing a screen
-in Settings converts that workspace to a UUID affinity. An unavailable display
-stays pending.
+`monitor_ids` accepts one UUID or an ordered list of UUIDs. With a list, the
+workspace goes to the first listed display that is connected, moves when a
+higher-priority display connects, and stays where it is while none of its
+displays is connected. Moving the workspace to another display by hand
+overrides the list for the session, and an unlisted display never claims it.
+
+```toml
+[workspaces]
+names = ["dev", "chat"]
+monitor_ids = { chat = ["desk-a-small-uuid", "desk-b-small-uuid", "built-in-uuid"] }
+```
+
+Existing `monitors` entries keep using their display position; choosing a
+screen in Settings converts that workspace to a UUID affinity. An unavailable
+display stays pending.
 
 If a display disconnects, its workspaces move to a fallback display and return
 when the same display reconnects. Moving a workspace to another monitor
@@ -317,6 +356,7 @@ intrinsic_size = true
 | `title` | unset | string | Case-insensitive substring of the window title. |
 | `title_regex` | unset | regular expression | Case-insensitive search in the window title, in ICU syntax. An invalid expression fails config load. |
 | `role` | unset | string | Exact, case-sensitive Accessibility role, such as `AXWindow`. |
+| `subrole` | unset | string | Exact, case-sensitive Accessibility subrole, such as `AXStandardWindow`. Unset matches any subrole. It cannot be the only matcher. |
 | `workspace` | unset | a name from `[workspaces].names` | Opens matching windows on this workspace. |
 | `monitor` | unset | display name | Opens matching windows on the active workspace of this display. The name is the one in System Settings, matched ignoring case; the first display wins when names repeat. While that display is disconnected, windows open where they would without this rule. Cannot be combined with `workspace` in one rule. |
 | `follow_focus` | `false` | boolean | Switches to that workspace when the new window has focus. |
@@ -328,7 +368,8 @@ intrinsic_size = true
 | `pin` | unset | `"left"`, `"right"` | Pins the window's new column to that edge of its screen, unless a column is already pinned there. See [Pinned columns](#pinned-columns). |
 
 A rule needs at least one of `app_id`, `title`, `title_regex`, or `role`, and
-all the ones it sets must match. When several rules match, they combine in file
+`subrole` only narrows those and cannot be the only matcher. All the ones it sets
+must match. When several rules match, they combine in file
 order: the last `workspace` or `monitor` wins, replacing an earlier one of the
 other kind; the last `window`, `initial_column_width`, `pin`, and set
 `open_focused` win; and booleans combine with OR, so a later `false` cannot clear an earlier
@@ -386,7 +427,7 @@ such as a browser tab's, never moves a window. `title` has no wildcards; use
 <summary>Automatic floating and width details</summary>
 
 Defi floats sheets, dialogs, modal windows, native floating panels, and standard
-windows that are fixed-size, auxiliary, or offer neither an enabled full-screen
+windows that are fixed-size, height-locked, auxiliary, or offer neither an enabled full-screen
 nor zoom button, such as Finder copy progress. Non-modal system-dialog and
 system-floating windows are app-drawn menus or palettes and stay unmanaged;
 `window = "force-floating"` still manages them. Floating windows keep their size
@@ -665,14 +706,15 @@ that window alone.
 | `set-window-height <N%\|+N%\|-N%\|points>` | Set the focused stacked window to `N%` of the column height, change its share by `N` percentage points, or make it `points` tall. The rest of the stack absorbs the difference and keeps its relative heights. | unset |
 | `switch-preset-window-height` | Give the focused stacked window the next height in `preset_window_heights`, wrapping. | unset |
 | `reset-window-height` | Split the focused stack evenly again. | unset |
-| `center-column` | Center the focused column until you select another one. | `mod-c` |
+| `center-column` | Center the focused column until you select another one; the strip stays put while the next selection is fully in view. | `mod-c` |
 | `center-visible-columns` | Center the columns fully in view as one group, while the selected column stays in view. | unset |
 | `pin-column left\|right` | Pin the focused column to that edge of the screen on every workspace, or return it to the strip when it is already pinned there. See [Pinned columns](#pinned-columns). | `mod-p` / `mod-shift-p` |
+| `toggle-column-tabbed-display` | Show the focused column's windows as tabs, or stack them again. See [Tabbed columns](#tabbed-columns). | `mod-w` |
 | `join-window left\|right` | Add the focused window to the stack on the left or right. | `mod-semicolon` / `mod-quote` |
 | `unjoin-windows` | Split the focused window out of its stack into a new column. | `mod-period` |
 | `consume-or-expel-window left\|right` | Alone in its column, the focused window joins the stack on that side, like `join-window`. In a stack, it leaves as a new column on that side. | `mod-leftbracket` / `mod-rightbracket` |
 | `swap-window left\|right` | Swap the focused window with the one at the same row of the adjacent column, or its last window when that column is shorter. Columns keep their widths. | unset |
-| `toggle-floating` | Switch the focused window between tiled and floating. | `mod-v` |
+| `toggle-floating` | Switch the focused window between tiled and floating. A window leaving the strip centers on its monitor, or returns to its last floating position. | `mod-v` |
 | `toggle-scratchpad` | Show and focus the scratchpad's windows on the focused screen, or park them. See [Scratchpad](#scratchpad). | `mod-s` |
 | `toggle-scratchpad-window` | Add the focused window to the scratchpad, or take it out. | `mod-shift-s` |
 | `close-window` | Close the focused window, tiled, stacked, or floating, as its close button does. An app that asks to save first keeps the window, and Defi keeps it in place. | unset |
@@ -803,7 +845,9 @@ with `/bin/sh -c` in your home folder and does not wait for it. A script drives
 Defi with `defi` commands and reads its state with `defi list-workspaces --json`
 or `defi subscribe --json`. Its `PATH` starts with the folder holding `defi`,
 then `/opt/homebrew/bin` and `/usr/local/bin`. macOS treats the command as part
-of Defi, so it shares Defi's Accessibility and Screen Recording permissions.
+of Defi, so it shares Defi's window-control permission (Accessibility, or
+System & App Protection Override on macOS 27.3 and later) and Screen Recording
+permission.
 That is why `spawn-sh` runs only from a shortcut: the `defi` CLI refuses it, so
 another program cannot borrow those permissions through Defi's socket.
 
@@ -849,7 +893,7 @@ overview_gesture_focuses_hovered = false
 | `scroll_gesture_fingers` | `2` | `2`, `3`, `4` | Fingers that swipe the strip. Two-finger swipes are scrolls, so they need the modifier. |
 | `scroll_gesture_snap` | `true` | boolean | Settles a sideways swipe on a column. `false` leaves the strip where the swipe stops. |
 | `scroll_gesture_speed` | `1.0` | `0.25` to `4` | Multiplies how far a swipe moves the strip and the workspaces. |
-| `haptics` | `true` | boolean | Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace. |
+| `haptics` | `true` | boolean | Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit. |
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. Needs Mission Control's swipe elsewhere; see [Overview gesture](#overview-gesture). |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
 | `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed focuses the window under the pointer, as in Mission Control. |
@@ -878,7 +922,8 @@ starts with the modifier held works on the display under the pointer:
   turns the taps off.
 - In the **Overview**, a three- or four-finger swipe scrolls the Overview,
   modifier or not: the same travel moves it as many columns and workspaces as
-  it moves the strip. Two-finger scrolling works there too.
+  it moves the strip. Two-finger scrolling works there too, or moves the
+  whole Overview with [`[overview].free_scroll`](#overview).
 - Every swipe follows the scroll direction set in System Settings > Trackpad:
   with **Natural scrolling** off, the strip and the workspaces move against
   your fingers, as two-finger scrolls do. The Overview gesture always opens
@@ -908,9 +953,14 @@ starts with the modifier held works on the display under the pointer:
   direction setting. macOS also scrolls with fingers its swipes leave free;
   Defi keeps that scroll, momentum included, so the app under the pointer does
   not scroll during the swipe. The same holds for the Overview swipe.
-- An app in native full screen has its own macOS Space. A sideways swipe there
-  moves nothing until the fingers lift, then focuses the window it lands on,
-  as the keyboard does, and the macOS Space switch is the only motion.
+- An app in native full screen has its own macOS Space. A swipe there moves
+  nothing until the fingers lift, then steps at most one column sideways or one
+  workspace vertically, as the keyboard does, and the macOS Space switch is the
+  only motion. An edge indicator previews the adjacent window or workspace and
+  lights up at the commit threshold; on a Force Touch trackpad, a tap marks
+  crossing that threshold and pulling back to cancel. A quick flick in the
+  swipe direction also commits one step, while pulling back below the threshold
+  always cancels.
 - Without Screen Recording permission or with animations off, the strip moves
   once the fingers lift.
 - Moving the pointer uses a CoreGraphics API that emits no mouse-moved event.
@@ -1052,6 +1102,8 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
+free_scroll = false
+pinch_zoom = false
 ```
 
 | Setting | Default | Values | Description |
@@ -1060,6 +1112,22 @@ search_bar = true
 | `window_previews` | `true` | boolean | Shows window pictures in cards. With `[animation].enabled = false` too, Defi takes no pictures at all. |
 | `window_corner_radius` | `12` | `0` to `64` | Corner radius of window cards and their borders. |
 | `search_bar` | `true` | boolean | Keeps a search field above the cards. When `false`, the cards take the whole height and a field appears only while you type. |
+| `free_scroll` | `false` | boolean | A two-finger scroll moves the whole Overview in any direction; see below. |
+| `pinch_zoom` | `false` | boolean | Pinching with two fingers zooms the open Overview around the pointer, from 10% to 75%. |
+
+Without `free_scroll`, a sideways scroll moves the strip under the pointer.
+With it, a two-finger scroll moves the whole Overview in any direction,
+diagonally too, and every strip keeps its place, so closing the Overview moves
+no window. Fingers move the view freely; if they lift with no window left on
+screen, it springs back to the nearest ones. A mouse wheel stops at their edge.
+The arrow on a strip with windows out of view counts them; while the view is
+moved, clicking it brings the view back. A scroll that starts with Command held
+moves only the strip under the pointer, momentum included. Moving the selection
+with the keyboard brings the view back to its windows. Three- and four-finger
+swipes scroll as before.
+
+With `pinch_zoom`, pinching with two fingers zooms the open Overview around the
+pointer, from 10% to 75%, on every display; the next one opens at `zoom` again.
 
 Opening the Overview zooms your windows out to their cards, and closing it zooms
 them back, with or without previews. Reduce Motion or
@@ -1082,7 +1150,8 @@ second Escape closes the Overview. Shortcuts, arrows, and keys with Command or
 Control keep their action, and while the Overview is open, typed keys never
 reach the app underneath.
 
-Defi asks for Screen Recording right after Accessibility. If it is still missing
+Defi asks for Screen Recording right after Accessibility (System & App
+Protection Override on macOS 27.3 and later). If it is still missing
 and `window_previews = true`, it asks once more before the first Overview, so the
 panel does not cover the prompt. If access is denied, revoked, or unavailable, the
 Overview opens with plain cards, without an error, and Defi does not ask again
@@ -1125,15 +1194,15 @@ sharing one app or window normally does not include Defi's overlay.
 
 ## `[decorations.borders]`
 
-Borders around visible tiled windows, and the dim over unfocused ones.
+Borders around visible windows, and the dim over unfocused ones.
 
 ```toml
 [decorations.borders]
 enabled = true
 width = 4
-color = "#FFC099FF"
+color = "#FF7FC8FF"
 inactive_enabled = false
-inactive_color = "#66C099FF"
+inactive_color = "#667FC8FF"
 inactive_dim = 0
 capture_enabled = false
 placement = "outside"
@@ -1141,11 +1210,12 @@ placement = "outside"
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
-| `enabled` | `true` | boolean | Draws a border around the focused tiled window. |
+| `enabled` | `true` | boolean | Draws a border around the focused window. |
 | `width` | `4` | `0` to `64` | Border width, in points. |
-| `color` | `"#FFC099FF"` | `#AARRGGBB` or `0xAARRGGBB` | Focused-window border color. |
+| `color` | `"#FF7FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Focused-window border color. |
+| `floating_color` | `color` | `#AARRGGBB` or `0xAARRGGBB` | Focused floating-window border color. Unset follows `color`; `#00000000` hides the ring. |
 | `inactive_enabled` | `false` | boolean | Also draws borders around the other visible tiled windows. |
-| `inactive_color` | `"#66C099FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
+| `inactive_color` | `"#667FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
 | `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one by this much; `0` turns it off. Works with borders off. |
 | `placement` | `"outside"` | `"outside"`, `"inside"` | Draws the border just outside the window, or over its outer pixels. |
 | `capture_enabled` | `false` | boolean | Shows borders and the dim in screenshots and screen recordings, for debugging. |
@@ -1153,9 +1223,9 @@ placement = "outside"
 Colors take exactly eight hex digits, alpha first, then red, green, and blue, in
 either case.
 
-With Increase Contrast on in Accessibility › Display, the focused-window border
-is drawn opaque and a nonzero `inactive_dim` is at least `0.3`; the Overview's
-selection ring follows. Width and layout do not change.
+With Increase Contrast on in Accessibility › Display, both focused-window border
+colors are drawn opaque and a nonzero `inactive_dim` is at least `0.3`; the
+Overview's selection ring follows. Width and layout do not change.
 
 With `placement = "outside"`, every tiled window reserves one border width on
 each side, drawn or not, and gaps start at the border's outer edge. With
@@ -1163,7 +1233,9 @@ each side, drawn or not, and gaps start at the border's outer edge. With
 windows sit 8 points apart. Two 50% columns still fill the monitor exactly. With
 `"inside"`, the border covers the window's edge and takes no space.
 
-Parked, inactive-workspace, and floating windows never get borders or the dim.
+Parked and inactive-workspace windows never get borders or the dim. On the
+desktop, floating windows get only the focused-window ring, never unfocused
+borders or the dim.
 Borders and the dim ignore clicks and, with `capture_enabled = false`, need no Screen Recording
 permission.
 
@@ -1326,8 +1398,8 @@ CLI-only:
 | Command | Description |
 | --- | --- |
 | `status` | Print Defi's current state. |
-| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, and window layout. `icon` is the configured SF Symbol name, absent when none is set. |
-| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for bundle ID, workspace, display, column, row, floating, and focus. |
+| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, window layout, scratchpad visibility, and whether the Overview is open. `icon` is the configured SF Symbol name, absent when none is set. |
+| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for process ID, bundle ID, workspace, display, column, row, floating, scratchpad, pinned, native fullscreen, tab, and focus. |
 | `focus-window-id <id>` | Focus a window by its `list-windows` ID, switching its display to its workspace. |
 | `close-window <id>` | Close a window by its `list-windows` ID, as its close button does. |
 | `subscribe --json` | Keep the connection open and print one JSON event per line. See [Event stream](#event-stream). |
@@ -1337,8 +1409,9 @@ CLI-only:
 | `triage [--agent <command>]` | Write machine facts and a support playbook to `~/Library/Application Support/Defi/triage/`, then start `claude` or `codex` to investigate a problem and draft an issue. Any other agent command starts in the session directory without a prompt and finds its instructions in `AGENTS.md` there. Never sent to the daemon. |
 
 In `list-workspaces --json`, each workspace has a `windows` array (empty when
-unoccupied). Each entry has `id`, `appID`, `floating`, `selected`, and
-`nativeFullscreen`. A native fullscreen window, tiled or floating, is reported
+unoccupied). Each entry has `id`, `appID`, `floating`, `scratchpad`, `pinned`,
+`selected`, `nativeFullscreen`, and `tab`. `tab` is `"shown"` or `"hidden"` in a
+tabbed column and absent otherwise. A native fullscreen window, tiled or floating, is reported
 as a tiled window at its placeholder column at the end of the strip, with
 `nativeFullscreen: true`. Tiled windows have 1-based `column` and `row` values.
 Floating windows follow tiled windows and omit both fields. On each display, the active workspace reports
@@ -1346,6 +1419,24 @@ Floating windows follow tiled windows and omit both fields. On each display, the
 `selected: true`. Follow `focusedMonitorID`, `activeWorkspace`, and
 `selectedWindowID` to find the focused window. The `workspaceChanged` distributed
 notification uses the same JSON fields.
+
+`pinned: true` marks a window in the monitor's pinned column. It shows on every
+workspace of that monitor but is listed under the active one.
+
+`scratchpad: true` marks a window in the scratchpad. A shown scratchpad window
+floats on the active workspace; a parked one is listed on the workspace that
+holds it. Like a pinned window, a scratchpad window occupies no workspace, so
+it does not count toward `windowCount` or `applications`. Each display reports
+`scratchpadShown` when its active workspace shows at least one scratchpad
+window.
+
+`overviewOpen: true` while the Overview panel is open.
+
+`list-windows --json` reports the same `id`, `appID`, `appName`, `title`,
+`workspace`, `monitorID`, `display`, `column`, `row`, `floating`, `scratchpad`,
+`pinned`, `nativeFullscreen`, `tab`, and `focused` as the event stream's
+per-window entries. `pid` is the window's process identifier, absent when
+unknown.
 
 `list-windows` and the event stream include window titles. They are served only
 over the per-user Unix socket and never written to diagnostics files. See the
@@ -1362,12 +1453,12 @@ over the per-user Unix socket and never written to diagnostics files. See the
 | --- | --- | --- |
 | `snapshot` | `workspaces`, `windows` | on connect |
 | `monitors-changed` | `workspaces` | a display connects, disconnects, or changes order |
-| `workspaces-changed` | `workspaces` | any workspace state changes, including activation, names, icons, order, occupancy, window layout, and selection |
+| `workspaces-changed` | `workspaces` | any workspace state changes, including activation, names, icons, order, occupancy, window layout, selection, scratchpad visibility, and Overview open state |
 | `workspace-activated` | `monitorID`, `display`, `workspace` | a display shows another workspace |
 | `window-opened` | `window` | Defi starts managing a window |
 | `window-closed` | `windowID` | Defi stops managing a window |
 | `window-moved` | `window` | a window's workspace (including its position or name), display, column, row, or floating state changes |
-| `window-changed` | `window` | a window's title or app name changes |
+| `window-changed` | `window` | a window's process ID, title, app name, scratchpad membership, pinned state, native fullscreen state, or tab changes |
 | `focus-changed` | `window`, `windowID`, `monitorID` | the focused window or display changes; `window` is absent on an empty workspace |
 
 Window IDs stay stable while the window exists; pass one to `focus-window-id`.
@@ -1418,6 +1509,7 @@ preset_column_widths = [0.33, 0.50, 0.66, 0.80]
 preset_window_heights = [0.33, 0.50, 0.66]
 center_focused_column = "never"
 always_center_single_column = false
+default_column_display = "normal"
 gaps = 8
 reserved_top = 0
 reserved_bottom = 0
@@ -1450,13 +1542,15 @@ zoom = 0.5
 window_previews = true
 window_corner_radius = 12
 search_bar = true
+free_scroll = false
+pinch_zoom = false
 
 [decorations.borders]
 enabled = true
 width = 4
-color = "#FFC099FF"
+color = "#FF7FC8FF"
 inactive_enabled = false
-inactive_color = "#66C099FF"
+inactive_color = "#667FC8FF"
 capture_enabled = false
 placement = "outside"
 
@@ -1499,6 +1593,7 @@ names = []
 "mod-period" = "unjoin-windows"
 "mod-semicolon" = "join-window left"
 "mod-quote" = "join-window right"
+"mod-w" = "toggle-column-tabbed-display"
 "mod-r" = "cycle-width next"
 "mod-minus" = "cycle-width previous"
 "mod-equal" = "cycle-width next"

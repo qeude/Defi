@@ -10,10 +10,16 @@ public enum SupportPrompt {
   private static var panel: NSPanel?
 
   /// Never on the first launch, a minor or patch update, or a downgrade.
+  /// Pre-1.0, bumping the second component (0.13 -> 0.14) counts as major.
   nonisolated static func isMajorUpdate(from previous: String?, to current: String) -> Bool {
     guard let previous else { return false }
-    func major(_ version: String) -> String { String(version.prefix { $0 != "." }) }
-    return isNewerVersion(major(current), than: major(previous))
+    func series(_ version: String) -> String {
+      let parts = version.split(separator: ".")
+      guard let major = parts.first else { return version }
+      if major == "0", parts.count >= 2 { return "0.\(parts[1])" }
+      return String(major)
+    }
+    return isNewerVersion(series(current), than: series(previous))
   }
 
   /// Release builds only, so tests and development builds never show it.

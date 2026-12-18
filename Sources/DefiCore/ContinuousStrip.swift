@@ -27,12 +27,15 @@ public struct ContinuousStripPlan: Equatable, Sendable {
 }
 
 /// Columns that show more than a sliver of the viewport stay in place; `park`
-/// places the others. `pinned` windows always show, and the others count only what
-/// they show of `viewport` beside them.
+/// places the others, and every `hidden` window. `pinned` windows always show, and
+/// the others count only what they show of `viewport` beside them, except `focused`
+/// windows, which only park when they show a sliver at most.
 public func continuousStripFramesForActiveWorkspace(
   _ frames: [FrameAssignment],
   viewport: Rect,
   pinned: Set<WindowID> = [],
+  focused: Set<WindowID> = [],
+  hidden: Set<WindowID> = [],
   park: (FrameAssignment) -> Rect
 ) -> ContinuousStripPlan {
   var visibility: [WindowID: WindowVisibilityState] = [:]
@@ -42,10 +45,12 @@ public func continuousStripFramesForActiveWorkspace(
     let visibleWidth =
       min(frame.x + frame.width, viewport.x + viewport.width) - max(frame.x, viewport.x)
     // macOS cannot clip a window: one reaching under a pinned column would cover it.
-    let underPin = pinnedFrames.contains {
+    let underPin = !focused.contains(assignment.windowID) && pinnedFrames.contains {
       min(frame.x + frame.width, $0.x + $0.width) > max(frame.x, $0.x)
     }
-    guard visibleWidth <= parkedSliverWidth || underPin, !pinned.contains(assignment.windowID) else {
+    guard hidden.contains(assignment.windowID)
+      || (visibleWidth <= parkedSliverWidth || underPin) && !pinned.contains(assignment.windowID)
+    else {
       visibility[assignment.windowID] = .visible
       return assignment
     }

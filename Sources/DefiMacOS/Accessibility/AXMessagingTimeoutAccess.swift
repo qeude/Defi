@@ -4,20 +4,16 @@ import Foundation
 /// The timeout for an Accessibility read that must not stall a snapshot or a focus write.
 let accessibilityReadTimeoutSeconds: Float = 0.05
 
+/// Shares an element's messaging timeout between concurrent users: each runs only once the
+/// element carries the longest timeout among them, so a short caller never cuts a long one.
 final class AXMessagingTimeoutAccess: @unchecked Sendable {
   static let shared = AXMessagingTimeoutAccess()
 
-  private struct LockEntry {
-    let lock: NSRecursiveLock
-    var users: Int
-    var ownerThread: ObjectIdentifier?
-    var ownerDepth: Int
-    var resetting = false
-  }
-
-  private struct LockAcquisition {
-    let locks: [(key: UInt, lock: NSRecursiveLock)]
-    let ownedKeys: Set<UInt>
+  private struct Entry {
+    var timeouts: [Float] = []
+    var applied: Float = 0
+    /// The timeout is being changed outside the registry lock; new users wait.
+    var changing = false
   }
 
   private let timeoutSetter: (AXUIElement, Float) -> Void
@@ -29,7 +25,7 @@ final class AXMessagingTimeoutAccess: @unchecked Sendable {
   }
 
   private let registryLock = NSCondition()
-  private var entries: [UInt: LockEntry] = [:]
+  private var entries: [UInt: Entry] = [:]
 
   func withTimeout<Result>(
     _ timeout: Float,
@@ -38,100 +34,79 @@ final class AXMessagingTimeoutAccess: @unchecked Sendable {
     perform: () throws -> Result
   ) rethrows -> Result {
     let waitingSince = observeWait.map { _ in ProcessInfo.processInfo.systemUptime }
-    let acquisition = acquireLocks(for: elements)
+    let unique = uniqueElements(elements)
+    acquire(timeout, unique)
     if let waitingSince { observeWait?(ProcessInfo.processInfo.systemUptime - waitingSince) }
-    defer {
-      releaseLocks(acquisition, elements: elements)
-    }
-    // A contended element keeps the owner's finite timeout until the final
-    // user releases it; only its owner may mutate that timeout.
-    for element in elements
-    where acquisition.ownedKeys.contains(elementIdentity(element)) {
-      timeoutSetter(element, timeout)
-    }
+    defer { release(timeout, unique) }
     return try perform()
   }
 
-  private func acquireLocks(
-    for elements: [AXUIElement]
-  ) -> LockAcquisition {
-    let keys = Set(elements.map(elementIdentity)).sorted()
-    let currentThread = ObjectIdentifier(Thread.current)
+  private func acquire(_ timeout: Float, _ elements: [(key: UInt, element: AXUIElement)]) {
     registryLock.lock()
-    // A reset blocks only new users of those elements, never unrelated apps.
-    while keys.contains(where: { entries[$0]?.resetting == true }) {
+    // A change blocks only new users of those elements, never unrelated apps.
+    while elements.contains(where: { entries[$0.key]?.changing == true }) {
       registryLock.wait()
     }
-    let lockCandidates = keys.map { key in
-      if var entry = entries[key] {
-        entry.users += 1
-        let isRecursiveOwner = entry.ownerThread == currentThread
-          && entry.ownerDepth > 0
-        if isRecursiveOwner {
-          entry.ownerDepth += 1
-        }
-        entries[key] = entry
-        return (key: key, lock: entry.lock, owns: isRecursiveOwner)
-      }
-      let entry = LockEntry(
-        lock: NSRecursiveLock(),
-        users: 1,
-        ownerThread: currentThread,
-        ownerDepth: 1
-      )
-      entries[key] = entry
-      return (key: key, lock: entry.lock, owns: true)
-    }
-    registryLock.unlock()
-    var ownedKeys = Set<UInt>()
-    for item in lockCandidates where item.owns {
-      item.lock.lock()
-      ownedKeys.insert(item.key)
-    }
-    return LockAcquisition(
-      locks: lockCandidates.map { (key: $0.key, lock: $0.lock) },
-      ownedKeys: ownedKeys
-    )
-  }
-
-  private func releaseLocks(
-    _ acquisition: LockAcquisition,
-    elements: [AXUIElement]
-  ) {
-    var elementsByKey: [UInt: AXUIElement] = [:]
-    for element in elements {
-      elementsByKey[elementIdentity(element)] = element
-    }
-    var resets: [(key: UInt, element: AXUIElement)] = []
-    registryLock.lock()
-    for item in acquisition.locks {
-      guard var entry = entries[item.key] else { continue }
-      entry.users -= 1
-      if acquisition.ownedKeys.contains(item.key) {
-        entry.ownerDepth = max(entry.ownerDepth - 1, 0)
-        if entry.ownerDepth == 0 { entry.ownerThread = nil }
-      }
-      if entry.users == 0, let element = elementsByKey[item.key] {
-        entry.resetting = true
-        resets.append((item.key, element))
+    var raises: [(key: UInt, element: AXUIElement, timeout: Float)] = []
+    for item in elements {
+      var entry = entries[item.key] ?? Entry()
+      entry.timeouts.append(timeout)
+      if entry.timeouts.count == 1 || timeout > entry.applied {
+        entry.changing = true
+        raises.append((item.key, item.element, timeout))
       }
       entries[item.key] = entry
     }
     registryLock.unlock()
-    for reset in resets { timeoutSetter(reset.element, 0) }
-    if !resets.isEmpty {
-      registryLock.lock()
-      for reset in resets { entries[reset.key] = nil }
-      registryLock.broadcast()
-      registryLock.unlock()
-    }
-    for item in acquisition.locks.reversed()
-    where acquisition.ownedKeys.contains(item.key) {
-      item.lock.unlock()
-    }
+    apply(raises)
   }
 
-  private func elementIdentity(_ element: AXUIElement) -> UInt {
-    UInt(bitPattern: Unmanaged.passUnretained(element).toOpaque())
+  private func release(_ timeout: Float, _ elements: [(key: UInt, element: AXUIElement)]) {
+    registryLock.lock()
+    while elements.contains(where: { entries[$0.key]?.changing == true }) {
+      registryLock.wait()
+    }
+    var changes: [(key: UInt, element: AXUIElement, timeout: Float)] = []
+    for item in elements {
+      guard var entry = entries[item.key],
+        let index = entry.timeouts.firstIndex(of: timeout)
+      else { continue }
+      entry.timeouts.remove(at: index)
+      // The last user resets the element; otherwise the longest remaining timeout applies.
+      let next = entry.timeouts.max() ?? 0
+      if next != entry.applied || entry.timeouts.isEmpty {
+        entry.changing = true
+        changes.append((item.key, item.element, next))
+      }
+      entries[item.key] = entry
+    }
+    registryLock.unlock()
+    apply(changes)
+  }
+
+  private func apply(_ changes: [(key: UInt, element: AXUIElement, timeout: Float)]) {
+    guard !changes.isEmpty else { return }
+    for change in changes { timeoutSetter(change.element, change.timeout) }
+    registryLock.lock()
+    for change in changes {
+      guard var entry = entries[change.key] else { continue }
+      if entry.timeouts.isEmpty {
+        entries[change.key] = nil
+      } else {
+        entry.applied = change.timeout
+        entry.changing = false
+        entries[change.key] = entry
+      }
+    }
+    registryLock.broadcast()
+    registryLock.unlock()
+  }
+
+  private func uniqueElements(_ elements: [AXUIElement]) -> [(key: UInt, element: AXUIElement)] {
+    var seen = Set<UInt>()
+    return elements.compactMap { element in
+      let key = UInt(bitPattern: Unmanaged.passUnretained(element).toOpaque())
+      return seen.insert(key).inserted ? (key, element) : nil
+    }
   }
 }

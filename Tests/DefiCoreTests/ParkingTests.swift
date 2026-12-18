@@ -50,9 +50,12 @@ struct ParkingTests {
     // macOS keeps a window clear of a side Dock, so the edge away from it takes it
     (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [], 2_559, 40),
     // when the far edge touches another display, the Dock edge still beats the bottom edge
-    (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [rightFrame], -1_199, 40),
-    (externalFrame, Rect(x: 0, y: 30, width: 2_514, height: 1_367), [Rect(x: -1_512, y: 0, width: 1_512, height: 982)],
+    (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [Rect(x: 2_560, y: 0, width: 2_560, height: 1_440)],
+      -1_199, 40),
+    (externalFrame, Rect(x: 0, y: 30, width: 2_514, height: 1_367), [Rect(x: -2_560, y: 0, width: 2_560, height: 1_440)],
       2_559, 40),
+    // a corner wholly below a shorter neighbour is free, so it beats the Dock edge
+    (externalFrame, Rect(x: 46, y: 30, width: 2_514, height: 1_367), [rightFrame], 2_559, 1_365),
     // a display below the far edge, clear of the window's rows, leaves that edge free
     (externalFrame, Rect(x: 0, y: 30, width: 2_514, height: 1_367), [Rect(x: -1_512, y: 1_440, width: 1_512, height: 982)],
       -1_199, 40),
@@ -78,10 +81,21 @@ struct ParkingTests {
       == Rect(x: -639, y: 30, width: 640, height: 714))
   }
 
+  // The maintainer's L3 centered under a wider Mono4K: the side edges lie under the Mono4K's
+  // width but wholly below its rows.
+  @Test(arguments: [(642.0, -316.0), (1_601, 2_559)])
+  func `A display centered under a wider one parks at its side edges`(windowX: Double, x: Double) {
+    let lower = Rect(x: 640, y: 1_800, width: 1_920, height: 860)
+    let upper = Rect(x: 0, y: 0, width: 3_200, height: 1_800)
+    #expect(park(Rect(x: windowX, y: 1_802, width: 957, height: 856),
+      on: Display(frame: lower, visible: lower), among: [Display(frame: upper, visible: upper)])
+      == Rect(x: x, y: 1_802, width: 957, height: 856))
+  }
+
   @Test
   func `Displays on both sides leave the bottom edge`() {
-    let left = Rect(x: -2_560, y: 0, width: 2_560, height: 1_440)
-    #expect(park(window, on: external, among: [Display(frame: left, visible: left), builtInRight])
+    let left = Rect(x: -2_560, y: 0, width: 2_560, height: 1_440), right = Rect(x: 2_560, y: 0, width: 2_560, height: 1_440)
+    #expect(park(window, on: external, among: [Display(frame: left, visible: left), Display(frame: right, visible: right)])
       == Rect(x: 0, y: 1_365, width: 1_200, height: 900))
   }
 
@@ -136,5 +150,18 @@ struct ParkingTests {
     #expect(plan.frames[0].frame == (overlap > 1
       ? frame : Rect(x: -1_199, y: 40, width: 1_200, height: 900)))
     #expect(plan.parkedWindowIDs == (overlap > 1 ? [] : [id]))
+  }
+
+  @Test
+  func `Hidden windows park even in full view, a pinned one too`() {
+    let ids = [WindowID(rawValue: 1), WindowID(rawValue: 2)]
+    let frame = Rect(x: 100, y: 40, width: 1_200, height: 900)
+    let plan = continuousStripFramesForActiveWorkspace(
+      ids.map { FrameAssignment(windowID: $0, frame: frame) },
+      viewport: external.frame, pinned: Set(ids), hidden: [ids[1]],
+      park: { park($0.frame, on: external, among: []) }
+    )
+    #expect(plan.parkedWindowIDs == [ids[1]])
+    #expect(plan.frames[0].frame == frame)
   }
 }

@@ -8,23 +8,55 @@ import Testing
 
 @MainActor
 struct OverviewNavigationTests {
+  private let testMonitor = MonitorID(rawValue: .max)
+
+  private func makeWindow(
+    _ id: WindowID, appID: String = "test", title: String = "Window", processID: Int32? = nil
+  ) -> Window {
+    Window(id: id, appID: appID, title: title, frame: Rect(x: 0, y: 0, width: 100, height: 100), processID: processID)
+  }
+
+  private func makeController(
+    focusWindow: @escaping OverviewController.WindowHandler = { _, _, _, _ in },
+    drop: @escaping OverviewController.DropHandler = { _, _, _, _, _ in },
+    activateMonitor: @escaping OverviewController.MonitorHandler = { _ in },
+    waitsForNativeSelectionCommit: Bool = false,
+    scheduleAfter: (@MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil,
+    layoutCommand: (@MainActor @Sendable (Command, WindowID, String, MonitorID, WorkspaceID, UInt64) -> Void)? = nil
+  ) -> OverviewController {
+    OverviewController(
+      focusWindow: focusWindow, focusWorkspace: { _, _ in }, drop: drop, activateMonitor: activateMonitor,
+      openStateChanged: { _ in }, waitsForNativeSelectionCommit: waitsForNativeSelectionCommit,
+      scheduleAfter: scheduleAfter ?? { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+      },
+      notificationCenter: NotificationCenter(),
+      layoutCommand: layoutCommand ?? { _, _, _, _, _, _ in }, commitScrollOffsets: { _ in }
+    )
+  }
+
+  private func openSingleMonitor(
+    _ controller: OverviewController, workspaces: [Workspace], activeIndex: Int = 0,
+    windows: [Window], previews: Bool = false
+  ) {
+    controller.open(snapshot: OverviewSnapshot(
+      monitors: [Monitor(id: testMonitor, workspaces: workspaces, activeWorkspace: workspaces[activeIndex].id)],
+      monitorFrames: [:], windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+    ), layout: LayoutSettings(), windowPreviewsEnabled: previews)
+  }
+
   @Test(arguments: [false, true])
   func cancellationNeverCommitsDeferredSelection(pendingSelection: Bool) {
-    let monitor = MonitorID(rawValue: .max)
     let ids = [WindowID(rawValue: 1), WindowID(rawValue: 2)]
-    let workspace = Workspace(id: WorkspaceID(rawValue: "test"), columns:
-      ids.map { Column(window: $0, width: .fraction(0.5)) })
+    let workspace = Workspace(id: WorkspaceID(rawValue: "test"), columns: ids.map { Column(window: $0, width: .fraction(0.5)) })
     var focuses: [WindowID] = [], drops = 0, edits = 0
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focuses.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in drops += 1 }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, waitsForNativeSelectionCommit: true,
-      notificationCenter: NotificationCenter(), layoutCommand: { _, _, _, _, _, _ in edits += 1 },
-      commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors: [Monitor(id: monitor,
-      workspaces: [workspace], activeWorkspace: workspace.id)], monitorFrames: [:],
-      windows: Dictionary(uniqueKeysWithValues: ids.map { id in
-        (id, Window(id: id, appID: "test", title: "Window", frame: Rect(x: 0, y: 0, width: 100, height: 100)))
-      })), layout: LayoutSettings())
+    let controller = makeController(
+      focusWindow: { id, _, _, _ in focuses.append(id) },
+      drop: { _, _, _, _, _ in drops += 1 },
+      waitsForNativeSelectionCommit: true,
+      layoutCommand: { _, _, _, _, _, _ in edits += 1 }
+    )
+    openSingleMonitor(controller, workspaces: [workspace], windows: ids.map { makeWindow($0) }, previews: true)
     controller.handleKey(.right)
     #expect(focuses.isEmpty)
     if pendingSelection {
@@ -35,8 +67,7 @@ struct OverviewNavigationTests {
       #expect(drops == 0 && edits == 0)
     }
     controller.handleKey(.cancel)
-    #expect(!controller.isOpen)
-    #expect(focuses == (pendingSelection ? [ids[1]] : []))
+    #expect(!controller.isOpen && focuses == (pendingSelection ? [ids[1]] : []))
     controller.selectionCommitCompleted()
     #expect(!controller.isOpen)
   }
@@ -80,21 +111,14 @@ struct OverviewNavigationTests {
   }
 
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {
-    let monitor = MonitorID(rawValue: .max)
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
     let titles = ["Inbox", "Docs", "News"], apps = ["com.apple.mail", "com.apple.Safari", "com.apple.Safari"]
     let a = Workspace(id: WorkspaceID(rawValue: "a"), columns: [Column(window: ids[0], width: .fraction(0.5))])
     let b = Workspace(id: WorkspaceID(rawValue: "b"), columns: [
       Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))])
     let focused = Box<[WindowID]>([])
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focused.value.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors: [Monitor(id: monitor, workspaces: [a, b], activeWorkspace: a.id)],
-      monitorFrames: [:], windows: Dictionary(uniqueKeysWithValues: ids.indices.map { index in
-        (ids[index], Window(id: ids[index], appID: apps[index], title: titles[index],
-          frame: Rect(x: 0, y: 0, width: 100, height: 100)))
-      })), layout: LayoutSettings(), windowPreviewsEnabled: false)
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.value.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: ids.indices.map { makeWindow(ids[$0], appID: apps[$0], title: titles[$0]) })
     return (controller, ids, { focused.value })
   }
 
@@ -134,88 +158,192 @@ struct OverviewNavigationTests {
     let (controller, _, focused) = filterFixture()
     type("nothing matches", into: controller)
     controller.handleKey(.escape)
-    #expect(controller.filterQuery.isEmpty)
-    #expect(controller.isOpen)
+    #expect(controller.filterQuery.isEmpty && controller.isOpen)
     controller.handleKey(.escape)
-    #expect(!controller.isOpen)
-    #expect(focused().isEmpty)
+    #expect(!controller.isOpen && focused().isEmpty)
+  }
+
+  @Test func filterMatchesAppBundleNameKeywordsAndWorkspaceWithoutProcessID() {
+    let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
+    let windows = [
+      makeWindow(ids[0], appID: "com.apple.Safari", title: "Reading about messages in Swift"),
+      makeWindow(ids[1], appID: "com.apple.MobileSMS", title: "Alice Martin"),
+      makeWindow(ids[2], appID: "com.apple.Terminal", title: "zsh"),
+    ]
+    let web = Workspace(id: WorkspaceID(rawValue: "web"), name: "web",
+      columns: [Column(window: ids[0], width: .fraction(0.5))])
+    let comms = Workspace(id: WorkspaceID(rawValue: "comms"), name: "comms",
+      columns: [Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))])
+    let focused = Box<[WindowID]>([])
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.value.append(id) })
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    defer { controller.close() }
+
+    type("imessage", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[1]])
+
+    focused.value = []
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    // Start on Terminal so neither candidate is pre-selected; Messages must rank ahead of Safari's title substring.
+    controller.handleKey(.down)
+    controller.handleKey(.right)
+    type("messages", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[1]], "App name 'Messages' should rank ahead of a title substring")
+
+    focused.value = []
+    openSingleMonitor(controller, workspaces: [web, comms], windows: windows)
+    type("comms zsh", into: controller)
+    controller.handleKey(.select)
+    #expect(focused.value == [ids[2]], "Named workspace should be searchable alongside window title")
+  }
+
+  @Test func imeCompositionDefersFilteringUntilCommitAndTakesPrecedenceOverOverviewKeys() {
+    let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
+    let a = Workspace(id: WorkspaceID(rawValue: "a"), columns: [Column(window: ids[0], width: .fraction(0.5))])
+    let b = Workspace(id: WorkspaceID(rawValue: "b"), columns: [
+      Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))])
+    let focused = Box<[WindowID]>([])
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.value.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: [
+      makeWindow(ids[0], appID: "com.apple.mail", title: "Inbox"),
+      makeWindow(ids[1], appID: "com.apple.Safari", title: "日本語ドキュメント"),
+      makeWindow(ids[2], appID: "com.apple.TextEdit", title: "Notes"),
+    ])
+    defer { controller.close() }
+
+    let field = OverviewFilterField()
+    field.onAction = { controller.handleKey($0) }
+
+    // Composing ("にほんご") and converting ("日本語") display in the field without filtering.
+    field.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.hasMarkedText())
+    #expect(field.displayedText == "にほんご")
+    #expect(controller.filterQuery.isEmpty)
+
+    field.setMarkedText("日本語", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.hasMarkedText())
+    #expect(field.displayedText == "日本語")
+    #expect(controller.filterQuery.isEmpty)
+
+    // During composition, Return, arrows, and Tab must not trigger Overview actions.
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    field.doCommand(by: #selector(NSResponder.moveRight(_:)))
+    field.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(focused.value.isEmpty && controller.isOpen)
+
+    // Committing updates the filter and moves selection to the matching window without activating it.
+    field.insertText("日本語", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 1)
+    #expect(!field.hasMarkedText())
+    #expect(controller.filterQuery == "日本語")
+    #expect(focused.value.isEmpty && controller.isOpen)
+
+    // Pressing Return after composition ends activates the selected window.
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(focused.value == [ids[1]])
+  }
+
+  @Test func cancelingImeCompositionPreservesCommittedFilterAndRevealsHiddenSearchBar() {
+    let (controller, _, _) = filterFixture()
+    defer { controller.close() }
+
+    let view = OverviewView(monitorID: testMonitor, delegate: controller)
+    view.showsSearchBar = false
+    let field = view.filterField
+    field.onAction = { controller.handleKey($0) }
+    #expect(field.isHidden)
+
+    // Starting composition reveals the hidden filter bar immediately.
+    field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(!field.isHidden)
+
+    // Canceling composition while empty hides it again without closing Overview.
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!field.hasMarkedText() && field.isHidden && controller.isOpen)
+
+    // Commit a filter, start a new composition, then cancel it: committed filter stays intact.
+    field.insertText("safari", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 2)
+    #expect(controller.filterQuery == "safari")
+
+    field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(field.displayedText == "safariにほん")
+    #expect(controller.filterQuery == "safari")
+
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!field.hasMarkedText())
+    #expect(controller.filterQuery == "safari")
+    #expect(field.displayedText == "safari")
+    #expect(controller.isOpen)
+
+    // Next Escape (not composing) clears the committed filter.
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(controller.filterQuery.isEmpty && controller.isOpen)
+
+    // Press-and-Hold / IME replacementRange replaces the specified range instead of appending.
+    field.insertText("cafe", replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    field.insertText("é", replacementRange: NSRange(location: 3, length: 1))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(controller.filterQuery == "café")
+
+    // Finalizing composition via unmarkText() commits the marked text to the filter.
+    field.setMarkedText(" ok", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    field.unmarkText()
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(!field.hasMarkedText() && controller.filterQuery == "café ok")
   }
 
   @Test(arguments: [WorkspaceTarget.named("b"), .position(2)])
   func directWorkspaceBindingSelectsItsFocusedWindow(target: WorkspaceTarget) {
-    let monitor = MonitorID(rawValue: .max)
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
     let a = Workspace(id: WorkspaceID(rawValue: "a"), columns: [Column(window: ids[0], width: .fraction(0.5))])
     let b = Workspace(id: WorkspaceID(rawValue: "b"), columns: [
       Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))], focusedColumn: 1)
     var focused: [WindowID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focused.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors: [Monitor(id: monitor, workspaces: [a, b], activeWorkspace: a.id)],
-      monitorFrames: [:], windows: Dictionary(uniqueKeysWithValues: ids.map {
-        ($0, Window(id: $0, appID: "test", title: "Window", frame: Rect(x: 0, y: 0, width: 100, height: 100)))
-      })), layout: LayoutSettings())
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: ids.map { makeWindow($0) }, previews: true)
     defer { controller.close() }
     controller.handleKey(.workspace(target))
-    #expect(focused.isEmpty)
-    #expect(controller.isOpen)
+    #expect(focused.isEmpty && controller.isOpen)
     controller.handleKey(.select)
     #expect(focused == [ids[2]])
   }
+
   @Test func layoutCommandUsesDeferredSelection() {
-    let monitor = MonitorID(rawValue: .max)
     let ids = [WindowID(rawValue: 1), WindowID(rawValue: 2)]
-    let workspaces = ids.enumerated().map { index, id in
-      Workspace(id: WorkspaceID(rawValue: String(index)), columns: [Column(window: id, width: .fraction(0.5))])
-    }
+    let workspaces = ids.enumerated().map { Workspace(id: WorkspaceID(rawValue: String($0)), columns: [Column(window: $1, width: .fraction(0.5))]) }
     var edits: [WindowID] = [], nativeFocus: [WindowID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in nativeFocus.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(),
+    let controller = makeController(
+      focusWindow: { id, _, _, _ in nativeFocus.append(id) },
       layoutCommand: { command, id, app, display, workspace, _ in
-        #expect(command == .maximizeColumn)
-        #expect(app == "test")
-        #expect(display == monitor)
-        #expect(workspace == workspaces[1].id)
+        #expect(command == .maximizeColumn && app == "test" && display == testMonitor && workspace == workspaces[1].id)
         edits.append(id)
-      }, commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors: [Monitor(id: monitor,
-      workspaces: workspaces, activeWorkspace: workspaces[0].id)], monitorFrames: [:],
-      windows: Dictionary(uniqueKeysWithValues: ids.map { id in
-        (id, Window(id: id, appID: "test", title: "Window", frame: Rect(x: 0, y: 0, width: 100, height: 100)))
-      })), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      }
+    )
+    openSingleMonitor(controller, workspaces: workspaces, windows: ids.map { makeWindow($0) })
     defer { controller.close(); controller.close() }
     controller.handleKey(.workspaceDown)
     controller.handleKey(.layout(.maximizeColumn))
     #expect(edits == [ids[1]])
-    let target = controller.layoutCommandTarget(.maximizeColumn)
-    #expect(target?.windowID == ids[1])
+    #expect(controller.layoutCommandTarget(.maximizeColumn)?.windowID == ids[1])
     #expect(edits == [ids[1]], "IPC resolves the target without duplicating the keyboard mutation")
     controller.close()
-    #expect(controller.layoutCommandTarget(.maximizeColumn) == nil)
-    #expect(nativeFocus.isEmpty)
+    #expect(controller.layoutCommandTarget(.maximizeColumn) == nil && nativeFocus.isEmpty)
   }
 
   @Test(arguments: [OverviewKeyAction.firstColumn, .lastColumn])
   func endpointNavigationUsesLocallySelectedWorkspace(action: OverviewKeyAction) {
-    let monitor = MonitorID(rawValue: .max)
     let ids = (1...5).map { WindowID(rawValue: UInt64($0)) }
-    let windows = ids.map { Window(id: $0, appID: "test", title: "Window",
-      frame: Rect(x: 0, y: 0, width: 100, height: 100), processID: 1) }
     let a = Workspace(id: WorkspaceID(rawValue: "native"), columns: [Column(window: ids[0], width: .fraction(0.5))])
     let b = Workspace(id: WorkspaceID(rawValue: "selected"), columns: [
       Column(windows: [ids[1], ids[2]], focusedWindow: 1, width: .fraction(0.5)),
       Column(window: ids[3], width: .fraction(0.5)), Column(window: ids[4], width: .fraction(0.5))], focusedColumn: 1)
     var focused: [WindowID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focused.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(),
-      commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors:
-      [Monitor(id: monitor, workspaces: [a, b], activeWorkspace: a.id)],
-      monitorFrames: [:], windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })),
-      layout: LayoutSettings(), windowPreviewsEnabled: false)
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: ids.map { makeWindow($0, processID: 1) })
     defer { controller.close(); controller.close() }
     controller.handleKey(.workspaceDown)
     controller.handleKey(action)
@@ -228,23 +356,12 @@ struct OverviewNavigationTests {
   }
 
   @Test func returningToWorkspaceKeepsItsLocalSelection() {
-    let monitor = MonitorID(rawValue: .max)
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
-    let windows = ids.map { Window(id: $0, appID: "test", title: "Window",
-      frame: Rect(x: 0, y: 0, width: 100, height: 100), processID: 1) }
-    let a = Workspace(id: WorkspaceID(rawValue: "a"), columns:
-      ids.prefix(2).map { Column(window: $0, width: .fraction(0.5)) })
-    let b = Workspace(id: WorkspaceID(rawValue: "b"), columns:
-      [Column(window: ids[2], width: .fraction(0.5))])
+    let a = Workspace(id: WorkspaceID(rawValue: "a"), columns: ids.prefix(2).map { Column(window: $0, width: .fraction(0.5)) })
+    let b = Workspace(id: WorkspaceID(rawValue: "b"), columns: [Column(window: ids[2], width: .fraction(0.5))])
     var focused: [WindowID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focused.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(),
-      commitScrollOffsets: { _ in })
-    controller.open(snapshot: OverviewSnapshot(monitors:
-      [Monitor(id: monitor, workspaces: [a, b], activeWorkspace: a.id)],
-      monitorFrames: [:], windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })),
-      layout: LayoutSettings(), windowPreviewsEnabled: false)
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.append(id) })
+    openSingleMonitor(controller, workspaces: [a, b], windows: ids.map { makeWindow($0, processID: 1) })
     defer { controller.close(); controller.close() }
     controller.handleKey(.right)
     controller.handleKey(.down)
@@ -257,65 +374,30 @@ struct OverviewNavigationTests {
   @Test(arguments: [OverviewKeyAction.left, .right, .up, .down])
   func delayedActivationAfterRepeatedArrowsKeepsOverviewOpen(action: OverviewKeyAction) {
     // A nonexistent display exercises the controller without creating desktop panels.
-    let monitorID = MonitorID(rawValue: .max)
-    let workspaceID = WorkspaceID(rawValue: "test")
     let windows = (1...3).map { index in
-      Window(
-        id: WindowID(rawValue: UInt64(index)), appID: "test.\(index)",
-        title: "Test", frame: Rect(x: 0, y: 0, width: 100, height: 100),
-        processID: index == 2 ? NSRunningApplication.current.processIdentifier : Int32(index)
-      )
+      makeWindow(WindowID(rawValue: UInt64(index)), appID: "test.\(index)", title: "Test",
+        processID: index == 2 ? NSRunningApplication.current.processIdentifier : Int32(index))
     }
-    let startsAtEnd = action == .left || action == .up
-    let vertical = action == .up || action == .down
+    let startsAtEnd = action == .left || action == .up, vertical = action == .up || action == .down
     let workspaces = vertical
-      ? windows.map { window in
-        Workspace(
-          id: WorkspaceID(rawValue: "test.\(window.id.rawValue)"),
-          columns: [Column(window: window.id, width: .fraction(0.5))]
-        )
-      }
-      : [Workspace(
-        id: workspaceID,
-        columns: windows.map { Column(window: $0.id, width: .fraction(0.5)) },
-        focusedColumn: startsAtEnd ? 2 : 0
-      )]
-    var delayed: [@MainActor () -> Void] = []
-    var focused: [WindowID] = []
-    let controller = OverviewController(
+      ? windows.map { Workspace(id: WorkspaceID(rawValue: "test.\($0.id.rawValue)"), columns: [Column(window: $0.id, width: .fraction(0.5))]) }
+      : [Workspace(id: WorkspaceID(rawValue: "test"), columns: windows.map { Column(window: $0.id, width: .fraction(0.5)) },
+          focusedColumn: startsAtEnd ? 2 : 0)]
+    var delayed: [@MainActor () -> Void] = [], focused: [WindowID] = []
+    let controller = makeController(
       focusWindow: { id, _, _, _ in focused.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in },
-      activateMonitor: { _ in }, openStateChanged: { _ in },
       waitsForNativeSelectionCommit: true,
-      scheduleAfter: { _, work in delayed.append(work) },
-      notificationCenter: NotificationCenter(),
-      commitScrollOffsets: { _ in }
+      scheduleAfter: { _, work in delayed.append(work) }
     )
-    controller.open(
-      snapshot: OverviewSnapshot(
-        monitors: [Monitor(
-          id: monitorID,
-          workspaces: workspaces,
-          activeWorkspace: workspaces[vertical && startsAtEnd ? 2 : 0].id
-        )],
-        monitorFrames: [:],
-        windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-      ),
-      layout: LayoutSettings()
-    )
+    openSingleMonitor(controller, workspaces: workspaces, activeIndex: vertical && startsAtEnd ? 2 : 0, windows: windows, previews: true)
     defer { controller.close() }
-
     let lastWindowID = windows[startsAtEnd ? 0 : 2].id
     for _ in 0..<20 { controller.handleKey(action) }
-    #expect(controller.isOpen)
-    #expect(focused.isEmpty)
+    #expect(controller.isOpen && focused.isEmpty)
     NSWorkspace.shared.notificationCenter.post(
-      name: NSWorkspace.didActivateApplicationNotification,
-      object: nil,
-      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current]
-    )
-    #expect(controller.isOpen)
-    #expect(focused.isEmpty)
+      name: NSWorkspace.didActivateApplicationNotification, object: nil,
+      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+    #expect(controller.isOpen && focused.isEmpty)
     controller.handleKey(.select)
     #expect(focused == [lastWindowID])
     for work in delayed { work() }
@@ -323,7 +405,7 @@ struct OverviewNavigationTests {
     controller.selectionCommitCompleted(sessionGeneration: controller.sessionGeneration &+ 1)
     #expect(controller.isOpen, "A different session cannot release the closing handoff")
     controller.selectionCommitCompleted()
-    #expect(controller.isOpen == false)
+    #expect(!controller.isOpen)
   }
 
   private static func twoMonitorSnapshot(routingFrames: [MonitorID: Rect] = [:]) -> OverviewSnapshot {
@@ -334,8 +416,7 @@ struct OverviewNavigationTests {
       columns: [Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))],
       focusedColumn: 1)], activeWorkspace: WorkspaceID(rawValue: "right"))
     return OverviewSnapshot(monitors: [left, right],
-      monitorFrames: [left.id: Rect(x: 0, y: 0, width: 1000, height: 800),
-        right.id: Rect(x: 1000, y: 0, width: 1000, height: 800)],
+      monitorFrames: [left.id: Rect(x: 0, y: 0, width: 1000, height: 800), right.id: Rect(x: 1000, y: 0, width: 1000, height: 800)],
       windows: Dictionary(uniqueKeysWithValues: ids.map {
         ($0, Window(id: $0, appID: "test", title: "Window", frame: Rect(x: 0, y: 0, width: 100, height: 100)))
       }), activeMonitorID: left.id, routingFrames: routingFrames)
@@ -343,9 +424,7 @@ struct OverviewNavigationTests {
 
   @Test func monitorBindingSelectsTheNeighborMonitorsFocusedWindow() {
     var focused: [WindowID] = [], activated: [MonitorID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in focused.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { activated.append($0) },
-      openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+    let controller = makeController(focusWindow: { id, _, _, _ in focused.append(id) }, activateMonitor: { activated.append($0) })
     controller.open(snapshot: Self.twoMonitorSnapshot(), layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close(); controller.close() }
     controller.handleKey(.monitor(.left))
@@ -358,28 +437,19 @@ struct OverviewNavigationTests {
 
   @Test func moveToMonitorDropsTheSelectionAfterTheNeighborsFocusedColumn() {
     var drops: [(WindowID, MonitorID, OverviewDropTarget)] = []
-    let controller = OverviewController(focusWindow: { _, _, _, _ in },
-      focusWorkspace: { _, _ in }, drop: { id, _, source, _, target in drops.append((id, source, target)) },
-      activateMonitor: { _ in }, openStateChanged: { _ in }, notificationCenter: NotificationCenter(),
-      commitScrollOffsets: { _ in })
+    let controller = makeController(drop: { id, _, source, _, target in drops.append((id, source, target)) })
     controller.open(snapshot: Self.twoMonitorSnapshot(), layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close(); controller.close() }
     controller.handleKey(.moveToMonitor(.left))
     #expect(drops.isEmpty)
     controller.handleKey(.moveToMonitor(.right))
-    #expect(drops.count == 1)
-    #expect(drops.first?.0 == WindowID(rawValue: 1))
-    #expect(drops.first?.1 == MonitorID(rawValue: 1))
-    #expect(drops.first?.2 == .newColumn(monitorID: MonitorID(rawValue: 2),
-      workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2))
+    #expect(drops.count == 1 && drops.first?.0 == WindowID(rawValue: 1) && drops.first?.1 == MonitorID(rawValue: 1))
+    #expect(drops.first?.2 == .newColumn(monitorID: MonitorID(rawValue: 2), workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2))
   }
 
   @Test func monitorShortcutsFollowTheArrangedDeskOverTechnicalFrames() {
     var drops: [OverviewDropTarget] = []
-    let controller = OverviewController(focusWindow: { _, _, _, _ in },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, target in drops.append(target) },
-      activateMonitor: { _ in }, openStateChanged: { _ in }, notificationCenter: NotificationCenter(),
-      commitScrollOffsets: { _ in })
+    let controller = makeController(drop: { _, _, _, _, target in drops.append(target) })
     // The desk puts the second monitor left of the first, unlike its technical frame.
     controller.open(snapshot: Self.twoMonitorSnapshot(routingFrames: [
       MonitorID(rawValue: 1): Rect(x: 0, y: 0, width: 1000, height: 800),
@@ -389,8 +459,7 @@ struct OverviewNavigationTests {
     controller.handleKey(.moveToMonitor(.right))
     #expect(drops.isEmpty)
     controller.handleKey(.moveToMonitor(.left))
-    #expect(drops == [.newColumn(monitorID: MonitorID(rawValue: 2),
-      workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2)])
+    #expect(drops == [.newColumn(monitorID: MonitorID(rawValue: 2), workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2)])
   }
 }
 

@@ -100,3 +100,20 @@ func focusSuppressionsAfterRecoveryInvalidation(
       && (preservingCompleted || $0.value.isInFlight)
   }
 }
+
+/// An app's activation is the echo of Defi's own focus while one of its suppressions would
+/// still consume it: keyboard input (Command-Tab, the Dock) after that focus completed is the user's.
+func activationEchoesInternalFocus(
+  processID: pid_t,
+  suppressions: [WindowID: InternalFocusSuppression],
+  owners: [WindowID: pid_t],
+  latestFocusIntent: UserInputTracker.FocusIntent?,
+  now: TimeInterval
+) -> Bool {
+  suppressions.contains { windowID, suppression in
+    suppression.deadline >= now && owners[windowID] == processID
+      && internalFocusSuppressionConsumesEvent(
+        suppression, suppressedWindowID: windowID,
+        latestFocusIntent: latestFocusIntent, applicationActivation: true)
+  }
+}

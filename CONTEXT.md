@@ -78,6 +78,11 @@ that monitor, while the rest of the scrolling strip scrolls beside it. A monitor
 has one at most.
 _Avoid_: Sticky window, center pin (`center-column`)
 
+**Tabbed column**:
+A column that shows one of its windows at a time, at full height, with a tab
+indicator beside it; the others are parked like offscreen columns.
+_Avoid_: Tab group, stacked column
+
 **Stack**:
 The ordered vertical group of tiled windows inside one column.
 _Avoid_: Column

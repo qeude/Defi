@@ -11,12 +11,13 @@ public func applyOverviewScrollOffsets(
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let workspaceOffsets = offsets[monitorID] else { continue }
+    let settings = state.layout(on: monitorID)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       let workspaceID = state.monitors[monitorIndex].workspaces[workspaceIndex].id
       let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
       guard let scrolled = workspaceOffsets[workspaceID], scrolled.isFinite else { continue }
       let offset = viewports[monitorID].map {
-        clearingPinnedEdge(scrolled, in: workspace, viewport: $0, windowsByID: state.windows, settings: state.layout)
+        clearingPinnedEdge(scrolled, in: workspace, viewport: $0, windowsByID: state.windows, settings: settings)
       } ?? scrolled
       guard workspace.scrollOffset != offset || workspace.targetScrollOffset != offset else {
         continue
@@ -38,6 +39,7 @@ public func separateInfeasibleStacks(
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let viewport = viewports[monitorID] else { continue }
+    let settings = state.layout(on: monitorID)
     // A workspace migrated after display loss keeps its stacks for when it returns.
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices
     where state.monitors[monitorIndex].workspaces[workspaceIndex].affinity.map({ $0 == monitorID }) ?? true {
@@ -46,7 +48,7 @@ public func separateInfeasibleStacks(
           in: &state.monitors[monitorIndex].workspaces[workspaceIndex],
           viewport: viewport,
           windowsByID: state.windows,
-          settings: state.layout,
+          settings: settings,
           excludingWindowIDs: state.nativeFullscreenWindowIDs
         ) || changed
     }
@@ -64,6 +66,7 @@ public func synchronizeScrollOffsets(
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let viewport = viewports[monitorID] else { continue }
+    let settings = state.layout(on: monitorID)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
       let windows = workspace.columns
@@ -73,7 +76,7 @@ public func synchronizeScrollOffsets(
         workspace: workspace,
         viewport: viewport,
         windows: windows,
-        settings: state.layout
+        settings: settings
       )
       state.monitors[monitorIndex].workspaces[workspaceIndex].targetScrollOffset =
         target.offset
@@ -94,7 +97,8 @@ public func learnTiledWindowWidth(
     windowID,
     actualFrame: actualFrame,
     state: state,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: true
   ) else { return false }
   // The real frame proves the window accepts this width; drop only contradicted bounds,
   // even when the column already has this width.
@@ -118,11 +122,15 @@ public func learnTiledWindowWidth(
     windowID,
     actualFrame: actualFrame,
     state: unbounded,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: true
   ) else { return false }
   state.windows[windowID]?.tiledSizeAcceptance = nil
   state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
     .columns[learned.columnIndex].width = .pixels(learned.width)
+  // A dragged edge ends the maximize: the user chose this width.
+  state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
+    .columns[learned.columnIndex].preMaximizedWidth = nil
   // A dragged left edge keeps the window where it was released: the ribbon before it
   // scrolls by the same amount, as the overlay showed during the drag.
   // A pinned column stays at its edge, so its resize moves no strip.
@@ -133,7 +141,8 @@ public func learnTiledWindowWidth(
   {
     state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex].scrollOffset +=
       leftEdgeShift / scrollingStripWidth(
-        workspace.columns, viewport: viewport, windowsByID: state.windows, settings: state.layout)
+        workspace.columns, viewport: viewport, windowsByID: state.windows,
+        settings: state.layout(on: state.monitors[learned.monitorIndex].id))
   }
   synchronizeScrollOffsets(state: &state, viewports: viewports)
   return true
@@ -156,17 +165,18 @@ public func learnStackedWindowHeight(
     state.monitors[monitorIndex].activeWorkspace == location.workspaceID,
     let viewport = viewports[location.monitorID], viewport.height > 0
   else { return false }
+  let settings = state.layout(on: location.monitorID)
   let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   guard let columnIndex = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) })
   else { return false }
   let column = workspace.columns[columnIndex]
   let windowIDs = column.windows.filter { !state.nativeFullscreenWindowIDs.contains($0) }
-  guard windowIDs.count > 1, let index = windowIDs.firstIndex(of: windowID),
+  guard !column.isTabbed, windowIDs.count > 1, let index = windowIDs.firstIndex(of: windowID),
     let target = computeLayout(
       workspace: workspace,
       viewport: viewport,
       windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout
+      settings: settings
     ).first(where: { $0.windowID == windowID })?.frame
   else { return false }
   let delta = actualFrame.height - target.height
@@ -178,12 +188,12 @@ public func learnStackedWindowHeight(
   else { return false }
   let current = stackWindowShares(
     windowIDs, proportions: column.windowHeights,
-    windowsByID: state.windows, viewport: viewport, settings: state.layout
+    windowsByID: state.windows, viewport: viewport, settings: settings
   )
   // The slot that holds the observed frame, also when a maximum height capped the frame.
   let share = stackWindowShare(
     height: actualFrame.height, index: index, count: windowIDs.count,
-    viewportHeight: viewport.height, settings: state.layout
+    viewportHeight: viewport.height, settings: settings
   )
   let shares = stackShares(current, setting: index, to: share, absorber: absorber)
   state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].windowHeights =
@@ -204,7 +214,8 @@ public func learnTiledWindowWidthConstraint(
     windowID,
     actualFrame: actualFrame,
     state: state,
-    viewports: viewports
+    viewports: viewports,
+    allowsMaximized: false
   ) else { return false }
   // Bounds are the window's own width; the layout adds its column's gaps.
   let width = actualFrame.width
@@ -237,7 +248,8 @@ private func tiledWindowWidthLearning(
   _ windowID: WindowID,
   actualFrame: Rect,
   state: RuntimeState,
-  viewports: [MonitorID: Rect]
+  viewports: [MonitorID: Rect],
+  allowsMaximized: Bool
 ) -> (
   monitorIndex: Int,
   workspaceIndex: Int,
@@ -250,6 +262,7 @@ private func tiledWindowWidthLearning(
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let viewport = viewports[monitorID] else { continue }
+    let settings = state.layout(on: monitorID)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
       guard
@@ -260,7 +273,7 @@ private func tiledWindowWidthLearning(
         continue
       }
       guard workspace.id == state.monitors[monitorIndex].activeWorkspace,
-        workspace.columns[columnIndex].preMaximizedWidth == nil
+        allowsMaximized || workspace.columns[columnIndex].preMaximizedWidth == nil
       else {
         return nil
       }
@@ -272,18 +285,18 @@ private func tiledWindowWidthLearning(
         workspace: workspace,
         viewport: viewport,
         windows: windows,
-        settings: state.layout
+        settings: settings
       ).first(where: { $0.windowID == windowID })?.frame
       guard let target else { return nil }
 
       let configuredSlotWidth: Double
       switch workspace.columns[columnIndex].width {
       case .fraction(let fraction):
-        configuredSlotWidth = stripViewport(viewport, settings: state.layout).width * fraction
+        configuredSlotWidth = stripViewport(viewport, settings: settings).width * fraction
       case .pixels(let width):
         configuredSlotWidth = width
       }
-      let gaps = horizontalGaps(settings: state.layout)
+      let gaps = columnHorizontalGaps(workspace.columns[columnIndex], settings: settings)
       let minimumTiledWidth = workspace.columns[columnIndex].windows.compactMap {
         state.windows[$0]?.minimumTiledWidth
       }.max().map { $0 + gaps } ?? 0

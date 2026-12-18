@@ -224,10 +224,10 @@ extension SnapshotEngine {
   func consumeUnmatchedWindowRetries(processIDs refreshingProcessIDs: Set<pid_t>?) {
     // A deferred app keeps its cache and retry count until its own chunk runs.
     // Clearing it early makes snapshot cleanup discard the count and retry forever.
-    for processID in unmatchedWindowElementsByProcess.keys
+    for processID in self.unmatchedWindowElementsByProcess.keys
     where refreshingProcessIDs?.contains(processID) ?? true {
-      unmatchedWindowRetryAttemptsByProcess[processID, default: 0] += 1
-      unmatchedWindowElementsByProcess[processID] = nil
+      self.unmatchedWindowRetryAttemptsByProcess[processID, default: 0] += 1
+      self.unmatchedWindowElementsByProcess[processID] = nil
     }
   }
 }

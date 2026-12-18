@@ -292,14 +292,14 @@ final class AXWindowIDProvider {
     @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
 
   nonisolated(unsafe) private let libraryHandle: UnsafeMutableRawPointer?
-  private let getWindow: GetWindowFunc?
-  private var probeCompleted = false
-  private var probeSucceeded = false
+  nonisolated private let getWindow: GetWindowFunc?
+  /// Nil until the probe settles. Snapshot passes read it off the main thread.
+  nonisolated private let probeOutcome = Mutex<Bool?>(nil)
   private var probeAttempts = 0
   private var probePanel: NSPanel?
   private var probeScheduled = false
 
-  init() {
+  nonisolated init() {
     let handle = dlopen(
       "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
       RTLD_LAZY | RTLD_LOCAL
@@ -318,14 +318,18 @@ final class AXWindowIDProvider {
     }
   }
 
-  var probeResult: Bool? {
-    guard probeCompleted else { return nil }
-    return getWindow != nil && probeSucceeded
+  nonisolated var probeResult: Bool? {
+    probeOutcome.withLock { $0 }.map { $0 && getWindow != nil }
   }
 
   func windowID(for element: AXUIElement) -> CGWindowID? {
     ensureProbe()
-    guard probeSucceeded, let getWindow else { return nil }
+    return probedWindowID(for: element)
+  }
+
+  /// Never probes: nil until `windowID(for:)` on the main thread has settled the probe.
+  nonisolated func probedWindowID(for element: AXUIElement) -> CGWindowID? {
+    guard probeResult == true, let getWindow else { return nil }
     // A window closing mid-read fails alone: disabling the lookup for the session
     // left same-app windows told apart by frame and swapped.
     var windowID: CGWindowID = 0
@@ -334,28 +338,22 @@ final class AXWindowIDProvider {
   }
 
   private func ensureProbe() {
-    guard !probeCompleted else { return }
+    guard probeResult == nil else { return }
     guard getWindow != nil else {
-      probeCompleted = true
+      probeOutcome.withLock { $0 = false }
       return
     }
     guard NSApp != nil else { return }
     if probePanel == nil {
-      let panel = NSPanel(
-        contentRect: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
+      let panel = makeOverlayPanel(
+        frame: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
         styleMask: [.nonactivatingPanel],
-        backing: .buffered,
-        defer: false
+        sharingType: .none,
+        collectionBehavior: []
       )
       panel.title = "Defi AX probe \(UUID().uuidString)"
       panel.titleVisibility = .visible
-      panel.isOpaque = false
-      panel.backgroundColor = .clear
       panel.alphaValue = 0
-      panel.ignoresMouseEvents = true
-      panel.hasShadow = false
-      panel.sharingType = .none
-      panel.isExcludedFromWindowsMenu = true
       panel.orderFrontRegardless()
       probePanel = panel
     }
@@ -368,7 +366,7 @@ final class AXWindowIDProvider {
 
   private func runProbe() {
     probeScheduled = false
-    guard !probeCompleted, let getWindow, let panel = probePanel else { return }
+    guard probeResult == nil, let getWindow, let panel = probePanel else { return }
     probeAttempts += 1
 
     var value: CFTypeRef?
@@ -393,9 +391,9 @@ final class AXWindowIDProvider {
       else {
         continue
       }
-      probeCompleted = true
       var windowID: CGWindowID = 0
-      probeSucceeded = getWindow(window, &windowID) == .success && windowID != 0
+      let succeeded = getWindow(window, &windowID) == .success && windowID != 0
+      probeOutcome.withLock { $0 = succeeded }
       panel.close()
       probePanel = nil
       return
@@ -405,7 +403,7 @@ final class AXWindowIDProvider {
 
   private func finishInconclusiveProbe(_ panel: NSPanel) {
     if probeAttempts == 3 {
-      probeCompleted = true
+      probeOutcome.withLock { $0 = false }
       panel.close()
       probePanel = nil
     } else {
@@ -583,14 +581,14 @@ func frameFromAXValues(
 }
 
 struct WindowManagementCapabilities: Equatable {
-  let hasCloseButton: Bool
+  let closeButton: Bool?
   let canResize: Bool
   let zoomButton: Bool?
   let fullScreenButton: Bool?
   var isModal: Bool
 
   func apply(to input: inout WindowClassificationInput) {
-    input.closeButton = hasCloseButton ? true : nil
+    input.closeButton = closeButton
     input.resizable = canResize
     input.zoomButton = zoomButton
     input.fullScreenButton = fullScreenButton
@@ -740,6 +738,29 @@ func retainedWindowIDsWithinGracePeriod(
     deadlines[windowID] = deadline
   }
   return (retained, deadlines)
+}
+
+func retainedWindowWithLiveFrame(
+  _ previousWindow: Window,
+  processID: pid_t,
+  cgWindows: [CGWindowRecord]?,
+  monitors: [MonitorSnapshot]
+) -> Window {
+  guard let record = cgWindows?.first(where: {
+    $0.processID == processID
+      && UInt64($0.id) == previousWindow.id.rawValue
+      && $0.isOnscreen
+      && $0.frame.width > 0
+      && $0.frame.height > 0
+  }) else {
+    return previousWindow
+  }
+  var updated = previousWindow
+  updated.frame = record.frame
+  if let monitorID = monitor(containing: record.frame, monitors: monitors)?.id {
+    updated.monitorID = monitorID
+  }
+  return updated
 }
 
 func consistentFocusedProcessID(

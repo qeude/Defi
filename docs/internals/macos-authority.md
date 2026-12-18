@@ -22,10 +22,25 @@ caused it, so one that would switch workspaces also needs user input newer than
 the latest Defi command. When the Accessibility read fails, Defi retries the
 read and never reuses a previous window.
 
+An app can restore its previous window during activation even when setting
+AXMain succeeded. For a specific window selection, Defi checks focus again
+after the app comes forward on any display. Waiting for the target display
+can stall until timeout when the target itself needs a corrective raise.
+Only ordering floating windows requires waiting for the target display.
+Without newer focus intent, an activation reporting another window of that
+app cannot redirect the command.
+
 Defi suppresses an activation that matches its own focus request while that
 write is outstanding or has failed; only a click on that window lifts the
 suppression. After the write succeeds, keyboard focus input newer than its
 completion, such as Command-Tab, lifts it, and older input does not.
+
+When the frontmost application switches focus between two of its own managed
+windows without a click or application activation (such as Command-backtick,
+a window switcher, or the Window menu), Defi follows the focus change when a
+key, modifier, or button press occurred within two seconds and newer than the
+latest Defi command, provided no command focus is in flight, native focus is
+not suppressed, the left mouse button is up, and Overview is closed.
 
 ## Native fullscreen exit
 
@@ -36,8 +51,14 @@ the animation WindowServer shows an exit surface in place of the window, and
 lists the window again about 140 ms after the animation ends. A write before
 that moment lands inside the exit surface, which then shows its last frame
 again: the window visibly bounces between both sizes. Defi therefore resizes
-the window once it is back, and draws nothing over the return, since its last
-picture shows the content as it was before fullscreen.
+the window once it is back, capturing a fresh post-exit picture at its live
+return frame so the overlay morphs it into its slot (and falling back to an
+unanimated resize when Screen Recording or capture is unavailable).
+
+Defi also reads the WindowServer's read-only Space type metadata, so it knows
+which displays show a native fullscreen Space and which windows live in one
+before any surface frame shows it. When those symbols are missing or the data
+is malformed, the same decision comes from public WindowServer surface frames.
 
 ## Firm limits in shipped builds
 

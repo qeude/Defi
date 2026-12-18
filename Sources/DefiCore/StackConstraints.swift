@@ -280,6 +280,7 @@ public func separateInfeasibleStacks(
     defer { columnIndex += 1 }
     var column = workspace.columns[columnIndex]
     guard column.windows.count > 1,
+      !column.isTabbed,
       excludingWindowIDs.isDisjoint(with: column.windows),
       !fits(column.windows[...])
     else { continue }

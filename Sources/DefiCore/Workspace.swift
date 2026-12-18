@@ -22,7 +22,7 @@ public func insertNewWindow(
   settings: LayoutSettings,
   focusInsertedWindow: Bool = true
 ) {
-  let column = Column(window: windowID, width: width)
+  let column = Column(window: windowID, width: width, display: settings.newColumnDisplay)
   guard !workspace.columns.isEmpty else {
     workspace.columns.append(column)
     workspace.focusedColumn = 0
@@ -194,9 +194,9 @@ public func removeWindow(
   // Measured with its window, whose own size may set the column's width.
   let shift =
     workspace.columns[columnIndex].windows.count == 1 && columnIndex < workspace.focusedColumn
-    ? columnLayoutWidths(
+    ? columnWidthsInViewports(
       workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings
-    )[columnIndex] / stripViewport(viewport, settings: settings).width
+    )[columnIndex]
     : 0
   workspace.columns[columnIndex].windows.remove(at: windowIndex)
   workspace.columns[columnIndex].windowHeights?[windowID] = nil
@@ -236,20 +236,14 @@ public func cycleWidth(
     max(min(preset, maximumFraction ?? preset), minimumFraction ?? 0)
   }
   if column.preMaximizedWidth != nil {
+    let matches: (Double) -> Bool = {
+      abs($0 - 1) >= .ulpOfOne && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
+    }
     let boundaryIndex: Int?
     switch direction {
-    case .next, .right, .first:
-      boundaryIndex = presets.firstIndex {
-        abs($0 - 1) >= .ulpOfOne
-          && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
-      }
-    case .previous, .left, .last:
-      boundaryIndex = presets.lastIndex {
-        abs($0 - 1) >= .ulpOfOne
-          && abs(effectiveWidth($0) - effectiveWidth(1)) >= .ulpOfOne
-      }
-    case .up, .down:
-      boundaryIndex = nil
+    case .next, .right, .first: boundaryIndex = presets.firstIndex(where: matches)
+    case .previous, .left, .last: boundaryIndex = presets.lastIndex(where: matches)
+    case .up, .down: boundaryIndex = nil
     }
     guard let boundaryIndex else { return }
     column.width = .fraction(presets[boundaryIndex])
@@ -406,14 +400,18 @@ public func joinFocusedWindow(
   case .up, .down, .first, .last:
     throw LayoutError.unsupportedDirection
   }
-  guard let targetColumnIndex else { return }
+  // Windows cross a pinned column's edge only through pin commands, as moves do.
+  guard let targetColumnIndex, workspace.columns[sourceColumnIndex].pin == nil,
+    workspace.columns[targetColumnIndex].pin == nil
+  else { return }
 
   let sourceWindowIndex = workspace.columns[sourceColumnIndex].focusedWindow
   guard workspace.columns[sourceColumnIndex].windows.indices.contains(sourceWindowIndex) else {
     throw LayoutError.emptyWorkspace
   }
   // Reject before mutating so a refused join leaves membership, focus and scroll intact.
-  if case .rejected(let rejection) = stackFit(
+  // Tabs each fill the column, so a tabbed column takes any window.
+  if !workspace.columns[targetColumnIndex].isTabbed, case .rejected(let rejection) = stackFit(
     workspace.columns[targetColumnIndex].windows
       + [workspace.columns[sourceColumnIndex].windows[sourceWindowIndex]]
   ) {
@@ -422,25 +420,19 @@ public func joinFocusedWindow(
   let windowID = workspace.columns[sourceColumnIndex].windows.remove(at: sourceWindowIndex)
   workspace.columns[sourceColumnIndex].windowHeights?[windowID] = nil
 
+  let targetIndex: Int
   if workspace.columns[sourceColumnIndex].windows.isEmpty {
     workspace.columns.remove(at: sourceColumnIndex)
-    let adjustedTarget =
-      sourceColumnIndex < targetColumnIndex
-      ? targetColumnIndex - 1
-      : targetColumnIndex
-    workspace.columns[adjustedTarget].windows.append(windowID)
-    workspace.columns[adjustedTarget].focusedWindow =
-      workspace.columns[adjustedTarget].windows.count - 1
-    workspace.focusedColumn = adjustedTarget
+    targetIndex = sourceColumnIndex < targetColumnIndex ? targetColumnIndex - 1 : targetColumnIndex
   } else {
     workspace.columns[sourceColumnIndex].focusedWindow = min(
       sourceWindowIndex, workspace.columns[sourceColumnIndex].windows.count - 1
     )
-    workspace.columns[targetColumnIndex].windows.append(windowID)
-    workspace.columns[targetColumnIndex].focusedWindow =
-      workspace.columns[targetColumnIndex].windows.count - 1
-    workspace.focusedColumn = targetColumnIndex
+    targetIndex = targetColumnIndex
   }
+  workspace.columns[targetIndex].windows.append(windowID)
+  workspace.columns[targetIndex].focusedWindow = workspace.columns[targetIndex].windows.count - 1
+  workspace.focusedColumn = targetIndex
 
   repairWorkspaceScroll(&workspace, settings: settings)
 }
@@ -454,7 +446,7 @@ public func unjoinFocusedWindow(
   guard workspace.columns.indices.contains(columnIndex) else {
     throw LayoutError.emptyWorkspace
   }
-  let insertionIndex: Int
+  var insertionIndex: Int
   switch direction {
   case .left, .previous:
     insertionIndex = columnIndex
@@ -462,6 +454,12 @@ public func unjoinFocusedWindow(
     insertionIndex = columnIndex + 1
   case .up, .down, .first, .last:
     throw LayoutError.unsupportedDirection
+  }
+  // A window leaving a pinned stack joins the strip beside it, never past its edge.
+  switch workspace.columns[columnIndex].pin {
+  case .left: insertionIndex = columnIndex + 1
+  case .right: insertionIndex = columnIndex
+  case nil: break
   }
   guard workspace.columns[columnIndex].windows.count > 1 else { return }
 
@@ -476,7 +474,7 @@ public func unjoinFocusedWindow(
     workspace.columns[columnIndex].windows.count - 1
   )
   workspace.columns.insert(
-    Column(window: windowID, width: .fraction(settings.defaultColumnWidth)),
+    Column(window: windowID, width: .fraction(settings.defaultColumnWidth), display: settings.newColumnDisplay),
     at: insertionIndex
   )
   workspace.focusedColumn = insertionIndex
@@ -524,20 +522,24 @@ public func swapFocusedWindow(
     throw LayoutError.unsupportedDirection
   }
   guard workspace.columns.indices.contains(targetColumnIndex),
-    !workspace.columns[targetColumnIndex].windows.isEmpty
+    !workspace.columns[targetColumnIndex].windows.isEmpty,
+    workspace.columns[sourceColumnIndex].pin == nil, workspace.columns[targetColumnIndex].pin == nil
   else { return }
   let sourceRow = workspace.columns[sourceColumnIndex].focusedWindow
   guard workspace.columns[sourceColumnIndex].windows.indices.contains(sourceRow) else {
     throw LayoutError.emptyWorkspace
   }
-  let targetRow = min(sourceRow, workspace.columns[targetColumnIndex].windows.count - 1)
+  let target = workspace.columns[targetColumnIndex]
+  // Into a tabbed column, the window trades places with the tab on screen.
+  let targetRow = target.isTabbed ? min(target.focusedWindow, target.windows.count - 1) : min(sourceRow, target.windows.count - 1)
 
   var sourceWindows = workspace.columns[sourceColumnIndex].windows
   var targetWindows = workspace.columns[targetColumnIndex].windows
   (sourceWindows[sourceRow], targetWindows[targetRow]) =
     (targetWindows[targetRow], sourceWindows[sourceRow])
   // Reject before mutating, as join-window does, when either new stack would not fit.
-  for windows in [sourceWindows, targetWindows] {
+  for (index, windows) in [(sourceColumnIndex, sourceWindows), (targetColumnIndex, targetWindows)]
+  where !workspace.columns[index].isTabbed {
     if case .rejected(let rejection) = stackFit(windows) { throw rejection }
   }
   // Each window takes over the other's height share, as each column keeps its width.

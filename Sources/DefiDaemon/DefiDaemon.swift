@@ -97,6 +97,11 @@ final class Daemon {
   var displayReconciliationGeneration: UInt64 = 0
   @MainActor lazy var accessibilityPermissionMonitor = AccessibilityPermissionMonitor()
   var windowManagementStarted = false
+  var suppressInitialPermissionPrompts = false
+  /// Defers tiling open desktop windows until first-launch onboarding finishes.
+  var deferringWindowManagementForOnboarding = false
+  var accessibilityGrantedWhileOnboarding = false
+  var onboardingVisible = false
   let server: UnixSocketServer
   let topologyStore: WorkspaceTopologyStore
   nonisolated let topologySessionID: String
@@ -130,6 +135,7 @@ final class Daemon {
   var recentWindowsShowTask: Task<Void, Never>?
   @MainActor var recentWindowsController: RecentWindowsController?
   @MainActor var workspaceNameController: WorkspaceNameController?
+  @MainActor var fullscreenSwipeHUDController: FullscreenSwipeHUDController?
   var lastActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   nonisolated let hotKeyGeneration = Mutex<UInt64>(0)
   var overviewEditedMonitorIDs: Set<MonitorID> = []
@@ -144,6 +150,9 @@ final class Daemon {
   var lastWorkspacePublishDisplayOrder: [MonitorID] = []
   var lastWorkspacePublishFocusedMonitorID: MonitorID?
   var lastWorkspacePublishIcons: [String: String] = [:]
+  var lastWorkspacePublishOverviewOpen: Bool?
+  let workspaceStateEncoder = JSONEncoder()
+  var lastMenuBarUpdate: (monitors: [MenuMonitor], config: MenuBarConfig)?
   var timer: DispatchSourceTimer?
   var timerFrequencyHz = 2.0
   var tickScheduled = false
@@ -154,13 +163,15 @@ final class Daemon {
   var activeMonitorID: MonitorID?
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
+  /// The tab each tabbed column showed at the last layout: a change is a tab switch, whatever caused it.
+  var laidOutShownTabs: Set<WindowID> = []
   var shouldShutdown = false
   /// A restart: the next daemon takes the windows where they are, so they are not restored.
   var handsOffWindows = false
   var restorationInFlight = false
   var shutdownTask: Task<Void, Never>?
   var signalSources: [DispatchSourceSignal] = []
-  @MainActor var configWatcher: ConfigFileWatcher?
+  var configWatcher: ConfigFileWatcher?
   var configReloadTask: Task<Void, Never>?
   var configGeneration: UInt64 = 0
   var pendingHotKeyCommands: [HotKeyInvocation] = []
@@ -225,29 +236,12 @@ final class Daemon {
   var ignoredRedundantNativeFocusCount = 0
   var pendingWindowRemovalFocusGuard: WindowRemovalFocusGuard?
   var preservedWindowRemovalFocusCount = 0
-  var pendingAnimatedFocus: PendingAnimatedFocus? { focus.pendingAnimatedFocus }
-  var submittedCommandFocus: PendingAnimatedFocus? { focus.submittedCommandFocus }
-  var pendingWorkspaceFocus: PendingWorkspaceFocus? { focus.pendingWorkspaceFocus }
-  var submittedWorkspaceFocusGeneration: UInt64? { focus.submittedWorkspaceFocusGeneration }
-  var submittedWorkspaceFocusRequestID: NativeFocusRequestID?
-  var submittedWorkspaceFocusRequestTimestamp: TimeInterval?
-  var submittedWorkspaceFocusRecoveryGeneration: UInt64?
-  var nextWorkspaceFocusRecoveryGeneration: UInt64 = 0
-  var displacedPointerFocusRecovery: DisplacedPointerFocusRecovery? {
-    focus.displacedPointerFocusRecovery
-  }
   var lastPointerWindowID: WindowID? { focus.lastPointerWindowID }
-  var pendingPointerFocus: PendingPointerFocus? { focus.pendingPointerFocus }
+  var submittedCommandFocusSlot = SubmittedFocusSlot()
+  var submittedWorkspaceFocusSlot = SubmittedFocusSlot()
+  var submittedPointerFocusRecoverySlot = SubmittedFocusSlot()
   var submittedPointerFocusRequestID: NativeFocusRequestID?
   var submittedPointerFocusTimestamp: TimeInterval?
-  var submittedPointerFocusRecoveryRequestID: NativeFocusRequestID?
-  var submittedPointerFocusRecoveryTimestamp: TimeInterval?
-  var submittedPointerFocusRecoveryGeneration: UInt64?
-  var nextPointerFocusRecoveryGeneration: UInt64 = 0
-  var submittedCommandFocusRequestID: NativeFocusRequestID?
-  var submittedCommandFocusRequestTimestamp: TimeInterval?
-  var submittedCommandFocusRecoveryGeneration: UInt64?
-  var nextCommandFocusRecoveryGeneration: UInt64 = 0
   var lastRawPointerWindowID: WindowID?
   var pointerFocusObservedCount = 0
   var pointerFocusAppliedCount = 0
@@ -337,20 +331,52 @@ final class Daemon {
     }
   }
 
-  func start() {
+  func start(deferWindowManagement: Bool = false) {
+    suppressInitialPermissionPrompts = deferWindowManagement
+    deferringWindowManagementForOnboarding = deferWindowManagement
     installSignalHandlers()
     updateMenuBarAvailability()
     startConfigWatcher()
     installIPCSource()
     DispatchQueue.main.async { [self] in
-      accessibilityPermissionMonitor.start { [weak self] in
-        NavigationActor.enqueue { self?.startWindowManagement() }
+      accessibilityPermissionMonitor.start(prompt: !deferWindowManagement) { [weak self] in
+        NavigationActor.enqueue { self?.handleAccessibilityGranted() }
       }
     }
     if !windowManagementStarted {
-      log("Accessibility permission pending. Grant Defi access in System Settings.")
+      log("\(AccessibilityPermission.displayName) permission pending. Grant Defi access in System Settings.")
     }
     log("running; socket=\(server.url.path)")
+  }
+
+  private func handleAccessibilityGranted() {
+    if deferringWindowManagementForOnboarding {
+      accessibilityGrantedWhileOnboarding = true
+      DispatchQueue.main.async { [menuBar] in menuBar.refreshAccessibilityPermission() }
+      return
+    }
+    startWindowManagement()
+  }
+
+  /// Called when first-launch onboarding closes so open windows glide into columns on screen.
+  func finishOnboarding() {
+    guard deferringWindowManagementForOnboarding else { return }
+    deferringWindowManagementForOnboarding = false
+    if accessibilityGrantedWhileOnboarding || AccessibilityPermission.isTrusted() {
+      startWindowManagement()
+    }
+    suppressInitialPermissionPrompts = false
+  }
+
+  /// Suspends global shortcut registration while Onboarding is open (including when reopened
+  /// from Settings) while keeping InputMonitor and multi-monitor pointer routing active.
+  func setOnboardingVisible(_ visible: Bool) {
+    onboardingVisible = visible
+    guard windowManagementStarted, !shouldShutdown else { return }
+    if visible {
+      handleCheatsheetInput(.dismiss)
+    }
+    hotKeys?.setShortcutsSuspended(visible)
   }
 
   private func startWindowManagement() {
@@ -358,7 +384,10 @@ final class Daemon {
     windowManagementStarted = true
     DispatchQueue.main.async { [menuBar] in menuBar.refreshAccessibilityPermission() }
     // After the Accessibility grant, so the two system prompts never stack.
-    Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
+    // Onboarding explains and offers Screen Recording directly, so avoid an unsolicited prompt during it.
+    if !suppressInitialPermissionPrompts {
+      Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
+    }
     platform.enqueuePresentation { [weak self] platform in
       platform.presentStartObserving(
         { [weak self] in
@@ -499,11 +528,11 @@ final class Daemon {
       && (liveBorderGesture || activelyResizedWindowID != nil)
     let nativeFocusSyncPending = platform.hasPendingNativeFocusEvent
     let pendingCommandFocusInputTimestamp = [
-      pendingAnimatedFocus?.focusInputTimestamp,
-      submittedCommandFocus?.focusInputTimestamp,
-      pendingWorkspaceFocus?.focusInputTimestamp,
-      submittedCommandFocusRequestTimestamp,
-      submittedWorkspaceFocusRequestTimestamp,
+      focus.pendingAnimatedFocus?.focusInputTimestamp,
+      focus.submittedCommandFocus?.focusInputTimestamp,
+      focus.pendingWorkspaceFocus?.focusInputTimestamp,
+      submittedCommandFocusSlot.timestamp,
+      submittedWorkspaceFocusSlot.timestamp,
     ].compactMap { $0 }.max()
     let latestFocusIntentTimestamp = max(
       platform.userInputTracker.snapshot.latestFocusIntent?.timestamp ?? 0,
@@ -515,11 +544,13 @@ final class Daemon {
       pendingCommandFocusInputTimestamp.map {
         latestFocusIntentTimestamp > $0
       } ?? true
-    if liveBorderGesture {
+    // A selection or a scroll bar held down moves no window: it keeps the follow-up rate.
+    let windowGestureLive = liveBorderGesture
+      && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || platform.leftPressMovesWindow)
+    if windowGestureLive {
       setTimerFrequency(min(activeDisplayRefreshRate, 120))
       advanceDragEdgeScroll()
-    }
-    if !liveBorderGesture {
+    } else {
       // Defi's own moves under the overlay would bounce back as notifications mid-motion.
       if frameNotificationsSuspended && !platform.windowProxiesMoving {
         platform.enqueuePresentation { $0.presentSetFrameNotificationsEnabled(true) }
@@ -530,9 +561,9 @@ final class Daemon {
         needsDesktopSync
         || mouseGestureSettlement != nil
         || !pendingDisplaySyncDeadlines.isEmpty
-        || pendingAnimatedFocus != nil
-        || pendingWorkspaceFocus != nil
-        || pendingPointerFocus != nil
+        || focus.pendingAnimatedFocus != nil
+        || focus.pendingWorkspaceFocus != nil
+        || focus.pendingPointerFocus != nil
         || platform.hasPendingFocusWrite
         || platform.hasPendingFrameWrites
         || platform.hasPendingFrameDebt
@@ -540,10 +571,10 @@ final class Daemon {
       // A single stuck slow-app write must not pin the timer at 60 Hz:
       // decay while the pending set is unchanged, reset on any movement.
       if followUpPending {
-        let focusPending = pendingAnimatedFocus != nil || pendingWorkspaceFocus != nil
-          || pendingPointerFocus != nil || platform.hasPendingFocusWrite
+        let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
+          || focus.pendingPointerFocus != nil || platform.hasPendingFocusWrite
         let signature =
-          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(pendingAnimatedFocus != nil)|\(pendingWorkspaceFocus != nil)|\(pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
+          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
         if signature == followUpTickSignature {
           followUpBackoffSteps = min(followUpBackoffSteps + 1, 2)
         } else {

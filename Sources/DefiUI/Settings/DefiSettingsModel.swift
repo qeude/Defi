@@ -54,20 +54,13 @@ public final class DefiSettingsRuntimeStatus {
   public private(set) var lastValidConfig: Config?
   /// Accelerators another app reserves. Their rows read "Held by another app" the next time Settings refreshes.
   public private(set) var heldShortcuts: Set<String> = []
+  var requestedSettingsPage: SettingsPage?
 
   private init() {}
 
-  public func updateHeldShortcuts(_ accelerators: [String]) {
-    heldShortcuts = Set(accelerators)
-  }
-
-  public func updateKeyboardStatus(_ message: String?) {
-    keyboardMessage = message
-  }
-
-  public func updateConfiguration(_ config: Config) {
-    lastValidConfig = config
-  }
+  public func updateHeldShortcuts(_ accelerators: [String]) { heldShortcuts = Set(accelerators) }
+  public func updateKeyboardStatus(_ message: String?) { keyboardMessage = message }
+  public func updateConfiguration(_ config: Config) { lastValidConfig = config }
 }
 
 @MainActor
@@ -94,10 +87,11 @@ public final class DefiSettingsModel {
   public private(set) var displays: [SettingsDisplayOption] = []
   public private(set) var displayNames: [String] = []
   public private(set) var message: String?
-  public private(set) var accessibilityGranted = false
+  public private(set) var accessibilityState: AccessibilityPermissionState = .denied
   public private(set) var launchAtLoginEnabled = false
   public private(set) var launchAtLoginNotice: String?
   public private(set) var screenCaptureAvailable = false
+  public internal(set) var conflictingWindowManagers: [ConflictingWindowManager] = []
   public private(set) var applications: [SettingsApplicationOption] = []
   /// Border colors shown at once and saved at most every 0.2 s: the color panel sends one per mouse move.
   private(set) var pendingBorderColors: [String: String] = [:]
@@ -180,39 +174,44 @@ public final class DefiSettingsModel {
     }
   }
 
+  public func quitConflictingWindowManager(_ manager: ConflictingWindowManager) {
+    _ = ConflictingWindowManager.quit(manager)
+    conflictingWindowManagers.removeAll { $0.id == manager.id }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      self?.refreshSystemStatusInBackground()
+    }
+  }
+
   private struct SystemStatus: Sendable {
-    let accessibility: Bool
+    let accessibility: AccessibilityPermissionState
     let screenCapture: Bool
     let launchAtLogin: SMAppService.Status
+    let conflictingWindowManagers: [ConflictingWindowManager]
   }
 
   private static var lastSystemStatus: SystemStatus?
 
   private nonisolated static func readSystemStatus() -> SystemStatus {
-    SystemStatus(accessibility: AXIsProcessTrusted(), screenCapture: CGPreflightScreenCaptureAccess(),
-      launchAtLogin: SMAppService.mainApp.status)
+    SystemStatus(
+      accessibility: AccessibilityPermission.state(),
+      screenCapture: CGPreflightScreenCaptureAccess(),
+      launchAtLogin: SMAppService.mainApp.status,
+      conflictingWindowManagers: ConflictingWindowManager.running()
+    )
   }
 
   private func apply(_ status: SystemStatus) {
     Self.lastSystemStatus = status
-    accessibilityGranted = status.accessibility
+    accessibilityState = status.accessibility
     screenCaptureAvailable = status.screenCapture
-    switch status.launchAtLogin {
-    case .enabled:
-      launchAtLoginEnabled = true
-      launchAtLoginNotice = nil
-    case .requiresApproval:
-      launchAtLoginEnabled = false
-      launchAtLoginNotice = "Approval required in System Settings"
-    case .notRegistered:
-      launchAtLoginEnabled = false
-      launchAtLoginNotice = nil
-    case .notFound:
-      launchAtLoginEnabled = false
-      launchAtLoginNotice = "Unavailable for this app build"
-    @unknown default:
-      launchAtLoginEnabled = false
-      launchAtLoginNotice = "Unavailable"
+    conflictingWindowManagers = status.conflictingWindowManagers
+    launchAtLoginEnabled = status.launchAtLogin == .enabled
+    launchAtLoginNotice = switch status.launchAtLogin {
+    case .enabled, .notRegistered: nil
+    case .requiresApproval: "Approval required in System Settings"
+    case .notFound: "Unavailable for this app build"
+    @unknown default: "Unavailable"
     }
   }
 
@@ -222,11 +221,8 @@ public final class DefiSettingsModel {
       let defaultAccelerator = inherited.keys.sorted().first { inherited[$0] == command }
       let isOverride = config.keyOverrides[accelerator] != nil
       return SettingsShortcutRow(
-        accelerator: accelerator,
-        command: command,
-        defaultAccelerator: defaultAccelerator,
-        canRestore: isOverride || (defaultAccelerator.map(isDisabledKey) ?? false),
-        isEnabled: true
+        accelerator: accelerator, command: command, defaultAccelerator: defaultAccelerator,
+        canRestore: isOverride || (defaultAccelerator.map(isDisabledKey) ?? false), isEnabled: true
       )
     }
     for accelerator in config.disabledKeys {
@@ -234,11 +230,8 @@ public final class DefiSettingsModel {
         !rows.contains(where: { sameAccelerator($0.accelerator, accelerator) })
       else { continue }
       rows.append(SettingsShortcutRow(
-        accelerator: binding.key,
-        command: binding.value,
-        defaultAccelerator: binding.key,
-        canRestore: true,
-        isEnabled: false
+        accelerator: binding.key, command: binding.value, defaultAccelerator: binding.key,
+        canRestore: true, isEnabled: false
       ))
     }
     return rows.sorted { $0.accelerator < $1.accelerator }
@@ -295,17 +288,10 @@ public final class DefiSettingsModel {
   public func refreshDisplays() {
     displayNames = NSScreen.screens.map(\.localizedName)
     displays = NSScreen.screens.enumerated().compactMap { index, screen in
-      guard
-        let number = screen.deviceDescription[
-          NSDeviceDescriptionKey("NSScreenNumber")
-        ] as? NSNumber,
+      guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
         let stableID = stableDisplayIdentifier(CGDirectDisplayID(number.uint32Value))
       else { return nil }
-      return SettingsDisplayOption(
-        id: stableID,
-        label: "Display \(index + 1) · \(screen.localizedName)",
-        position: index + 1
-      )
+      return SettingsDisplayOption(id: stableID, label: "Display \(index + 1) · \(screen.localizedName)", position: index + 1)
     }
   }
 
@@ -324,6 +310,11 @@ public final class DefiSettingsModel {
       let applications = await Task.detached { readApplications(running: running) }.value
       if generation == applicationsGeneration { self.applications = applications }
     }
+  }
+
+  func resetBorderColor(_ key: String) {
+    pendingBorderColors[key] = nil
+    reset(table: "decorations.borders", key: key)
   }
 
   func setBorderColor(_ key: String, hex: String) {
@@ -421,12 +412,30 @@ public final class DefiSettingsModel {
     return "layout.monitors.\(LosslessTOMLDocument.quotedKey(key))"
   }
 
+  private static let monitorLayoutKeys = [
+    "default_column_width", "preset_column_widths",
+    "outer_top_gap", "outer_right_gap", "outer_bottom_gap", "outer_left_gap",
+  ]
+
+  private func monitorLayoutHasOverride(_ override: MonitorLayoutConfig, key: String) -> Bool {
+    switch key {
+    case "default_column_width": override.defaultColumnWidth != nil
+    case "preset_column_widths": override.presetColumnWidths != nil
+    case "outer_top_gap": override.outerTopGap != nil
+    case "outer_right_gap": override.outerRightGap != nil
+    case "outer_bottom_gap": override.outerBottomGap != nil
+    case "outer_left_gap": override.outerLeftGap != nil
+    default: false
+    }
+  }
+
   /// Sets one override key; clearing the last one removes the display's table.
   public func setMonitorLayout(_ name: String, key: String, value: String?) {
     let table = monitorLayoutTable(name)
     let override = monitorLayout(name) ?? MonitorLayoutConfig()
-    let othersSet = key == "default_column_width"
-      ? override.presetColumnWidths != nil : override.defaultColumnWidth != nil
+    let othersSet = Self.monitorLayoutKeys.contains {
+      $0 != key && monitorLayoutHasOverride(override, key: $0)
+    }
     save([value == nil && !othersSet ? .removeTable(table) : .set(table: table, key: key, value: value)])
   }
 
@@ -519,17 +528,22 @@ public final class DefiSettingsModel {
     set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons))
   }
 
-  public func renameWorkspace(_ oldName: String, to rawName: String) {
+  private func validatedNewWorkspaceName(_ rawName: String, unchangedFrom oldName: String? = nil) -> String? {
     let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty, name != oldName else { return }
+    guard !name.isEmpty, name != oldName else { return nil }
     guard !config.workspaces.names.contains(name) else {
       message = "A workspace named ‘\(name)’ already exists."
-      return
+      return nil
     }
     guard name.allSatisfy({ !$0.isWhitespace }), !name.hasPrefix(WorkspaceID.dynamicPrefix) else {
       message = "Workspace names cannot contain spaces or use Defi’s reserved prefix."
-      return
+      return nil
     }
+    return name
+  }
+
+  public func renameWorkspace(_ oldName: String, to rawName: String) {
+    guard let name = validatedNewWorkspaceName(rawName, unchangedFrom: oldName) else { return }
     var names = config.workspaces.names
     guard let index = names.firstIndex(of: oldName) else { return }
     names[index] = name
@@ -542,7 +556,7 @@ public final class DefiSettingsModel {
     var operations: [SettingsTOMLOperation] = [
       .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
       .set(table: "workspaces", key: "names", value: tomlStrings(names)),
-      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlStringMap(ids)),
+      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlMonitorIDMap(ids)),
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
     ]
     if config.workspaces.defaultName == oldName {
@@ -568,24 +582,60 @@ public final class DefiSettingsModel {
     set(table: "workspaces", key: "names", value: tomlStrings(names))
   }
 
-  public func setWorkspaceMonitor(_ name: String, identifier: String) {
+  public func workspaceMonitorIDs(_ name: String) -> [String] {
+    config.workspaces.monitorIDs[name] ?? []
+  }
+
+  public func addWorkspaceDisplay(_ name: String, identifier: String) {
+    guard !identifier.isEmpty else { return }
     var monitorIDs = config.workspaces.monitorIDs
+    var identifiers = monitorIDs[name] ?? []
+    guard !identifiers.contains(identifier) else { return }
     var positions = config.workspaces.monitors
-    if identifier.isEmpty {
-      monitorIDs.removeValue(forKey: name)
-      positions.removeValue(forKey: name)
-    } else if identifier.hasPrefix("legacy-position:"),
-      let position = Int(identifier.dropFirst("legacy-position:".count)), position > 0
-    {
-      positions[name] = position
+    positions.removeValue(forKey: name)
+    identifiers.append(identifier)
+    monitorIDs[name] = identifiers
+    save([
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
+      .set(
+        table: "workspaces", key: "monitors",
+        value: positions.isEmpty ? nil : tomlIntMap(positions)),
+    ])
+  }
+
+  public func removeWorkspaceDisplay(_ name: String, identifier: String) {
+    var monitorIDs = config.workspaces.monitorIDs
+    guard var identifiers = monitorIDs[name],
+      let index = identifiers.firstIndex(of: identifier)
+    else { return }
+    identifiers.remove(at: index)
+    if identifiers.isEmpty {
       monitorIDs.removeValue(forKey: name)
     } else {
-      monitorIDs[name] = identifier
-      positions.removeValue(forKey: name)
+      monitorIDs[name] = identifiers
     }
     save([
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
+    ])
+  }
+
+  public func moveWorkspaceDisplays(_ name: String, fromOffsets source: IndexSet, toOffset destination: Int) {
+    var monitorIDs = config.workspaces.monitorIDs
+    guard let current = monitorIDs[name] else { return }
+    let moved = source.filter(current.indices.contains).map { current[$0] }
+    var identifiers = current.filter { !moved.contains($0) }
+    let insertion = destination - source.filter { $0 < destination }.count
+    identifiers.insert(contentsOf: moved, at: min(max(insertion, 0), identifiers.count))
+    guard identifiers != current else { return }
+    monitorIDs[name] = identifiers
+    save([
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
     ])
   }
 
@@ -600,46 +650,38 @@ public final class DefiSettingsModel {
     }
     save([
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
     ])
-  }
-
-  public func workspaceMonitorSelection(_ name: String) -> String {
-    if let identifier = config.workspaces.monitorIDs[name] { return identifier }
-    if let position = config.workspaces.monitors[name] { return "legacy-position:\(position)" }
-    return ""
   }
 
   public func workspaceMonitorPosition(_ name: String) -> Int? {
     config.workspaces.monitors[name]
   }
 
-  public func disconnectedMonitorOption(for name: String) -> SettingsDisplayOption? {
-    let selection = workspaceMonitorSelection(name)
-    guard !selection.isEmpty, !selection.hasPrefix("legacy-position:"),
-      !displays.contains(where: { $0.id == selection })
-    else { return nil }
-    return SettingsDisplayOption(
-      id: selection,
-      label: "Disconnected display · \(selection.prefix(8))…",
-      position: 0
-    )
+  public func isDisplayConnected(_ identifier: String) -> Bool {
+    displays.contains { $0.id == identifier }
+  }
+
+  /// The first connected listed display; a manual move may place the workspace elsewhere for the session.
+  public func workspaceActiveDisplayID(_ name: String) -> String? {
+    workspaceMonitorIDs(name).first(where: isDisplayConnected)
+  }
+
+  public func workspaceDisplayLabel(_ identifier: String) -> String {
+    displays.first(where: { $0.id == identifier })?.label ?? "Disconnected display"
+  }
+
+  public func workspaceDisplaySummary(_ name: String) -> String {
+    if let position = workspaceMonitorPosition(name) { return "Display position \(position)" }
+    if workspaceMonitorIDs(name).isEmpty { return "Automatic" }
+    return workspaceActiveDisplayID(name).map(workspaceDisplayLabel) ?? "Not connected"
   }
 
   public func addWorkspace(_ rawName: String) {
-    let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { return }
-    guard name.allSatisfy({ !$0.isWhitespace }), !name.hasPrefix(WorkspaceID.dynamicPrefix) else {
-      message = "Workspace names cannot contain spaces or use Defi’s reserved prefix."
-      return
-    }
-    var names = config.workspaces.names
-    guard !names.contains(name) else {
-      message = "A workspace named ‘\(name)’ already exists."
-      return
-    }
-    names.append(name)
-    set(table: "workspaces", key: "names", value: tomlStrings(names))
+    guard let name = validatedNewWorkspaceName(rawName) else { return }
+    set(table: "workspaces", key: "names", value: tomlStrings(config.workspaces.names + [name]))
   }
 
   public func removeWorkspace(_ name: String, clearingRuleAssignments: Bool = false) {
@@ -668,7 +710,7 @@ public final class DefiSettingsModel {
       .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
       .set(table: "workspaces", key: "names", value: tomlStrings(names)),
       .set(table: "workspaces", key: "default", value: nextDefault.map(tomlString)),
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
+      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
     ]
     for (index, rule) in config.rules.enumerated().reversed() where rule.workspace == name {
@@ -684,37 +726,8 @@ public final class DefiSettingsModel {
   }
 
   public func moveShortcut(_ row: SettingsShortcutRow, to rawAccelerator: String) {
-    let proposed = rawAccelerator.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let accelerator =
-      normalizedAccelerator(proposed, aliases: config.modifierAliases) ?? proposed
-    guard !accelerator.isEmpty, !sameAccelerator(accelerator, row.accelerator) else { return }
-    if let conflict = config.keys.first(where: { sameAccelerator($0.key, accelerator) })?.value
-      ?? chordConflict(accelerator, excluding: row.accelerator)
-    {
-      guard conflict != row.command else { return }
-      message = "This shortcut is already used by ‘\(conflict)’. Choose another combination."
-      return
-    }
-    var disabled = config.disabledKeys
-    if inheritedBindings[row.accelerator] == row.command {
-      disabled.append(row.accelerator)
-    }
-    let restoresDefault = inheritedBindings.contains {
-      sameAccelerator($0.key, accelerator) && $0.value == row.command
-    }
-    if restoresDefault {
-      disabled.removeAll { sameAccelerator($0, accelerator) }
-    }
-    var operations = [SettingsTOMLOperation.set(table: "keys", key: row.accelerator, value: nil)]
-    operations.append(.set(
-      table: "keys", key: accelerator,
-      value: restoresDefault ? nil : tomlString(row.command)
-    ))
-    operations.append(.set(
-      table: "", key: "disabled_keys",
-      value: disabled.isEmpty ? nil : tomlStrings(Array(Set(disabled)).sorted())
-    ))
-    save(operations)
+    let accelerator = rawAccelerator.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !accelerator.isEmpty { saveShortcut(row, accelerator: accelerator, command: row.command) }
   }
 
   public func saveShortcut(_ row: SettingsShortcutRow?, accelerator rawAccelerator: String, command rawCommand: String) {
@@ -743,10 +756,7 @@ public final class DefiSettingsModel {
       operations.append(.set(table: "keys", key: accelerator, value: tomlString(command)))
       disabled.removeAll { sameAccelerator($0, accelerator) }
     }
-    operations.append(.set(
-      table: "", key: "disabled_keys",
-      value: disabled.isEmpty ? nil : tomlStrings(Array(Set(disabled)).sorted())
-    ))
+    operations.append(disabledKeysOperation(disabled))
     save(operations)
   }
 
@@ -755,10 +765,7 @@ public final class DefiSettingsModel {
     if inheritedBindings.contains(where: { sameAccelerator($0.key, row.accelerator) && $0.value == row.command }) {
       disabled.append(row.accelerator)
     }
-    save([
-      .set(table: "keys", key: row.accelerator, value: nil),
-      .set(table: "", key: "disabled_keys", value: disabled.isEmpty ? nil : tomlStrings(Array(Set(disabled)).sorted())),
-    ])
+    save([.set(table: "keys", key: row.accelerator, value: nil), disabledKeysOperation(disabled)])
   }
 
   public func restoreShortcut(_ row: SettingsShortcutRow) {
@@ -766,10 +773,11 @@ public final class DefiSettingsModel {
     if let defaultAccelerator = row.defaultAccelerator {
       disabled.removeAll { sameAccelerator($0, defaultAccelerator) }
     }
-    save([
-      .set(table: "keys", key: row.accelerator, value: nil),
-      .set(table: "", key: "disabled_keys", value: disabled.isEmpty ? nil : tomlStrings(Array(Set(disabled)).sorted())),
-    ])
+    save([.set(table: "keys", key: row.accelerator, value: nil), disabledKeysOperation(disabled)])
+  }
+
+  private func disabledKeysOperation(_ disabled: [String]) -> SettingsTOMLOperation {
+    .set(table: "", key: "disabled_keys", value: disabled.isEmpty ? nil : tomlStrings(Array(Set(disabled)).sorted()))
   }
 
   public func setLaunchAtLogin(_ enabled: Bool) {
@@ -817,30 +825,19 @@ public final class DefiSettingsModel {
     }
   }
 
-  public func openAccessibilitySettings() {
-    openDefiAccessibilitySettings()
-  }
-
-  public func openScreenRecordingSettings() {
-    openDefiScreenRecordingSettings()
-  }
+  public func openAccessibilitySettings() { openDefiAccessibilitySettings() }
+  public func openScreenRecordingSettings() { openDefiScreenRecordingSettings() }
 
   public func openDocumentation() {
-    guard let url = URL(string: "https://github.com/qeude/Defi/blob/main/CONFIGURATION.md") else {
-      return
+    if let url = URL(string: "https://github.com/qeude/Defi/blob/main/CONFIGURATION.md") {
+      NSWorkspace.shared.open(url)
     }
-    NSWorkspace.shared.open(url)
   }
 
   public func dismissMessage() { message = nil }
   public func presentMessage(_ message: String) { self.message = message }
 
-  private var inheritedBindings: [String: String] {
-    Config(
-      workspaces: config.workspaces,
-      mod: config.mod
-    ).keys
-  }
+  private var inheritedBindings: [String: String] { Config(workspaces: config.workspaces, mod: config.mod).keys }
 
   private func isDisabledKey(_ accelerator: String) -> Bool {
     config.disabledKeys.contains { sameAccelerator($0, accelerator) }
@@ -871,59 +868,35 @@ public final class DefiSettingsModel {
       || rule.pin != nil
   }
 
+  private func ruleFieldValues(_ rule: Rule, omitFalseFlags: Bool = false) -> [(String, String?)] {
+    let flag: (Bool) -> String? = { $0 ? "true" : (omitFalseFlags ? nil : "false") }
+    return [
+      ("app_id", rule.appID.map(tomlString)),
+      ("title", rule.title.map(tomlString)),
+      ("title_regex", rule.titleRegex.map(tomlString)),
+      ("role", rule.role.map(tomlString)),
+      ("subrole", rule.subrole.map(tomlString)),
+      ("workspace", rule.workspace.map(tomlString)),
+      ("monitor", rule.monitor.map(tomlString)),
+      ("window", rule.window.map { tomlString($0.rawValue) }),
+      ("pin", rule.pin.map { tomlString($0.rawValue) }),
+      ("open_focused", rule.openFocused.map { String($0) }),
+      ("follow_focus", flag(rule.followFocus)),
+      ("intrinsic_size", flag(rule.intrinsicSize)),
+      ("include_initial_width_in_cycle", flag(rule.includeInitialWidthInCycle)),
+      ("initial_column_width", rule.initialColumnWidth.map { String($0) }),
+    ]
+  }
+
   private func ruleOperations(_ rule: Rule, at index: Int) -> [SettingsTOMLOperation] {
     guard config.rules.indices.contains(index) else { return [] }
-    let original = config.rules[index]
-    var changes: [SettingsTOMLOperation] = []
-    func add(_ key: String, _ old: String?, _ new: String?) {
-      guard old != new else { return }
-      changes.append(.set(table: "rules", key: key, value: new.map(tomlString), occurrence: index))
+    return zip(ruleFieldValues(config.rules[index]), ruleFieldValues(rule)).compactMap { old, new in
+      old.1 == new.1 ? nil : .set(table: "rules", key: new.0, value: new.1, occurrence: index)
     }
-    add("app_id", original.appID, rule.appID)
-    add("title", original.title, rule.title)
-    add("title_regex", original.titleRegex, rule.titleRegex)
-    add("role", original.role, rule.role)
-    add("workspace", original.workspace, rule.workspace)
-    add("monitor", original.monitor, rule.monitor)
-    add("window", original.window?.rawValue, rule.window?.rawValue)
-    add("pin", original.pin?.rawValue, rule.pin?.rawValue)
-    func addBool(_ key: String, _ old: Bool, _ new: Bool) {
-      guard old != new else { return }
-      changes.append(.set(table: "rules", key: key, value: new ? "true" : "false", occurrence: index))
-    }
-    addBool("follow_focus", original.followFocus, rule.followFocus)
-    addBool("intrinsic_size", original.intrinsicSize, rule.intrinsicSize)
-    if original.openFocused != rule.openFocused {
-      changes.append(.set(
-        table: "rules", key: "open_focused", value: rule.openFocused.map { String($0) }, occurrence: index))
-    }
-    if original.initialColumnWidth != rule.initialColumnWidth {
-      let width = rule.initialColumnWidth.map { String($0) }
-      changes.append(SettingsTOMLOperation.set(
-        table: "rules", key: "initial_column_width", value: width, occurrence: index))
-    }
-    addBool("include_initial_width_in_cycle", original.includeInitialWidthInCycle, rule.includeInitialWidthInCycle)
-    return changes
   }
 
   private func ruleValues(_ rule: Rule) -> [(String, String)] {
-    var values: [(String, String)] = []
-    for (key, value) in [
-      ("app_id", rule.appID), ("title", rule.title), ("title_regex", rule.titleRegex), ("role", rule.role),
-      ("workspace", rule.workspace), ("monitor", rule.monitor), ("window", rule.window?.rawValue),
-      ("pin", rule.pin?.rawValue),
-    ] {
-      if let value { values.append((key, tomlString(value))) }
-    }
-    if let openFocused = rule.openFocused { values.append(("open_focused", String(openFocused))) }
-    for (key, enabled) in [
-      ("follow_focus", rule.followFocus), ("intrinsic_size", rule.intrinsicSize),
-      ("include_initial_width_in_cycle", rule.includeInitialWidthInCycle),
-    ] where enabled {
-      values.append((key, "true"))
-    }
-    if let width = rule.initialColumnWidth { values.append(("initial_column_width", String(width))) }
-    return values
+    ruleFieldValues(rule, omitFalseFlags: true).compactMap { key, value in value.map { (key, $0) } }
   }
 
   private func commandByRenamingWorkspace(_ command: String, from oldName: String, to newName: String) -> String? {
@@ -1043,6 +1016,15 @@ func tomlStringMap(_ values: [String: String]) -> String {
   "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(tomlString(values[$0]!))" }.joined(separator: ", ")) }"
 }
 
+func tomlMonitorIDMap(_ values: [String: [String]]) -> String {
+  let entries = values.keys.sorted().map { key -> String in
+    let identifiers = values[key]!
+    let rendered = identifiers.count == 1 ? tomlString(identifiers[0]) : tomlStrings(identifiers)
+    return "\(tomlString(key)) = \(rendered)"
+  }
+  return "{ \(entries.joined(separator: ", ")) }"
+}
+
 func tomlIntMap(_ values: [String: Int]) -> String {
   "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(values[$0]!)" }.joined(separator: ", ")) }"
 }
@@ -1069,10 +1051,8 @@ private func readApplications(
   var values: [String: SettingsApplicationOption] = [:]
   for application in running {
     values[application.identifier] = SettingsApplicationOption(
-      id: application.identifier,
-      bundleIdentifier: application.identifier,
-      name: application.name,
-      path: application.path,
+      id: application.identifier, bundleIdentifier: application.identifier,
+      name: application.name, path: application.path,
       openWindowCount: counts[application.processID, default: 0]
     )
   }
@@ -1081,14 +1061,10 @@ private func readApplications(
       values[identifier] == nil
     else { continue }
     let info = bundle.localizedInfoDictionary ?? bundle.infoDictionary ?? [:]
+    let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String
+      ?? url.deletingPathExtension().lastPathComponent
     values[identifier] = SettingsApplicationOption(
-      id: identifier,
-      bundleIdentifier: identifier,
-      name: info["CFBundleDisplayName"] as? String
-        ?? info["CFBundleName"] as? String
-        ?? url.deletingPathExtension().lastPathComponent,
-      path: url.path,
-      openWindowCount: 0
+      id: identifier, bundleIdentifier: identifier, name: name, path: url.path, openWindowCount: 0
     )
   }
   return values.values.sorted {
@@ -1135,6 +1111,15 @@ public enum ScreenEdge: CaseIterable, Sendable {
   }
 
   func override(in layout: LayoutConfig) -> Double? {
+    switch self {
+    case .top: layout.outerTopGap
+    case .right: layout.outerRightGap
+    case .bottom: layout.outerBottomGap
+    case .left: layout.outerLeftGap
+    }
+  }
+
+  func override(in layout: MonitorLayoutConfig) -> Double? {
     switch self {
     case .top: layout.outerTopGap
     case .right: layout.outerRightGap

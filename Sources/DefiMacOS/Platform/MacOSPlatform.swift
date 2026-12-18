@@ -29,6 +29,11 @@ public struct WindowProxyMonitor: Equatable, Sendable {
 
 @NavigationActor
 public final class MacOSPlatform {
+  /// Optional in-process OS boundary for headless daemon tests.
+  package var simulatedBackend: (any SimulatedPlatformBackend)? {
+    didSet { suppressesPresentation.store(simulatedBackend != nil, ordering: .relaxed) }
+  }
+  nonisolated let suppressesPresentation = Atomic<Bool>(false)
   public var windowProxiesEnabled = false {
     didSet { RibbonProxyPresenter.enabled = windowProxiesEnabled }
   }
@@ -36,10 +41,21 @@ public final class MacOSPlatform {
   public var windowProxySpring = AnimationConfig() {
     didSet { if oldValue != windowProxySpring { RibbonProxyStore.shared.spring = windowProxySpring } }
   }
+  /// `input.haptics`: a mouse resize taps the trackpad as the window meets its width limit.
+  public var windowProxyHaptics = false
   public var windowProxyMonitors: [WindowProxyMonitor] = []
   /// Windows the layout floats, including those floated by command, which the snapshot cannot see.
   public var layoutFloatingWindowIDs: Set<WindowID> = [] {
     didSet { RibbonProxyPresenter.floatingWindowIDs = layoutFloatingWindowIDs }
+  }
+  /// The tab indicators of the active workspaces, keyed by their selected tab, which the overlay
+  /// draws beside that tab while it moves.
+  public var tabIndicators: [WindowID: TabIndicator] = [:] {
+    didSet { RibbonProxyPresenter.tabIndicators = tabIndicators }
+  }
+  /// Each of those tabs' process, whose icon the overlay draws on the rail.
+  public var tabProcessIDs: [WindowID: Int32] = [:] {
+    didSet { RibbonProxyPresenter.tabProcessIDs = tabProcessIDs }
   }
   /// Scratchpad windows, which slide in from above the screen as they show and back up as they park.
   public var scratchpadWindowIDs: Set<WindowID> = []
@@ -60,10 +76,16 @@ public final class MacOSPlatform {
   /// The overlay holds the pointer's window (a carry or a stretch).
   public var windowProxyCarrying: Bool { RibbonProxyPresenter.isCarrying }
   public var windowProxyStretching: Bool { RibbonProxyPointerTrack.shared.isStretching }
+  /// The pointer the held window last followed (global top-left coordinates), with the time of
+  /// the refresh that showed it; nil while no window is held.
+  public var windowProxyPointer: (x: Double, y: Double, time: Double)? {
+    RibbonProxyPointerTrack.shared.latestPointer.map { (Double($0.point.x), Double($0.point.y), $0.time) }
+  }
   /// The window's frame now, from the WindowServer: desktop reads wait while the
   /// overlay draws, so a snapshot can still hold an older frame.
   public func windowServerFrame(_ windowID: WindowID) -> Rect? {
-    ribbonProxyNativeFrames([windowID])[windowID]
+    if let simulatedBackend { return simulatedBackend.windowServerFrame(windowID) }
+    return ribbonProxyNativeFrames([windowID])[windowID]
   }
   /// Marks where a drop at the pointer would land, on the overlay only. `frames` place every
   /// window on every display as the strip stands without the held one, which keeps its
@@ -74,15 +96,24 @@ public final class MacOSPlatform {
     _ frames: [WindowID: Rect], heldWindowID: WindowID, rejectedFrame: Rect?, hint: Rect? = nil,
     scroll: (shift: Double, windowIDs: Set<WindowID>)? = nil
   ) {
+    if let simulatedBackend {
+      simulatedBackend.presentWindowProxyPreview(
+        frames, heldWindowID: heldWindowID, rejectedFrame: rejectedFrame, hint: hint)
+      return
+    }
     guard windowProxiesEnabled else { return }
     windowProxyPreview = (frames, heldWindowID, rejectedFrame, hint)
     hostWindowProxyPreview()
     presentPendingWindowProxyPreview(scroll: scroll)
   }
   /// The pointer let go: the next drag starts without a preview.
-  public func endWindowProxyPreview() { windowProxyPreview = nil }
+  public func endWindowProxyPreview() {
+    simulatedBackend?.endWindowProxyPreview()
+    windowProxyPreview = nil
+  }
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
+  public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
   /// A light trackpad tap as a dragged window's drop slot moves, for a trackpad drag
   /// only: macOS plays it on a Force Touch trackpad even while a mouse drags.
   public func playDropSlotHaptic() {
@@ -92,10 +123,23 @@ public final class MacOSPlatform {
     DispatchQueue.main.async { playAlignmentHaptic() }
   }
   /// Taps the trackpad each time the column, or workspace, that releasing scroll gesture `id`
-  /// at a travel would land on changes. `landing` runs on the main queue.
-  public func beginScrollPanDetents(_ id: UInt64, landing: @escaping @Sendable (Double) -> Int?) {
+  /// at a travel would land on changes, and optionally reports live travel on the main actor.
+  public func beginScrollPanDetents(
+    _ id: UInt64,
+    haptics: Bool = true,
+    strongHaptics: Bool = false,
+    landing: @escaping @Sendable (Double) -> Int?,
+    onTravel: (@MainActor @Sendable (Double) -> Void)? = nil
+  ) {
+    if let simulatedBackend {
+      simulatedBackend.beginScrollPanDetents(id, landing: landing)
+      return
+    }
     let coordinator = frameCoordinator
-    ScrollPanDetents.shared.begin(id, landing: landing) { coordinator.recordTrace($0) }
+    ScrollPanDetents.shared.begin(
+      id, haptics: haptics, strongHaptics: strongHaptics,
+      landing: landing, onTravel: onTravel
+    ) { coordinator.recordTrace($0) }
   }
   private var windowProxyPreview: (frames: [WindowID: Rect], heldWindowID: WindowID, rejectedFrame: Rect?, hint: Rect?)?
   private var windowProxyHostRetryAt: TimeInterval = 0
@@ -138,6 +182,7 @@ public final class MacOSPlatform {
   /// Hands a tiled window dragged by the pointer to the overlay: its proxy follows the
   /// pointer over every window drawn where it is now.
   public func carryWindowProxy(_ windowID: WindowID, stretches: Bool) {
+    leftPressMovesWindowFlag.store(true, ordering: .relaxed)
     if RibbonProxyPresenter.isCarrying {
       if hostWindowProxyPreview() { presentPendingWindowProxyPreview() }
       return
@@ -155,6 +200,7 @@ public final class MacOSPlatform {
     let maximumWidth = window?.maximumTiledWidth ?? .infinity
     let minimumWidth = min(max(window?.minimumTiledWidth ?? 0, 240), maximumWidth)
     presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth,
+      haptics: windowProxyHaptics && leftDragFromTrackpad.load(ordering: .relaxed),
       windows: windowProxyCarryWindows(monitor), viewport: monitor.viewport,
       slot: previousLogicalRibbonFrames[windowID], generation: frameSubmissionGeneration)
     // A drag event arrives every frame: a refused carry waits instead of re-reading the
@@ -186,7 +232,7 @@ public final class MacOSPlatform {
     else { return nil }
     // A fullscreen Space hides the strip: the swipe acts on release, as a key press, and
     // macOS's own Space switch is its only motion.
-    guard vertical || monitor.windowIDs.isDisjoint(
+    guard monitor.windowIDs.isDisjoint(
       with: activeNativeFullscreenWindowIDs.subtracting(returnedNativeFullscreenWindowIDs)) else { return nil }
     scrollPanDisplay = display
     let windows = windowProxyCarryWindows(monitor).filter { neighbors[$0.id] == nil }
@@ -201,6 +247,10 @@ public final class MacOSPlatform {
 
   /// The gesture released: the next animated layout settles the strip from where it is drawn.
   public func endScrollPan(velocity: Double, vertical: Bool) {
+    if let simulatedBackend {
+      simulatedBackend.endScrollPan()
+      return
+    }
     ScrollPanDetents.shared.end()
     scrollPanDisplay.map { RibbonProxyPresenter.on($0).endPan(velocity: velocity, vertical: vertical) }
     scrollPanDisplay = nil
@@ -208,6 +258,10 @@ public final class MacOSPlatform {
 
   /// The gesture gave way to something else: the windows show where they really are.
   public func cancelScrollPan() {
+    if let simulatedBackend {
+      simulatedBackend.endScrollPan()
+      return
+    }
     ScrollPanDetents.shared.end()
     scrollPanDisplay.map { RibbonProxyPresenter.on($0).cancel("scroll-pan") }
     scrollPanDisplay = nil
@@ -226,6 +280,7 @@ public final class MacOSPlatform {
         && ((frame.x - 8)...(frame.x + 3) ~= Double(pointer.x)
           || (frame.x + frame.width - 3)...(frame.x + frame.width + 8) ~= Double(pointer.x))
       pressedWindow = (windowID, frame, onSideEdge ? Double(pointer.x) : nil)
+      if onSideEdge { leftPressMovesWindowFlag.store(true, ordering: .relaxed) }
       return
     }
     guard let (pressedID, start, edgePointerX) = pressedWindow, pressedID == windowID else { return }
@@ -288,7 +343,8 @@ public final class MacOSPlatform {
       let scale = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.scale ?? 2
       let selected = id == desiredSelectedWindowID
       let accent = RibbonProxyPresenter.borderStyle?.activeColor ?? 0
-      let key = "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)"
+      let key =
+        "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)"
       let image = nativeFullscreenPictures[id].flatMap { $0.key == key ? $0.image : nil }
         ?? nativeFullscreenPlaceholderImage(appID: window.appID, title: window.title,
           size: CGSize(width: to.width, height: to.height), scale: scale, selected: selected, accentColor: accent)
@@ -323,6 +379,16 @@ public final class MacOSPlatform {
 
   nonisolated public func accessibilityTrusted(prompt: Bool) -> Bool {
     return snapshotEngine.accessibilityTrusted(prompt: prompt)
+  }
+
+  /// For `status`: the last answer, asked again off the navigation actor for the next call.
+  nonisolated public var accessibilityStateForStatus: AccessibilityPermissionState {
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      self?.statusAccessibilityState.store(AccessibilityPermission.state().rawValue, ordering: .relaxed)
+    }
+    return AccessibilityPermissionState(
+      rawValue: statusAccessibilityState.load(ordering: .relaxed)
+    ) ?? .denied
   }
 
   @MainActor public func snapshot(config: Config) -> DesktopSnapshot {
@@ -387,101 +453,40 @@ public final class MacOSPlatform {
       forceApplicationInventoryRefresh: forceApplicationInventoryRefresh
     )
   }
-  nonisolated var elements: [WindowID: AXUIElement] {
-    get { snapshotEngine.elements }
-    set { snapshotEngine.elements = newValue }
-  }
-  nonisolated var processIDs: [WindowID: pid_t] {
-    get { snapshotEngine.processIDs }
-    set { snapshotEngine.processIDs = newValue }
-  }
-  nonisolated var transientOwnerWindowIDs: [WindowID: WindowID] {
-    get { snapshotEngine.transientOwnerWindowIDs }
-    set { snapshotEngine.transientOwnerWindowIDs = newValue }
-  }
-  nonisolated var transientOwnerResolutionAttempts: [WindowID: Int] {
-    get { snapshotEngine.transientOwnerResolutionAttempts }
-    set { snapshotEngine.transientOwnerResolutionAttempts = newValue }
-  }
-  nonisolated var transientOwnerResolutionRetryAfter: [WindowID: TimeInterval] {
-    get { snapshotEngine.transientOwnerResolutionRetryAfter }
-    set { snapshotEngine.transientOwnerResolutionRetryAfter = newValue }
-  }
-  nonisolated var floatingWindowIDs: Set<WindowID> {
-    get { snapshotEngine.floatingWindowIDs }
-    set { snapshotEngine.floatingWindowIDs = newValue }
-  }
-  nonisolated var applications: [pid_t: AXUIElement] {
-    get { snapshotEngine.applications }
-    set { snapshotEngine.applications = newValue }
-  }
-  nonisolated var applicationIDsByProcess: [pid_t: String] {
-    get { snapshotEngine.applicationIDsByProcess }
-    set { snapshotEngine.applicationIDsByProcess = newValue }
-  }
-  nonisolated var applicationWindowCounts: [pid_t: Int] {
-    get { snapshotEngine.applicationWindowCounts }
-    set { snapshotEngine.applicationWindowCounts = newValue }
-  }
-  nonisolated var enhancedUIByProcess: [pid_t: Bool] {
-    get { snapshotEngine.enhancedUIByProcess }
-    set { snapshotEngine.enhancedUIByProcess = newValue }
-  }
-  nonisolated var multipleAttributeReadsSupportedByProcess: [pid_t: Bool] {
-    get { snapshotEngine.multipleAttributeReadsSupportedByProcess }
-    set { snapshotEngine.multipleAttributeReadsSupportedByProcess = newValue }
-  }
-  nonisolated var failedBatchedWindowAttributeReadsByElement: [AXWindowElementIdentity: Int] {
-    get { snapshotEngine.failedBatchedWindowAttributeReadsByElement }
-    set { snapshotEngine.failedBatchedWindowAttributeReadsByElement = newValue }
-  }
-  nonisolated var batchedWindowAttributeReadCount: Int {
-    get { snapshotEngine.batchedWindowAttributeReadCount }
-    set { snapshotEngine.batchedWindowAttributeReadCount = newValue }
-  }
-  nonisolated var fallbackWindowAttributeReadCount: Int {
-    get { snapshotEngine.fallbackWindowAttributeReadCount }
-    set { snapshotEngine.fallbackWindowAttributeReadCount = newValue }
-  }
-  nonisolated var windowManagementCapabilities: [WindowID: WindowManagementCapabilities] {
-    get { snapshotEngine.windowManagementCapabilities }
-    set { snapshotEngine.windowManagementCapabilities = newValue }
-  }
-  nonisolated var windowManagementMetadataReadCount: Int {
-    get { snapshotEngine.windowManagementMetadataReadCount }
-    set { snapshotEngine.windowManagementMetadataReadCount = newValue }
-  }
-  nonisolated var windowManagementMetadataReuseCount: Int {
-    get { snapshotEngine.windowManagementMetadataReuseCount }
-    set { snapshotEngine.windowManagementMetadataReuseCount = newValue }
-  }
+  nonisolated var elements: [WindowID: AXUIElement] { get { snapshotEngine.elements } set { snapshotEngine.elements = newValue } }
+  nonisolated var processIDs: [WindowID: pid_t] { get { snapshotEngine.processIDs } set { snapshotEngine.processIDs = newValue } }
+  nonisolated var transientOwnerWindowIDs: [WindowID: WindowID] { get { snapshotEngine.transientOwnerWindowIDs } set { snapshotEngine.transientOwnerWindowIDs = newValue } }
+  nonisolated var transientOwnerResolutionAttempts: [WindowID: Int] { get { snapshotEngine.transientOwnerResolutionAttempts } set { snapshotEngine.transientOwnerResolutionAttempts = newValue } }
+  nonisolated var transientOwnerResolutionRetryAfter: [WindowID: TimeInterval] { get { snapshotEngine.transientOwnerResolutionRetryAfter } set { snapshotEngine.transientOwnerResolutionRetryAfter = newValue } }
+  nonisolated var floatingWindowIDs: Set<WindowID> { get { snapshotEngine.floatingWindowIDs } set { snapshotEngine.floatingWindowIDs = newValue } }
+  nonisolated var applications: [pid_t: AXUIElement] { get { snapshotEngine.applications } set { snapshotEngine.applications = newValue } }
+  nonisolated var applicationIDsByProcess: [pid_t: String] { get { snapshotEngine.applicationIDsByProcess } set { snapshotEngine.applicationIDsByProcess = newValue } }
+  nonisolated var applicationWindowCounts: [pid_t: Int] { get { snapshotEngine.applicationWindowCounts } set { snapshotEngine.applicationWindowCounts = newValue } }
+  nonisolated var enhancedUIByProcess: [pid_t: Bool] { get { snapshotEngine.enhancedUIByProcess } set { snapshotEngine.enhancedUIByProcess = newValue } }
+  nonisolated var multipleAttributeReadsSupportedByProcess: [pid_t: Bool] { get { snapshotEngine.multipleAttributeReadsSupportedByProcess } set { snapshotEngine.multipleAttributeReadsSupportedByProcess = newValue } }
+  nonisolated var failedBatchedWindowAttributeReadsByElement: [AXWindowElementIdentity: Int] { get { snapshotEngine.failedBatchedWindowAttributeReadsByElement } set { snapshotEngine.failedBatchedWindowAttributeReadsByElement = newValue } }
+  nonisolated var batchedWindowAttributeReadCount: Int { get { snapshotEngine.batchedWindowAttributeReadCount } set { snapshotEngine.batchedWindowAttributeReadCount = newValue } }
+  nonisolated var fallbackWindowAttributeReadCount: Int { get { snapshotEngine.fallbackWindowAttributeReadCount } set { snapshotEngine.fallbackWindowAttributeReadCount = newValue } }
+  nonisolated var windowManagementCapabilities: [WindowID: WindowManagementCapabilities] { get { snapshotEngine.windowManagementCapabilities } set { snapshotEngine.windowManagementCapabilities = newValue } }
+  nonisolated var windowManagementMetadataReadCount: Int { get { snapshotEngine.windowManagementMetadataReadCount } set { snapshotEngine.windowManagementMetadataReadCount = newValue } }
+  nonisolated var windowManagementMetadataReuseCount: Int { get { snapshotEngine.windowManagementMetadataReuseCount } set { snapshotEngine.windowManagementMetadataReuseCount = newValue } }
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
+  nonisolated let statusAccessibilityState = Atomic<UInt8>(AccessibilityPermission.state().rawValue)
   nonisolated let focusWriter = AXFocusWriter()
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
-  @MainActor lazy var windowIDProvider = AXWindowIDProvider()
+  nonisolated let windowIDProvider = AXWindowIDProvider()
 
 
   @MainActor lazy var borderManager = WindowBorderManager()
+  @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider
-  nonisolated var targetFrames: [WindowID: Rect] {
-    get { snapshotEngine.targetFrames }
-    set { snapshotEngine.targetFrames = newValue }
-  }
-  nonisolated var pendingFrameDebtWindowIDs: Set<WindowID> {
-    get { snapshotEngine.pendingFrameDebtWindowIDs }
-    set { snapshotEngine.pendingFrameDebtWindowIDs = newValue }
-  }
-  nonisolated var pendingFrameCorrections: [WindowID: Rect] {
-    get { snapshotEngine.pendingFrameCorrections }
-    set { snapshotEngine.pendingFrameCorrections = newValue }
-  }
-  nonisolated var latestObservedFrames: [WindowID: Rect] {
-    get { snapshotEngine.latestObservedFrames }
-    set { snapshotEngine.latestObservedFrames = newValue }
-  }
+  nonisolated var targetFrames: [WindowID: Rect] { get { snapshotEngine.targetFrames } set { snapshotEngine.targetFrames = newValue } }
+  nonisolated var pendingFrameDebtWindowIDs: Set<WindowID> { get { snapshotEngine.pendingFrameDebtWindowIDs } set { snapshotEngine.pendingFrameDebtWindowIDs = newValue } }
+  nonisolated var pendingFrameCorrections: [WindowID: Rect] { get { snapshotEngine.pendingFrameCorrections } set { snapshotEngine.pendingFrameCorrections = newValue } }
+  nonisolated var latestObservedFrames: [WindowID: Rect] { get { snapshotEngine.latestObservedFrames } set { snapshotEngine.latestObservedFrames = newValue } }
   public nonisolated var nextFrameCommitVerificationAt: TimeInterval? {
     snapshotEngine.nextFrameCommitVerificationAt
   }
@@ -490,148 +495,46 @@ public final class MacOSPlatform {
     snapshotEngine.requestDueFrameCommitVerification(now: now)
   }
 
-  nonisolated var frameCommitExpectations: [WindowID: FrameCommitExpectation] {
-    get { snapshotEngine.frameCommitExpectations }
-    set { snapshotEngine.frameCommitExpectations = newValue }
-  }
-  nonisolated var initialFrameSettlementDeadlines: [WindowID: TimeInterval] {
-    get { snapshotEngine.initialFrameSettlementDeadlines }
-    set { snapshotEngine.initialFrameSettlementDeadlines = newValue }
-  }
-  nonisolated var newlyDiscoveredWindowIDs: Set<WindowID> {
-    get { snapshotEngine.newlyDiscoveredWindowIDs }
-    set { snapshotEngine.newlyDiscoveredWindowIDs = newValue }
-  }
-  nonisolated var hasCompletedWindowSnapshot: Bool {
-    get { snapshotEngine.hasCompletedWindowSnapshot }
-    set { snapshotEngine.hasCompletedWindowSnapshot = newValue }
-  }
+  nonisolated var frameCommitExpectations: [WindowID: FrameCommitExpectation] { get { snapshotEngine.frameCommitExpectations } set { snapshotEngine.frameCommitExpectations = newValue } }
+  nonisolated var initialFrameSettlementDeadlines: [WindowID: TimeInterval] { get { snapshotEngine.initialFrameSettlementDeadlines } set { snapshotEngine.initialFrameSettlementDeadlines = newValue } }
+  nonisolated var newlyDiscoveredWindowIDs: Set<WindowID> { get { snapshotEngine.newlyDiscoveredWindowIDs } set { snapshotEngine.newlyDiscoveredWindowIDs = newValue } }
+  nonisolated var hasCompletedWindowSnapshot: Bool { get { snapshotEngine.hasCompletedWindowSnapshot } set { snapshotEngine.hasCompletedWindowSnapshot = newValue } }
 
   public var hasPendingWindowTopologyEvent: Bool {
     snapshotEngine.pendingObservations.topologyPending
   }
-  nonisolated var lastSnapshotWindows: [Window] {
-    get { snapshotEngine.lastSnapshotWindows }
-    set { snapshotEngine.lastSnapshotWindows = newValue }
-  }
-  nonisolated var lastSnapshotWindowIDs: Set<WindowID> {
-    get { snapshotEngine.lastSnapshotWindowIDs }
-    set { snapshotEngine.lastSnapshotWindowIDs = newValue }
-  }
-  nonisolated var lastSnapshotProcessIDs: Set<pid_t> {
-    get { snapshotEngine.lastSnapshotProcessIDs }
-    set { snapshotEngine.lastSnapshotProcessIDs = newValue }
-  }
-  nonisolated var lastApplicationWindowElements: [pid_t: [AXUIElement]] {
-    get { snapshotEngine.lastApplicationWindowElements }
-    set { snapshotEngine.lastApplicationWindowElements = newValue }
-  }
-  nonisolated var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { snapshotEngine.minimizedWindowElementsByProcess }
-    set { snapshotEngine.minimizedWindowElementsByProcess = newValue }
-  }
-  nonisolated var transientGeometryWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { snapshotEngine.transientGeometryWindowElementsByProcess }
-    set { snapshotEngine.transientGeometryWindowElementsByProcess = newValue }
-  }
-  nonisolated var unmatchedWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { snapshotEngine.unmatchedWindowElementsByProcess }
-    set { snapshotEngine.unmatchedWindowElementsByProcess = newValue }
-  }
-  nonisolated var unmatchedWindowRetryAttemptsByProcess: [pid_t: Int] {
-    get { snapshotEngine.unmatchedWindowRetryAttemptsByProcess }
-    set { snapshotEngine.unmatchedWindowRetryAttemptsByProcess = newValue }
-  }
-  nonisolated var windowListReadRetryAttemptsByProcess: [pid_t: Int] {
-    get { snapshotEngine.windowListReadRetryAttemptsByProcess }
-    set { snapshotEngine.windowListReadRetryAttemptsByProcess = newValue }
-  }
-  nonisolated var cgWindowInventoryRetryAttempts: Int? {
-    get { snapshotEngine.cgWindowInventoryRetryAttempts }
-    set { snapshotEngine.cgWindowInventoryRetryAttempts = newValue }
-  }
-  nonisolated var retainedWindowIDs: Set<WindowID> {
-    get { snapshotEngine.retainedWindowIDs }
-    set { snapshotEngine.retainedWindowIDs = newValue }
-  }
-  nonisolated var retainedWindowDeadlines: [WindowID: TimeInterval] {
-    get { snapshotEngine.retainedWindowDeadlines }
-    set { snapshotEngine.retainedWindowDeadlines = newValue }
-  }
-  nonisolated var lastWindowSnapshotDurationMS: Double {
-    get { snapshotEngine.lastWindowSnapshotDurationMS }
-    set { snapshotEngine.lastWindowSnapshotDurationMS = newValue }
-  }
-  nonisolated var maximumWindowSnapshotDurationMS: Double {
-    get { snapshotEngine.maximumWindowSnapshotDurationMS }
-    set { snapshotEngine.maximumWindowSnapshotDurationMS = newValue }
-  }
-  nonisolated var windowSnapshotDurationSamplesMS: [Double] {
-    get { snapshotEngine.windowSnapshotDurationSamplesMS }
-    set { snapshotEngine.windowSnapshotDurationSamplesMS = newValue }
-  }
-  nonisolated var fullWindowSnapshotCount: Int {
-    get { snapshotEngine.fullWindowSnapshotCount }
-    set { snapshotEngine.fullWindowSnapshotCount = newValue }
-  }
-  nonisolated var incrementalWindowSnapshotCount: Int {
-    get { snapshotEngine.incrementalWindowSnapshotCount }
-    set { snapshotEngine.incrementalWindowSnapshotCount = newValue }
-  }
-  nonisolated var cachedWindowSnapshotCount: Int {
-    get { snapshotEngine.cachedWindowSnapshotCount }
-    set { snapshotEngine.cachedWindowSnapshotCount = newValue }
-  }
-  nonisolated var applicationInventorySnapshotCount: Int {
-    get { snapshotEngine.applicationInventorySnapshotCount }
-    set { snapshotEngine.applicationInventorySnapshotCount = newValue }
-  }
-  nonisolated var applicationWindowListReadCount: Int {
-    get { snapshotEngine.applicationWindowListReadCount }
-    set { snapshotEngine.applicationWindowListReadCount = newValue }
-  }
-  nonisolated var applicationInventoryDurationSamplesMS: [Double] {
-    get { snapshotEngine.applicationInventoryDurationSamplesMS }
-    set { snapshotEngine.applicationInventoryDurationSamplesMS = newValue }
-  }
-  nonisolated var applicationWindowListDurationSamplesMS: [Double] {
-    get { snapshotEngine.applicationWindowListDurationSamplesMS }
-    set { snapshotEngine.applicationWindowListDurationSamplesMS = newValue }
-  }
-  nonisolated var snapshotCGWindowCopyCount: Int {
-    get { snapshotEngine.snapshotCGWindowCopyCount }
-    set { snapshotEngine.snapshotCGWindowCopyCount = newValue }
-  }
-  nonisolated var lastSnapshotCGWindowCopyDurationMS: Double {
-    get { snapshotEngine.lastSnapshotCGWindowCopyDurationMS }
-    set { snapshotEngine.lastSnapshotCGWindowCopyDurationMS = newValue }
-  }
-  nonisolated var maximumSnapshotCGWindowCopyDurationMS: Double {
-    get { snapshotEngine.maximumSnapshotCGWindowCopyDurationMS }
-    set { snapshotEngine.maximumSnapshotCGWindowCopyDurationMS = newValue }
-  }
-  nonisolated var windowSnapshotObservationGeneration: UInt64 {
-    get { snapshotEngine.windowSnapshotObservationGeneration }
-    set { snapshotEngine.windowSnapshotObservationGeneration = newValue }
-  }
-  nonisolated var deferredFrameCommitMismatchCount: Int {
-    get { snapshotEngine.deferredFrameCommitMismatchCount }
-    set { snapshotEngine.deferredFrameCommitMismatchCount = newValue }
-  }
-  nonisolated var observedFrameCommitCount: Int {
-    get { snapshotEngine.observedFrameCommitCount }
-    set { snapshotEngine.observedFrameCommitCount = newValue }
-  }
-  nonisolated var maximumObservedFrameCommitLatencyMS: Double {
-    get { snapshotEngine.maximumObservedFrameCommitLatencyMS }
-    set { snapshotEngine.maximumObservedFrameCommitLatencyMS = newValue }
-  }
+  nonisolated var lastSnapshotWindows: [Window] { get { snapshotEngine.lastSnapshotWindows } set { snapshotEngine.lastSnapshotWindows = newValue } }
+  nonisolated var lastSnapshotWindowIDs: Set<WindowID> { get { snapshotEngine.lastSnapshotWindowIDs } set { snapshotEngine.lastSnapshotWindowIDs = newValue } }
+  nonisolated var lastSnapshotProcessIDs: Set<pid_t> { get { snapshotEngine.lastSnapshotProcessIDs } set { snapshotEngine.lastSnapshotProcessIDs = newValue } }
+  nonisolated var lastApplicationWindowElements: [pid_t: [AXUIElement]] { get { snapshotEngine.lastApplicationWindowElements } set { snapshotEngine.lastApplicationWindowElements = newValue } }
+  nonisolated var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] { get { snapshotEngine.minimizedWindowElementsByProcess } set { snapshotEngine.minimizedWindowElementsByProcess = newValue } }
+  nonisolated var transientGeometryWindowElementsByProcess: [pid_t: [AXUIElement]] { get { snapshotEngine.transientGeometryWindowElementsByProcess } set { snapshotEngine.transientGeometryWindowElementsByProcess = newValue } }
+  nonisolated var unmatchedWindowElementsByProcess: [pid_t: [AXUIElement]] { get { snapshotEngine.unmatchedWindowElementsByProcess } set { snapshotEngine.unmatchedWindowElementsByProcess = newValue } }
+  nonisolated var unmatchedWindowRetryAttemptsByProcess: [pid_t: Int] { get { snapshotEngine.unmatchedWindowRetryAttemptsByProcess } set { snapshotEngine.unmatchedWindowRetryAttemptsByProcess = newValue } }
+  nonisolated var windowListReadRetryAttemptsByProcess: [pid_t: Int] { get { snapshotEngine.windowListReadRetryAttemptsByProcess } set { snapshotEngine.windowListReadRetryAttemptsByProcess = newValue } }
+  nonisolated var cgWindowInventoryRetryAttempts: Int? { get { snapshotEngine.cgWindowInventoryRetryAttempts } set { snapshotEngine.cgWindowInventoryRetryAttempts = newValue } }
+  nonisolated var retainedWindowIDs: Set<WindowID> { get { snapshotEngine.retainedWindowIDs } set { snapshotEngine.retainedWindowIDs = newValue } }
+  nonisolated var retainedWindowDeadlines: [WindowID: TimeInterval] { get { snapshotEngine.retainedWindowDeadlines } set { snapshotEngine.retainedWindowDeadlines = newValue } }
+  nonisolated var lastWindowSnapshotDurationMS: Double { get { snapshotEngine.lastWindowSnapshotDurationMS } set { snapshotEngine.lastWindowSnapshotDurationMS = newValue } }
+  nonisolated var maximumWindowSnapshotDurationMS: Double { get { snapshotEngine.maximumWindowSnapshotDurationMS } set { snapshotEngine.maximumWindowSnapshotDurationMS = newValue } }
+  nonisolated var windowSnapshotDurationSamplesMS: [Double] { get { snapshotEngine.windowSnapshotDurationSamplesMS } set { snapshotEngine.windowSnapshotDurationSamplesMS = newValue } }
+  nonisolated var fullWindowSnapshotCount: Int { get { snapshotEngine.fullWindowSnapshotCount } set { snapshotEngine.fullWindowSnapshotCount = newValue } }
+  nonisolated var incrementalWindowSnapshotCount: Int { get { snapshotEngine.incrementalWindowSnapshotCount } set { snapshotEngine.incrementalWindowSnapshotCount = newValue } }
+  nonisolated var cachedWindowSnapshotCount: Int { get { snapshotEngine.cachedWindowSnapshotCount } set { snapshotEngine.cachedWindowSnapshotCount = newValue } }
+  nonisolated var applicationInventorySnapshotCount: Int { get { snapshotEngine.applicationInventorySnapshotCount } set { snapshotEngine.applicationInventorySnapshotCount = newValue } }
+  nonisolated var applicationWindowListReadCount: Int { get { snapshotEngine.applicationWindowListReadCount } set { snapshotEngine.applicationWindowListReadCount = newValue } }
+  nonisolated var applicationInventoryDurationSamplesMS: [Double] { get { snapshotEngine.applicationInventoryDurationSamplesMS } set { snapshotEngine.applicationInventoryDurationSamplesMS = newValue } }
+  nonisolated var applicationWindowListDurationSamplesMS: [Double] { get { snapshotEngine.applicationWindowListDurationSamplesMS } set { snapshotEngine.applicationWindowListDurationSamplesMS = newValue } }
+  nonisolated var snapshotCGWindowCopyCount: Int { get { snapshotEngine.snapshotCGWindowCopyCount } set { snapshotEngine.snapshotCGWindowCopyCount = newValue } }
+  nonisolated var lastSnapshotCGWindowCopyDurationMS: Double { get { snapshotEngine.lastSnapshotCGWindowCopyDurationMS } set { snapshotEngine.lastSnapshotCGWindowCopyDurationMS = newValue } }
+  nonisolated var maximumSnapshotCGWindowCopyDurationMS: Double { get { snapshotEngine.maximumSnapshotCGWindowCopyDurationMS } set { snapshotEngine.maximumSnapshotCGWindowCopyDurationMS = newValue } }
+  nonisolated var windowSnapshotObservationGeneration: UInt64 { get { snapshotEngine.windowSnapshotObservationGeneration } set { snapshotEngine.windowSnapshotObservationGeneration = newValue } }
+  nonisolated var deferredFrameCommitMismatchCount: Int { get { snapshotEngine.deferredFrameCommitMismatchCount } set { snapshotEngine.deferredFrameCommitMismatchCount = newValue } }
+  nonisolated var observedFrameCommitCount: Int { get { snapshotEngine.observedFrameCommitCount } set { snapshotEngine.observedFrameCommitCount = newValue } }
+  nonisolated var maximumObservedFrameCommitLatencyMS: Double { get { snapshotEngine.maximumObservedFrameCommitLatencyMS } set { snapshotEngine.maximumObservedFrameCommitLatencyMS = newValue } }
   var commandLatency = CommandLatencyAccumulator()
   var commandDiagnosticHandler: (@NavigationActor @Sendable (CommandDiagnosticSample) -> Void)?
-  nonisolated var lastHiddenWindowIDs: Set<WindowID> {
-    get { snapshotEngine.lastHiddenWindowIDs }
-    set { snapshotEngine.lastHiddenWindowIDs = newValue }
-  }
+  nonisolated var lastHiddenWindowIDs: Set<WindowID> { get { snapshotEngine.lastHiddenWindowIDs } set { snapshotEngine.lastHiddenWindowIDs = newValue } }
   @MainActor var presentationStatusPending = false
   @MainActor var cachedReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   @MainActor var accessibilityDisplayObserver: NSObjectProtocol?
@@ -639,56 +542,25 @@ public final class MacOSPlatform {
   @MainActor var observationMeasurementAccess: ObservationMeasurementAccess?
   @MainActor var eventMonitor: PlatformEventMonitor?
   @MainActor var runningApplications: [pid_t: NSRunningApplication] = [:]
-  nonisolated var mouseResizeGesturePending: Bool {
-    get { snapshotEngine.mouseResizeGesturePending }
-    set { snapshotEngine.mouseResizeGesturePending = newValue }
-  }
-  nonisolated var mouseFocusReleasePending: Bool {
-    get { snapshotEngine.mouseFocusReleasePending }
-    set { snapshotEngine.mouseFocusReleasePending = newValue }
-  }
-  nonisolated var nativeFocusEventGeneration: UInt64 {
-    get { snapshotEngine.nativeFocusEventGeneration }
-    set { snapshotEngine.nativeFocusEventGeneration = newValue }
-  }
-  nonisolated var mouseFocusReleaseEventGeneration: UInt64? {
-    get { snapshotEngine.mouseFocusReleaseEventGeneration }
-    set { snapshotEngine.mouseFocusReleaseEventGeneration = newValue }
-  }
-  nonisolated var nativeFocusEventPending: Bool {
-    get { snapshotEngine.nativeFocusEventPending }
-    set { snapshotEngine.nativeFocusEventPending = newValue }
-  }
-  nonisolated var nativeFocusEventProcessIDs: Set<pid_t> {
-    get { snapshotEngine.nativeFocusEventProcessIDs }
-    set { snapshotEngine.nativeFocusEventProcessIDs = newValue }
-  }
-  nonisolated var nativeFocusEventHasUnknownProcess: Bool {
-    get { snapshotEngine.nativeFocusEventHasUnknownProcess }
-    set { snapshotEngine.nativeFocusEventHasUnknownProcess = newValue }
-  }
-  nonisolated var nativeFocusEventTimestamp: TimeInterval {
-    get { snapshotEngine.nativeFocusEventTimestamp }
-    set { snapshotEngine.nativeFocusEventTimestamp = newValue }
-  }
-  nonisolated var lastFocusedWindowByProcess: [pid_t: WindowID] {
-    get { snapshotEngine.lastFocusedWindowByProcess }
-    set { snapshotEngine.lastFocusedWindowByProcess = newValue }
-  }
-  nonisolated var verifiedNativeFocusedWindowID: WindowID? {
-    get { snapshotEngine.verifiedNativeFocusedWindowID }
-    set { snapshotEngine.verifiedNativeFocusedWindowID = newValue }
-  }
+  nonisolated var mouseResizeGesturePending: Bool { get { snapshotEngine.mouseResizeGesturePending } set { snapshotEngine.mouseResizeGesturePending = newValue } }
+  nonisolated var mouseFocusReleasePending: Bool { get { snapshotEngine.mouseFocusReleasePending } set { snapshotEngine.mouseFocusReleasePending = newValue } }
+  nonisolated var nativeFocusEventGeneration: UInt64 { get { snapshotEngine.nativeFocusEventGeneration } set { snapshotEngine.nativeFocusEventGeneration = newValue } }
+  nonisolated var mouseFocusReleaseEventGeneration: UInt64? { get { snapshotEngine.mouseFocusReleaseEventGeneration } set { snapshotEngine.mouseFocusReleaseEventGeneration = newValue } }
+  nonisolated var nativeFocusEventPending: Bool { get { snapshotEngine.nativeFocusEventPending } set { snapshotEngine.nativeFocusEventPending = newValue } }
+  nonisolated var nativeFocusEventProcessIDs: Set<pid_t> { get { snapshotEngine.nativeFocusEventProcessIDs } set { snapshotEngine.nativeFocusEventProcessIDs = newValue } }
+  nonisolated var nativeFocusEventHasUnknownProcess: Bool { get { snapshotEngine.nativeFocusEventHasUnknownProcess } set { snapshotEngine.nativeFocusEventHasUnknownProcess = newValue } }
+  nonisolated var nativeFocusEventTimestamp: TimeInterval { get { snapshotEngine.nativeFocusEventTimestamp } set { snapshotEngine.nativeFocusEventTimestamp = newValue } }
+  nonisolated var lastFocusedWindowByProcess: [pid_t: WindowID] { get { snapshotEngine.lastFocusedWindowByProcess } set { snapshotEngine.lastFocusedWindowByProcess = newValue } }
+  nonisolated var verifiedNativeFocusedWindowID: WindowID? { get { snapshotEngine.verifiedNativeFocusedWindowID } set { snapshotEngine.verifiedNativeFocusedWindowID = newValue } }
   /// Defi focused one of this app's windows lately: its activation may be that focus's
   /// echo, not the user's.
   public nonisolated func internalFocusIsRecent(processID: pid_t) -> Bool {
-    let now = ProcessInfo.processInfo.systemUptime, owners = processIDs
-    return internalFocusSuppressions.contains { $0.value.deadline >= now && owners[$0.key] == processID }
+    activationEchoesInternalFocus(
+      processID: processID, suppressions: internalFocusSuppressions, owners: processIDs,
+      latestFocusIntent: userInputTracker.snapshot.latestFocusIntent,
+      now: ProcessInfo.processInfo.systemUptime)
   }
-  nonisolated var internalFocusSuppressions: [WindowID: InternalFocusSuppression] {
-    get { snapshotEngine.internalFocusSuppressions }
-    set { snapshotEngine.internalFocusSuppressions = newValue }
-  }
+  nonisolated var internalFocusSuppressions: [WindowID: InternalFocusSuppression] { get { snapshotEngine.internalFocusSuppressions } set { snapshotEngine.internalFocusSuppressions = newValue } }
   var nextInternalFocusRequestID: UInt64 = 0
   var submittedFocusRecoveryRequestID: NativeFocusRequestID?
   var submittedFocusRecoveryTimestamp: TimeInterval?
@@ -702,26 +574,11 @@ public final class MacOSPlatform {
     didSet { cursorWarpGeneration.withLock { $0 &+= 1 } }
   }
   var lastFrameApplyDurationMS = 0.0
-  nonisolated var lastMonitorFrames: [Rect] {
-    get { snapshotEngine.lastMonitorFrames }
-    set { snapshotEngine.lastMonitorFrames = newValue }
-  }
-  nonisolated var deferredFreshReadProcessIDs: Set<pid_t> {
-    get { snapshotEngine.deferredFreshReadProcessIDs }
-    set { snapshotEngine.deferredFreshReadProcessIDs = newValue }
-  }
-  nonisolated var deferredFreshReadsStartedAt: TimeInterval? {
-    get { snapshotEngine.deferredFreshReadsStartedAt }
-    set { snapshotEngine.deferredFreshReadsStartedAt = newValue }
-  }
-  nonisolated var chunkedFullRefreshRemainingProcessIDs: Set<pid_t>? {
-    get { snapshotEngine.chunkedFullRefreshRemainingProcessIDs }
-    set { snapshotEngine.chunkedFullRefreshRemainingProcessIDs = newValue }
-  }
-  nonisolated var fallbackFreshReadDeadlines: [pid_t: TimeInterval] {
-    get { snapshotEngine.fallbackFreshReadDeadlines }
-    set { snapshotEngine.fallbackFreshReadDeadlines = newValue }
-  }
+  nonisolated var lastMonitorFrames: [Rect] { get { snapshotEngine.lastMonitorFrames } set { snapshotEngine.lastMonitorFrames = newValue } }
+  nonisolated var deferredFreshReadProcessIDs: Set<pid_t> { get { snapshotEngine.deferredFreshReadProcessIDs } set { snapshotEngine.deferredFreshReadProcessIDs = newValue } }
+  nonisolated var deferredFreshReadsStartedAt: TimeInterval? { get { snapshotEngine.deferredFreshReadsStartedAt } set { snapshotEngine.deferredFreshReadsStartedAt = newValue } }
+  nonisolated var chunkedFullRefreshRemainingProcessIDs: Set<pid_t>? { get { snapshotEngine.chunkedFullRefreshRemainingProcessIDs } set { snapshotEngine.chunkedFullRefreshRemainingProcessIDs = newValue } }
+  nonisolated var fallbackFreshReadDeadlines: [pid_t: TimeInterval] { get { snapshotEngine.fallbackFreshReadDeadlines } set { snapshotEngine.fallbackFreshReadDeadlines = newValue } }
   @MainActor var pointerHitTestRecords: [CGWindowRecord] = []
   @MainActor var pointerHitTestDockProcessIDs = Set<pid_t>()
   @MainActor var pointerHitTestNotificationCenterProcessIDs = Set<pid_t>()
@@ -736,10 +593,7 @@ public final class MacOSPlatform {
   /// Pointer focus waits while an app's own menu or palette has focus: moving
   /// out of it would focus another window and close it.
   public nonisolated var nativeFocusIsAppPopup: Bool { snapshotEngine.nativeFocusIsAppPopup }
-  nonisolated var lastNativeFocusedWindowID: WindowID? {
-    get { snapshotEngine.lastNativeFocusedWindowID }
-    set { snapshotEngine.lastNativeFocusedWindowID = newValue }
-  }
+  nonisolated var lastNativeFocusedWindowID: WindowID? { get { snapshotEngine.lastNativeFocusedWindowID } set { snapshotEngine.lastNativeFocusedWindowID = newValue } }
   @MainActor var borderHiddenWindowIDs = Set<WindowID>()
   /// The window a refused resize rings for a moment while its style draws no ring.
   @MainActor var refusalRingWindowID: WindowID?
@@ -750,19 +604,13 @@ public final class MacOSPlatform {
   public private(set) var activeNativeFullscreenWindowIDs = Set<WindowID>()
   /// Full-screen windows already back on the desktop Space, before the snapshots report it.
   public internal(set) var returnedNativeFullscreenWindowIDs = Set<WindowID>()
+  var nativeFullscreenReturnProbe = (inFlight: false, again: false)
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()
   @MainActor var borderStackingRefreshTask: Task<Void, Never>?
   @MainActor var borderSettleTask: Task<Void, Never>?
   @MainActor var borderConfig: BordersConfig?
-  @MainActor var borderStyle = WindowBorderStyle(
-    enabled: true,
-    width: 4,
-    activeColor: 0xffc0_99ff,
-    inactiveEnabled: false,
-    inactiveColor: 0x66c0_99ff,
-    captureEnabled: false
-  )
+  @MainActor var borderStyle = WindowBorderStyle(config: BordersConfig())
 
   var presentationStatus = PlatformPresentationStatus()
   public var privateWindowIDLookupStatus: String { presentationStatus.windowIDStatus }
@@ -780,6 +628,8 @@ public final class MacOSPlatform {
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
+  /// The warp asked for in this frame submission: the window commit, the frame and the focus each ask once.
+  var requestedCursorWarp: (generation: UInt64, windowID: WindowID)?
 
   public nonisolated let userInputTracker = UserInputTracker()
   public nonisolated let pointerMotionTracker = PointerMotionTracker()
@@ -869,11 +719,7 @@ public final class MacOSPlatform {
   /// macOS lists a window on screen only while its Space is active, wherever it sits.
   public func anyWindowOnScreen(_ windowIDs: Set<WindowID>) -> Bool {
     guard !windowIDs.isEmpty else { return false }
-    let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [NSDictionary] ?? []
-    return infos.contains {
-      ($0[kCGWindowNumber as String] as? NSNumber).map { windowIDs.contains(WindowID(rawValue: $0.uint64Value)) } == true
-    }
+    return (cgWindowInfoList() ?? []).contains { $0.cgWindowNumber.map(windowIDs.contains) == true }
   }
 
   public func isInitialFrameSettlementActive(

@@ -15,7 +15,7 @@ public struct DisconnectedMonitor: Equatable, Codable, Sendable {
 public struct WorkspaceTopology: Equatable, Codable, Sendable {
   // Optional so snapshots written before stable display identities remain readable.
   public var monitorStableIDs: [MonitorID: String]?
-  public var workspaceMonitorIDs: [WorkspaceID: String]?
+  public var workspaceMonitorIDs: [WorkspaceID: [String]]?
   public var workspaceMonitorPositions: [WorkspaceID: Int]?
   public var monitors: [Monitor]
   public var windows: [WindowID: Window]
@@ -26,6 +26,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var nativeFullscreenTiledPlacements: [WindowID: SuspendedTiledPlacement]
   public var pendingNativeFullscreenWidthResetWindowIDs: Set<WindowID>
   public var suspendedTiledPlacements: [WindowID: SuspendedTiledPlacement]
+  // A new key: stores written before floating position memory decode and start empty.
+  public var lastFloatingFrames: [WindowID: Rect]?
   // A new key: stores with the former single-entry history decode and start empty.
   public var recentWindowIDs: [WindowID]?
   public var latestWindowID: WindowID?
@@ -35,6 +37,65 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var scratchpadWindowIDs: [WindowID]?
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
+
+  enum CodingKeys: String, CodingKey {
+    case monitorStableIDs
+    case workspaceMonitorIDs
+    case workspaceMonitorPositions
+    case monitors
+    case windows
+    case nextOrdinaryWorkspaceNumber
+    case disconnectedMonitors
+    case nativeFullscreenWindowIDs
+    case nativeFullscreenFloatingWindowIDs
+    case nativeFullscreenTiledPlacements
+    case pendingNativeFullscreenWidthResetWindowIDs
+    case suspendedTiledPlacements
+    case lastFloatingFrames
+    case recentWindowIDs
+    case latestWindowID
+    case floatingWindowFrames
+    case scratchpadWindowIDs
+    case keyedNativeFullscreenWindowID
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    monitorStableIDs = try values.decodeIfPresent(
+      [MonitorID: String].self, forKey: .monitorStableIDs)
+    workspaceMonitorIDs = try values.decodeIfPresent(
+      [WorkspaceID: StringOrStringList].self, forKey: .workspaceMonitorIDs
+    )?.mapValues(\.values)
+    workspaceMonitorPositions = try values.decodeIfPresent(
+      [WorkspaceID: Int].self, forKey: .workspaceMonitorPositions)
+    monitors = try values.decode([Monitor].self, forKey: .monitors)
+    windows = try values.decode([WindowID: Window].self, forKey: .windows)
+    nextOrdinaryWorkspaceNumber = try values.decode(
+      UInt64.self, forKey: .nextOrdinaryWorkspaceNumber)
+    disconnectedMonitors = try values.decode(
+      [MonitorID: DisconnectedMonitor].self, forKey: .disconnectedMonitors)
+    nativeFullscreenWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .nativeFullscreenWindowIDs)
+    nativeFullscreenFloatingWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .nativeFullscreenFloatingWindowIDs)
+    nativeFullscreenTiledPlacements = try values.decode(
+      [WindowID: SuspendedTiledPlacement].self, forKey: .nativeFullscreenTiledPlacements)
+    pendingNativeFullscreenWidthResetWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .pendingNativeFullscreenWidthResetWindowIDs)
+    suspendedTiledPlacements = try values.decode(
+      [WindowID: SuspendedTiledPlacement].self, forKey: .suspendedTiledPlacements)
+    lastFloatingFrames = try values.decodeIfPresent(
+      [WindowID: Rect].self, forKey: .lastFloatingFrames)
+    recentWindowIDs = try values.decodeIfPresent(
+      [WindowID].self, forKey: .recentWindowIDs)
+    latestWindowID = try values.decodeIfPresent(WindowID.self, forKey: .latestWindowID)
+    floatingWindowFrames = try values.decodeIfPresent(
+      [WindowID: Rect].self, forKey: .floatingWindowFrames)
+    scratchpadWindowIDs = try values.decodeIfPresent(
+      [WindowID].self, forKey: .scratchpadWindowIDs)
+    keyedNativeFullscreenWindowID = try values.decodeIfPresent(
+      WindowID.self, forKey: .keyedNativeFullscreenWindowID)
+  }
 
   public init(state: RuntimeState) {
     monitorStableIDs = state.monitorStableIDs
@@ -50,9 +111,24 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     pendingNativeFullscreenWidthResetWindowIDs =
       state.pendingNativeFullscreenWidthResetWindowIDs
     suspendedTiledPlacements = state.suspendedTiledPlacements
+    lastFloatingFrames = state.lastFloatingFrames
     recentWindowIDs = state.recentWindowIDs
     latestWindowID = state.latestWindowID
     scratchpadWindowIDs = state.scratchpadWindowIDs
+  }
+}
+
+private struct StringOrStringList: Decodable {
+  var values: [String]
+
+  init(from decoder: Decoder) throws {
+    if let single = try? decoder.singleValueContainer(),
+      let value = try? single.decode(String.self)
+    {
+      values = [value]
+    } else {
+      values = try [String](from: decoder)
+    }
   }
 }
 
@@ -62,13 +138,14 @@ public struct RuntimeState: Equatable, Sendable {
   /// The global layout; `layout(on:)` applies a display's overrides.
   public var layout: LayoutSettings
   public var monitorLayouts: [String: MonitorLayoutConfig]
+  private var layoutBorderWidth: Double
   /// Display names by monitor, as the last display snapshot reported them.
   public var monitorNames: [MonitorID: String]
   public var windowRules: [Rule]
   public var workspaceNames: [WorkspaceID]
   public var defaultWorkspace: WorkspaceID?
   public var workspaceMonitorPositions: [WorkspaceID: Int]
-  public var workspaceMonitorIDs: [WorkspaceID: String]
+  public var workspaceMonitorIDs: [WorkspaceID: [String]]
   public var monitorStableIDs: [MonitorID: String]
   public var nextOrdinaryWorkspaceNumber: UInt64
   public var disconnectedMonitors: [MonitorID: DisconnectedMonitor]
@@ -77,6 +154,8 @@ public struct RuntimeState: Equatable, Sendable {
   public var nativeFullscreenTiledPlacements: [WindowID: SuspendedTiledPlacement]
   public var pendingNativeFullscreenWidthResetWindowIDs: Set<WindowID>
   public var suspendedTiledPlacements: [WindowID: SuspendedTiledPlacement]
+  /// Where each window last sat while floating, restored when it leaves the strip again.
+  public var lastFloatingFrames: [WindowID: Rect] = [:]
   public var reservedEdgesByMonitor: [MonitorID: ReservedEdges]
   /// Managed windows by latest committed focus, the current one first.
   public var recentWindowIDs: [WindowID] = []
@@ -89,25 +168,17 @@ public struct RuntimeState: Equatable, Sendable {
   public var scratchpadWindowIDs: [WindowID] = []
 
   public init(config: Config) {
-    let names = config.workspaces.names.map(WorkspaceID.init(rawValue:))
     self.monitors = []
     self.windows = [:]
     self.layout = LayoutSettings(config: config)
     self.monitorLayouts = config.layout.monitors
+    self.layoutBorderWidth = LayoutSettings.borderWidth(in: config)
     self.monitorNames = [:]
     self.windowRules = config.rules
-    self.workspaceNames = names
+    self.workspaceNames = config.workspaces.names.map(WorkspaceID.init(rawValue:))
     self.defaultWorkspace = config.workspaces.defaultName.map(WorkspaceID.init(rawValue:))
-    self.workspaceMonitorPositions = Dictionary(
-      uniqueKeysWithValues: config.workspaces.monitors.map {
-        (WorkspaceID(rawValue: $0.key), $0.value)
-      }
-    )
-    self.workspaceMonitorIDs = Dictionary(
-      uniqueKeysWithValues: config.workspaces.monitorIDs.map {
-        (WorkspaceID(rawValue: $0.key), $0.value)
-      }
-    )
+    self.workspaceMonitorPositions = Self.workspaceMap(config.workspaces.monitors)
+    self.workspaceMonitorIDs = Self.workspaceMap(config.workspaces.monitorIDs)
     self.monitorStableIDs = [:]
     self.nextOrdinaryWorkspaceNumber = 1
     self.disconnectedMonitors = [:]
@@ -117,6 +188,16 @@ public struct RuntimeState: Equatable, Sendable {
     self.pendingNativeFullscreenWidthResetWindowIDs = []
     self.suspendedTiledPlacements = [:]
     self.reservedEdgesByMonitor = [:]
+  }
+
+  private static func workspaceMap<Value>(_ raw: [String: Value]) -> [WorkspaceID: Value] {
+    Dictionary(uniqueKeysWithValues: raw.map { (WorkspaceID(rawValue: $0.key), $0.value) })
+  }
+
+  private func configuredAffinity(for workspaceID: WorkspaceID, primaryMonitorID: MonitorID) -> MonitorID? {
+    // Listed workspaces stay pending so every topology change reevaluates their display priority.
+    if workspaceMonitorIDs[workspaceID] != nil { return nil }
+    return (workspaceMonitorPositions[workspaceID] ?? 1) == 1 ? primaryMonitorID : nil
   }
 
   public init(config: Config, topology: WorkspaceTopology?) {
@@ -133,6 +214,7 @@ public struct RuntimeState: Equatable, Sendable {
     pendingNativeFullscreenWidthResetWindowIDs =
       topology.pendingNativeFullscreenWidthResetWindowIDs
     suspendedTiledPlacements = topology.suspendedTiledPlacements
+    lastFloatingFrames = topology.lastFloatingFrames ?? [:]
     recentWindowIDs = topology.recentWindowIDs ?? []
     latestWindowID = topology.latestWindowID
     scratchpadWindowIDs = topology.scratchpadWindowIDs ?? []
@@ -145,15 +227,20 @@ public struct RuntimeState: Equatable, Sendable {
     reconcileConfiguredWorkspaces()
   }
 
-  /// The layout for new columns and width presets on a monitor. A display without
-  /// an override, or a monitor whose name is unknown, uses the global layout.
+  /// The layout for a monitor, with its display's overrides applied over the global
+  /// layout. A display without an override, or a monitor whose name is unknown, uses
+  /// the global layout.
   public func layout(on monitorID: MonitorID?) -> LayoutSettings {
     guard let name = monitorID.flatMap({ monitorNames[$0] }),
       let override = monitorLayouts.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame })?.value
     else { return layout }
     var result = layout
-    result.defaultColumnWidth = override.defaultColumnWidth ?? result.defaultColumnWidth
-    result.presetColumnWidths = override.presetColumnWidths ?? result.presetColumnWidths
+    if let width = override.defaultColumnWidth { result.defaultColumnWidth = width }
+    if let presets = override.presetColumnWidths { result.presetColumnWidths = presets }
+    if let gap = override.outerTopGap { result.outerTopGap = gap + layoutBorderWidth }
+    if let gap = override.outerRightGap { result.outerRightGap = gap + layoutBorderWidth }
+    if let gap = override.outerBottomGap { result.outerBottomGap = gap + layoutBorderWidth }
+    if let gap = override.outerLeftGap { result.outerLeftGap = gap + layoutBorderWidth }
     return result
   }
 
@@ -163,20 +250,11 @@ public struct RuntimeState: Equatable, Sendable {
 
   @discardableResult
   public mutating func applyConfiguration(_ config: Config) -> Bool {
-    let previousLayout = layout
+    let previous = self
     let nextWorkspaceNames = config.workspaces.names.map(WorkspaceID.init(rawValue:))
-    let nextWorkspaceMonitorPositions = Dictionary(
-      uniqueKeysWithValues: config.workspaces.monitors.map {
-        (WorkspaceID(rawValue: $0.key), $0.value)
-      }
-    )
-    let nextWorkspaceMonitorIDs = Dictionary(
-      uniqueKeysWithValues: config.workspaces.monitorIDs.map {
-        (WorkspaceID(rawValue: $0.key), $0.value)
-      }
-    )
-    let workspacesChanged =
-      workspaceNames != nextWorkspaceNames
+    let nextWorkspaceMonitorPositions = Self.workspaceMap(config.workspaces.monitors)
+    let nextWorkspaceMonitorIDs = Self.workspaceMap(config.workspaces.monitorIDs)
+    let workspacesChanged = workspaceNames != nextWorkspaceNames
       || workspaceMonitorPositions != nextWorkspaceMonitorPositions
       || workspaceMonitorIDs != nextWorkspaceMonitorIDs
 
@@ -186,20 +264,23 @@ public struct RuntimeState: Equatable, Sendable {
     )
     layout = LayoutSettings(config: config)
     monitorLayouts = config.layout.monitors
+    layoutBorderWidth = LayoutSettings.borderWidth(in: config)
     windowRules = config.rules
     workspaceNames = nextWorkspaceNames
     defaultWorkspace = config.workspaces.defaultName.map(WorkspaceID.init(rawValue:))
     workspaceMonitorPositions = nextWorkspaceMonitorPositions
     workspaceMonitorIDs = nextWorkspaceMonitorIDs
-    if workspacesChanged {
-      reconcileConfiguredWorkspaces()
-    }
-
-    return workspacesChanged || previousLayout.requiresImmediateReflow(comparedTo: layout)
+    if workspacesChanged { reconcileConfiguredWorkspaces() }
+    let reflows =
+      previous.layout.requiresImmediateReflow(comparedTo: layout)
+      || monitors.contains { monitor in
+        previous.layout(on: monitor.id).requiresImmediateReflow(comparedTo: layout(on: monitor.id))
+      }
+    return workspacesChanged || reflows
   }
 
   private mutating func clearChangedWorkspaceAffinities(
-    previousIDs: [WorkspaceID: String], nextIDs: [WorkspaceID: String],
+    previousIDs: [WorkspaceID: [String]], nextIDs: [WorkspaceID: [String]],
     previousPositions: [WorkspaceID: Int], nextPositions: [WorkspaceID: Int]
   ) {
     for monitorIndex in monitors.indices {
@@ -224,43 +305,23 @@ public struct RuntimeState: Equatable, Sendable {
     nextViewports: [MonitorID: Rect]
   ) {
     guard !monitors.contains(where: { $0.id == monitorID }) else { return }
-    let isPrimary = monitors.isEmpty
     var workspaces: [Workspace] = []
-    if isPrimary {
+    if monitors.isEmpty {
       workspaces = workspaceNames.enumerated().map { index, id in
-        let configuredStableID = workspaceMonitorIDs[id]
-        let stableMatch = configuredStableID.flatMap { stableID in
-          monitorStableIDs.first(where: { $0.value == stableID })?.key
-        }
-        return Workspace(
-          id: id,
-          kind: .named,
-          affinity: stableMatch
-            ?? (configuredStableID == nil
-              && (workspaceMonitorPositions[id] ?? 1) == 1 ? monitorID : nil),
-          affinityPosition: index
-        )
+        Workspace(id: id, kind: .named, affinity: configuredAffinity(for: id, primaryMonitorID: monitorID),
+          affinityPosition: index)
       }
     }
-    let trailing = makeOrdinaryWorkspace(
-      kind: .trailing,
-      affinity: monitorID,
-      affinityPosition: workspaces.count
-    )
+    let trailing = makeOrdinaryWorkspace(kind: .trailing, affinity: monitorID, affinityPosition: workspaces.count)
     workspaces.append(trailing)
-    monitors.append(
-      Monitor(
-        id: monitorID,
-        workspaces: workspaces,
-        activeWorkspace: defaultWorkspace.flatMap { defaultID in
-          workspaces.contains(where: { $0.id == defaultID }) ? defaultID : nil
-        } ?? trailing.id
-      )
-    )
+    monitors.append(Monitor(
+      id: monitorID, workspaces: workspaces,
+      activeWorkspace: defaultWorkspace.flatMap { defaultID in
+        workspaces.contains(where: { $0.id == defaultID }) ? defaultID : nil
+      } ?? trailing.id
+    ))
     let returningIDs = monitorStableIDs[monitorID].map { returningStableID in
-      monitorStableIDs.compactMap { id, stableID in
-        stableID == returningStableID && id != monitorID ? id : nil
-      }
+      monitorStableIDs.compactMap { $0.value == returningStableID && $0.key != monitorID ? $0.key : nil }
     } ?? []
     for sourceID in returningIDs {
       for monitorIndex in monitors.indices where monitors[monitorIndex].id != monitorID {
@@ -270,31 +331,18 @@ public struct RuntimeState: Equatable, Sendable {
         }
       }
     }
-    restoreAffinedWorkspaces(
-      to: monitorID,
-      previousViewports: previousViewports,
-      nextViewports: nextViewports
-    )
-    redistributeConfiguredNamedWorkspaces()
-    var disconnected = disconnectedMonitors.removeValue(forKey: monitorID)
-    if disconnected == nil {
-      for returningID in returningIDs {
-        if let saved = disconnectedMonitors.removeValue(forKey: returningID) {
-          disconnected = saved
-          break
-        }
-      }
-    }
+    restoreAffinedWorkspaces(to: monitorID, previousViewports: previousViewports, nextViewports: nextViewports)
+    redistributeConfiguredNamedWorkspaces(
+      previousViewports: previousViewports, nextViewports: nextViewports)
+    let disconnected = disconnectedMonitors.removeValue(forKey: monitorID)
+      ?? returningIDs.first(where: { disconnectedMonitors[$0] != nil }).flatMap { disconnectedMonitors.removeValue(forKey: $0) }
     if let disconnected,
-      monitors.last?.workspaces.contains(where: {
-        $0.id == disconnected.activeWorkspace
-      }) == true
+      monitors.last?.workspaces.contains(where: { $0.id == disconnected.activeWorkspace }) == true
     {
       // A new Monitor, not a write, so the restore records no visit.
       let restored = monitors[monitors.count - 1]
       monitors[monitors.count - 1] = Monitor(
-        id: restored.id, workspaces: restored.workspaces,
-        activeWorkspace: disconnected.activeWorkspace
+        id: restored.id, workspaces: restored.workspaces, activeWorkspace: disconnected.activeWorkspace
       )
     }
     maintainWorkspaceLifecycle()
@@ -422,7 +470,8 @@ public struct RuntimeState: Equatable, Sendable {
       (monitorIDs.firstIndex(of: $0.id) ?? .max)
         < (monitorIDs.firstIndex(of: $1.id) ?? .max)
     }
-    redistributeConfiguredNamedWorkspaces()
+    redistributeConfiguredNamedWorkspaces(
+      previousViewports: previousViewports, nextViewports: nextViewports)
     if let previousActiveWorkspace,
       monitors[0].workspaces.contains(where: { $0.id == previousActiveWorkspace })
     {
@@ -488,6 +537,7 @@ public struct RuntimeState: Equatable, Sendable {
     guard let activeIndex = monitors[monitorIndex].workspaces.firstIndex(where: {
       $0.id == monitors[monitorIndex].activeWorkspace
     }) else { return }
+    let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
       guard let columnIndex = pinnedColumnIndices(
         monitors[monitorIndex].workspaces[workspaceIndex].columns).values.first
@@ -495,7 +545,7 @@ public struct RuntimeState: Equatable, Sendable {
       if pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns).isEmpty {
         let column = removePinnedColumn(from: &monitors[monitorIndex].workspaces[workspaceIndex])!
         insertPinnedColumn(
-          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: layout)
+          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: settings)
       } else {
         monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = nil
       }
@@ -511,6 +561,7 @@ public struct RuntimeState: Equatable, Sendable {
       })
     else { return }
     let lastTrailingIndex = monitors[monitorIndex].workspaces.lastIndex { $0.kind == .trailing }
+    let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
       let workspace = monitors[monitorIndex].workspaces[workspaceIndex]
       let shown = workspace.floatingWindows.filter(scratchpadWindowIDs.contains)
@@ -519,7 +570,7 @@ public struct RuntimeState: Equatable, Sendable {
         || (workspace.kind == .trailing && workspaceIndex != lastTrailingIndex)
       let hidden = leaving ? workspace.scratchpadWindows ?? [] : []
       for windowID in shown + hidden {
-        removeWindow(windowID, from: &monitors[monitorIndex].workspaces[workspaceIndex], settings: layout)
+        removeWindow(windowID, from: &monitors[monitorIndex].workspaces[workspaceIndex], settings: settings)
       }
       monitors[monitorIndex].workspaces[activeIndex].floatingWindows += shown
       if !hidden.isEmpty {
@@ -660,7 +711,10 @@ public struct RuntimeState: Equatable, Sendable {
     }
   }
 
-  private mutating func redistributeConfiguredNamedWorkspaces() {
+  private mutating func redistributeConfiguredNamedWorkspaces(
+    previousViewports: [MonitorID: Rect] = [:],
+    nextViewports: [MonitorID: Rect] = [:]
+  ) {
     for workspaceID in workspaceNames {
       guard let location = workspaceLocation(for: workspaceID) else { continue }
       let workspace = monitors[location.monitorIndex].workspaces[location.workspaceIndex]
@@ -671,10 +725,8 @@ public struct RuntimeState: Equatable, Sendable {
           continue
         }
         targetIndex = connected
-      } else if let stableID = workspaceMonitorIDs[workspaceID] {
-        guard let connected = monitors.firstIndex(where: {
-          monitorStableIDs[$0.id] == stableID
-        }) else { continue }
+      } else if workspaceMonitorIDs[workspaceID] != nil {
+        guard let connected = firstConnectedMonitor(for: workspaceID) else { continue }
         targetIndex = connected
       } else {
         let targetPosition = workspaceMonitorPositions[workspaceID] ?? 1
@@ -683,17 +735,51 @@ public struct RuntimeState: Equatable, Sendable {
       }
       if location.monitorIndex != targetIndex {
         let wasActive = monitors[location.monitorIndex].activeWorkspace == workspaceID
-        let workspace = monitors[location.monitorIndex].workspaces.remove(
+        let sourceMonitorID = monitors[location.monitorIndex].id
+        let targetMonitorID = monitors[targetIndex].id
+        let scale = monitorScale(
+          from: sourceMonitorID, to: targetMonitorID,
+          previousViewports: previousViewports, nextViewports: nextViewports)
+        var workspace = monitors[location.monitorIndex].workspaces.remove(
           at: location.workspaceIndex
         )
+        if let scale { scalePixelWidths(in: &workspace, by: scale) }
         insertBeforeTrailing(workspace, in: targetIndex)
+        for windowID in workspace.columns.flatMap(\.windows) + workspace.floatingWindows {
+          windows[windowID]?.monitorID = targetMonitorID
+        }
+        migrateSuspendedPlacements(
+          from: sourceMonitorID, to: targetMonitorID, workspaceID: workspaceID,
+          columnOffset: 0, scale: scale)
         if wasActive { monitors[targetIndex].activeWorkspace = workspaceID }
       }
-      if let final = workspaceLocation(for: workspaceID) {
+      if let final = workspaceLocation(for: workspaceID),
+        workspace.affinity != nil || workspaceMonitorIDs[workspaceID] == nil
+      {
         monitors[final.monitorIndex].workspaces[final.workspaceIndex].affinity =
           monitors[targetIndex].id
       }
     }
+  }
+
+  private func monitorScale(
+    from sourceID: MonitorID, to targetID: MonitorID,
+    previousViewports: [MonitorID: Rect], nextViewports: [MonitorID: Rect]
+  ) -> Double? {
+    let sourceWidth = nextViewports[sourceID]?.width ?? previousViewports[sourceID]?.width
+    let targetWidth = nextViewports[targetID]?.width ?? previousViewports[targetID]?.width
+    guard let sourceWidth, let targetWidth else { return nil }
+    return targetWidth / max(sourceWidth, 1)
+  }
+
+  private func firstConnectedMonitor(for workspaceID: WorkspaceID) -> Int? {
+    guard let identifiers = workspaceMonitorIDs[workspaceID] else { return nil }
+    for identifier in identifiers {
+      if let index = monitors.firstIndex(where: { monitorStableIDs[$0.id] == identifier }) {
+        return index
+      }
+    }
+    return nil
   }
 
   private mutating func reconcileConfiguredWorkspaces() {
@@ -719,15 +805,8 @@ public struct RuntimeState: Equatable, Sendable {
           continue
         }
         let workspace = Workspace(
-          id: workspaceID,
-          kind: .named,
-          affinity: workspaceMonitorIDs[workspaceID].flatMap { stableID in
-            monitorStableIDs.first(where: { $0.value == stableID })?.key
-          } ?? (workspaceMonitorIDs[workspaceID] == nil
-            && (workspaceMonitorPositions[workspaceID] == nil
-              || workspaceMonitorPositions[workspaceID] == 1)
-            ? monitors[primaryIndex].id
-            : nil),
+          id: workspaceID, kind: .named,
+          affinity: configuredAffinity(for: workspaceID, primaryMonitorID: monitors[primaryIndex].id),
           affinityPosition: monitors[primaryIndex].workspaces.count
         )
         insertBeforeTrailing(workspace, in: primaryIndex)
@@ -745,52 +824,27 @@ public struct RuntimeState: Equatable, Sendable {
     }
   }
 
-  private mutating func scaleSuspendedPlacements(
-    on monitorID: MonitorID,
-    by scale: Double
-  ) {
+  private mutating func mapSuspendedPlacements(_ transform: (SuspendedTiledPlacement) -> SuspendedTiledPlacement) {
     for windowID in suspendedTiledPlacements.keys {
-      guard let placement = suspendedTiledPlacements[windowID],
-        placement.monitorID == monitorID
-      else { continue }
-      suspendedTiledPlacements[windowID] = placement.scaled(by: scale)
+      suspendedTiledPlacements[windowID] = suspendedTiledPlacements[windowID].map(transform)
     }
     for windowID in nativeFullscreenTiledPlacements.keys {
-      guard let placement = nativeFullscreenTiledPlacements[windowID],
-        placement.monitorID == monitorID
-      else { continue }
-      nativeFullscreenTiledPlacements[windowID] = placement.scaled(by: scale)
+      nativeFullscreenTiledPlacements[windowID] = nativeFullscreenTiledPlacements[windowID].map(transform)
     }
   }
 
+  private mutating func scaleSuspendedPlacements(on monitorID: MonitorID, by scale: Double) {
+    mapSuspendedPlacements { $0.monitorID == monitorID ? $0.scaled(by: scale) : $0 }
+  }
+
   private mutating func migrateSuspendedPlacements(
-    from sourceMonitorID: MonitorID,
-    to targetMonitorID: MonitorID,
-    workspaceID: WorkspaceID,
-    columnOffset: Int,
-    scale: Double?
+    from sourceMonitorID: MonitorID, to targetMonitorID: MonitorID,
+    workspaceID: WorkspaceID, columnOffset: Int, scale: Double?
   ) {
-    for windowID in suspendedTiledPlacements.keys {
-      guard let placement = suspendedTiledPlacements[windowID],
-        placement.monitorID == sourceMonitorID,
-        placement.workspaceID == workspaceID
-      else { continue }
+    mapSuspendedPlacements { placement in
+      guard placement.monitorID == sourceMonitorID, placement.workspaceID == workspaceID else { return placement }
       let migrated = scale.map { placement.scaled(by: $0) } ?? placement
-      suspendedTiledPlacements[windowID] = migrated.relocated(
-        monitorID: targetMonitorID,
-        columnIndex: columnOffset + migrated.columnIndex
-      )
-    }
-    for windowID in nativeFullscreenTiledPlacements.keys {
-      guard let placement = nativeFullscreenTiledPlacements[windowID],
-        placement.monitorID == sourceMonitorID,
-        placement.workspaceID == workspaceID
-      else { continue }
-      let migrated = scale.map { placement.scaled(by: $0) } ?? placement
-      nativeFullscreenTiledPlacements[windowID] = migrated.relocated(
-        monitorID: targetMonitorID,
-        columnIndex: columnOffset + migrated.columnIndex
-      )
+      return migrated.relocated(monitorID: targetMonitorID, columnIndex: columnOffset + migrated.columnIndex)
     }
   }
 
@@ -899,40 +953,26 @@ public struct RuntimeState: Equatable, Sendable {
     return locations
   }
 
-  public func selectedWindowID(on monitorID: MonitorID) -> WindowID? {
-    guard let monitor = monitors.first(where: { $0.id == monitorID }),
-      let workspace = monitor.workspaces.first(
-        where: { $0.id == monitor.activeWorkspace }
-      )
-    else {
-      return nil
+  private func activeWorkspace(on monitorID: MonitorID) -> Workspace? {
+    monitors.first(where: { $0.id == monitorID }).flatMap { monitor in
+      monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
     }
+  }
+
+  public func selectedWindowID(on monitorID: MonitorID) -> WindowID? {
+    guard let workspace = activeWorkspace(on: monitorID) else { return nil }
     let selectedFloatingWindowID = workspace.focusedFloatingWindowID
     if workspace.focusedLayer == .floating { return selectedFloatingWindowID }
-    guard workspace.columns.indices.contains(workspace.focusedColumn) else {
-      return selectedFloatingWindowID
-    }
+    guard workspace.columns.indices.contains(workspace.focusedColumn) else { return selectedFloatingWindowID }
     return workspace.focusedTiledWindowID
   }
 
   public func selectedTiledWindowID(on monitorID: MonitorID) -> WindowID? {
-    guard let monitor = monitors.first(where: { $0.id == monitorID }),
-      let workspace = monitor.workspaces.first(
-        where: { $0.id == monitor.activeWorkspace }
-      )
-    else {
-      return nil
-    }
-    return workspace.focusedTiledWindowID
+    activeWorkspace(on: monitorID)?.focusedTiledWindowID
   }
 
   public func selectedFloatingWindowID(on monitorID: MonitorID) -> WindowID? {
-    guard let monitor = monitors.first(where: { $0.id == monitorID }),
-      let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
-    else {
-      return nil
-    }
-    return workspace.focusedFloatingWindowID
+    activeWorkspace(on: monitorID)?.focusedFloatingWindowID
   }
 
   public func reboundFocusMonitorID(
@@ -1004,22 +1044,7 @@ public func commandShouldFocusWindow(
 private func scalePixelWidths(in monitor: inout Monitor, by scale: Double) {
   guard scale.isFinite, scale > 0, abs(scale - 1) >= 0.001 else { return }
   for workspaceIndex in monitor.workspaces.indices {
-    for columnIndex in monitor.workspaces[workspaceIndex].columns.indices {
-      scalePixelWidth(
-        &monitor.workspaces[workspaceIndex].columns[columnIndex].width,
-        by: scale
-      )
-      if var previous =
-        monitor.workspaces[workspaceIndex]
-        .columns[columnIndex]
-        .preMaximizedWidth
-      {
-        scalePixelWidth(&previous, by: scale)
-        monitor.workspaces[workspaceIndex]
-          .columns[columnIndex]
-          .preMaximizedWidth = previous
-      }
-    }
+    scalePixelWidths(in: &monitor.workspaces[workspaceIndex], by: scale)
   }
 }
 
@@ -1045,13 +1070,16 @@ private func scalePixelWidth(_ width: inout ColumnWidth, by scale: Double) {
 }
 
 extension LayoutSettings {
-  public init(config: Config) {
+  fileprivate static func borderWidth(in config: Config) -> Double {
     // An outside border belongs to its window, so gaps separate the outer border edges.
-    let border =
-      config.decorations.borders.enabled
-        && config.decorations.borders.placement == "outside"
+    config.decorations.borders.enabled
+      && config.decorations.borders.placement == "outside"
       ? config.decorations.borders.width
       : 0
+  }
+
+  public init(config: Config) {
+    let border = Self.borderWidth(in: config)
     let gaps = config.layout.gaps
     self.init(
       defaultColumnWidth: config.layout.defaultColumnWidth,
@@ -1064,7 +1092,8 @@ extension LayoutSettings {
       outerTopGap: (config.layout.outerTopGap ?? gaps) + border,
       outerRightGap: (config.layout.outerRightGap ?? gaps) + border,
       outerBottomGap: (config.layout.outerBottomGap ?? gaps) + border,
-      outerLeftGap: (config.layout.outerLeftGap ?? gaps) + border
+      outerLeftGap: (config.layout.outerLeftGap ?? gaps) + border,
+      defaultColumnDisplay: config.layout.defaultColumnDisplay
     )
   }
 

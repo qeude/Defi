@@ -11,16 +11,41 @@ struct GeneralSettingsView: View {
 
   var body: some View {
     Form {
+      if !model.conflictingWindowManagers.isEmpty {
+        Section("Conflicting Window Manager", symbol: "exclamationmark.triangle.fill", color: .orange) {
+          ForEach(model.conflictingWindowManagers) { manager in
+            HStack(alignment: .center, spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                Text("\(manager.name) is running")
+                  .fontWeight(.medium)
+                Text("Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches.")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              Spacer(minLength: 8)
+              Button("Quit \(manager.name)") {
+                model.quitConflictingWindowManager(manager)
+              }
+            }
+          }
+        }
+      }
       Section("Permissions", symbol: "lock.shield", color: .green) {
         HStack(spacing: 10) {
           PermissionTile(
-            title: SettingsOption.accessibility.title, symbol: "accessibility", purpose: "Moves and focuses windows",
-            granted: model.accessibilityGranted, grant: model.openAccessibilitySettings)
+            title: AccessibilityPermissionCopy.displayName, symbol: "accessibility", purpose: "Moves and focuses windows",
+            granted: model.accessibilityState == .granted,
+            buttonTitle: model.accessibilityState == .limited ? "Fix…" : "Grant…",
+            grant: model.openAccessibilitySettings)
             .settingsSearchTarget(.accessibility)
           PermissionTile(
             title: SettingsOption.screenRecording.title, symbol: "record.circle", purpose: "Animations and previews",
             granted: model.screenCaptureAvailable, grant: model.openScreenRecordingSettings)
             .settingsSearchTarget(.screenRecording)
+        }
+        if let note = AccessibilityPermissionCopy.settingsNote(for: model.accessibilityState) {
+          Text(note).settingsNote()
         }
       }
       Section("Startup", symbol: "power", color: .green) {
@@ -142,6 +167,7 @@ struct PermissionTile: View {
   let symbol: String
   let purpose: String
   let granted: Bool
+  var buttonTitle: String = "Grant…"
   let grant: () -> Void
 
   var body: some View {
@@ -161,7 +187,7 @@ struct PermissionTile: View {
           .foregroundStyle(.green)
           .accessibilityLabel("Granted")
       } else {
-        Button("Grant…", action: grant)
+        Button(buttonTitle, action: grant)
           .buttonStyle(.borderedProminent)
           .controlSize(.small)
       }
@@ -182,5 +208,3 @@ func writeTriageLauncher(cli: URL, directory: URL) throws -> URL {
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
   return url
 }
-
-/// A rule's display as Settings shows it, marked when no connected display matches.

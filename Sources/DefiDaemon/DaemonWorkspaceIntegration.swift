@@ -79,7 +79,9 @@ extension Daemon {
       displayOrder: latestMonitors.map(\.id),
       focusedMonitorID: activeMonitorID,
       workspaceIcons: config.workspaces.icons,
-      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs
+      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
+      scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
+      overviewOpen: overviewState.isOpen
     )
   }
 
@@ -89,6 +91,8 @@ extension Daemon {
       windows: state.windows,
       displayOrder: latestMonitors.map(\.id),
       focusedMonitorID: activeMonitorID,
+      scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
+      nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
       appName: { [self] window in
         guard let processID = window.processID else { return nil }
         if let name = applicationNames[processID] { return name }
@@ -115,7 +119,8 @@ extension Daemon {
       lastWorkspacePublishState == state,
       lastWorkspacePublishDisplayOrder == displayOrder,
       lastWorkspacePublishFocusedMonitorID == activeMonitorID,
-      lastWorkspacePublishIcons == config.workspaces.icons
+      lastWorkspacePublishIcons == config.workspaces.icons,
+      lastWorkspacePublishOverviewOpen == overviewState.isOpen
     {
       return
     }
@@ -123,18 +128,28 @@ extension Daemon {
     lastWorkspacePublishDisplayOrder = displayOrder
     lastWorkspacePublishFocusedMonitorID = activeMonitorID
     lastWorkspacePublishIcons = config.workspaces.icons
+    lastWorkspacePublishOverviewOpen = overviewState.isOpen
     let snapshot = currentWorkspaceState()
-    eventStreamHub.publish(
-      EventStreamState(workspaces: snapshot, windows: currentWindowList().windows)
-    )
+    if eventStreamHub.hasSubscribers {
+      publishEventStream(snapshot)
+    } else {
+      eventStreamHub.forget()
+    }
     guard snapshot != lastPublishedWorkspaceState else { return }
     do {
-      let data = try JSONEncoder().encode(snapshot)
+      let data = try workspaceStateEncoder.encode(snapshot)
       workspaceStatePublisher(data)
       lastPublishedWorkspaceState = snapshot
     } catch {
       log("workspace state publication failed: \(error)")
     }
+  }
+
+  /// Also on a subscription: the subscriber waits for this state when none was kept.
+  func publishEventStream(_ snapshot: WorkspaceStateSnapshot? = nil) {
+    eventStreamHub.publish(
+      EventStreamState(workspaces: snapshot ?? currentWorkspaceState(), windows: currentWindowList().windows)
+    )
   }
 
   func monitorID(atAppKitIndex index: Int?) -> MonitorID? {

@@ -32,10 +32,9 @@ build_tests() { # build_tests SRC DEST: the products script/test_vm.sh copies, f
     cd "$1" &&
     swift build --build-tests &&
     swiftc -swift-version 6 -parse-as-library Tests/Fixtures/DesktopFocusFixture.swift -o "$2/DefiDesktopFocusFixture" &&
-    swiftc -swift-version 6 -parse-as-library Tests/Fixtures/ClampFixture.swift -o "$2/ClampFixture" &&
     clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
       Tests/Fixtures/VirtualDisplayFixture.m -o "$2/DefiVirtualDisplay" &&
-    cp -cR .build/debug/DefiMacOSTests.xctest .build/debug/defi-daemon $(ls -d .build/debug/*.bundle 2>/dev/null) "$2/"
+    cp -cR .build/debug/DefiMacOSTests.xctest $(ls -d .build/debug/*.bundle 2>/dev/null) "$2/"
   )
 }
 

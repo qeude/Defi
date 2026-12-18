@@ -71,6 +71,9 @@ final class DiagnosticRecorder: @unchecked Sendable {
   // Open on the diagnostics queue; a stat and an open per record cost more than the record.
   private var handle: FileHandle?
   private var handleSize = 0
+  // Records wait here up to a second (or 32 records): one write for many commands.
+  private var pending: [Data] = []
+  private var pendingWriteScheduled = false
   private let autoMarkLimiter = OSAllocatedUnfairLock(initialState: AutoMarkLimiter())
 
   init(
@@ -143,7 +146,7 @@ final class DiagnosticRecorder: @unchecked Sendable {
     queue.async { [self] in
       var record = makeRecord(kind: "anomaly", timestamp: Date(), uptime: uptime)
       record.event = event
-      append(record)
+      append(record, immediately: true)
     }
   }
 
@@ -167,12 +170,12 @@ final class DiagnosticRecorder: @unchecked Sendable {
       }
       record.status = status
       record.trace = trace
-      append(record)
+      append(record, immediately: true)
     }
   }
 
   func flush() {
-    queue.sync {}
+    queue.sync { writePending() }
   }
 
   var currentFileURL: URL {
@@ -202,7 +205,8 @@ final class DiagnosticRecorder: @unchecked Sendable {
     return record
   }
 
-  private func append(_ record: PersistentDiagnosticRecord) {
+  /// Markers and anomalies go out at once: they are what someone reads right after.
+  private func append(_ record: PersistentDiagnosticRecord, immediately: Bool = false) {
     do {
       var data = try encoder.encode(record)
       data.append(0x0A)
@@ -210,14 +214,40 @@ final class DiagnosticRecorder: @unchecked Sendable {
         diagnosticLogger.error("Diagnostic record exceeds the file size limit")
         return
       }
-      var handle = try openHandle()
-      if handleSize + data.count > maximumFileSize {
-        closeHandle()
-        try rotate()
-        handle = try openHandle()
+      pending.append(data)
+    } catch {
+      diagnosticLogger.error("Unable to encode diagnostics: \(error.localizedDescription)")
+    }
+    if immediately || pending.count >= 32 {
+      writePending()
+    } else if !pendingWriteScheduled {
+      pendingWriteScheduled = true
+      queue.asyncAfter(deadline: .now() + 1) { [self] in
+        pendingWriteScheduled = false
+        writePending()
       }
-      try handle.write(contentsOf: data)
-      handleSize += data.count
+    }
+  }
+
+  private func writePending() {
+    guard !pending.isEmpty else { return }
+    let records = pending
+    pending.removeAll(keepingCapacity: true)
+    do {
+      var handle = try openHandle()
+      var chunk = Data()
+      for data in records {
+        if handleSize + chunk.count + data.count > maximumFileSize {
+          try handle.write(contentsOf: chunk)
+          chunk.removeAll(keepingCapacity: true)
+          closeHandle()
+          try rotate()
+          handle = try openHandle()
+        }
+        chunk.append(data)
+      }
+      try handle.write(contentsOf: chunk)
+      handleSize += chunk.count
     } catch {
       closeHandle()
       diagnosticLogger.error("Unable to write diagnostics: \(error.localizedDescription)")

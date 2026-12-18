@@ -293,6 +293,7 @@ public let commandSpecs: [CommandSpec] = [
     }
     return .pinColumn(edge)
   },
+  layout("toggle-column-tabbed-display", .column) { _, _ in .toggleColumnTabbedDisplay },
   layout("toggle-floating", .floating) { _, _ in .toggleFloating },
   layout("toggle-scratchpad", .floating) { _, _ in .toggleScratchpad },
   layout("toggle-scratchpad-window", .floating) { _, _ in .toggleScratchpadWindow },

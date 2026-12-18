@@ -16,18 +16,11 @@ struct ColumnOrMonitorTests {
 
   private func id(_ raw: UInt64) -> WindowID { WindowID(rawValue: raw) }
 
-  /// Left monitor holds columns 1, 2 and 3; right monitor holds 10 and 11 with 11 selected.
   private func makeState(focusedColumn: Int = 2) -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(left)
-    state.attachMonitor(right)
-    state.monitors[0].workspaces[0].columns = [1, 2, 3].map {
-      Column(window: id($0), width: .fraction(0.5))
-    }
+    var state = makeTwoMonitorState(sourceID: left, targetID: right, config: Config())
+    state.monitors[0].workspaces[0].columns = [1, 2, 3].map { Column(window: wid($0), width: .fraction(0.5)) }
     state.monitors[0].workspaces[0].focusedColumn = focusedColumn
-    state.monitors[1].workspaces[0].columns = [10, 11].map {
-      Column(window: id($0), width: .fraction(0.5))
-    }
+    state.monitors[1].workspaces[0].columns = [10, 11].map { Column(window: wid($0), width: .fraction(0.5)) }
     state.monitors[1].workspaces[0].focusedColumn = 1
     return state
   }

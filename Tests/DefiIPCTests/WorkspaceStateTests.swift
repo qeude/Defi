@@ -60,6 +60,7 @@ struct WorkspaceStateTests {
 
     #expect(snapshot.monitors.map(\.id) == [20, 10])
     #expect(snapshot.monitors.map(\.display) == [1, 2])
+    #expect(!snapshot.overviewOpen)
     #expect(snapshot.monitors[0].focused)
     let webSnapshot = try #require(
       snapshot.monitors[0].workspaces.first(where: { $0.name == "web" })
@@ -75,6 +76,7 @@ struct WorkspaceStateTests {
 
     let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot))
     let root = try #require(json as? [String: Any])
+    #expect(root["overviewOpen"] as? Bool == false)
     let encodedMonitors = try #require(root["monitors"] as? [[String: Any]])
     let encodedWorkspaces = try #require(
       encodedMonitors[0]["workspaces"] as? [[String: Any]]
@@ -124,6 +126,123 @@ struct WorkspaceStateTests {
     #expect(pinned.windows.map(\.pinned) == [true])
     #expect(!pinned.occupied)
     #expect(pinned.applications.isEmpty)
+    #expect(pinned.windows.map(\.tab) == [nil])
+    #expect(tiled["tab"] == nil)
+
+    let tabbed = makeWorkspaceStateSnapshot(
+      monitors: [Monitor(id: firstMonitor, workspaces: [Workspace(id: dev, columns: [
+        Column(windows: [windowID, floatingWindowID], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+      ])], activeWorkspace: dev)],
+      windows: windows, displayOrder: [firstMonitor], focusedMonitorID: nil
+    ).monitors[0].workspaces[0]
+    #expect(tabbed.windows.map(\.tab) == ["hidden", "shown"])
   }
 
+  @Test
+  func snapshotReportsScratchpadMembershipAndVisibility() throws {
+    let firstMonitor = MonitorID(rawValue: 10)
+    let secondMonitor = MonitorID(rawValue: 20)
+    let dev = WorkspaceID(rawValue: "dev")
+    let web = WorkspaceID(rawValue: "web")
+    let shownScratchpad = WindowID(rawValue: 1)
+    let ordinaryFloating = WindowID(rawValue: 2)
+    let parkedScratchpad = WindowID(rawValue: 3)
+    var webWorkspace = Workspace(id: web)
+    webWorkspace.scratchpadWindows = [parkedScratchpad]
+    let monitors = [
+      Monitor(
+        id: firstMonitor,
+        workspaces: [
+          Workspace(
+            id: dev, floatingWindows: [shownScratchpad, ordinaryFloating], focusedLayer: .floating)
+        ],
+        activeWorkspace: dev
+      ),
+      Monitor(id: secondMonitor, workspaces: [webWorkspace], activeWorkspace: web),
+    ]
+    let windows = [
+      shownScratchpad: Window(
+        id: shownScratchpad,
+        appID: "com.example.notes",
+        title: "Notes",
+        frame: Rect(x: 0, y: 0, width: 800, height: 600),
+        floating: true
+      ),
+      ordinaryFloating: Window(
+        id: ordinaryFloating,
+        appID: "com.example.finder",
+        title: "Files",
+        frame: Rect(x: 0, y: 0, width: 800, height: 600),
+        floating: true
+      ),
+      parkedScratchpad: Window(
+        id: parkedScratchpad,
+        appID: "com.example.terminal",
+        title: "Terminal",
+        frame: Rect(x: 0, y: 0, width: 800, height: 600),
+        floating: true
+      ),
+    ]
+
+    let snapshot = makeWorkspaceStateSnapshot(
+      monitors: monitors,
+      windows: windows,
+      displayOrder: [firstMonitor, secondMonitor],
+      focusedMonitorID: firstMonitor,
+      scratchpadWindowIDs: [shownScratchpad, parkedScratchpad]
+    )
+
+    #expect(snapshot.monitors.map(\.scratchpadShown) == [true, false])
+    let devSnapshot = snapshot.monitors[0].workspaces[0]
+    #expect(devSnapshot.windows.map(\.id) == [1, 2])
+    #expect(devSnapshot.windows.map(\.scratchpad) == [true, false])
+    #expect(devSnapshot.windowCount == 1)
+    #expect(devSnapshot.occupied)
+    #expect(devSnapshot.applications == ["com.example.finder"])
+    #expect(devSnapshot.selectedWindowID == 1)
+
+    let webSnapshot = snapshot.monitors[1].workspaces[0]
+    #expect(webSnapshot.windows.map(\.id) == [3])
+    #expect(webSnapshot.windows.map(\.scratchpad) == [true])
+    #expect(webSnapshot.windowCount == 0)
+    #expect(!webSnapshot.occupied)
+    #expect(webSnapshot.applications.isEmpty)
+
+    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot))
+    let root = try #require(json as? [String: Any])
+    let encodedMonitors = try #require(root["monitors"] as? [[String: Any]])
+    #expect(encodedMonitors.map { $0["scratchpadShown"] as? Bool } == [true, false])
+    let encodedDev = try #require(
+      (encodedMonitors[0]["workspaces"] as? [[String: Any]])?.first
+    )
+    let encodedWindows = try #require(encodedDev["windows"] as? [[String: Any]])
+    #expect(encodedWindows.map { $0["scratchpad"] as? Bool } == [true, false])
+  }
+
+  @Test
+  func snapshotReportsOverviewOpen() throws {
+    let monitorID = MonitorID(rawValue: 1)
+    let workspaceID = WorkspaceID(rawValue: "a")
+    let monitors = [
+      Monitor(
+        id: monitorID, workspaces: [Workspace(id: workspaceID)], activeWorkspace: workspaceID)
+    ]
+    let snapshot = makeWorkspaceStateSnapshot(
+      monitors: monitors,
+      windows: [:],
+      displayOrder: [monitorID],
+      focusedMonitorID: monitorID,
+      overviewOpen: true
+    )
+
+    #expect(snapshot.overviewOpen)
+    let data = try JSONEncoder().encode(snapshot)
+    let json = try JSONSerialization.jsonObject(with: data)
+    #expect((json as? [String: Any])?["overviewOpen"] as? Bool == true)
+    #expect(try JSONDecoder().decode(WorkspaceStateSnapshot.self, from: data) == snapshot)
+
+    let closed = makeWorkspaceStateSnapshot(
+      monitors: monitors, windows: [:], displayOrder: [monitorID], focusedMonitorID: monitorID)
+    #expect(!closed.overviewOpen)
+  }
 }

@@ -73,104 +73,71 @@ public final class UserInputTracker: @unchecked Sendable {
     typing: Bool = false,
     press: Bool = false
   ) {
-    lock.lock()
-    if timestamp > latestTimestamp && (focusIntent != nil || closeIntent) {
-      applicationActivation = nil
-    }
-    latestTimestamp = max(latestTimestamp, timestamp)
-    if let focusIntent,
-      latestFocusIntent.map({ timestamp >= $0.timestamp }) ?? true
-    {
-      if latestFocusIntent.map({ timestamp > $0.timestamp }) ?? true {
-        observedFocusIntentTimestamp = 0
-        observedFocusTargets.removeAll(keepingCapacity: true)
+    lock.withLock {
+      if timestamp > latestTimestamp && (focusIntent != nil || closeIntent) { applicationActivation = nil }
+      latestTimestamp = max(latestTimestamp, timestamp)
+      if let focusIntent, latestFocusIntent.map({ timestamp >= $0.timestamp }) ?? true {
+        if latestFocusIntent.map({ timestamp > $0.timestamp }) ?? true {
+          observedFocusIntentTimestamp = 0
+          observedFocusTargets.removeAll(keepingCapacity: true)
+        }
+        latestFocusIntent = FocusIntent(timestamp: timestamp, source: focusIntent)
       }
-      latestFocusIntent = FocusIntent(
-        timestamp: timestamp,
-        source: focusIntent
-      )
+      if closeIntent { latestCloseIntentTimestamp = max(latestCloseIntentTimestamp, timestamp) }
+      if typing { latestTypingTimestamp = max(latestTypingTimestamp, timestamp) }
+      if press { latestPressTimestamp = max(latestPressTimestamp, timestamp) }
     }
-    if closeIntent {
-      latestCloseIntentTimestamp = max(latestCloseIntentTimestamp, timestamp)
-    }
-    if typing {
-      latestTypingTimestamp = max(latestTypingTimestamp, timestamp)
-    }
-    if press {
-      latestPressTimestamp = max(latestPressTimestamp, timestamp)
-    }
-    lock.unlock()
   }
 
   public func recordCapturedCommand(at timestamp: TimeInterval) {
-    lock.lock()
-    if let activation = applicationActivation, timestamp >= activation.timestamp {
-      applicationActivation = nil
+    lock.withLock {
+      if let activation = applicationActivation, timestamp >= activation.timestamp { applicationActivation = nil }
+      latestTimestamp = max(latestTimestamp, timestamp)
+      latestCapturedCommandTimestamp = max(latestCapturedCommandTimestamp, timestamp)
     }
-    latestTimestamp = max(latestTimestamp, timestamp)
-    latestCapturedCommandTimestamp = max(latestCapturedCommandTimestamp, timestamp)
-    lock.unlock()
   }
 
   public func invalidate(at timestamp: TimeInterval) {
-    lock.lock()
-    latestTimestamp = max(latestTimestamp, timestamp).nextUp
-    latestFocusIntent = nil
-    applicationActivation = nil
-    observedFocusIntentTimestamp = 0
-    observedFocusTargets.removeAll(keepingCapacity: true)
-    lock.unlock()
-  }
-
-  public func recordObservedFocus(
-    windowID: WindowID?,
-    processID: pid_t?
-  ) {
-    let processID = positiveProcessID(processID)
-    lock.lock()
-    guard let focusIntent = latestFocusIntent,
-      focusIntent.timestamp > latestCloseIntentTimestamp,
-      windowID != nil || processID != nil
-    else {
-      lock.unlock()
-      return
-    }
-    if observedFocusIntentTimestamp != focusIntent.timestamp {
-      observedFocusIntentTimestamp = focusIntent.timestamp
+    lock.withLock {
+      latestTimestamp = max(latestTimestamp, timestamp).nextUp
+      latestFocusIntent = nil
+      applicationActivation = nil
+      observedFocusIntentTimestamp = 0
       observedFocusTargets.removeAll(keepingCapacity: true)
     }
-    let target = ObservedFocusTarget(
-      windowID: windowID,
-      processID: processID
-    )
-    if let windowID,
-      let index = observedFocusTargets.lastIndex(where: {
+  }
+
+  public func recordObservedFocus(windowID: WindowID?, processID: pid_t?) {
+    let processID = positiveProcessID(processID)
+    lock.withLock {
+      guard let focusIntent = latestFocusIntent,
+        focusIntent.timestamp > latestCloseIntentTimestamp,
+        windowID != nil || processID != nil
+      else { return }
+      if observedFocusIntentTimestamp != focusIntent.timestamp {
+        observedFocusIntentTimestamp = focusIntent.timestamp
+        observedFocusTargets.removeAll(keepingCapacity: true)
+      }
+      let target = ObservedFocusTarget(windowID: windowID, processID: processID)
+      if let windowID, let index = observedFocusTargets.lastIndex(where: {
         $0.windowID == nil && $0.processID == processID
-      })
-    {
-      observedFocusTargets[index] = ObservedFocusTarget(
-        windowID: windowID,
-        processID: processID
-      )
-    } else if !observedFocusTargets.contains(target) {
-      observedFocusTargets.append(target)
-      if observedFocusTargets.count > 8 {
-        observedFocusTargets.removeFirst()
+      }) {
+        observedFocusTargets[index] = ObservedFocusTarget(windowID: windowID, processID: processID)
+      } else if !observedFocusTargets.contains(target) {
+        observedFocusTargets.append(target)
+        if observedFocusTargets.count > 8 { observedFocusTargets.removeFirst() }
       }
     }
-    lock.unlock()
   }
 
   public func recordApplicationActivation(
     processID: pid_t,
     at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
   ) {
-    lock.lock()
-    defer { lock.unlock() }
-    guard timestamp >= latestTimestamp,
-      timestamp > (applicationActivation?.timestamp ?? 0)
-    else { return }
-    applicationActivation = ApplicationActivation(processID: processID, timestamp: timestamp)
+    lock.withLock {
+      guard timestamp >= latestTimestamp, timestamp > (applicationActivation?.timestamp ?? 0) else { return }
+      applicationActivation = ApplicationActivation(processID: processID, timestamp: timestamp)
+    }
   }
 
   /// Pending resolution is bounded and belongs only to the current frontmost app.
@@ -178,51 +145,38 @@ public final class UserInputTracker: @unchecked Sendable {
     frontmostProcessID: @autoclosure () -> pid_t?,
     at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
   ) -> ApplicationActivation? {
-    lock.lock()
-    guard let activation = applicationActivation else {
-      lock.unlock()
-      return nil
-    }
-    guard timestamp >= activation.timestamp,
-      timestamp - activation.timestamp <= 2
-    else {
-      applicationActivation = nil
-      lock.unlock()
-      return nil
-    }
-    lock.unlock()
+    guard let activation: ApplicationActivation = lock.withLock({
+      guard let activation = applicationActivation else { return nil }
+      guard timestamp >= activation.timestamp, timestamp - activation.timestamp <= 2 else {
+        applicationActivation = nil
+        return nil
+      }
+      return activation
+    }) else { return nil }
     // LaunchServices can block. Keep input recording responsive during this read
     // and reject its result if newer human intent superseded the activation.
     let processID = frontmostProcessID()
-    lock.lock()
-    defer { lock.unlock() }
-    guard applicationActivation == activation else { return nil }
-    guard activation.processID == processID else {
-      return nil
+    return lock.withLock {
+      applicationActivation == activation && activation.processID == processID ? activation : nil
     }
-    return activation
   }
 
   public func consumeApplicationActivation(processID: pid_t, at timestamp: TimeInterval) {
-    lock.lock()
-    defer { lock.unlock() }
-    guard applicationActivation?.processID == processID,
-      applicationActivation?.timestamp == timestamp
-    else { return }
-    applicationActivation = nil
+    lock.withLock {
+      if applicationActivation?.processID == processID, applicationActivation?.timestamp == timestamp {
+        applicationActivation = nil
+      }
+    }
   }
 
   public func consumeFocusIntent(at timestamp: TimeInterval) {
-    lock.lock()
-    guard latestFocusIntent?.timestamp == timestamp else {
-      lock.unlock()
-      return
+    lock.withLock {
+      guard latestFocusIntent?.timestamp == timestamp else { return }
+      latestFocusIntent = nil
+      applicationActivation = nil
+      observedFocusIntentTimestamp = 0
+      observedFocusTargets.removeAll(keepingCapacity: true)
     }
-    latestFocusIntent = nil
-    applicationActivation = nil
-    observedFocusIntentTimestamp = 0
-    observedFocusTargets.removeAll(keepingCapacity: true)
-    lock.unlock()
   }
 
   public func focusRecoveryTarget(
@@ -232,105 +186,55 @@ public final class UserInputTracker: @unchecked Sendable {
     fallbackWindowID: WindowID? = nil,
     fallbackProcessID: pid_t? = nil
   ) -> FocusRecoveryTarget? {
-    lock.lock()
-    defer { lock.unlock() }
-    guard latestTimestamp > timestamp else {
-      return nil
-    }
-    if let focusIntent = latestFocusIntent,
-      focusIntent.timestamp > timestamp
-    {
-      guard focusIntent.timestamp > latestCloseIntentTimestamp else {
-        return nil
-      }
-      let observedTarget = {
-        guard self.observedFocusIntentTimestamp == focusIntent.timestamp else {
-          return nil as ObservedFocusTarget?
-        }
-        return self.observedFocusTargets.reversed().first(where: {
-          if let excludingWindowID, $0.windowID == excludingWindowID {
-            return false
+    lock.withLock {
+      guard latestTimestamp > timestamp else { return nil }
+      if let focusIntent = latestFocusIntent, focusIntent.timestamp > timestamp {
+        guard focusIntent.timestamp > latestCloseIntentTimestamp else { return nil }
+        let observedTarget = { () -> ObservedFocusTarget? in
+          guard self.observedFocusIntentTimestamp == focusIntent.timestamp else { return nil }
+          return self.observedFocusTargets.reversed().first {
+            if let excludingWindowID, $0.windowID == excludingWindowID { return false }
+            if $0.windowID == nil, let excludingProcessID, $0.processID == excludingProcessID { return false }
+            return true
           }
-          if $0.windowID == nil,
-            let excludingProcessID,
-            $0.processID == excludingProcessID
-          {
-            return false
+        }
+        switch focusIntent.source {
+        case .keyboard:
+          guard let target = observedTarget() else { return nil }
+          return FocusRecoveryTarget(timestamp: latestTimestamp, windowID: target.windowID, processID: target.processID)
+        case .mouse(let windowID):
+          if let target = observedTarget(), target.windowID != windowID {
+            return FocusRecoveryTarget(timestamp: latestTimestamp, windowID: target.windowID, processID: target.processID)
           }
-          return true
-        })
-      }
-      switch focusIntent.source {
-      case .keyboard:
-        guard let target = observedTarget() else { return nil }
-        return FocusRecoveryTarget(
-          timestamp: latestTimestamp,
-          windowID: target.windowID,
-          processID: target.processID
-        )
-      case .mouse(let windowID):
-        if let target = observedTarget(), target.windowID != windowID {
-          return FocusRecoveryTarget(
-            timestamp: latestTimestamp,
-            windowID: target.windowID,
-            processID: target.processID
-          )
+          if let windowID {
+            return FocusRecoveryTarget(timestamp: latestTimestamp, windowID: windowID, processID: nil)
+          }
+          guard let target = observedTarget() else { return nil }
+          return FocusRecoveryTarget(timestamp: latestTimestamp, windowID: target.windowID, processID: target.processID)
         }
-        if let windowID {
-          return FocusRecoveryTarget(
-            timestamp: latestTimestamp,
-            windowID: windowID,
-            processID: nil
-          )
-        }
-        guard let target = observedTarget() else { return nil }
-        return FocusRecoveryTarget(
-          timestamp: latestTimestamp,
-          windowID: target.windowID,
-          processID: target.processID
-        )
       }
+      // A command as the newest input owns native focus: falling back would undo its target.
+      guard latestCloseIntentTimestamp <= timestamp, latestCapturedCommandTimestamp < latestTimestamp else { return nil }
+      if let fallbackWindowID, fallbackWindowID == excludingWindowID { return nil }
+      if fallbackWindowID == nil, let fallbackProcessID, fallbackProcessID == excludingProcessID { return nil }
+      guard fallbackWindowID != nil || fallbackProcessID != nil else { return nil }
+      return FocusRecoveryTarget(timestamp: latestTimestamp, windowID: fallbackWindowID, processID: fallbackProcessID)
     }
-    // A command as the newest input owns native focus: falling back would undo its target.
-    guard latestCloseIntentTimestamp <= timestamp,
-      latestCapturedCommandTimestamp < latestTimestamp
-    else { return nil }
-    if let fallbackWindowID, fallbackWindowID == excludingWindowID {
-      return nil
-    }
-    if fallbackWindowID == nil,
-      let fallbackProcessID,
-      fallbackProcessID == excludingProcessID
-    {
-      return nil
-    }
-    guard fallbackWindowID != nil || fallbackProcessID != nil else {
-      return nil
-    }
-    return FocusRecoveryTarget(
-      timestamp: latestTimestamp,
-      windowID: fallbackWindowID,
-      processID: fallbackProcessID
-    )
   }
 
-  public var latestEventTimestamp: TimeInterval {
-    lock.lock()
-    defer { lock.unlock() }
-    return latestTimestamp
-  }
+  public var latestEventTimestamp: TimeInterval { lock.withLock { latestTimestamp } }
 
   public var snapshot: Snapshot {
-    lock.lock()
-    defer { lock.unlock() }
-    return Snapshot(
-      latestEventTimestamp: latestTimestamp,
-      latestCapturedCommandTimestamp: latestCapturedCommandTimestamp,
-      latestFocusIntent: latestFocusIntent,
-      latestCloseIntent: latestCloseIntentTimestamp,
-      latestTyping: latestTypingTimestamp,
-      latestPress: latestPressTimestamp,
-      applicationActivation: applicationActivation
-    )
+    lock.withLock {
+      Snapshot(
+        latestEventTimestamp: latestTimestamp,
+        latestCapturedCommandTimestamp: latestCapturedCommandTimestamp,
+        latestFocusIntent: latestFocusIntent,
+        latestCloseIntent: latestCloseIntentTimestamp,
+        latestTyping: latestTypingTimestamp,
+        latestPress: latestPressTimestamp,
+        applicationActivation: applicationActivation
+      )
+    }
   }
 }

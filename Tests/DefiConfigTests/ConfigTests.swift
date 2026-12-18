@@ -92,7 +92,21 @@ struct ConfigTests {
       """.utf8))
     #expect(config.keys["mod-left"] == nil)
     #expect(config.keys["mod-right"] == "focus-column right")
-    #expect(config.workspaces.monitorIDs == ["dev": "display-uuid"])
+    #expect(config.workspaces.monitorIDs == ["dev": ["display-uuid"]])
+  }
+
+  @Test
+  func namedWorkspaceDisplayPriorityListsDecodeNextToSingleIDs() throws {
+    let config = try Config.decode(Data("""
+      [workspaces]
+      names = ["dev", "chat", "home"]
+      monitor_ids = { dev = "display-uuid", chat = ["desk-a-small", "desk-b-small", "built-in"], home = ["only"] }
+      """.utf8))
+    #expect(config.workspaces.monitorIDs == [
+      "dev": ["display-uuid"],
+      "chat": ["desk-a-small", "desk-b-small", "built-in"],
+      "home": ["only"],
+    ])
   }
 
   @Test
@@ -147,6 +161,7 @@ struct ConfigTests {
     ("[overview]\nwindow_corner_radius = 65", .invalidValue("overview.window_corner_radius")),
     ("[decorations.borders]\nwidth = 65", .invalidValue("decorations.borders.width")),
     ("[decorations.borders]\ncolor = \"ffffff\"", .invalidValue("decorations.borders.color")),
+    ("[decorations.borders]\nfloating_color = \"ff0000\"", .invalidValue("decorations.borders.floating_color")),
     ("[decorations.borders]\ninactive_dim = 0.95", .invalidValue("decorations.borders.inactive_dim")),
     ("[input]\nfocus_follows_mouse_delay_ms = -1", .invalidValue("input.focus_follows_mouse_delay_ms")),
     ("[input]\nfocus_follows_mouse_max_scroll_amount = -0.1",
@@ -169,6 +184,11 @@ struct ConfigTests {
     ("[layout.monitors.\"DELL U3818DW\"]\ndefault_column_width = 0", .invalidValue("layout.monitors.DELL U3818DW.default_column_width")),
     ("[layout.monitors.LG]\npreset_column_widths = []", .invalidValue("layout.monitors.LG.preset_column_widths")),
     ("[layout.monitors.LG]\npreset_column_widths = [1.5]", .invalidValue("layout.monitors.LG.preset_column_widths")),
+    ("[layout.monitors.LG]\nouter_left_gap = -1", .invalidValue("layout.monitors.LG.outer_left_gap")),
+    ("[layout.monitors.LG]\nouter_right_gap = 257", .invalidValue("layout.monitors.LG.outer_right_gap")),
+    ("[layout.monitors.\"DELL U3818DW\"]\nouter_top_gap = 257", .invalidValue("layout.monitors.DELL U3818DW.outer_top_gap")),
+    ("[layout.monitors.LG]\nouter_bottom_gap = nan", .invalidValue("layout.monitors.LG.outer_bottom_gap")),
+    ("[layout]\ndefault_column_display = \"tabs\"", .invalidValue("layout.default_column_display")),
     ("[layout]\nreserved_top = -1", .invalidValue("layout.reserved_top")),
     ("[layout]\nreserved_top = 513", .invalidValue("layout.reserved_top")),
     ("\(rule) = 0", .invalidValue("rules.initial_column_width")),
@@ -178,6 +198,11 @@ struct ConfigTests {
     ("\(rule) = inf", .invalidValue("rules.initial_column_width")),
     ("\(rule) = -inf", .invalidValue("rules.initial_column_width")),
     ("[workspaces]\nnames = [\"__defi_dynamic_1\"]", .invalidWorkspaces),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [\"\"] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [\"a\", \"a\"] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { missing = [\"a\"] }", .unknownWorkspace("missing")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitors = { dev = 1 }\nmonitor_ids = { dev = [\"a\"] }", .invalidValue("workspaces.monitor_ids.dev")),
     ("[workspaces]\nnames = [\"dev\"]\n[[rules]]\napp_id = \"app\"\nworkspace = \"missing\"", .unknownWorkspace("missing")),
     ("[[rules]]\napp_id = \"a\"\ntitle_regex = \"(unclosed\"", .invalidValue("rules.title_regex")),
     ("[[rules]]\napp_id = \"a\"\nmonitor = 2", .invalidValue("rules.monitor takes a display name")),
@@ -208,11 +233,14 @@ struct ConfigTests {
       window_previews = false
       window_corner_radius = 18
       search_bar = false
+      free_scroll = true
+      pinch_zoom = true
 
       [decorations.borders]
       enabled = true
       width = 3.5
       color = "#ff33aaff"
+      floating_color = "0x11ff0000"
       inactive_enabled = true
       inactive_color = "0x4433aaff"
       inactive_dim = 0.25
@@ -238,6 +266,10 @@ struct ConfigTests {
       [layout.monitors."DELL U3818DW"]
       default_column_width = 0.5
       preset_column_widths = [0.25, 0.5]
+      outer_top_gap = 12
+      outer_right_gap = 24
+      outer_bottom_gap = 0
+      outer_left_gap = 64
 
       [layout.monitors.LG]
       default_column_width = 0.6
@@ -286,13 +318,19 @@ struct ConfigTests {
     #expect(config.workspaces.showNameOnSwitch && !Config().workspaces.showNameOnSwitch)
     #expect(config.overview.windowCornerRadius == 18)
     #expect(!config.overview.searchBar)
+    #expect(config.overview.freeScroll && !Config().overview.freeScroll)
+    #expect(config.overview.pinchZoom && !Config().overview.pinchZoom)
     #expect(config.decorations.borders.width == 3.5)
     #expect(config.decorations.borders.inactiveEnabled)
     #expect(config.decorations.borders.inactiveDim == 0.25)
     #expect(Config().decorations.borders.inactiveDim == 0)
     #expect(config.decorations.borders.captureEnabled)
     #expect(parseBorderColor(config.decorations.borders.color) == 0xff33_aaff)
+    #expect(config.decorations.borders.floatingColor.flatMap(parseBorderColor) == 0x11ff_0000)
     #expect(parseBorderColor(config.decorations.borders.inactiveColor) == 0x4433_aaff)
+    #expect(Config().decorations.borders.color == "#FF7FC8FF")
+    #expect(Config().decorations.borders.floatingColor == nil)
+    #expect(Config().decorations.borders.inactiveColor == "#667FC8FF")
     #expect(parseBorderColor("#fff") == nil)
     #expect(parseBorderColor("8033aaff") == nil)
     #expect(config.input.focusFollowsMouse)
@@ -305,7 +343,9 @@ struct ConfigTests {
     #expect(config.layout.reservedTop == 11)
     #expect(config.layout.reservedBottom == 4)
     #expect(config.layout.monitors == [
-      "DELL U3818DW": MonitorLayoutConfig(defaultColumnWidth: 0.5, presetColumnWidths: [0.25, 0.5]),
+      "DELL U3818DW": MonitorLayoutConfig(
+        defaultColumnWidth: 0.5, presetColumnWidths: [0.25, 0.5],
+        outerTopGap: 12, outerRightGap: 24, outerBottomGap: 0, outerLeftGap: 64),
       "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6),
     ])
     #expect(!config.menuBar.enabled)
@@ -323,6 +363,12 @@ struct ConfigTests {
   func decodesCenterFocusedColumn(value: String, expected: CenterFocusedColumn) throws {
     #expect(try Config.decode(Data("[layout]\ncenter_focused_column = \"\(value)\"".utf8)).layout
       .centerFocusedColumn == expected)
+  }
+
+  @Test(arguments: ColumnDisplay.allCases)
+  func decodesDefaultColumnDisplay(display: ColumnDisplay) throws {
+    #expect(try Config.decode(Data("[layout]\ndefault_column_display = \"\(display.rawValue)\"".utf8)).layout
+      .defaultColumnDisplay == display)
   }
 
   @Test(arguments: [("true", true), ("false", false)])
@@ -366,6 +412,7 @@ struct ConfigTests {
     #expect(config.keys["mod-3"] == "focus-workspace-position 3")
     #expect(config.keys["mod-minus"] == "cycle-width previous")
     #expect(config.keys["mod-equal"] == "cycle-width next")
+    #expect(config.keys["mod-w"] == "toggle-column-tabbed-display")
     #expect(config.keys["mod-f"] == "maximize-column")
     #expect(config.keys["mod-c"] == "center-column")
     #expect(config.keys["mod-p"] == "pin-column left")
@@ -465,6 +512,47 @@ struct ConfigTests {
     #expect(config.decision(appID: "net.kovidgoyal.kitty", title: "zsh", role: nil) == RuleDecision(forceTiling: true))
     #expect(config.decision(appID: "net.kovidgoyal.kitty", title: "Picture-in-Picture", role: nil) == RuleDecision(floating: true))
     #expect(throws: (any Error).self) { try Config.decode(Data("[[rules]]\napp_id = \"a\"\nwindow = \"stacked\"".utf8)) }
+  }
+
+  @Test
+  func `Subrole matcher is exact and unset is a wildcard`() throws {
+    let config = try Config.decode(Data("""
+      [[rules]]
+      app_id = "device"
+      role = "AXWindow"
+      subrole = "AXStandardWindow"
+      window = "force-tiled"
+      [[rules]]
+      app_id = "other"
+      role = "AXWindow"
+      window = "force-floating"
+      """.utf8))
+    #expect(config.rules[0].subrole == "AXStandardWindow")
+    #expect(config.rules[1].subrole == nil)
+    #expect(config.decision(appID: "device", title: "", role: "AXWindow", subrole: "AXStandardWindow").forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: "AXSystemDialog").forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: nil).forceTiling)
+    #expect(!config.decision(appID: "device", title: "", role: "AXWindow", subrole: "axstandardwindow").forceTiling)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: "AXStandardWindow").floating)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: "AXSystemDialog").floating)
+    #expect(config.decision(appID: "other", title: "", role: "AXWindow", subrole: nil).floating)
+
+    #expect(throws: ConfigError.invalidValue("rules.subrole needs app_id, title, title_regex, or role")) {
+      try Config.decode(Data("[[rules]]\nsubrole = \"AXStandardWindow\"\nwindow = \"force-tiled\"".utf8))
+    }
+    // Even when constructed without validation, a subrole-only rule never matches.
+    #expect(!Config(rules: [Rule(subrole: "AXStandardWindow", window: .forceTiled)])
+      .decision(appID: "anything", title: "", role: nil, subrole: "AXStandardWindow").forceTiling)
+
+    let window = Window(
+      id: WindowID(rawValue: 1),
+      appID: "device",
+      title: "",
+      frame: Rect(x: 0, y: 0, width: 500, height: 600),
+      role: "AXWindow",
+      subrole: "AXStandardWindow"
+    )
+    #expect(config.decision(for: window).forceTiling)
   }
 
   @Test

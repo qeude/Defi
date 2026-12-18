@@ -49,33 +49,22 @@ final class AXFocusWriter: @unchecked Sendable {
     _ request: AsyncFocusRequest,
     completion: @escaping @Sendable (NativeFocusCompletion) -> Void
   ) -> NativeFocusRequestID {
-    lock.lock()
-    let replaced = pending
-    if replaced != nil {
-      cancelledCount += 1
+    let (generation, replaced, shouldStart): (UInt64, QueuedFocusRequest?, Bool) = lock.withLock {
+      let replaced = pending
+      if replaced != nil { cancelledCount += 1 }
+      latestGeneration &+= 1
+      let generation = latestGeneration
+      pending = QueuedFocusRequest(generation: generation, request: request, completion: completion)
+      let start = !running
+      if start { running = true }
+      if let replaced {
+        explicitlyCancelledGenerations.remove(replaced.generation)
+        explicitCancellationFallbacks.removeValue(forKey: replaced.generation)
+      }
+      return (generation, replaced, start)
     }
-    latestGeneration &+= 1
-    let generation = latestGeneration
-    pending = QueuedFocusRequest(
-      generation: generation,
-      request: request,
-      completion: completion
-    )
-    let shouldStart = !running
-    if shouldStart {
-      running = true
-    }
-    if let replaced {
-      explicitlyCancelledGenerations.remove(replaced.generation)
-      explicitCancellationFallbacks.removeValue(forKey: replaced.generation)
-    }
-    lock.unlock()
-    replaced?.completion(
-      NativeFocusCompletion(result: .superseded, recoveryRequest: nil)
-    )
-    if shouldStart {
-      queue.async { [self] in drain() }
-    }
+    replaced?.completion(NativeFocusCompletion(result: .superseded, recoveryRequest: nil))
+    if shouldStart { queue.async { [self] in drain() } }
     return NativeFocusRequestID(rawValue: generation)
   }
 
@@ -84,82 +73,51 @@ final class AXFocusWriter: @unchecked Sendable {
     _ requestID: NativeFocusRequestID,
     recoveryFallback: NativeFocusRecoveryFallback? = nil
   ) -> Bool {
-    lock.lock()
-    guard focusRequestCanBeCancelled(
-      requestGeneration: requestID.rawValue,
-      latestGeneration: latestGeneration,
-      pendingGeneration: pending?.generation,
-      activeGeneration: activeGeneration
-    ) else {
-      lock.unlock()
-      return false
+    lock.withLock {
+      guard focusRequestCanBeCancelled(
+        requestGeneration: requestID.rawValue, latestGeneration: latestGeneration,
+        pendingGeneration: pending?.generation, activeGeneration: activeGeneration
+      ) else { return false }
+      explicitlyCancelledGenerations.insert(requestID.rawValue)
+      if let recoveryFallback { explicitCancellationFallbacks[requestID.rawValue] = recoveryFallback }
+      if pending?.generation == requestID.rawValue { cancelledCount += 1 }
+      return true
     }
-    explicitlyCancelledGenerations.insert(requestID.rawValue)
-    if let recoveryFallback {
-      explicitCancellationFallbacks[requestID.rawValue] = recoveryFallback
-    }
-    let replaced = pending?.generation == requestID.rawValue ? pending : nil
-    if replaced != nil {
-      cancelledCount += 1
-    }
-    lock.unlock()
-    return true
   }
 
   func invalidate() {
-    lock.lock()
-    let replaced = pending
-    pending = nil
-    latestGeneration &+= 1
-    minimumRecoveryGeneration = latestGeneration
-    if let replaced {
-      explicitlyCancelledGenerations.remove(replaced.generation)
-      explicitCancellationFallbacks.removeValue(forKey: replaced.generation)
+    let replaced: QueuedFocusRequest? = lock.withLock {
+      let replaced = pending
+      pending = nil
+      latestGeneration &+= 1
+      minimumRecoveryGeneration = latestGeneration
+      if let replaced {
+        explicitlyCancelledGenerations.remove(replaced.generation)
+        explicitCancellationFallbacks.removeValue(forKey: replaced.generation)
+        cancelledCount += 1
+      }
+      return replaced
     }
-    if replaced != nil {
-      cancelledCount += 1
-    }
-    lock.unlock()
-    replaced?.completion(
-      NativeFocusCompletion(result: .superseded, recoveryRequest: nil)
-    )
+    replaced?.completion(NativeFocusCompletion(result: .superseded, recoveryRequest: nil))
   }
 
-  var isBusy: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return running || pending != nil
-  }
+  var isBusy: Bool { lock.withLock { running || pending != nil } }
 
   func hasInFlightRequest(forDifferentProcess processID: pid_t) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return activeProcessID.map { $0 != processID } == true
-      || pending.map { $0.request.processID != processID } == true
+    lock.withLock {
+      activeProcessID.map { $0 != processID } == true
+        || pending.map { $0.request.processID != processID } == true
+    }
   }
 
-  var performance:
-    (
-      durationMS: Double,
-      fastPaths: Int,
-      cancelled: Int,
-      retries: Int,
-      mainDurationMS: Double,
-      raiseDurationMS: Double,
-      activationDurationMS: Double
-    )
-  {
-    lock.lock()
-    defer { lock.unlock() }
-    return (
-      lastDurationMS,
-      fastPathCount,
-      cancelledCount,
-      retryCount,
-      lastMainDurationMS,
-      lastRaiseDurationMS,
-      lastActivationDurationMS
-    )
+  var performance: (
+    durationMS: Double, fastPaths: Int, cancelled: Int, retries: Int,
+    mainDurationMS: Double, raiseDurationMS: Double, activationDurationMS: Double
+  ) {
+    lock.withLock {
+      (lastDurationMS, fastPathCount, cancelledCount, retryCount,
+       lastMainDurationMS, lastRaiseDurationMS, lastActivationDurationMS)
+    }
   }
 
 }

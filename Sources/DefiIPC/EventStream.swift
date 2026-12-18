@@ -1,6 +1,7 @@
 import Darwin
 import DefiModel
 import Foundation
+import Synchronization
 
 /// One managed window as `list-windows --json` and the event stream report it.
 /// Titles leave the daemon only over the local socket, never into diagnostics.
@@ -12,6 +13,7 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   }
 
   public let id: UInt64
+  public let pid: Int32?
   public let appID: String
   public let appName: String?
   public let title: String
@@ -22,6 +24,13 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   public let column: Int?
   public let row: Int?
   public let floating: Bool
+  /// In the scratchpad, shown as a floating window or parked until the scratchpad shows.
+  public let scratchpad: Bool
+  /// In the monitor's pinned column, shown on every workspace; listed under the active one.
+  public let pinned: Bool
+  public let nativeFullscreen: Bool
+  /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
+  public var tab: String? = nil
   public let focused: Bool
 
   func hasSameLocation(as other: WindowSnapshot) -> Bool {
@@ -46,6 +55,8 @@ public func makeWindowListSnapshot(
   windows: [WindowID: Window],
   displayOrder: [MonitorID],
   focusedMonitorID: MonitorID?,
+  scratchpadWindowIDs: Set<WindowID> = [],
+  nativeFullscreenWindowIDs: Set<WindowID> = [],
   appName: (Window) -> String? = { _ in nil }
 ) -> WindowListSnapshot {
   var result: [WindowSnapshot] = []
@@ -57,13 +68,19 @@ public func makeWindowListSnapshot(
       let focusedWindowID =
         monitor.id == focusedMonitorID && workspace.id == monitor.activeWorkspace
         ? workspace.selectedWindowID : nil
+      let presentation = workspaceWindowPresentation(workspace)
       forEachWorkspaceWindow(in: workspace) { windowID, column, row in
         guard let window = windows[windowID] else { return }
         result.append(WindowSnapshot(
-          id: windowID.rawValue, appID: window.appID, appName: appName(window),
+          id: windowID.rawValue, pid: window.processID,
+          appID: window.appID, appName: appName(window),
           title: window.title, workspace: reference,
           monitorID: monitor.id.rawValue, display: display,
           column: column, row: row, floating: column == nil,
+          scratchpad: scratchpadWindowIDs.contains(windowID),
+          pinned: presentation.pinned.contains(windowID),
+          nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
+          tab: presentation.tabs[windowID],
           focused: windowID == focusedWindowID
         ))
       }
@@ -150,7 +167,11 @@ public func streamEvents(from old: EventStreamState, to new: EventStreamState) -
     if let previous = oldWindows[window.id] {
       if !previous.hasSameLocation(as: window) {
         name = "window-moved"
-      } else if previous.title != window.title || previous.appName != window.appName {
+      } else if previous.title != window.title || previous.appName != window.appName
+        || previous.pid != window.pid || previous.scratchpad != window.scratchpad
+        || previous.pinned != window.pinned || previous.nativeFullscreen != window.nativeFullscreen
+        || previous.tab != window.tab
+      {
         name = "window-changed"
       } else {
         continue
@@ -200,6 +221,15 @@ public final class EventStreamHub: @unchecked Sendable {
   private var sent: EventStreamState?
   private var flushScheduled = false
   private var clients: [Int32: Client] = [:]
+  private let clientCount = Atomic<Int>(0)
+  private let encoder: JSONEncoder = {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return encoder
+  }()
+
+  /// Read on any thread: with no subscriber, the daemon builds no state for the stream.
+  public var hasSubscribers: Bool { clientCount.load(ordering: .relaxed) > 0 }
 
   public init(
     coalescingInterval: DispatchTimeInterval = .milliseconds(30),
@@ -224,6 +254,16 @@ public final class EventStreamHub: @unchecked Sendable {
     }
   }
 
+  /// The daemon stopped publishing while nobody listened: the next subscriber waits for a
+  /// fresh state instead of a stale snapshot. A subscriber that already joined keeps its diffs.
+  public func forget() {
+    queue.async { [self] in
+      guard clients.isEmpty else { return }
+      latest = nil
+      sent = nil
+    }
+  }
+
   /// Takes ownership of a connected socket; its first line is a snapshot.
   public func subscribe(_ descriptor: Int32) {
     queue.async { [self] in
@@ -244,6 +284,7 @@ public final class EventStreamHub: @unchecked Sendable {
       flush()
       let client = Client(descriptor: descriptor)
       clients[descriptor] = client
+      clientCount.add(1, ordering: .relaxed)
       let readSource = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
       readSource.setEventHandler { [weak self, weak client] in
         guard let client else { return }
@@ -272,7 +313,8 @@ public final class EventStreamHub: @unchecked Sendable {
     }
     let events = sent.map { latest == $0 ? [] : streamEvents(from: $0, to: latest) } ?? []
     sent = latest
-    let snapshot = encodedLines([.snapshot(latest)])
+    // Encoded only for a client that joined before any state.
+    lazy var snapshot = encodedLines([.snapshot(latest)])
     let lines = encodedLines(events)
     for client in Array(clients.values) {
       if client.needsSnapshot {
@@ -285,8 +327,6 @@ public final class EventStreamHub: @unchecked Sendable {
   }
 
   private func encodedLines(_ events: [StreamEvent]) -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
     var data = Data()
     for event in events {
       guard let line = try? encoder.encode(event) else { continue }
@@ -336,6 +376,7 @@ public final class EventStreamHub: @unchecked Sendable {
 
   private func disconnect(_ client: Client) {
     guard clients.removeValue(forKey: client.descriptor) != nil else { return }
+    clientCount.subtract(1, ordering: .relaxed)
     // The read source closes the descriptor, so it is cancelled after the write source.
     if let writeSource = client.writeSource, let readSource = client.readSource {
       writeSource.setCancelHandler { readSource.cancel() }

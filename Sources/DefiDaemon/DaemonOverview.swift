@@ -138,22 +138,33 @@ extension Daemon {
   }
 
   private func applyOverviewToggle(_ request: OverviewToggleRequest) {
+    if platform.simulatedBackend != nil {
+      guard overviewToggleState.beginApplying(request) else { return }
+      overviewState.isOpen = request.isOpen
+      overviewState.usesWorkspaceParking = false
+      overviewToggleState.finishApplying(request, actualIsOpen: request.isOpen)
+      publishWorkspaceStateIfNeeded()
+      return
+    }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
+    let monitorLayouts = Dictionary(
+      uniqueKeysWithValues: state.monitors.map { ($0.id, state.layout(on: $0.id)) })
     DispatchQueue.main.async { [self] in
       guard overviewToggleState.beginApplying(request) else { return }
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.freeScroll = config.overview.freeScroll
       controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if request.isOpen {
         if controller.isOpen {
-          controller.update(snapshot: snapshot, layout: layout,
+          controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
             borders: config.decorations.borders, animation: config.animation,
             zoom: config.overview.zoom,
             windowCornerRadius: config.overview.windowCornerRadius,
             windowPreviewsEnabled: config.overview.windowPreviews)
         } else {
-          controller.toggle(snapshot: snapshot, layout: layout,
+          controller.toggle(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
             borders: config.decorations.borders, animation: config.animation,
             zoom: config.overview.zoom,
             windowCornerRadius: config.overview.windowCornerRadius,
@@ -168,14 +179,18 @@ extension Daemon {
   }
 
   private func presentOverview() {
+    guard platform.simulatedBackend == nil else { return }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
+    let monitorLayouts = Dictionary(
+      uniqueKeysWithValues: state.monitors.map { ($0.id, state.layout(on: $0.id)) })
     DispatchQueue.main.async { [self] in
       let controller = overviewController ?? makeOverviewController()
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
+      controller.freeScroll = config.overview.freeScroll
       controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if controller.isOpen {
-        controller.update(snapshot: snapshot, layout: layout,
+        controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
           borders: config.decorations.borders, animation: config.animation,
           zoom: config.overview.zoom,
           windowCornerRadius: config.overview.windowCornerRadius,
@@ -190,6 +205,14 @@ extension Daemon {
 
   func closeOverview() {
     let request = overviewToggleState.requestClose()
+    if platform.simulatedBackend != nil {
+      guard overviewToggleState.beginApplying(request) else { return }
+      overviewState.isOpen = false
+      overviewState.usesWorkspaceParking = false
+      overviewToggleState.finishApplying(request, actualIsOpen: false)
+      publishWorkspaceStateIfNeeded()
+      return
+    }
     DispatchQueue.main.async { [self] in
       guard overviewToggleState.beginApplying(request) else { return }
       overviewController?.close()
@@ -206,7 +229,10 @@ extension Daemon {
     overviewController = controller
     controller.handleSwipe(swipe)
     // A scroll changes nothing the presentation state reports.
-    if case .scrolled = swipe { return }
+    switch swipe {
+    case .scrolled, .magnified: return
+    default: break
+    }
     publishOverviewState()
   }
 
@@ -245,7 +271,10 @@ extension Daemon {
         overviewToggleState.recordControllerState(isOpen,
           sessionGeneration: overviewController?.sessionGeneration)
         overviewInputMode(isOpen)
-        if isOpen { workspaceNameController?.close() }
+        if isOpen {
+          workspaceNameController?.close()
+          fullscreenSwipeHUDController?.close()
+        }
         publishOverviewState()
         let parksWindows = overviewController?.usesWorkspaceParking == true
         let timestamp = ProcessInfo.processInfo.systemUptime
@@ -271,6 +300,7 @@ extension Daemon {
             overviewEditedMonitorIDs.removeAll()
             overviewFloatingFrameWriteIDs.removeAll()
           }
+          publishWorkspaceStateIfNeeded()
         }
       },
       presentationChanged: { [weak self] in self?.publishOverviewState() },
@@ -306,8 +336,13 @@ extension Daemon {
     }
     if command == .closeWindow(nil) { return closeWindow(intent.windowID) }
     do {
+      let wasFloating = state.windows[intent.windowID]?.floating == true
+      let previousFloatingFrame = floatingWindowFrames[intent.windowID]
       let floatingUpdates = try applyOverviewLayoutCommand(command, intent: intent,
         viewports: viewportsByMonitor, state: &state)
+      if command == .toggleFloating, wasFloating, let previousFloatingFrame {
+        state.lastFloatingFrames[intent.windowID] = previousFloatingFrame
+      }
       overviewEditedMonitorIDs.insert(intent.sourceMonitorID)
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       overviewFloatingFrameWriteIDs.formUnion(floatingUpdates.keys)

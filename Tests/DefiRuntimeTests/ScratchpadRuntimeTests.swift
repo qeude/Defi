@@ -196,11 +196,9 @@ struct ScratchpadRuntimeTests {
   func `A parked scratchpad window keeps its place when a native tab replaces its ID`() throws {
     var state = try makeState(windowCount: 3)
     try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
-    let tab = WindowID(rawValue: 4)
+    let tab = wid(4)
     let windows = [tiled, terminal, tab].map {
-      Window(
-        id: $0, appID: "editor", title: "Window \($0.rawValue)",
-        frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID)
+      testWindow($0.rawValue, appID: "editor", frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID)
     }
 
     reconcileWindows(windows, config: Config(), windowIDReplacements: [notes: tab], state: &state)
@@ -212,15 +210,6 @@ struct ScratchpadRuntimeTests {
   }
 
   private func makeState(windowCount: Int) throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...windowCount {
-      let window = Window(
-        id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-        frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID)
-      try discoverWindow(
-        window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
-    return state
+    try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }
 }

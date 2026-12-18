@@ -143,6 +143,17 @@ struct WindowBorderTests {
     #expect(style.ringingFocusedWindow.placement == .outside)
   }
 
+  @Test
+  func refusalRingFollowsTheFocusedWindowsBorderColor() {
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    #expect(!style.ringsFocusedWindow(floating: false))
+    #expect(style.ringsFocusedWindow(floating: true))
+    #expect(style.ringingFocusedWindow(floating: true) == style)
+    let flashing = style.ringingFocusedWindow(floating: false)
+    #expect(flashing.activeColor == 0x01ff_ffff && flashing.floatingColor == 0x01ff_ffff)
+  }
+
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func refocusMovesTheDimAndRingWithoutNewPanels() {
     let manager = WindowBorderManager()
@@ -184,6 +195,18 @@ struct WindowBorderTests {
     manager.prepareForSelection(one, displayedFrame: displayed[one])
     manager.revealPendingBorders()
     #expect(manager.dimmedWindowIDs.isEmpty)
+
+    // Switching tabs hides the previous tab and hands off the ring in place without dimming it.
+    let tabFrame = displayed[one]!
+    manager.sync(
+      planWindowBorders(frames: [FrameAssignment(windowID: one, frame: tabFrame)], selectedWindowID: one,
+        hiddenWindowIDs: [two], monitorFrames: [monitor], style: dimStyle),
+      displayedFrames: [one: tabFrame], stacking: frontmostStacking(for: one))
+    manager.prepareForSelection(
+      two, displayedFrame: Rect(x: -399, y: 100, width: 400, height: 600),
+      plannedFrame: tabFrame, previousActiveIsHidden: true)
+    #expect(manager.dimmedWindowIDs.isEmpty)
+    #expect(manager.showsActiveRing(for: two))
   }
 
   @Test
@@ -204,158 +227,145 @@ struct WindowBorderTests {
   }
 
   @Test
+  func floatingBorderColorFollowsColorUntilConfigured() {
+    let fallback = WindowBorderStyle(config: BordersConfig(color: "#80C099FF"))
+    #expect(fallback.floatingColor == fallback.activeColor)
+    #expect(fallback.activeColor(floating: true) == fallback.activeColor)
+
+    let configured = WindowBorderStyle(config: BordersConfig(color: "#80C099FF", floatingColor: "#40112233"))
+    #expect(configured.activeColor == 0x80c0_99ff)
+    #expect(configured.floatingColor == 0x4011_2233)
+    #expect(configured.activeColor(floating: false) == 0x80c0_99ff)
+    #expect(configured.activeColor(floating: true) == 0x4011_2233)
+
+    let contrast = WindowBorderStyle(
+      config: BordersConfig(color: "#80C099FF", floatingColor: "#40112233"), increaseContrast: true)
+    #expect(contrast.floatingColor == 0xff11_2233)
+    let clear = WindowBorderStyle(
+      config: BordersConfig(color: "#00C099FF", floatingColor: "#00112233"), increaseContrast: true)
+    #expect(clear.floatingColor == 0x0011_2233)
+  }
+
+  @Test
+  func floatingBorderColorControlsTheFocusedFloatingRing() {
+    let tiled = FrameAssignment(windowID: WindowID(rawValue: 1), frame: Rect(x: 10, y: 20, width: 500, height: 800))
+    let floating = FrameAssignment(windowID: WindowID(rawValue: 2), frame: Rect(x: 520, y: 20, width: 500, height: 800))
+    let frames = [tiled, floating]
+    let ringsFloating = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff,
+      floatingColor: 0xffff_ffff, inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let floatingPlan = planWindowBorders(frames: frames, selectedWindowID: floating.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsFloating)
+    #expect(floatingPlan.active?.windowID == floating.windowID)
+    let tiledPlan = planWindowBorders(frames: frames, selectedWindowID: tiled.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsFloating)
+    #expect(tiledPlan.active == nil)
+
+    let ringsTiled = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff,
+      floatingColor: 0x00ff_ffff, inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let hiddenFloatingRing = planWindowBorders(frames: frames, selectedWindowID: floating.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsTiled)
+    #expect(hiddenFloatingRing.active == nil)
+    let visibleTiledRing = planWindowBorders(frames: frames, selectedWindowID: tiled.windowID,
+      hiddenWindowIDs: [], monitorFrames: [monitor], floatingWindowIDs: [floating.windowID], style: ringsTiled)
+    #expect(visibleTiledRing.active?.windowID == tiled.windowID)
+  }
+
+  @Test
   func overviewReusesConfiguredWindowBorderPolicy() {
     let active = overviewWindowBorderAppearance(isSelected: true, style: style, scale: 0.5)
-    #expect(active?.color == style.activeColor)
-    #expect(active?.width == style.width * 0.5)
-    #expect(
-      overviewWindowBorderAppearance(isSelected: false, style: style, scale: 0.5) == nil
-    )
+    #expect(active?.color == style.activeColor && active?.width == style.width * 0.5)
+    #expect(overviewWindowBorderAppearance(isSelected: false, style: style, scale: 0.5) == nil)
+    let inactiveStyle = WindowBorderStyle(enabled: true, width: 2, activeColor: 0xff11_2233,
+      inactiveEnabled: true, inactiveColor: 0x8044_5566, captureEnabled: false)
+    let inactive = overviewWindowBorderAppearance(isSelected: false, style: inactiveStyle, scale: 0.5)
+    #expect(inactive?.color == inactiveStyle.inactiveColor && inactive?.width == inactiveStyle.width * 0.5)
+  }
 
-    let inactiveStyle = WindowBorderStyle(
-      enabled: true,
-      width: 2,
-      activeColor: 0xff11_2233,
-      inactiveEnabled: true,
-      inactiveColor: 0x8044_5566,
-      captureEnabled: false
-    )
-    let inactive = overviewWindowBorderAppearance(
-      isSelected: false,
-      style: inactiveStyle,
-      scale: 0.5
-    )
-    #expect(inactive?.color == inactiveStyle.inactiveColor)
-    #expect(inactive?.width == inactiveStyle.width * 0.5)
+  @Test
+  func overviewUsesTheFloatingBorderColorForFocusedFloatingCards() {
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff11_2233, floatingColor: 0x8044_5566,
+      inactiveEnabled: true, inactiveColor: 0x6600_0000, captureEnabled: false)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: true, style: style, scale: 1)?.color
+      == 0x8044_5566)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: false, style: style, scale: 1)?.color
+      == 0xff11_2233)
+    #expect(overviewWindowBorderAppearance(isSelected: true, style: style, scale: 1)?.color == 0xff11_2233)
+    #expect(overviewWindowBorderAppearance(isSelected: false, isFloating: true, style: style, scale: 1)?.color
+      == 0x6600_0000)
+
+    let hiddenFloating = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xff11_2233,
+      floatingColor: 0x0044_5566, inactiveEnabled: true, inactiveColor: 0x6600_0000, captureEnabled: false)
+    #expect(overviewWindowBorderAppearance(isSelected: true, isFloating: true, style: hiddenFloating, scale: 1) == nil)
   }
 
   @Test
   func overviewOutsideBorderKeepsTheCardRadius() {
     let geometry = overviewWindowBorderGeometry(
-      cardFrame: Rect(x: 100, y: 200, width: 800, height: 600),
-      cardRadius: 9,
-      width: 4,
-      placement: .outside
-    )
-
-    #expect(geometry.frame == Rect(x: 98, y: 198, width: 804, height: 604))
-    #expect(geometry.radius == 11)
+      cardFrame: Rect(x: 100, y: 200, width: 800, height: 600), cardRadius: 9, width: 4, placement: .outside)
+    #expect(geometry.frame == Rect(x: 98, y: 198, width: 804, height: 604) && geometry.radius == 11)
   }
 
   @Test
   func nativeBorderMetadataFallsBackIndependently() {
-    let observed = Rect(x: 10, y: 20, width: 800, height: 600)
-    let planned = Rect(x: 30, y: 40, width: 900, height: 700)
-
+    let observed = Rect(x: 10, y: 20, width: 800, height: 600), planned = Rect(x: 30, y: 40, width: 900, height: 700)
     #expect(resolvedWindowBorderRadius(nativeRadius: 14) == 14)
-    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == 9)
-    #expect(
-      resolvedWindowBorderFrame(
-        nativeFrame: nil,
-        observedFrame: observed,
-        plannedFrame: planned
-      ) == observed
-    )
-    #expect(
-      resolvedWindowBorderFrame(
-        nativeFrame: nil,
-        observedFrame: nil,
-        plannedFrame: planned
-      ) == planned
-    )
+    #expect(resolvedWindowBorderRadius(nativeRadius: nil) == defaultWindowCornerRadius)
+    #expect(resolvedWindowBorderFrame(nativeFrame: nil, observedFrame: observed, plannedFrame: planned) == observed)
+    #expect(resolvedWindowBorderFrame(nativeFrame: nil, observedFrame: nil, plannedFrame: planned) == planned)
   }
 
   @Test
   func displayedBorderFramePrefersNewerWrittenPosition() {
     let observed = Rect(x: 4, y: 34, width: 1977, height: 1360)
     // An unverified position write after the observation moves the border.
-    #expect(
-      displayedWindowBorderFrame(
-        observed: (observed, 1), written: (CGPoint(x: -292, y: 34), nil, 2)
-      ) == Rect(x: -292, y: 34, width: 1977, height: 1360)
-    )
+    #expect(displayedWindowBorderFrame(observed: (observed, 1), written: (CGPoint(x: -292, y: 34), nil, 2))
+      == Rect(x: -292, y: 34, width: 1977, height: 1360))
     // A newer observation still wins over an older write.
-    #expect(
-      displayedWindowBorderFrame(
-        observed: (observed, 3), written: (CGPoint(x: -292, y: 34), nil, 2)
-      ) == observed
-    )
-    #expect(
-      displayedWindowBorderFrame(
-        observed: nil, written: (CGPoint(x: -292, y: 34), CGSize(width: 900, height: 800), 2)
-      ) == Rect(x: -292, y: 34, width: 900, height: 800)
-    )
-    #expect(
-      displayedWindowBorderFrame(observed: nil, written: (CGPoint(x: -292, y: 34), nil, 2)) == nil
-    )
+    #expect(displayedWindowBorderFrame(observed: (observed, 3), written: (CGPoint(x: -292, y: 34), nil, 2)) == observed)
+    #expect(displayedWindowBorderFrame(observed: nil, written: (CGPoint(x: -292, y: 34), CGSize(width: 900, height: 800), 2))
+      == Rect(x: -292, y: 34, width: 900, height: 800))
+    #expect(displayedWindowBorderFrame(observed: nil, written: (CGPoint(x: -292, y: 34), nil, 2)) == nil)
     #expect(displayedWindowBorderFrame(observed: nil, written: nil) == nil)
   }
 
   @Test @MainActor
   func idleBorderFollowsObservationAfterCompletedWrite() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let windowID = WindowID(rawValue: 1)
-    let previous = Rect(x: 150, y: 30, width: 900, height: 800)
-    let observed = Rect(x: 0, y: 30, width: 1024, height: 800)
-    platform.frameCoordinator.recordCompletedPosition(
-      CGPoint(x: previous.x, y: previous.y), windowID: windowID
-    )
-    platform.frameCoordinator.recordCompletedSize(
-      CGSize(width: previous.width, height: previous.height), windowID: windowID,
-      incrementWriteCount: false, sizeWasReadBack: true
-    )
+    let previous = Rect(x: 150, y: 30, width: 900, height: 800), observed = Rect(x: 0, y: 30, width: 1024, height: 800)
+    platform.frameCoordinator.recordCompletedPosition(CGPoint(x: previous.x, y: previous.y), windowID: windowID)
+    platform.frameCoordinator.recordCompletedSize(CGSize(width: previous.width, height: previous.height),
+      windowID: windowID, incrementWriteCount: false, sizeWasReadBack: true)
     platform.latestObservedFrames[windowID] = observed
-    platform.frameCoordinator.recordObservedBorderFrame(
-      observed, windowID: windowID, sampledAt: ProcessInfo.processInfo.systemUptime
-    )
-    #expect(platform.frameCoordinator.isBusy == false)
-    #expect(platform.displayedBorderFrame(
-      for: FrameAssignment(windowID: windowID, frame: previous), nativeFrame: nil
-    ) == observed)
+    platform.frameCoordinator.recordObservedBorderFrame(observed, windowID: windowID, sampledAt: ProcessInfo.processInfo.systemUptime)
+    #expect(!platform.frameCoordinator.isBusy)
+    #expect(platform.displayedBorderFrame(for: FrameAssignment(windowID: windowID, frame: previous), nativeFrame: nil) == observed)
     // A later position-only move must preserve the externally observed size,
     // rather than resurrecting the last size Defi wrote.
-    platform.frameCoordinator.recordCompletedPosition(
-      CGPoint(x: 200, y: observed.y), windowID: windowID
-    )
-    #expect(platform.displayedBorderFrame(
-      for: FrameAssignment(windowID: windowID, frame: previous), nativeFrame: nil
-    ) == Rect(x: 200, y: observed.y, width: observed.width, height: observed.height))
+    platform.frameCoordinator.recordCompletedPosition(CGPoint(x: 200, y: observed.y), windowID: windowID)
+    #expect(platform.displayedBorderFrame(for: FrameAssignment(windowID: windowID, frame: previous), nativeFrame: nil)
+      == Rect(x: 200, y: observed.y, width: observed.width, height: observed.height))
     platform.frameCoordinator.invalidate(reason: "test")
     #expect(platform.frameCoordinator.latestBorderFrame(for: windowID) == nil)
   }
 
   @Test(arguments: [true, false]) @MainActor
   func idleBorderDoesNotRestoreObservationFromBeforeCompletedWrite(hasInitialObservation: Bool) {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let windowID = WindowID(rawValue: 1)
-    let oldFrame = Rect(x: 0, y: 30, width: 900, height: 800)
-    let completed = Rect(x: 150, y: 30, width: 1024, height: 800)
+    let oldFrame = Rect(x: 0, y: 30, width: 900, height: 800), completed = Rect(x: 150, y: 30, width: 1024, height: 800)
     let sampledAt = ProcessInfo.processInfo.systemUptime
     platform.latestObservedFrames[windowID] = oldFrame
     if hasInitialObservation {
-      platform.frameCoordinator.recordObservedBorderFrame(
-        oldFrame, windowID: windowID, sampledAt: sampledAt
-      )
+      platform.frameCoordinator.recordObservedBorderFrame(oldFrame, windowID: windowID, sampledAt: sampledAt)
     }
-    platform.frameCoordinator.recordCompletedPosition(
-      CGPoint(x: completed.x, y: completed.y), windowID: windowID
-    )
-    platform.frameCoordinator.recordCompletedSize(
-      CGSize(width: completed.width, height: completed.height), windowID: windowID,
-      incrementWriteCount: false, sizeWasReadBack: true
-    )
+    platform.frameCoordinator.recordCompletedPosition(CGPoint(x: completed.x, y: completed.y), windowID: windowID)
+    platform.frameCoordinator.recordCompletedSize(CGSize(width: completed.width, height: completed.height),
+      windowID: windowID, incrementWriteCount: false, sizeWasReadBack: true)
     // A snapshot that started before the writes must not roll them back when it finishes.
-    platform.frameCoordinator.recordObservedBorderFrame(
-      oldFrame, windowID: windowID, sampledAt: sampledAt
-    )
-    #expect(platform.frameCoordinator.isBusy == false)
-    #expect(platform.displayedBorderFrame(
-      for: FrameAssignment(windowID: windowID, frame: completed), nativeFrame: nil
-    ) == completed)
+    platform.frameCoordinator.recordObservedBorderFrame(oldFrame, windowID: windowID, sampledAt: sampledAt)
+    #expect(!platform.frameCoordinator.isBusy)
+    #expect(platform.displayedBorderFrame(for: FrameAssignment(windowID: windowID, frame: completed), nativeFrame: nil) == completed)
   }
 
   @Test(arguments: [true, false])
@@ -389,161 +399,72 @@ struct WindowBorderTests {
 
   @Test
   func segmentedBorderAllocatesOnlyNarrowEdgeSurfaces() {
-    let geometries = windowBorderSegmentGeometries(
-      windowFrame: Rect(x: 100, y: 200, width: 800, height: 600),
-      width: 4,
-      radius: 9
-    )
-
-    #expect(
-      geometries == [
-        WindowBorderSegmentGeometry(
-          kind: .top,
-          frame: Rect(x: 100, y: 200, width: 800, height: 13),
-          pathOriginFromWindowBottom: CGPoint(x: 0, y: 587)
-        ),
-        WindowBorderSegmentGeometry(
-          kind: .bottom,
-          frame: Rect(x: 100, y: 787, width: 800, height: 13),
-          pathOriginFromWindowBottom: .zero
-        ),
-        WindowBorderSegmentGeometry(
-          kind: .left,
-          frame: Rect(x: 100, y: 213, width: 13, height: 574),
-          pathOriginFromWindowBottom: CGPoint(x: 0, y: 13)
-        ),
-        WindowBorderSegmentGeometry(
-          kind: .right,
-          frame: Rect(x: 887, y: 213, width: 13, height: 574),
-          pathOriginFromWindowBottom: CGPoint(x: 787, y: 13)
-        ),
-      ]
-    )
+    let geometries = windowBorderSegmentGeometries(windowFrame: Rect(x: 100, y: 200, width: 800, height: 600), width: 4, radius: 9)
+    #expect(geometries == [
+      WindowBorderSegmentGeometry(kind: .top, frame: Rect(x: 100, y: 200, width: 800, height: 13), pathOriginFromWindowBottom: CGPoint(x: 0, y: 587)),
+      WindowBorderSegmentGeometry(kind: .bottom, frame: Rect(x: 100, y: 787, width: 800, height: 13), pathOriginFromWindowBottom: .zero),
+      WindowBorderSegmentGeometry(kind: .left, frame: Rect(x: 100, y: 213, width: 13, height: 574), pathOriginFromWindowBottom: CGPoint(x: 0, y: 13)),
+      WindowBorderSegmentGeometry(kind: .right, frame: Rect(x: 887, y: 213, width: 13, height: 574), pathOriginFromWindowBottom: CGPoint(x: 787, y: 13)),
+    ])
   }
 
   @Test
   func outsidePlacementShiftsSegmentsPastWindowBounds() throws {
-    let windowFrame = Rect(x: 100, y: 200, width: 800, height: 600)
-    let width = 4.0
-    let radius = 9.0
-    let geometries = windowBorderSegmentGeometries(
-      windowFrame: windowFrame,
-      width: width,
-      radius: radius,
-      placement: .outside
-    )
-    let ringFrame = Rect(
-      x: windowFrame.x - width,
-      y: windowFrame.y - width,
-      width: windowFrame.width + width * 2,
-      height: windowFrame.height + width * 2
-    )
-    let expected = windowBorderSegmentGeometries(
-      windowFrame: ringFrame,
-      width: width,
-      radius: radius
-    )
-    #expect(geometries == expected)
-
-    let top = try #require(geometries.first { $0.kind == .top })
-    let bottom = try #require(geometries.first { $0.kind == .bottom })
-    #expect(top.frame == Rect(x: 96, y: 196, width: 808, height: 13))
-    #expect(bottom.frame == Rect(x: 96, y: 791, width: 808, height: 13))
-
-    let insidePixels = windowBorderSegmentGeometries(
-      windowFrame: windowFrame,
-      width: width,
-      radius: radius
-    ).reduce(0) { $0 + Int($1.frame.width * $1.frame.height) }
-    let outsidePixels = geometries.reduce(0) {
-      $0 + Int($1.frame.width * $1.frame.height)
-    }
-    #expect(
-      Double(outsidePixels) < Double(insidePixels) * 1.15
-    )
+    let windowFrame = Rect(x: 100, y: 200, width: 800, height: 600), width = 4.0, radius = 9.0
+    let geometries = windowBorderSegmentGeometries(windowFrame: windowFrame, width: width, radius: radius, placement: .outside)
+    let ringFrame = Rect(x: windowFrame.x - width, y: windowFrame.y - width, width: windowFrame.width + width * 2, height: windowFrame.height + width * 2)
+    #expect(geometries == windowBorderSegmentGeometries(windowFrame: ringFrame, width: width, radius: radius))
+    #expect(try #require(geometries.first { $0.kind == .top }).frame == Rect(x: 96, y: 196, width: 808, height: 13))
+    #expect(try #require(geometries.first { $0.kind == .bottom }).frame == Rect(x: 96, y: 791, width: 808, height: 13))
+    let insidePixels = windowBorderSegmentGeometries(windowFrame: windowFrame, width: width, radius: radius).reduce(0) { $0 + Int($1.frame.width * $1.frame.height) }
+    let outsidePixels = geometries.reduce(0) { $0 + Int($1.frame.width * $1.frame.height) }
+    #expect(Double(outsidePixels) < Double(insidePixels) * 1.15)
   }
 
   @Test
   func windowServerBoundsBecomeValidatedBorderFrames() {
-    #expect(
-      normalizedWindowBorderFrame(
-        CGRect(x: -120, y: 24, width: 1_200, height: 800)
-      ) == Rect(x: -120, y: 24, width: 1_200, height: 800)
-    )
-    #expect(
-      normalizedWindowBorderFrame(
-        CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 800)
-      ) == nil
-    )
-    #expect(
-      normalizedWindowBorderFrame(
-        CGRect(x: 0, y: 0, width: 0, height: 800)
-      ) == nil
-    )
+    #expect(normalizedWindowBorderFrame(CGRect(x: -120, y: 24, width: 1_200, height: 800)) == Rect(x: -120, y: 24, width: 1_200, height: 800))
+    #expect(normalizedWindowBorderFrame(CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 800)) == nil)
+    #expect(normalizedWindowBorderFrame(CGRect(x: 0, y: 0, width: 0, height: 800)) == nil)
   }
 
   @Test
   func windowServerSizeConstraintsNormalizeUnboundedSentinels() {
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: CGSize(width: 500, height: 0),
-        maximum: CGSize(width: 800, height: 100_000)
-      ) == WindowSizeConstraints(minimumWidth: 500, maximumWidth: 800, maximumHeight: nil, minimumHeight: nil)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: .zero, maximum: CGSize(width: 100_000, height: 900)
-      ) == WindowSizeConstraints(minimumWidth: nil, maximumWidth: nil, maximumHeight: 900, minimumHeight: nil)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: .zero, maximum: CGSize(width: 800, height: 900)
-      ) == WindowSizeConstraints(minimumWidth: nil, maximumWidth: 800, maximumHeight: 900, minimumHeight: nil)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: CGSize(width: 500, height: 446),
-        maximum: CGSize(width: 100_000, height: 100_000)
-      ) == WindowSizeConstraints(
-        minimumWidth: 500, maximumWidth: nil, maximumHeight: nil, minimumHeight: 446)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: CGSize(width: 196, height: 464),
-        maximum: CGSize(width: 650, height: 1371)
-      ) == WindowSizeConstraints(
-        minimumWidth: 196, maximumWidth: 650, maximumHeight: 1371, minimumHeight: 464)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: .zero, maximum: CGSize(width: CGFloat.infinity, height: CGFloat.nan)
-      ) == WindowSizeConstraints(minimumWidth: nil, maximumWidth: nil, maximumHeight: nil, minimumHeight: nil)
-    )
-    #expect(
-      normalizedWindowSizeConstraints(
-        minimum: CGSize(width: 723, height: 600),
-        maximum: CGSize(width: 700, height: 500)
-      ) == WindowSizeConstraints(
-        minimumWidth: 723, maximumWidth: 723, maximumHeight: 600, minimumHeight: 600)
-    )
+    let cases: [(CGSize, CGSize, WindowSizeConstraints)] = [
+      (CGSize(width: 500, height: 0), CGSize(width: 800, height: 100_000), .init(minimumWidth: 500, maximumWidth: 800, maximumHeight: nil, minimumHeight: nil)),
+      (.zero, CGSize(width: 100_000, height: 900), .init(minimumWidth: nil, maximumWidth: nil, maximumHeight: 900, minimumHeight: nil)),
+      (.zero, CGSize(width: 800, height: 900), .init(minimumWidth: nil, maximumWidth: 800, maximumHeight: 900, minimumHeight: nil)),
+      (CGSize(width: 500, height: 446), CGSize(width: 100_000, height: 100_000), .init(minimumWidth: 500, maximumWidth: nil, maximumHeight: nil, minimumHeight: 446)),
+      (CGSize(width: 196, height: 464), CGSize(width: 650, height: 1371), .init(minimumWidth: 196, maximumWidth: 650, maximumHeight: 1371, minimumHeight: 464)),
+      (.zero, CGSize(width: CGFloat.infinity, height: CGFloat.nan), .init(minimumWidth: nil, maximumWidth: nil, maximumHeight: nil, minimumHeight: nil)),
+      (CGSize(width: 723, height: 600), CGSize(width: 700, height: 500), .init(minimumWidth: 723, maximumWidth: 723, maximumHeight: 600, minimumHeight: 600)),
+    ]
+    for (minSize, maxSize, expected) in cases {
+      #expect(normalizedWindowSizeConstraints(minimum: minSize, maximum: maxSize) == expected)
+    }
   }
 
   @Test
   func nativeBoundsSnapshotQueriesEachWindowOnce() {
-    let first = WindowID(rawValue: 1)
-    let second = WindowID(rawValue: 2)
+    let first = WindowID(rawValue: 1), second = WindowID(rawValue: 2)
     var queryCounts: [WindowID: Int] = [:]
-
     let snapshot = windowBorderFrameSnapshot(windowIDs: [first, second]) { windowID in
       queryCounts[windowID, default: 0] += 1
-      return windowID == first
-        ? Rect(x: 10, y: 20, width: 800, height: 600)
-        : nil
+      return windowID == first ? Rect(x: 10, y: 20, width: 800, height: 600) : nil
     }
-
     #expect(snapshot[first] == Rect(x: 10, y: 20, width: 800, height: 600))
     #expect(snapshot[second] == nil)
     #expect(queryCounts == [first: 1, second: 1])
+  }
+
+  @MainActor
+  private func syncSingle(_ manager: WindowBorderManager, id: WindowID, frame: Rect,
+    prepare: Bool = true, reveal: Bool = false) {
+    let plan = planWindowBorders(frames: [FrameAssignment(windowID: id, frame: frame)],
+      selectedWindowID: id, hiddenWindowIDs: [], monitorFrames: [monitor], style: style)
+    if prepare { manager.prepareForSelection(id, displayedFrame: frame) }
+    manager.sync(plan, displayedFrames: [id: frame], stacking: frontmostStacking(for: id))
+    if reveal { manager.revealPendingBorders() }
   }
 
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
@@ -612,22 +533,12 @@ struct WindowBorderTests {
   func closingWindowRingStaysHiddenWhilePlansStillTrackIt() {
     let manager = WindowBorderManager()
     defer { manager.hide() }
-    let windowID = WindowID(rawValue: 1)
-    func sync(_ frame: Rect) {
-      let plan = planWindowBorders(
-        frames: [FrameAssignment(windowID: windowID, frame: frame)],
-        selectedWindowID: windowID, hiddenWindowIDs: [], monitorFrames: [monitor], style: style
-      )
-      manager.sync(plan, displayedFrames: [windowID: frame], stacking: frontmostStacking(for: windowID))
-      manager.revealPendingBorders()
-    }
-    let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-    manager.prepareForSelection(windowID, displayedFrame: frame)
-    sync(frame)
+    let windowID = WindowID(rawValue: 1), frame = Rect(x: 100, y: 100, width: 800, height: 600)
+    syncSingle(manager, id: windowID, frame: frame, reveal: true)
     #expect(manager.showsActiveRing(for: windowID))
     manager.hideClosing(windowID)
     #expect(!manager.showsActiveRing(for: windowID))
-    sync(Rect(x: 104, y: 104, width: 792, height: 592))
+    syncSingle(manager, id: windowID, frame: Rect(x: 104, y: 104, width: 792, height: 592), prepare: false, reveal: true)
     #expect(!manager.showsActiveRing(for: windowID))
   }
 
@@ -637,57 +548,23 @@ struct WindowBorderTests {
     defer { manager.hide() }
     let hidden = WindowID(rawValue: 1), shown = WindowID(rawValue: 2)
     let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-    for windowID in [hidden, shown] {
-      let plan = planWindowBorders(
-        frames: [FrameAssignment(windowID: windowID, frame: frame)],
-        selectedWindowID: windowID, hiddenWindowIDs: [], monitorFrames: [monitor], style: style
-      )
-      manager.prepareForSelection(windowID, displayedFrame: frame)
-      manager.sync(plan, displayedFrames: [windowID: frame], stacking: frontmostStacking(for: windowID))
-      manager.revealPendingBorders()
-      if windowID == hidden { manager.setPresentationHidden([hidden], for: 1) }
-    }
+    syncSingle(manager, id: hidden, frame: frame, reveal: true)
+    manager.setPresentationHidden([hidden], for: 1)
+    syncSingle(manager, id: shown, frame: frame, reveal: true)
     #expect(manager.showsActiveRing(for: shown))
   }
 
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func suppressedBordersStayHiddenUntilRestored() {
-    let manager = WindowBorderManager()
-    let windowID = WindowID(rawValue: 1)
+    let manager = WindowBorderManager(), windowID = WindowID(rawValue: 1)
     let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-    let plan = planWindowBorders(
-      frames: [FrameAssignment(windowID: windowID, frame: frame)],
-      selectedWindowID: windowID,
-      hiddenWindowIDs: [],
-      monitorFrames: [monitor],
-      style: style
-    )
-
-    manager.prepareForSelection(windowID, displayedFrame: frame)
-    manager.sync(
-      plan,
-      displayedFrames: [windowID: frame],
-      stacking: frontmostStacking(for: windowID)
-    )
+    syncSingle(manager, id: windowID, frame: frame)
     #expect(manager.performance.visible == 1)
-
     manager.setSuppressed(true)
-    manager.prepareForSelection(windowID, displayedFrame: frame)
-    manager.sync(
-      plan,
-      displayedFrames: [windowID: frame],
-      stacking: frontmostStacking(for: windowID)
-    )
-    manager.revealPendingBorders()
+    syncSingle(manager, id: windowID, frame: frame, reveal: true)
     #expect(manager.performance.visible == 0)
-
     manager.setSuppressed(false)
-    manager.prepareForSelection(windowID, displayedFrame: frame)
-    manager.sync(
-      plan,
-      displayedFrames: [windowID: frame],
-      stacking: frontmostStacking(for: windowID)
-    )
+    syncSingle(manager, id: windowID, frame: frame)
     #expect(manager.performance.visible == 1)
   }
 
@@ -696,19 +573,10 @@ struct WindowBorderTests {
     let manager = WindowBorderManager()
     defer { manager.hide() }
     let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-    func show(_ raw: UInt64) {
-      let windowID = WindowID(rawValue: raw)
-      let plan = planWindowBorders(
-        frames: [FrameAssignment(windowID: windowID, frame: frame)],
-        selectedWindowID: windowID, hiddenWindowIDs: [], monitorFrames: [monitor], style: style
-      )
-      manager.prepareForSelection(windowID, displayedFrame: frame)
-      manager.sync(plan, displayedFrames: [windowID: frame], stacking: frontmostStacking(for: windowID))
-    }
-    show(1)
-    show(2)
+    syncSingle(manager, id: WindowID(rawValue: 1), frame: frame)
+    syncSingle(manager, id: WindowID(rawValue: 2), frame: frame)
     let panels = manager.transparentSurfaceWindowIDs
-    show(3)
+    syncSingle(manager, id: WindowID(rawValue: 3), frame: frame)
     #expect(manager.transparentSurfaceWindowIDs == panels)
     #expect(manager.performance.visible == 1)
   }
@@ -717,19 +585,10 @@ struct WindowBorderTests {
   func unchangedSelectionPreservesStacking() {
     let manager = WindowBorderManager()
     defer { manager.hide() }
-    let windowID = WindowID(rawValue: 1)
-    let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-    let plan = planWindowBorders(
-      frames: [FrameAssignment(windowID: windowID, frame: frame)],
-      selectedWindowID: windowID, hiddenWindowIDs: [], monitorFrames: [monitor], style: style
-    )
-    manager.prepareForSelection(windowID, displayedFrame: frame)
-    manager.sync(plan, displayedFrames: [windowID: frame], stacking: frontmostStacking(for: windowID))
-    let panels = NSApp.windows.filter {
-      manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber))
-    }
-    #expect(panels.count == 4)
-    #expect(panels.allSatisfy { $0.level == .floating })
+    let windowID = WindowID(rawValue: 1), frame = Rect(x: 100, y: 100, width: 800, height: 600)
+    syncSingle(manager, id: windowID, frame: frame)
+    let panels = NSApp.windows.filter { manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber)) }
+    #expect(panels.count == 4 && panels.allSatisfy { $0.level == .floating })
     manager.prepareForSelection(windowID, displayedFrame: frame)
     #expect(panels.allSatisfy { $0.level == .floating })
   }
@@ -787,13 +646,16 @@ struct WindowBorderTests {
     let panels = NSApp.windows.filter {
       manager.transparentSurfaceWindowIDs.contains(CGWindowID($0.windowNumber))
     }
-    let paths = panels.map { $0.contentView?.layer?.sublayers?.first as? CAShapeLayer }
-      .compactMap { $0?.path }
-    #expect(paths.count == 4)
+    let layers = panels.compactMap { $0.contentView?.layer?.sublayers?.first }
+    let initialFrames = layers.map(\.frame)
+    #expect(layers.count == 4)
+    #expect(layers.allSatisfy { $0.cornerCurve == .continuous && $0.borderWidth == style.width })
     let translated = Rect(x: 180, y: 130, width: 800, height: 600)
     manager.updateGeometry(frames: [first: translated], style: style)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let pixels = manager.performance.estimatedSurfacePixels
     manager.prepareForSelection(second, displayedFrame: translated)
@@ -801,13 +663,15 @@ struct WindowBorderTests {
     #expect(manager.activeWindowID == second)
     #expect(manager.performance.allocated == 1)
     #expect(manager.performance.estimatedSurfacePixels == pixels)
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path === path)
+    for (panel, (layer, initialFrame)) in zip(panels, zip(layers, initialFrames)) {
+      let current = panel.contentView?.layer?.sublayers?.first
+      #expect(current === layer)
+      #expect(current?.frame == initialFrame)
     }
     let resized = Rect(x: 180, y: 130, width: 900, height: 650)
     #expect(manager.updateGeometry(frames: [second: resized], style: style))
-    for (panel, path) in zip(panels, paths) {
-      #expect((panel.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.path !== path)
+    for (panel, initialFrame) in zip(panels, initialFrames) {
+      #expect(panel.contentView?.layer?.sublayers?.first?.frame != initialFrame)
     }
     #expect(!manager.updateGeometry(frames: [second: resized], style: style))
     // Reassert native geometry if AppKit moved one of our panels independently.
@@ -849,6 +713,15 @@ struct WindowBorderTests {
     #expect(provider.failureCount == 1)
   }
 
+  /// Boxed numbers in the array match no window: every lookup failure then read as a close.
+  @Test
+  func publicWindowExistenceFindsAListedWindow() throws {
+    let listed = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+    let number = try #require(listed.lazy.compactMap { $0[kCGWindowNumber as String] as? NSNumber }.first)
+    #expect(publicWindowExists(number.uint32Value))
+    #expect(!publicWindowExists(UInt32.max))
+  }
+
   @Test(arguments: [UInt64.max, 2]) @MainActor
   func aFailedLookupForAnotherWindowKeepsTheOptionalBoundsBackend(lookup: UInt64) {
     let provider = WindowServerBoundsProvider(
@@ -877,29 +750,29 @@ struct WindowBorderTests {
     #expect(provider.successfulLookupCount == 40)
   }
 
+  /// Snapshot passes read constraints per window off the main thread once the probe settled.
+  @Test @MainActor
+  func constraintReadsSettleOnceAndRunOffTheMainThread() async {
+    let provider = WindowServerBoundsProvider(boundsReader: { _ in nil }, windowExists: { _ in true })
+    #expect(!provider.constraintProbeSettled)
+    provider.probe(ownedWindowID: WindowID(rawValue: UInt64(UInt32.max)))
+    #expect(provider.constraintProbeSettled)
+    let fallbacks = provider.constraintFallbackCount
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<40 {
+        group.addTask { #expect(provider.sizeConstraints(for: WindowID(rawValue: 2)) == nil) }
+      }
+    }
+    #expect(provider.constraintFallbackCount == fallbacks + 40)
+  }
+
   @Test @MainActor
   func ownedSurfaceWindowIDRemainsReadableAfterRapidOverlayChanges() throws {
-    let manager = WindowBorderManager()
-    let frame = Rect(x: 100, y: 100, width: 800, height: 600)
-
+    let manager = WindowBorderManager(), frame = Rect(x: 100, y: 100, width: 800, height: 600)
     for rawWindowID in 1...24 {
-      let windowID = WindowID(rawValue: UInt64(rawWindowID))
-      let plan = planWindowBorders(
-        frames: [FrameAssignment(windowID: windowID, frame: frame)],
-        selectedWindowID: windowID,
-        hiddenWindowIDs: [],
-        monitorFrames: [monitor],
-        style: style
-      )
-      manager.sync(
-        plan,
-        displayedFrames: [windowID: frame],
-        stacking: frontmostStacking(for: windowID)
-      )
-
+      syncSingle(manager, id: WindowID(rawValue: UInt64(rawWindowID)), frame: frame, prepare: false)
       _ = manager.ownedSurfaceWindowID
     }
-
     let owned = try #require(manager.ownedSurfaceWindowID)
     #expect(manager.transparentSurfaceWindowIDs.contains(CGWindowID(owned.rawValue)))
   }
@@ -908,106 +781,99 @@ struct WindowBorderTests {
   func initialInactiveBorderBatchReservesEveryAllocation() {
     let manager = WindowBorderManager()
     let windowIDs = (1...3).map { WindowID(rawValue: UInt64($0)) }
-    let frames = Dictionary(
-      uniqueKeysWithValues: windowIDs.enumerated().map { index, windowID in
-        let frame = Rect(
-          x: Double(index * 400),
-          y: 100,
-          width: 380,
-          height: 600
-        )
-        return (windowID, frame)
-      }
-    )
-    let inactiveStyle = WindowBorderStyle(
-      enabled: true,
-      width: 4,
-      activeColor: 0xffff_ffff,
-      inactiveEnabled: true,
-      inactiveColor: 0x66ff_ffff,
-      captureEnabled: false
-    )
-    let plan = planWindowBorders(
-      frames: frames.map { FrameAssignment(windowID: $0.key, frame: $0.value) },
-      selectedWindowID: windowIDs[0],
-      hiddenWindowIDs: [],
-      monitorFrames: [monitor],
-      style: inactiveStyle
-    )
-
-    manager.sync(
-      plan,
-      displayedFrames: frames,
-      stacking: frontmostStacking(for: windowIDs[0])
-    )
-
-    #expect(manager.performance.allocated == 3)
-    #expect(manager.performance.visible == 3)
+    let frames = Dictionary(uniqueKeysWithValues: windowIDs.enumerated().map {
+      ($1, Rect(x: Double($0 * 400), y: 100, width: 380, height: 600))
+    })
+    let inactiveStyle = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff,
+      inactiveEnabled: true, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let plan = planWindowBorders(frames: frames.map { FrameAssignment(windowID: $0.key, frame: $0.value) },
+      selectedWindowID: windowIDs[0], hiddenWindowIDs: [], monitorFrames: [monitor], style: inactiveStyle)
+    manager.sync(plan, displayedFrames: frames, stacking: frontmostStacking(for: windowIDs[0]))
+    #expect(manager.performance.allocated == 3 && manager.performance.visible == 3)
   }
 
   @Test @MainActor
   func borderPanelsFloatOnlyWhileActiveWindowIsFrontmost() {
-    let target = WindowID(rawValue: 1)
-    let pictureInPicture = WindowID(rawValue: 2)
+    let target = WindowID(rawValue: 1), pictureInPicture = WindowID(rawValue: 2)
     let overlay = BorderOverlay(windowID: target)
-
-    #expect(
-      overlay.windowLevelRawValues.allSatisfy {
-        $0 == NSWindow.Level.normal.rawValue
-      }
-    )
+    let normal = NSWindow.Level.normal.rawValue, floating = NSWindow.Level.floating.rawValue
+    #expect(overlay.windowLevelRawValues.allSatisfy { $0 == normal })
     overlay.setStacking(frontmostStacking(for: target))
-    #expect(
-      overlay.windowLevelRawValues.allSatisfy {
-        $0 == NSWindow.Level.floating.rawValue
-      }
-    )
+    #expect(overlay.windowLevelRawValues.allSatisfy { $0 == floating })
     overlay.setStacking(.inactive(for: target))
-    #expect(
-      overlay.windowLevelRawValues.allSatisfy {
-        $0 == NSWindow.Level.normal.rawValue
-      }
-    )
-
-    overlay.setStacking(
-      WindowBorderStacking(
-        targetWindowID: target,
-        activeWindowIsFrontmost: true,
-        upperBoundWindowID: pictureInPicture,
-        upperBoundLevel: NSWindow.Level.floating.rawValue
-      )
-    )
-    #expect(
-      overlay.windowLevelRawValues.allSatisfy {
-        $0 == NSWindow.Level.floating.rawValue
-      }
-    )
-    #expect(
-      overlay.upperBoundWindowNumbers.allSatisfy {
-        $0 == Int(pictureInPicture.rawValue)
-      }
-    )
-
+    #expect(overlay.windowLevelRawValues.allSatisfy { $0 == normal })
+    overlay.setStacking(WindowBorderStacking(targetWindowID: target, activeWindowIsFrontmost: true,
+      upperBoundWindowID: pictureInPicture, upperBoundLevel: floating))
+    #expect(overlay.windowLevelRawValues.allSatisfy { $0 == floating })
+    #expect(overlay.upperBoundWindowNumbers.allSatisfy { $0 == Int(pictureInPicture.rawValue) })
     overlay.setStacking(frontmostStacking(for: target))
-    #expect(
-      overlay.windowLevelRawValues.allSatisfy {
-        $0 == NSWindow.Level.floating.rawValue
-      }
-    )
-    #expect(
-      overlay.upperBoundWindowNumbers.allSatisfy { $0 == nil }
-    )
+    #expect(overlay.windowLevelRawValues.allSatisfy { $0 == floating })
+    #expect(overlay.upperBoundWindowNumbers.allSatisfy { $0 == nil })
   }
 
-  private func frontmostStacking(
-    for windowID: WindowID
-  ) -> WindowBorderStacking {
-    WindowBorderStacking(
-      targetWindowID: windowID,
-      activeWindowIsFrontmost: true,
-      upperBoundWindowID: nil,
-      upperBoundLevel: nil
-    )
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func floatingBorderColorRingsTheFocusedFloatingWindowInSync() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let floating = WindowID(rawValue: 2)
+    let frame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let plan = planWindowBorders(frames: [FrameAssignment(windowID: floating, frame: frame)],
+      selectedWindowID: floating, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.prepareForSelection(floating, displayedFrame: frame)
+    manager.sync(plan, displayedFrames: [floating: frame], stacking: frontmostStacking(for: floating))
+    manager.revealPendingBorders()
+    #expect(manager.showsActiveRing(for: floating))
+    #expect(manager.performance.activeOpacity == 1)
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func selectionRevealsTheFloatingBorderColorBeforeTheNextPlan() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let tiled = WindowID(rawValue: 1), floating = WindowID(rawValue: 2)
+    let tiledFrame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let floatingFrame = Rect(x: 520, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0x00ff_ffff, floatingColor: 0xffff_ffff,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    manager.prepareForSelection(tiled, displayedFrame: tiledFrame)
+    let plan = planWindowBorders(frames: [
+      FrameAssignment(windowID: tiled, frame: tiledFrame),
+      FrameAssignment(windowID: floating, frame: floatingFrame),
+    ], selectedWindowID: tiled, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.sync(plan, displayedFrames: [tiled: tiledFrame, floating: floatingFrame],
+      stacking: frontmostStacking(for: tiled))
+    manager.prepareForSelection(floating, displayedFrame: floatingFrame)
+    manager.revealPendingBorders()
+    #expect(manager.showsActiveRing(for: floating))
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func tabHandoffUpdatesTheReusedRingToTheFloatingBorderColor() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let tiled = WindowID(rawValue: 1), floating = WindowID(rawValue: 2)
+    let frame = Rect(x: 100, y: 100, width: 400, height: 600)
+    let style = WindowBorderStyle(enabled: true, width: 4, activeColor: 0xffff_ffff, floatingColor: 0x55ff_0000,
+      inactiveEnabled: false, inactiveColor: 0x66ff_ffff, captureEnabled: false)
+    let plan = planWindowBorders(frames: [FrameAssignment(windowID: tiled, frame: frame)],
+      selectedWindowID: tiled, hiddenWindowIDs: [], monitorFrames: [monitor],
+      floatingWindowIDs: [floating], style: style)
+    manager.prepareForSelection(tiled, displayedFrame: frame)
+    manager.sync(plan, displayedFrames: [tiled: frame], stacking: frontmostStacking(for: tiled))
+    manager.revealPendingBorders()
+    #expect(manager.performance.activeOpacity == 1)
+    manager.prepareForSelection(
+      floating, displayedFrame: Rect(x: -399, y: 100, width: 400, height: 600),
+      plannedFrame: frame, previousActiveIsHidden: true)
+    #expect(abs(manager.performance.activeOpacity - Double(0x55) / 255) < 0.001)
+  }
+
+  private func frontmostStacking(for windowID: WindowID) -> WindowBorderStacking {
+    WindowBorderStacking(targetWindowID: windowID, activeWindowIsFrontmost: true, upperBoundWindowID: nil, upperBoundLevel: nil)
   }
 
   /// Runs `triggers` (in ms) against a fake clock; returns the pass times.

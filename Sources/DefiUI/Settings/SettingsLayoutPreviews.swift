@@ -298,6 +298,10 @@ private struct PresetEditor: View {
   let index: Int
   let save: ([Double]) -> Void
   let close: () -> Void
+  /// Set by Remove Preset. Closing the popover ends editing in the focused
+  /// field, which commits its value with the list from before the removal and
+  /// would save that list back; edits after a removal are ignored instead.
+  @State private var removed = false
 
   var body: some View {
     let value = values.indices.contains(index) ? values[index] * 100 : 50
@@ -314,8 +318,10 @@ private struct PresetEditor: View {
         Text("%").foregroundStyle(.secondary)
       }
       Button(role: .destructive) {
+        guard !removed, values.indices.contains(index) else { return }
         var values = values
         values.remove(at: index)
+        removed = true
         close()
         save(values)
       } label: {
@@ -328,7 +334,7 @@ private struct PresetEditor: View {
   }
 
   private func update(_ percentage: Double) {
-    guard values.indices.contains(index), !PresetKind.duplicates(percentage, in: values, except: index) else { return }
+    guard !removed, values.indices.contains(index), !PresetKind.duplicates(percentage, in: values, except: index) else { return }
     var values = values
     values[index] = percentage / 100
     save(values)

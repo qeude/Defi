@@ -21,15 +21,19 @@ public struct WorkspaceStateSnapshot: Codable, Equatable, Sendable {
   public let version: Int
   public let focusedMonitorID: UInt64?
   public let monitors: [MonitorWorkspaceSnapshot]
+  /// The Overview panel is open.
+  public let overviewOpen: Bool
 
   public init(
     version: Int = 2,
     focusedMonitorID: UInt64?,
-    monitors: [MonitorWorkspaceSnapshot]
+    monitors: [MonitorWorkspaceSnapshot],
+    overviewOpen: Bool = false
   ) {
     self.version = version
     self.focusedMonitorID = focusedMonitorID
     self.monitors = monitors
+    self.overviewOpen = overviewOpen
   }
 }
 
@@ -39,19 +43,23 @@ public struct MonitorWorkspaceSnapshot: Codable, Equatable, Sendable {
   public let focused: Bool
   public let activeWorkspace: String
   public let workspaces: [WorkspaceSnapshot]
+  /// The active workspace shows at least one scratchpad window.
+  public let scratchpadShown: Bool
 
   public init(
     id: UInt64,
     display: Int,
     focused: Bool,
     activeWorkspace: String,
-    workspaces: [WorkspaceSnapshot]
+    workspaces: [WorkspaceSnapshot],
+    scratchpadShown: Bool = false
   ) {
     self.id = id
     self.display = display
     self.focused = focused
     self.activeWorkspace = activeWorkspace
     self.workspaces = workspaces
+    self.scratchpadShown = scratchpadShown
   }
 }
 
@@ -105,10 +113,14 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let column: Int?
   public let row: Int?
   public let floating: Bool
+  /// In the scratchpad, shown as a floating window or parked until the scratchpad shows.
+  public let scratchpad: Bool
   /// In the monitor's pinned column, shown on every workspace; listed under the active one.
   public let pinned: Bool
   public let selected: Bool
   public let nativeFullscreen: Bool
+  /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
+  public var tab: String? = nil
 }
 
 public func makeWorkspaceStateSnapshot(
@@ -117,12 +129,18 @@ public func makeWorkspaceStateSnapshot(
   displayOrder: [MonitorID],
   focusedMonitorID: MonitorID?,
   workspaceIcons: [String: String] = [:],
-  nativeFullscreenWindowIDs: Set<WindowID> = []
+  nativeFullscreenWindowIDs: Set<WindowID> = [],
+  scratchpadWindowIDs: Set<WindowID> = [],
+  overviewOpen: Bool = false
 ) -> WorkspaceStateSnapshot {
   WorkspaceStateSnapshot(
     focusedMonitorID: focusedMonitorID?.rawValue,
     monitors: orderedMonitors(monitors, displayOrder: displayOrder).map { display, monitor in
-      MonitorWorkspaceSnapshot(
+      let activeWorkspace = monitor.workspaces.first { $0.id == monitor.activeWorkspace }
+      let scratchpadShown =
+        !scratchpadWindowIDs.isEmpty
+        && activeWorkspace?.floatingWindows.contains(where: scratchpadWindowIDs.contains) == true
+      return MonitorWorkspaceSnapshot(
         id: monitor.id.rawValue,
         display: display,
         focused: monitor.id == focusedMonitorID,
@@ -131,34 +149,59 @@ public func makeWorkspaceStateSnapshot(
           let active = workspace.id == monitor.activeWorkspace
           let selectedWindow =
             active ? workspace.selectedWindowID.flatMap { windows[$0] } : nil
+          let presentation = workspaceWindowPresentation(workspace)
           var workspaceWindows: [WorkspaceWindowSnapshot] = []
-          let pinned = Set(workspace.columns.filter { $0.pin != nil }.flatMap(\.windows))
           forEachWorkspaceWindow(in: workspace) { windowID, column, row in
             guard let window = windows[windowID] else { return }
             workspaceWindows.append(WorkspaceWindowSnapshot(
               id: windowID.rawValue, appID: window.appID, column: column, row: row,
-              floating: column == nil, pinned: pinned.contains(windowID),
+              floating: column == nil, scratchpad: scratchpadWindowIDs.contains(windowID),
+              pinned: presentation.pinned.contains(windowID),
               selected: windowID == selectedWindow?.id,
-              nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID)
+              nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
+              tab: presentation.tabs[windowID]
             ))
           }
+          // The pinned column and the scratchpad ride every workspace, so they occupy none.
+          let occupyingWindows = workspaceWindows.filter { !$0.pinned && !$0.scratchpad }
           return WorkspaceSnapshot(
             id: workspace.id.rawValue,
             position: offset + 1,
             name: workspace.name,
             kind: workspace.kind,
             active: active,
-            // The pinned column rides every workspace, so it occupies none.
-            windowCount: workspaceWindows.count(where: { !$0.pinned }),
-            applications: Array(Set(workspaceWindows.filter { !$0.pinned }.map(\.appID))).sorted(),
+            windowCount: occupyingWindows.count,
+            applications: Array(Set(occupyingWindows.map(\.appID))).sorted(),
             focusedApplication: selectedWindow?.appID,
             icon: workspace.name.flatMap { workspaceIcons[$0] },
             selectedWindowID: selectedWindow?.id.rawValue,
             windows: workspaceWindows
           )
-        }
+        },
+        scratchpadShown: scratchpadShown
       )
-    }
+    },
+    overviewOpen: overviewOpen
+  )
+}
+
+/// What a workspace's columns add to each window beyond its placement.
+struct WorkspaceWindowPresentation {
+  let pinned: Set<WindowID>
+  let tabs: [WindowID: String]
+}
+
+func workspaceWindowPresentation(_ workspace: Workspace) -> WorkspaceWindowPresentation {
+  WorkspaceWindowPresentation(
+    pinned: Set(workspace.columns.filter { $0.pin != nil }.flatMap(\.windows)),
+    tabs: Dictionary(
+      workspace.columns.filter(\.isTabbed).flatMap { column in
+        column.windows.enumerated().map {
+          ($0.element, $0.offset == column.focusedWindow ? "shown" : "hidden")
+        }
+      },
+      uniquingKeysWith: { first, _ in first }
+    )
   )
 }
 

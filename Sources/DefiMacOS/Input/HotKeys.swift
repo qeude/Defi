@@ -11,15 +11,11 @@ let inputMonitorTapOptions = CGEventTapOptions.listenOnly
 
 // Private, read-only and optional: capturing apps silence Carbon hotkeys through this mode, but not the tap.
 let keyboardCapturedByAnotherApp: @Sendable () -> Bool = {
-  typealias Connection = @convention(c) () -> Int32
   typealias GetMode = @convention(c) (Int32, UnsafeMutablePointer<Int32>) -> Int32
-  guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-    let connection = dlsym(skyLight, "SLSMainConnectionID") ?? dlsym(skyLight, "CGSMainConnectionID"),
-    let symbol = dlsym(skyLight, "SLSGetGlobalHotKeyOperatingMode")
-      ?? dlsym(skyLight, "CGSGetGlobalHotKeyOperatingMode")
+  guard let connection = SkyLight.mainConnectionID,
+    let getMode: GetMode = SkyLight.symbol("SLSGetGlobalHotKeyOperatingMode", "CGSGetGlobalHotKeyOperatingMode")
   else { return { false } }
-  let connectionID = unsafeBitCast(connection, to: Connection.self)()
-  let getMode = unsafeBitCast(symbol, to: GetMode.self)
+  let connectionID = connection()
   return {
     var mode: Int32 = 0
     return getMode(connectionID, &mode) == 0 && mode != 0
@@ -58,12 +54,14 @@ public final class HotKeyManager {
   private let scrollGestureFingers: Int
   private let scrollGestureSpeed: Double
   private let overviewGestureFingers: Int?
+  private let overviewPinch: Bool
   private let userInputTracker: UserInputTracker
   private let displayPointerRouter: DisplayPointerRouter?
   private let pointerMotionTracker: PointerMotionTracker
   private var context: InputMonitor?
   private var thread: Thread?
   private var registration: HotKeyRegistration?
+  private var shortcutsSuspended = false
   private let registrationHandler: @NavigationActor @Sendable (Bool, HotKeyError?, [String]) -> Void
 
   private let resolveBindings: (@MainActor () -> HotKeyResolution?)?
@@ -128,6 +126,7 @@ public final class HotKeyManager {
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
     overviewGestureFingers = config.input.overviewGestureActive ? config.input.overviewGestureFingers : nil
+    overviewPinch = config.overview.pinchZoom
     let gestureModifierBits = config.scrollGestureModifier == "none" ? 0 : try? Key(
       accelerator: "\(config.scrollGestureModifier)-a",
       aliases: config.modifierAliases
@@ -159,6 +158,8 @@ public final class HotKeyManager {
 
   public func start() throws {
     guard context == nil else { return }
+    // Read here, on the main thread, so the tap thread never synchronizes preferences.
+    _ = SystemTrackpadSettings.shared
     bindingError = configurationError
     var mask = CGEventMask(
       (1 << CGEventType.keyDown.rawValue)
@@ -170,7 +171,7 @@ public final class HotKeyManager {
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
     // Swipes with three or four fingers arrive only as gesture events, with their touches;
     // the passive tap reads them, so no touch on the trackpad waits for Defi.
-    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil {
+    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil || overviewPinch {
       mask |= CGEventMask(1 << gestureEventType)
     }
     let pointerMask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
@@ -209,6 +210,7 @@ public final class HotKeyManager {
       scrollGestureFingers: scrollGestureFingers,
       scrollGestureSpeed: scrollGestureSpeed,
       overviewGestureFingers: overviewGestureFingers,
+      overviewPinch: overviewPinch,
       // Off the navigation queue: the Overview follows the fingers while layout work waits.
       deliverOverviewSwipe: overviewSwipeHandler,
       deliverScrollGesture: { action in
@@ -275,7 +277,9 @@ public final class HotKeyManager {
       self.thread = nil
       throw HotKeyError.eventTapUnavailable
     }
-    registerHotKeys(in: context)
+    if !shortcutsSuspended {
+      registerHotKeys(in: context)
+    }
   }
 
   private func registerHotKeys(in context: InputMonitor) {
@@ -313,6 +317,18 @@ public final class HotKeyManager {
 
   public func setRecentWindowsOpen(_ open: Bool) {
     context?.setRecentWindowsOpen(open)
+  }
+
+  public func setShortcutsSuspended(_ suspended: Bool) {
+    guard shortcutsSuspended != suspended else { return }
+    shortcutsSuspended = suspended
+    guard let context else { return }
+    if suspended {
+      registration?.stop()
+      registration = nil
+    } else if registration == nil {
+      registerHotKeys(in: context)
+    }
   }
 
   public func stop() {
@@ -385,6 +401,8 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewStripSwipe = OverviewStripSwipe()
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
+  private var overviewSlipWatchdog: DispatchWorkItem?
+  private let overviewPinch: Bool
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
   /// Main-thread state for filtering single- and two-finger touches before waking this thread.
@@ -394,6 +412,7 @@ final class InputMonitor: @unchecked Sendable {
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
   private let textInputFocused: @Sendable () -> Bool
+  private let overviewTextInputFocused: @Sendable () -> Bool
   private let keyboardCaptured: @Sendable () -> Bool
 
   init(
@@ -408,6 +427,7 @@ final class InputMonitor: @unchecked Sendable {
     scrollGestureFingers: Int = 2,
     scrollGestureSpeed: Double = 1,
     overviewGestureFingers: Int? = nil,
+    overviewPinch: Bool = false,
     deliverOverviewSwipe: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
     deliverScrollGesture: @escaping @Sendable (ScrollGestureAction) -> Void = { _ in },
     deliver: @escaping @Sendable (HotKeyInvocation) -> Void,
@@ -416,10 +436,12 @@ final class InputMonitor: @unchecked Sendable {
     tapReenabled: @escaping @Sendable (TimeInterval) -> Void,
     closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in },
     textInputFocused: @escaping @Sendable () -> Bool = { settingsTextInputFocused.withLock { $0 } },
+    overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
     keyboardCaptured: @escaping @Sendable () -> Bool = { false }
   ) {
     self.bindings = bindings
     self.textInputFocused = textInputFocused
+    self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
     self.cheatsheetModifierBits = cheatsheetModifierBits
     self.deliverCheatsheet = deliverCheatsheet
@@ -429,6 +451,7 @@ final class InputMonitor: @unchecked Sendable {
     self.scrollGestureSpeed = scrollGestureSpeed
     fingerSwipe = FingerSwipe(fingers: scrollGestureFingers)
     overviewSwipe = overviewGestureFingers.map(OverviewSwipe.init(fingers:))
+    self.overviewPinch = overviewPinch
     self.deliverOverviewSwipe = deliverOverviewSwipe
     scrollGestures = ScrollGestureRecognizer(
       modifierIncludesShift: (scrollGestureModifierBits ?? 0) & CGEventFlags.maskShift.rawValue != 0)
@@ -541,7 +564,10 @@ final class InputMonitor: @unchecked Sendable {
     event: CGEvent
   ) -> Unmanaged<CGEvent>? {
     let swipeBits = scrollGestureFingers >= 3 ? scrollGestureModifierBits : nil
-    if type.rawValue == gestureEventType, swipeBits != nil || overviewSwipe != nil {
+    let swipes = swipeBits != nil || overviewSwipe != nil
+    // Only an open Overview takes a pinch: a closed one wakes the main thread for no touch.
+    if type.rawValue == gestureEventType,
+      case let pinches = overviewPinch && lock.withLock({ self.overviewModeEnabled }), swipes || pinches {
       let announced = lock.withLock { announcedModifierBits }
       let minFingers = min(
         swipeBits != nil ? scrollGestureFingers : Int.max,
@@ -551,7 +577,11 @@ final class InputMonitor: @unchecked Sendable {
       if let event = event.copy() {
         let runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
         CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-          guard let (touches, aspect) = trackpadTouches(
+          if pinches, let magnification = overviewPinchMagnification(event) {
+            self.deliverOverviewSwipe(.magnified(magnification))
+            return
+          }
+          guard swipes, let (touches, aspect) = trackpadTouches(
             event,
             minFingers: minFingers,
             active: &self.multiFingerGestureActive,
@@ -572,24 +602,23 @@ final class InputMonitor: @unchecked Sendable {
     }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       let timestamp = Double(event.timestamp) / 1_000_000_000
-      lock.lock()
-      // The pointer tap is off on purpose while nothing needs routing.
-      let taps = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
-        .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
-      guard !taps.isEmpty else {
-        lock.unlock()
-        return Unmanaged.passUnretained(event)
+      let taps = lock.withLock { () -> [Tap] in
+        // The pointer tap is off on purpose while nothing needs routing.
+        let disabled = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
+          .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
+        guard !disabled.isEmpty else { return [] }
+        reenables += 1
+        // A release missed while the tap was off must not keep gestures armed.
+        announcedModifierBits = 0
+        pointerTransitionState.reset()
+        pendingPointerMotion = nil
+        pointerDeliveryGeneration &+= 1
+        pointerDeliveryScheduled = false
+        lastPointerDeliveryTimestamp = nil
+        capturedModifierReleaseState.reset()
+        return disabled
       }
-      reenables += 1
-      // A release missed while the tap was off must not keep gestures armed.
-      announcedModifierBits = 0
-      pointerTransitionState.reset()
-      pendingPointerMotion = nil
-      pointerDeliveryGeneration &+= 1
-      pointerDeliveryScheduled = false
-      lastPointerDeliveryTimestamp = nil
-      capturedModifierReleaseState.reset()
-      lock.unlock()
+      guard !taps.isEmpty else { return Unmanaged.passUnretained(event) }
       userInputTracker.invalidate(at: timestamp)
       pointerMotionTracker.invalidate(at: timestamp)
       for tap in taps { CGEvent.tapEnable(tap: tap.port, enable: true) }
@@ -598,6 +627,13 @@ final class InputMonitor: @unchecked Sendable {
       if recentWindowsHoldBits != nil {
         recentWindowsHoldBits = nil
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
+      }
+      overviewSlipWatchdog?.cancel()
+      overviewSlipWatchdog = nil
+      if let ended = overviewSwipe?.cancelIfActive(
+        at: timestamp, overviewOpen: lock.withLock { self.overviewModeEnabled })
+      {
+        deliverOverviewSwipe(ended)
       }
       tapReenabled(timestamp)
       return Unmanaged.passUnretained(event)
@@ -659,7 +695,9 @@ final class InputMonitor: @unchecked Sendable {
     // press cancels in-flight focus, or the cancellation reads as typing and rolls back (#210).
     defer {
       if tracksGeneralUserInput {
-        recordGeneralUserInput(type: type, event: event, isDefiTextInput: isDefiTextInput)
+        let suppressCloseIntent = isDefiTextInput
+          || (lock.withLock { self.overviewModeEnabled } && overviewTextInputFocused())
+        recordGeneralUserInput(type: type, event: event, isDefiTextInput: suppressCloseIntent)
       }
     }
     if isDefiTextInput && (isKeyDown || type == .flagsChanged) {
@@ -671,22 +709,22 @@ final class InputMonitor: @unchecked Sendable {
         matches: hasRegisteredHotKeys && bits != 0 && bits == cheatsheetModifierBits && !keyboardCaptured(),
         released: bits == 0
       ))
-    } else if type == .keyDown {
-      deliverCheatsheet(.keyDown(modifiersHeld: hotKeyModifierBits(event.flags) != 0))
-    } else if eventIsMouseButtonDown(type) {
-      deliverCheatsheet(.dismiss)
+    } else if type == .keyDown || eventIsMouseButtonDown(type) {
+      // Without a modifier held or the sheet shown, a key or a click changes nothing in its
+      // state (flag changes already cleared it): plain typing and clicks stay on this thread.
+      let modifiersHeld = hotKeyModifierBits(event.flags) != 0
+      if modifiersHeld || lock.withLock({ self.cheatsheetVisible }) {
+        deliverCheatsheet(type == .keyDown ? .keyDown(modifiersHeld: modifiersHeld) : .dismiss)
+      }
     }
     guard isKeyDown else {
       return Unmanaged.passUnretained(event)
     }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let key = Key(code: code, flags: event.flags.rawValue)
-    lock.lock()
-    let overviewModeEnabled = overviewModeEnabled
-    let cheatsheetVisible = cheatsheetVisible
-    let bindings = bindings
-    let closeWindowKeyCode = closeWindowKeyCodes.close
-    lock.unlock()
+    let (overviewModeEnabled, cheatsheetVisible, bindings, closeWindowKeyCode) = lock.withLock {
+      (self.overviewModeEnabled, self.cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
+    }
     if cheatsheetVisible && code == 53 { return Unmanaged.passUnretained(event) }
     if overviewModeEnabled,
       event.flags.contains(.maskCommand), code == Self.commandTabKeyCode {
@@ -707,9 +745,7 @@ final class InputMonitor: @unchecked Sendable {
     {
       return Unmanaged.passUnretained(event)
     }
-    lock.lock()
-    captured += 1
-    lock.unlock()
+    lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
     if recentWindowsHoldBits == nil, case .recentWindows(let action) = try? parseCommand(command),
       action == .next || action == .previous {
@@ -755,7 +791,9 @@ final class InputMonitor: @unchecked Sendable {
       closeIntent: closeIntent,
       // Caps Lock can switch input sources, which shows the input mode marker.
       typing: (isKeyDown && !commandPressed) || (type == .flagsChanged && code == 57),
+      // Modifier presses also count so switchers that consume the chord key still record human input.
       press: isKeyDown || eventIsMouseButtonDown(type)
+        || (type == .flagsChanged && hotKeyModifierBits(event.flags) != 0)
     )
     if closeIntent {
       capturedModifierReleaseState.capture(
@@ -821,22 +859,34 @@ final class InputMonitor: @unchecked Sendable {
       deliverCheatsheet(.dismiss)
       return nil
     }
-    if overview, let action = overviewKeyAction(
-      keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
-      closeWindowKeyCode: closeWindowKeyCode
-    ) ?? (bindings[key] != nil ? nil : overviewFilterKey(
-      keyCode: code, modifierBits: key.modifierBits, characters: typedCharacters(event)
-    ).map(OverviewKeyAction.filter)) {
-      capturedModifierReleaseState.reset()
-      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
-      let timestamp = Double(event.timestamp) / 1_000_000_000
-      userInputTracker.recordCapturedCommand(at: timestamp)
-      lock.withLock {
-        captured += 1
-        capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
+    if overview {
+      let boundAction = overviewBoundKeyAction(
+        keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
+        closeWindowKeyCode: closeWindowKeyCode
+      )
+      // When an Overview panel is key, pass unbound keys through so macOS IME can compose them.
+      if boundAction == nil, bindings[key] == nil, overviewTextInputFocused(),
+        targetPID == nil || targetPID == 0 || targetPID == getpid()
+      {
+        return Unmanaged.passUnretained(event)
       }
-      deliverOverview(action)
-      return nil
+      if let action = boundAction ?? overviewKeyAction(
+        keyCode: code, modifierBits: key.modifierBits, configuredCommand: bindings[key],
+        closeWindowKeyCode: closeWindowKeyCode
+      ) ?? (bindings[key] != nil ? nil : overviewFilterKey(
+        keyCode: code, modifierBits: key.modifierBits, characters: typedCharacters(event)
+      ).map(OverviewKeyAction.filter)) {
+        capturedModifierReleaseState.reset()
+        recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+        let timestamp = Double(event.timestamp) / 1_000_000_000
+        userInputTracker.recordCapturedCommand(at: timestamp)
+        lock.withLock {
+          captured += 1
+          capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
+        }
+        deliverOverview(action)
+        return nil
+      }
     }
     return Unmanaged.passUnretained(event)
   }
@@ -869,17 +919,17 @@ final class InputMonitor: @unchecked Sendable {
   private func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
-      natural: systemNaturalScrolling(), modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
+      natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
     else { return }
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: systemTrackpadSwipes(fingers: scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = systemTrackpadSwipes(fingers: scrollGestureFingers)
+      let system = SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)
       scrollGestures.horizontal = !system.horizontal
       scrollGestures.vertical = !system.vertical
     }
@@ -888,11 +938,33 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)]) {
-    guard let fingers = overviewSwipe?.fingers, let swipe = overviewSwipe?.update(
-      touches, time: eventSeconds(event.timestamp), overviewOpen: lock.withLock { overviewModeEnabled })
-    else { return }
+    overviewSlipWatchdog?.cancel()
+    overviewSlipWatchdog = nil
+    guard let fingers = overviewSwipe?.fingers else { return }
+    let time = eventSeconds(event.timestamp)
+    let open = lock.withLock { overviewModeEnabled }
+    let swipe = overviewSwipe?.update(touches, time: time, overviewOpen: open)
+    if overviewSwipe?.isSlipping == true, let runLoop = CFRunLoopGetCurrent() {
+      let item = DispatchWorkItem { [weak self] in
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+          guard let self else { return }
+          self.overviewSlipWatchdog = nil
+          let now = ProcessInfo.processInfo.systemUptime
+          if let ended = self.overviewSwipe?.finishSlip(
+            at: now, overviewOpen: self.lock.withLock { self.overviewModeEnabled })
+          {
+            self.deliverOverviewSwipe(ended)
+          }
+        }
+        CFRunLoopWakeUp(runLoop)
+      }
+      overviewSlipWatchdog = item
+      DispatchQueue.global(qos: .userInteractive).asyncAfter(
+        deadline: .now() + FingerSwipe.slip + 0.02, execute: item)
+    }
+    guard let swipe else { return }
     // Mission Control already answers this swipe.
-    if case .began = swipe, systemTrackpadSwipes(fingers: fingers).vertical {
+    if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
       overviewSwipe?.ignore()
       return
     }
@@ -926,97 +998,56 @@ final class InputMonitor: @unchecked Sendable {
     return !taps.isEmpty && taps.allSatisfy { CGEvent.tapIsEnabled(tap: $0.port) }
   }
 
-  var capturedKeyCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return captured
-  }
-
-  var tapReenableCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return reenables
-  }
-
-  var pointerTransitionCount: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return pointerTransitions
-  }
+  var capturedKeyCount: Int { lock.withLock { captured } }
+  var tapReenableCount: Int { lock.withLock { reenables } }
+  var pointerTransitionCount: Int { lock.withLock { pointerTransitions } }
 
   func resetPointerWindowTransition() {
-    lock.lock()
-    pointerTransitionState.reset()
-    pendingPointerMotion = nil
-    pointerDeliveryGeneration &+= 1
-    pointerDeliveryScheduled = false
-    lock.unlock()
+    lock.withLock {
+      pointerTransitionState.reset()
+      pendingPointerMotion = nil
+      pointerDeliveryGeneration &+= 1
+      pointerDeliveryScheduled = false
+    }
   }
 
-  func setCheatsheetVisible(_ visible: Bool) {
-    lock.lock()
-    cheatsheetVisible = visible
-    lock.unlock()
-  }
+  func setCheatsheetVisible(_ visible: Bool) { lock.withLock { cheatsheetVisible = visible } }
+  func setRecentWindowsOpen(_ open: Bool) { lock.withLock { recentWindowsOpen = open } }
+  func setOverviewModeEnabled(_ enabled: Bool) { lock.withLock { overviewModeEnabled = enabled } }
 
-  func setRecentWindowsOpen(_ open: Bool) {
-    lock.withLock { recentWindowsOpen = open }
-  }
-
-  func setOverviewModeEnabled(_ enabled: Bool) {
-    lock.lock()
-    overviewModeEnabled = enabled
-    lock.unlock()
-  }
-
-  private func enqueuePointerMotionIfNeeded(
-    _ invocation: PointerMotionInvocation,
-    rawWindowID: Int64
-  ) {
-    lock.lock()
-    let rawWindowChanged = pointerTransitionState.changed(to: rawWindowID)
-    let refreshDelay = pointerMotionDeliveryDelay(
-      eventTimestamp: invocation.timestamp,
-      lastDeliveryTimestamp: lastPointerDeliveryTimestamp
-    )
-    let deliveryPlan = pointerMotionDeliveryPlan(
-      rawWindowChanged: rawWindowChanged,
-      refreshDelay: refreshDelay,
-      deliveryScheduled: pointerDeliveryScheduled
-    )
-    pendingPointerMotion = invocation
-    let schedulesDelivery = deliveryPlan.shouldSchedule
-    let deliveryDelay = deliveryPlan.delay
-    pointerDeliveryScheduled = true
-    let deliveryGeneration = pointerDeliveryGeneration
-    lock.unlock()
-
+  private func enqueuePointerMotionIfNeeded(_ invocation: PointerMotionInvocation, rawWindowID: Int64) {
+    let (schedulesDelivery, deliveryDelay, deliveryGeneration) = lock.withLock {
+      let rawWindowChanged = pointerTransitionState.changed(to: rawWindowID)
+      let refreshDelay = pointerMotionDeliveryDelay(
+        eventTimestamp: invocation.timestamp, lastDeliveryTimestamp: lastPointerDeliveryTimestamp
+      )
+      let deliveryPlan = pointerMotionDeliveryPlan(
+        rawWindowChanged: rawWindowChanged, refreshDelay: refreshDelay,
+        deliveryScheduled: pointerDeliveryScheduled
+      )
+      pendingPointerMotion = invocation
+      pointerDeliveryScheduled = true
+      return (deliveryPlan.shouldSchedule, deliveryPlan.delay, pointerDeliveryGeneration)
+    }
     guard schedulesDelivery else { return }
-    NavigationActor.shared.queue.asyncAfter(
-      deadline: .now() + deliveryDelay
-    ) { [weak self] in
+    NavigationActor.shared.queue.asyncAfter(deadline: .now() + deliveryDelay) { [weak self] in
       self?.flushPointerMotion(generation: deliveryGeneration)
     }
   }
 
   private func flushPointerMotion(generation: UInt64) {
-    lock.lock()
-    guard generation == pointerDeliveryGeneration else {
-      lock.unlock()
-      return
+    let invocation: PointerMotionInvocation? = lock.withLock {
+      guard generation == pointerDeliveryGeneration else { return nil }
+      let invocation = pendingPointerMotion
+      pendingPointerMotion = nil
+      pointerDeliveryScheduled = false
+      if let invocation {
+        lastPointerDeliveryTimestamp = invocation.timestamp
+        pointerTransitions += 1
+      }
+      return invocation
     }
-    let invocation = pendingPointerMotion
-    pendingPointerMotion = nil
-    pointerDeliveryScheduled = false
-    if let invocation {
-      lastPointerDeliveryTimestamp = invocation.timestamp
-      pointerTransitions += 1
-    }
-    lock.unlock()
-
-    if let invocation {
-      deliverPointerMotion(invocation)
-    }
+    if let invocation { deliverPointerMotion(invocation) }
   }
 
   func stop() {

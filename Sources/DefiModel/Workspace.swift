@@ -10,30 +10,45 @@ public struct Column: Equatable, Codable, Sendable {
   public var windowHeights: [WindowID: Double]?
   /// The screen edge the column stays at while the rest of the strip scrolls.
   public var pin: ColumnPin?
+  /// Optional so stores written before it existed still decode; nil shows every window.
+  public var display: ColumnDisplay?
+
+  /// One window shows at a time, at the full column height; the others are parked.
+  public var isTabbed: Bool { display == .tabbed }
 
   public init(
     window: WindowID,
     width: ColumnWidth,
     focusedWindow: Int = 0,
-    preMaximizedWidth: ColumnWidth? = nil
+    preMaximizedWidth: ColumnWidth? = nil,
+    display: ColumnDisplay? = nil
   ) {
     self.windows = [window]
     self.focusedWindow = focusedWindow
     self.width = width
     self.preMaximizedWidth = preMaximizedWidth
+    self.display = display
   }
 
   public init(
     windows: [WindowID],
     focusedWindow: Int,
     width: ColumnWidth,
-    preMaximizedWidth: ColumnWidth? = nil
+    preMaximizedWidth: ColumnWidth? = nil,
+    display: ColumnDisplay? = nil
   ) {
     self.windows = windows
     self.focusedWindow = focusedWindow
     self.width = width
     self.preMaximizedWidth = preMaximizedWidth
+    self.display = display
   }
+}
+
+/// How a column shows its windows: stacked one above the other, or as tabs.
+public enum ColumnDisplay: String, Equatable, Codable, Sendable, CaseIterable {
+  case normal
+  case tabbed
 }
 
 public enum ColumnPin: String, Equatable, Codable, Sendable, CaseIterable {
@@ -52,7 +67,7 @@ public struct ScrollFocus: Equatable, Codable, Sendable {
   /// `true` where an unsnapped swipe left the strip, until selection leaves the column:
   /// the strip stays put while the column is in view. Never `false`, like `pinned`.
   public var free: Bool?
-  /// Where `center-visible-columns` left the strip. The strip rests there while the
+  /// Where `center-column` or `center-visible-columns` left the strip. The strip rests there while the
   /// selected column is fully in view; a selected column outside it drops the offset.
   public var heldOffset: Double?
 

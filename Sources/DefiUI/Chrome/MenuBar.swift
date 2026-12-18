@@ -25,14 +25,14 @@ public struct MenuMonitor: Equatable, Sendable {
   public let isFocused: Bool
   public let activeWorkspace: String
   public let workspaces: [MenuWorkspace]
-  /// Columns of the active workspace at their target scroll, in points from the strip's left edge.
+  /// The focused windows of the active workspace's columns at their target scroll, in points from the screen's left edge.
   public let columns: [MenuColumn]
   public let focusedColumn: Int?
-  public let stripWidth: Double
+  public let screenWidth: Double
 
   public init(
     id: UInt64, isFocused: Bool, activeWorkspace: String, workspaces: [MenuWorkspace],
-    columns: [MenuColumn] = [], focusedColumn: Int? = nil, stripWidth: Double = 0
+    columns: [MenuColumn] = [], focusedColumn: Int? = nil, screenWidth: Double = 0
   ) {
     self.id = id
     self.isFocused = isFocused
@@ -40,7 +40,7 @@ public struct MenuMonitor: Equatable, Sendable {
     self.workspaces = workspaces
     self.columns = columns
     self.focusedColumn = focusedColumn
-    self.stripWidth = stripWidth
+    self.screenWidth = screenWidth
   }
 }
 
@@ -50,8 +50,11 @@ public struct MenuColumn: Equatable, Sendable {
   public let windows: Int
   /// The window a click on this column focuses.
   public let windowID: UInt64
+  /// A tabbed column, which shows one window at a time.
+  public let tabbed: Bool
 
-  public init(x: Double, width: Double, windows: Int, windowID: UInt64) {
+  public init(x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false) {
+    self.tabbed = tabbed
     self.x = x
     self.width = width
     self.windows = windows
@@ -66,17 +69,40 @@ public final class MenuBarState {
   public private(set) var config = MenuBarConfig()
   /// Monitors in desk order, left to right.
   public private(set) var monitors: [MenuMonitor] = []
-  public private(set) var needsAccessibilityPermission: Bool
+  public private(set) var accessibilityState: AccessibilityPermissionState
+  public var needsAccessibilityPermission: Bool { accessibilityState != .granted }
+  public private(set) var conflictingWindowManagers: [ConflictingWindowManager] = []
   @ObservationIgnored var onChange: (() -> Void)?
-  private let accessibilityTrusted: () -> Bool
+  private let readAccessibilityState: () -> AccessibilityPermissionState
+  private let detectConflictingWindowManagers: () -> [ConflictingWindowManager]
+  private let onQuitConflictingWindowManager: (ConflictingWindowManager) -> Void
 
-  public init(accessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() }) {
-    self.accessibilityTrusted = accessibilityTrusted
-    needsAccessibilityPermission = !accessibilityTrusted()
+  public init(
+    accessibilityState: @escaping () -> AccessibilityPermissionState = {
+      AccessibilityPermission.state()
+    },
+    detectConflictingWindowManagers: @escaping () -> [ConflictingWindowManager] = {
+      ConflictingWindowManager.running()
+    },
+    onQuitConflictingWindowManager: @escaping (ConflictingWindowManager) -> Void = {
+      _ = ConflictingWindowManager.quit($0)
+    }
+  ) {
+    self.readAccessibilityState = accessibilityState
+    self.detectConflictingWindowManagers = detectConflictingWindowManagers
+    self.onQuitConflictingWindowManager = onQuitConflictingWindowManager
+    self.accessibilityState = accessibilityState()
+    conflictingWindowManagers = detectConflictingWindowManagers()
   }
 
   public func refreshAccessibilityPermission() {
-    needsAccessibilityPermission = !accessibilityTrusted()
+    accessibilityState = readAccessibilityState()
+    conflictingWindowManagers = detectConflictingWindowManagers()
+  }
+
+  public func quitConflictingWindowManager(_ manager: ConflictingWindowManager) {
+    onQuitConflictingWindowManager(manager)
+    conflictingWindowManagers.removeAll { $0.id == manager.id }
   }
 
   var focusedMonitor: MenuMonitor? { monitors.first(where: \.isFocused) ?? monitors.first }
@@ -252,8 +278,13 @@ func interpolate(_ from: MenuBarLayout, _ to: MenuBarLayout, _ t: CGFloat) -> Me
   }
   let dividers = from.dividers.count == to.dividers.count
     ? zip(from.dividers, to.dividers).map { mix($0, $1) } : to.dividers
-  return MenuBarLayout(size: CGSize(width: mix(from.size.width, to.size.width), height: menuBarHeight),
-    marks: marks, dividers: dividers)
+  // The item keeps its widest size through a morph, so the menu bar lays out once, not every frame.
+  // Content stays right-aligned, where a status item that grows or shrinks keeps its edge.
+  let width = max(from.size.width, to.size.width)
+  let dx = width - mix(from.size.width, to.size.width)
+  return MenuBarLayout(size: CGSize(width: width, height: menuBarHeight),
+    marks: marks.map { var mark = $0; mark.rect.origin.x += dx; return mark },
+    dividers: dividers.map { $0 + dx })
 }
 
 @MainActor

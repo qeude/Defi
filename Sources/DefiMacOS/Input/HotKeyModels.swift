@@ -5,6 +5,7 @@ import Foundation
 import Synchronization
 
 package let settingsTextInputFocused = Mutex(false)
+package let overviewTextInputFocused = Mutex(false)
 
 func hotKeyTargetIsCurrentApplication(
   _ targetPID: pid_t?, currentPID: pid_t, recordingShortcut: Bool = false
@@ -63,6 +64,7 @@ public enum OverviewKeyAction: Equatable, Sendable {
 
 public enum OverviewFilterKey: Equatable, Sendable {
   case text(String)
+  case set(String)
   case deleteBackward
   case deleteWord
   case next
@@ -87,6 +89,25 @@ func overviewFilterKey(keyCode: CGKeyCode, modifierBits: UInt64, characters: Str
     $0.value >= 32 && $0.value != 127 && !(0xF700...0xF8FF).contains($0.value)
   }
   return !characters.isEmpty && printable ? .text(characters) : nil
+}
+
+/// Overview actions from a configured binding or Command-W, rather than unmodified keys that an
+/// active IME must see first during composition.
+func overviewBoundKeyAction(
+  keyCode: CGKeyCode,
+  modifierBits: UInt64,
+  configuredCommand: String?,
+  closeWindowKeyCode: CGKeyCode = 13
+) -> OverviewKeyAction? {
+  guard configuredCommand != nil
+    || (keyCode == closeWindowKeyCode && modifierBits == hotKeyModifierBits(.maskCommand))
+  else { return nil }
+  return overviewKeyAction(
+    keyCode: keyCode,
+    modifierBits: modifierBits,
+    configuredCommand: configuredCommand,
+    closeWindowKeyCode: closeWindowKeyCode
+  )
 }
 
 func overviewKeyAction(

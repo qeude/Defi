@@ -9,6 +9,38 @@ import Testing
 
 @Suite(.serialized)
 struct FocusMutationTests {
+  @Test(arguments: [(false, false), (true, false), (true, true)])
+  func activationCanRestoreThePreviousWindowOnAnotherDisplay(restoresPrevious: Bool, raiseFails: Bool) {
+    let display = Rect(x: 1200, y: 0, width: 1200, height: 800)
+    var target = request(-71)
+    target.targetDisplay = display
+    let selected = Mutex(false)
+    let raises = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in selected.withLock { $0 } },
+      setMain: { _ in selected.withLock { $0 = true }; return .success },
+      raise: { element in
+        raises.withLock { $0 += 1 }
+        if raiseFails { return .cannotComplete }
+        selected.withLock { $0 = CFEqual(element, target.element) }
+        return .success
+      },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, frame, _ in
+        #expect(frame == nil)
+        if restoresPrevious { selected.withLock { $0 = false } }
+      },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(target) { completion in
+      #expect(completion.result == (raiseFails ? .failedAfterMutation : .completed))
+    }
+    writer.queue.sync {}
+    #expect(selected.withLock { $0 } == !raiseFails)
+    #expect(raises.withLock { $0 } == (raiseFails ? 2 : restoresPrevious ? 1 : 0))
+  }
+
   private enum Gap: String, CaseIterable {
     case validation, mainAdmission, retryAdmission, foregroundAdmission
     case foregroundRetryAdmission, activationPreparation, inFlightMain
@@ -82,7 +114,7 @@ struct FocusMutationTests {
     let operations = AXFocusOperations(
       targetIsFocused: { element, _ in
         if gap == .validation && CFEqual(element, oldElement) { pause() }
-        return false
+        return state.withLock { $0.selected == (CFEqual(element, oldElement) ? 71 : 72) }
       },
       setMain: { element in
         let old = CFEqual(element, oldElement)
@@ -99,7 +131,7 @@ struct FocusMutationTests {
         return mutate(element, !CFEqual(element, oldElement) && !failTarget)
       },
       applicationIsActive: { _ in true },
-      awaitFrontmostProcess: { _, _ in },
+      awaitFrontmostProcess: { _, _, _ in },
       prepareActivation: {
         if gap == .activationPreparation { pause() }
         return { element in mutate(element, CFEqual(element, oldElement) || !failTarget) }
@@ -216,4 +248,18 @@ struct FocusMutationTests {
     #expect(proof.old == [NativeFocusCompletion(result: .cancelled, recoveryRequest: nil)])
     #expect(proof.carriedRecovery == nil)
   }
+}
+
+@Test func activationWaitsOnlyForTheTargetDisplaysFrontWindow() {
+  let left = Rect(x: 0, y: 0, width: 1_000, height: 800)
+  let right = Rect(x: 1_000, y: 0, width: 1_000, height: 800)
+  let windows = [
+    CGWindowRecord(id: 1, processID: 9, layer: 0, title: "Defi panel", frame: left),
+    CGWindowRecord(id: 2, processID: 20, layer: 0, title: "Other display", frame: right),
+    CGWindowRecord(id: 3, processID: 30, layer: 3, title: "Floating panel", frame: left),
+    CGWindowRecord(id: 4, processID: 40, layer: 0, title: "Target", frame: left),
+  ]
+  #expect(frontmostWindowProcessID(windows, on: left, excluding: 9) == 40)
+  #expect(frontmostWindowProcessID(windows, on: right, excluding: 9) == 20)
+  #expect(frontmostWindowProcessID(windows, on: nil, excluding: 9) == 20)
 }

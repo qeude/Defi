@@ -37,10 +37,7 @@ struct HumanDragSimulationTests {
     var rng = SplitMix64(seed: 97)
     let state = try makeState()
     let workspace = state.monitors[0].workspaces[0]
-    let frames = Dictionary(uniqueKeysWithValues: computeLayout(
-      workspace: workspace, viewport: viewport,
-      windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout).map { ($0.windowID, $0.frame) })
+    let frames = layoutFrames(for: workspace, in: state, viewport: viewport)
     let held = workspace.columns[0].windows[0]
     let source = frames[held]!
     // The hand aims at the strip as the overlay shows it while held: without its window.
@@ -198,17 +195,9 @@ struct HumanDragSimulationTests {
     return (points, restStart)
   }
 
-  /// Four columns on a 2560-point display, as on a laptop docked to an external screen.
   private func makeState() throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...4 {
-      try discoverWindow(
-        Window(id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-          frame: Rect(x: 0, y: 25, width: 800, height: 1_300), monitorID: monitorID),
-        decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
-    // Three columns fit on screen, the fourth waits past the edge.
+    var state = try makeRuntimeState(
+      windowCount: 4, monitorID: monitorID, windowFrame: Rect(x: 0, y: 25, width: 800, height: 1_300))
     for index in state.monitors[0].workspaces[0].columns.indices {
       state.monitors[0].workspaces[0].columns[index].width = .pixels(780)
     }

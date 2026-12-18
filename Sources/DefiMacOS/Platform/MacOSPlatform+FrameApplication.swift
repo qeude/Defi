@@ -45,9 +45,31 @@ extension MacOSPlatform {
     commandPerformance: CommandPerformanceContext? = nil,
     source: String = "platform"
   ) {
-    let skippedWindowIDs = requestedSkippedWindowIDs.union(
-      nativeFullscreenWindowIDs
-    )
+    let skippedWindowIDs = requestedSkippedWindowIDs.union(nativeFullscreenWindowIDs)
+    if let simulatedBackend {
+      let hiddenWindowIDs = requestedHiddenWindowIDs.union(hiddenUnlessSlid)
+      lastHiddenWindowIDs = hiddenWindowIDs
+      let accepted = simulatedBackend.applyFrames(
+        assignments, hiddenWindowIDs: hiddenWindowIDs, skippedWindowIDs: skippedWindowIDs,
+        positionsOnly: positionsOnly, animated: animated, source: source
+      )
+      for assignment in assignments where !skippedWindowIDs.contains(assignment.windowID) {
+        targetFrames[assignment.windowID] = assignment.frame
+      }
+      for (windowID, frame) in accepted { latestObservedFrames[windowID] = frame }
+      if !accepted.isEmpty { acceptedFrameHandler?(accepted, positionsOnly ? Set(accepted.keys) : []) }
+      if let focusWindowIDAfterCommit {
+        let requestID = focus(
+          focusWindowIDAfterCommit,
+          unlessUserInputAfter: focusInputTimestampAfterCommit,
+          cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestampAfterCommit,
+          cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
+          completion: focusCompletionAfterCommit
+        )
+        focusRequestIDAfterCommit?(requestID)
+      }
+      return
+    }
     let previousRibbonFrames = previousLogicalRibbonFrames
     // An animated layout that cannot write a window yet (its native focus still pending,
     // a closed window's neighbour) leaves it in place; the next layout writing it, even
@@ -72,8 +94,9 @@ extension MacOSPlatform {
     deferredRibbonMoves.subtract(resumed)
     frameSubmissionGeneration &+= 1
     let submissionGeneration = frameSubmissionGeneration
-    let horizontalRibbonNavigation = source == "command-animation" && positionsOnly
-      && lastMonitorFrames.count == 1 && !ribbonFrames.isEmpty
+    let horizontalRibbonNavigation = source == "command-animation" && positionsOnly && !ribbonFrames.isEmpty
+    let displayFrames = lastMonitorFrames
+    var horizontalOnlyWindowIDs = Set<WindowID>()
     let slidingMonitors = windowProxyMonitors.filter { $0.workspaceShift != nil }
     let requestsSlide = !slidingMonitors.isEmpty
     // A drawn slide moves only its own monitor's windows; a refused one moves nothing, so sizes land now.
@@ -118,22 +141,30 @@ extension MacOSPlatform {
     var positionOnlyWrites = Set<WindowID>()
     var referenceFrames: [WindowID: Rect] = [:]
     let now = snapshotEngine.discoveryNow
+    // Read once: each accessor below takes a lock and copies its whole table.
+    let writeHistory = frameCoordinator.writeHistory()
+    let (corrections, observedFrames, snapshotFrames, commitExpectations, enhancedUI) =
+      snapshotEngine.withLockedStorage { storage in
+        (storage.pendingFrameCorrections, storage.latestObservedFrames,
+          Dictionary(storage.lastSnapshotWindows.lazy.map { ($0.id, $0.frame) }) { first, _ in first },
+          storage.frameCommitExpectations, storage.enhancedUIByProcess)
+      }
     for assignment in assignments where !skippedWindowIDs.contains(assignment.windowID) {
+      let horizontalOnly = horizontalRibbonNavigation && framesShareDisplay(
+        previousTargetFrames[assignment.windowID] ?? assignment.frame, assignment.frame, displays: displayFrames)
+      if horizontalOnly { horizontalOnlyWindowIDs.insert(assignment.windowID) }
       let reference = frameApplicationReference(
-        pendingCorrection: pendingFrameCorrections[assignment.windowID],
-        completedPosition: frameCoordinator.completedPosition(
-          for: assignment.windowID
-        ),
+        pendingCorrection: corrections[assignment.windowID],
+        completedPosition: writeHistory.completedPositions[assignment.windowID],
         previousTarget: previousTargetFrames[assignment.windowID],
         // A slow app can apply a write after it timed out: its completed position is then stale.
-        prefersCompletedPosition: horizontalRibbonNavigation
-          && frameCoordinator.latestWriteSucceeded(for: assignment.windowID) != false,
+        prefersCompletedPosition: horizontalOnly
+          && writeHistory.latestWriteSucceeded[assignment.windowID] != false,
         // Only a kept target: a new target already differs from the previous one.
         previousTargetUnwritten: unwrittenWindowIDs.contains(assignment.windowID)
           && previousTargetFrames[assignment.windowID] == assignment.frame,
-        unconfirmedPosition: frameCoordinator.unconfirmedPosition(for: assignment.windowID),
-        nativeReference: latestObservedFrames[assignment.windowID]
-          ?? lastSnapshotWindows.first(where: { $0.id == assignment.windowID })?.frame
+        unconfirmedPosition: writeHistory.unconfirmedPositions[assignment.windowID],
+        nativeReference: observedFrames[assignment.windowID] ?? snapshotFrames[assignment.windowID]
       )
       guard let reference else { continue }
       let writesPositionOnly = positionsOnly
@@ -143,7 +174,7 @@ extension MacOSPlatform {
         reference: reference,
         target: assignment.frame,
         positionsOnly: writesPositionOnly,
-        horizontalOnly: horizontalRibbonNavigation
+        horizontalOnly: horizontalOnly
       )
       if intent.position || intent.size {
         writeIntents[assignment.windowID] = (intent.position, intent.size)
@@ -177,10 +208,12 @@ extension MacOSPlatform {
     var writePerformanceByWindowID: [WindowID: CommandPerformanceContext] = [:]
     var startFrames = referenceFrames
     if coordinatorWasBusy {
+      // Fresh: the busy coordinator may have completed writes since the read above.
+      let landed = frameCoordinator.writeHistory()
       for windowID in Array(startFrames.keys) {
         guard let reference = startFrames[windowID] else { continue }
-        let position = frameCoordinator.completedPosition(for: windowID)
-        let size = frameCoordinator.completedSize(for: windowID)
+        let position = landed.completedPositions[windowID]
+        let size = landed.completedSizes[windowID]
         startFrames[windowID] = Rect(
           x: position.map { Double($0.x) } ?? reference.x,
           y: position.map { Double($0.y) } ?? reference.y,
@@ -202,18 +235,19 @@ extension MacOSPlatform {
         $0.initialFrameSettlementDeadlines[assignment.windowID] = now + initialSettlementHorizon
       }
     }
+    let settlementDeadlines = initialFrameSettlementDeadlines
     for assignment in assignments
     where !hiddenWindowIDs.contains(assignment.windowID)
       && writeIntents[assignment.windowID] != nil
     {
       guard let start = startFrames[assignment.windowID] else { continue }
       let initialFrameSettlement =
-        initialFrameSettlementDeadlines[assignment.windowID].map { $0 > now }
+        settlementDeadlines[assignment.windowID].map { $0 > now }
         ?? false
       let commitDeadline = now + frameCommitQuarantineDuration(
         initialFrameSettlement: initialFrameSettlement
       )
-      let continuedCommand = frameCommitExpectations[assignment.windowID]
+      let continuedCommand = commitExpectations[assignment.windowID]
         .flatMap { expectation in
           expectation.deadline > now
             && approximatelyEqual(expectation.target, assignment.frame)
@@ -238,6 +272,7 @@ extension MacOSPlatform {
     var asynchronousWrites: [WindowID: AsyncPositionWrite] = [:]
     var parkingTargets: [WindowID: AsyncPositionWrite] = [:]
     var initialSettlementTargets: [WindowID: AsyncPositionWrite] = [:]
+    var clearedCorrections: [WindowID] = []
     let bindings = Dictionary(uniqueKeysWithValues: snapshotEngine.borderGeometryTargets(
       for: Set(assignments.map(\.windowID))).map { ($0.windowID, $0) })
     for assignment in assignments {
@@ -261,13 +296,14 @@ extension MacOSPlatform {
         fromPoint: startPoint,
         // Preserve the native vertical clamp through the final commit and parking repair.
         point: frameWritePosition(
-          target: logicalPosition, from: startPoint, horizontalOnly: horizontalRibbonNavigation),
+          target: logicalPosition, from: startPoint,
+          horizontalOnly: horizontalOnlyWindowIDs.contains(assignment.windowID)),
         fromSize: CGSize(width: start.width, height: start.height),
         size: size,
         positionChanged: intent?.position == true,
         sizeChanged: intent?.size == true,
         synchronousSizeWriteSucceeded: intent?.size != true,
-        enhancedUIWasEnabled: enhancedUIByProcess[processID] == true,
+        enhancedUIWasEnabled: enhancedUI[processID] == true,
         timeoutSeconds: asynchronousPositionTimeoutSeconds,
         isParked: isParked,
         requiresVerifiedOffscreenWrite: needsVerifiedOffscreenWrite,
@@ -276,9 +312,7 @@ extension MacOSPlatform {
       if isParked || needsVerifiedOffscreenWrite {
         parkingTargets[assignment.windowID] = write
       }
-      if initialFrameSettlementDeadlines[assignment.windowID].map({ $0 > now })
-        == true
-      {
+      if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
         initialSettlementTargets[assignment.windowID] = write
       }
       if intent?.position == true || asynchronousSizeWriteIsRequired(
@@ -287,55 +321,83 @@ extension MacOSPlatform {
       ) {
         asynchronousWrites[assignment.windowID] = write
       }
-      snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[assignment.windowID] = nil }
+      clearedCorrections.append(assignment.windowID)
+    }
+    snapshotEngine.withLockedStorage { storage in
+      for windowID in clearedCorrections { storage.pendingFrameCorrections[windowID] = nil }
     }
     frameCoordinator.updateParkingTargets(parkingTargets)
     frameCoordinator.updateInitialSettlementTargets(
       initialSettlementTargets,
-      deadlines: initialFrameSettlementDeadlines,
+      deadlines: settlementDeadlines,
       repairsSuspended: isLeftMouseButtonDown
     )
     let readsAcceptedFrames = writeIntents.values.contains { $0.size }
-    let cursorWarpAfterWindowCommit:
-      (@Sendable (WindowID, UInt64) -> Void)?
-    if let cursorWarpWindowIDAfterCommit,
-      let cursorWarpInputTimestampAfterCommit
-    {
+    var cursorWarpAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)?
+    if let warpID = cursorWarpWindowIDAfterCommit, let warpTimestamp = cursorWarpInputTimestampAfterCommit {
       cursorWarpAfterWindowCommit = { [weak self] committedWindowID, generation in
-        guard committedWindowID == cursorWarpWindowIDAfterCommit else { return }
+        guard committedWindowID == warpID else { return }
         NavigationActor.enqueue {
-          guard let self,
-            self.frameCoordinator.isCurrent(generation: generation),
+          guard let self, self.frameCoordinator.isCurrent(generation: generation),
             deferredFocusInputIsCurrent(
-              requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-              latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp
-            ),
+              requestedTimestamp: warpTimestamp,
+              latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp),
             cursorWarpIsCurrentAfterCommit?() ?? true
           else { return }
-          self.warpCursor(
-            to: cursorWarpWindowIDAfterCommit,
-            unlessUserInputAfter: cursorWarpInputTimestampAfterCommit,
-            preferringTargetFrame: true
-          )
+          self.warpCursor(to: warpID, unlessUserInputAfter: warpTimestamp, preferringTargetFrame: true)
         }
       }
-    } else {
-      cursorWarpAfterWindowCommit = nil
     }
-    let frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
-    if !readsAcceptedFrames,
-      focusWindowIDAfterCommit == nil,
-      cursorWarpWindowIDAfterCommit == nil
-    {
-      frameCompletion = nil
-    } else {
+    // Focus follows its own window's write, not the whole frame; whichever path runs first claims it.
+    let focusClaim = OSAllocatedUnfairLock(initialState: false)
+    let claimFocus: @Sendable () -> Bool = { focusClaim.withLock { claimed in defer { claimed = true }; return !claimed } }
+    let focusIsClaimed: @Sendable () -> Bool = { focusClaim.withLock { $0 } }
+    let focusTargetNow: @NavigationActor @Sendable (MacOSPlatform, WindowID, TimeInterval?) -> Void = {
+      platform, targetWindowID, warpTimestamp in
+      let requestID = platform.focus(
+        targetWindowID,
+        unlessUserInputAfter: focusInputTimestampAfterCommit,
+        cursorWarpUnlessPointerMovedAfter: warpTimestamp,
+        cursorWarpPrefersTargetFrame: true,
+        cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
+        completion: focusCompletionAfterCommit
+      )
+      focusRequestIDAfterCommit?(requestID)
+    }
+    let focusInputCurrent: @NavigationActor @Sendable (MacOSPlatform, WindowID) -> Bool = { platform, targetWindowID in
+      deferredFocusInputIsCurrent(
+        requestedTimestamp: focusInputTimestampAfterCommit,
+        latestUserInputTimestamp: platform.userInputTracker.latestEventTimestamp)
+        && shouldApplyDeferredFocus(targetWindowID: targetWindowID, selectedWindowID: platform.desiredSelectedWindowID)
+    }
+    let focusAfterWindowCommit: (@Sendable (WindowID, UInt64) -> Void)? =
+      focusWindowIDAfterCommit.flatMap { focusID in
+        guard asynchronousWrites[focusID] != nil else { return nil }
+        return { [weak self] committedWindowID, generation in
+          guard committedWindowID == focusID else { return }
+          NavigationActor.enqueue {
+            guard let self, self.frameCoordinator.isCurrent(generation: generation),
+              self.frameSubmissionGeneration == submissionGeneration,
+              deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs),
+              focusInputCurrent(self, focusID), claimFocus()
+            else { return }
+            focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
+          }
+        }
+      }
+    let windowCommitted: (@Sendable (WindowID, UInt64) -> Void)?
+    switch (cursorWarpAfterWindowCommit, focusAfterWindowCommit) {
+    case let (warp?, focus?): windowCommitted = { warp($0, $1); focus($0, $1) }
+    case let (warp, focus): windowCommitted = warp ?? focus
+    }
+    var frameCompletion: (@Sendable (FrameWriteCompletion) -> Void)?
+    if readsAcceptedFrames || focusWindowIDAfterCommit != nil || cursorWarpWindowIDAfterCommit != nil {
       frameCompletion = { [weak self] result in
         NavigationActor.enqueue {
-          guard let self else {
-            focusCompletionAfterCommit?(.frameSuperseded)
-            return
-          }
+          guard let self else { focusCompletionAfterCommit?(.frameSuperseded); return }
           guard result.completedLatest, self.frameSubmissionGeneration == submissionGeneration else {
+            // A focus its window's own write already sent reports through that request.
+            guard !focusIsClaimed() else { return }
             if let focusWindowIDAfterCommit {
               self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
             }
@@ -343,71 +405,33 @@ extension MacOSPlatform {
             return
           }
           self.consumeAcceptedFrames(result.acceptedObservations) { acceptedFrameHandler?($0, positionOnlyWindowIDs) }
-          if let cursorWarpWindowIDAfterCommit,
+          if let warpID = cursorWarpWindowIDAfterCommit,
             deferredFocusFrameCommitIsReady(
-              targetWindowID: cursorWarpWindowIDAfterCommit,
-              pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: warpID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
               successfulWindowIDs: result.successfulWindowIDs,
-              observedFrame:
-                self.latestObservedFrames[cursorWarpWindowIDAfterCommit],
-              targetFrame: self.targetFrames[cursorWarpWindowIDAfterCommit]
-            ),
+              observedFrame: self.latestObservedFrames[warpID], targetFrame: self.targetFrames[warpID]),
             let timestamp = cursorWarpTimestampAfterFrameCompletion(
-              requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-              targetWindowID: cursorWarpWindowIDAfterCommit,
-              completion: result
-            ),
+              requestedTimestamp: cursorWarpInputTimestampAfterCommit, targetWindowID: warpID, completion: result),
             deferredFocusInputIsCurrent(
-              requestedTimestamp: timestamp,
-              latestUserInputTimestamp:
-                self.userInputTracker.latestEventTimestamp
-            ),
+              requestedTimestamp: timestamp, latestUserInputTimestamp: self.userInputTracker.latestEventTimestamp),
             cursorWarpIsCurrentAfterCommit?() ?? true
           {
-            self.warpCursor(
-              to: cursorWarpWindowIDAfterCommit,
-              unlessUserInputAfter: timestamp,
-              preferringTargetFrame: true
-            )
+            self.warpCursor(to: warpID, unlessUserInputAfter: timestamp, preferringTargetFrame: true)
           }
-          if let focusWindowIDAfterCommit {
+          if let focusID = focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
-              targetWindowID: focusWindowIDAfterCommit,
-              pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
               successfulWindowIDs: result.successfulWindowIDs,
-              observedFrame: self.latestObservedFrames[focusWindowIDAfterCommit],
-              targetFrame: self.targetFrames[focusWindowIDAfterCommit]
+              observedFrame: self.latestObservedFrames[focusID], targetFrame: self.targetFrames[focusID]
             ) else {
-              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusWindowIDAfterCommit) }
+              self.snapshotEngine.withLockedStorage { _ = $0.pendingFrameDebtWindowIDs.insert(focusID) }
               focusCompletionAfterCommit?(.frameSuperseded)
               return
             }
-            guard deferredFocusInputIsCurrent(
-              requestedTimestamp: focusInputTimestampAfterCommit,
-              latestUserInputTimestamp:
-                self.userInputTracker.latestEventTimestamp
-            ),
-              shouldApplyDeferredFocus(
-              targetWindowID: focusWindowIDAfterCommit,
-              selectedWindowID: self.desiredSelectedWindowID
-            ) else {
-              focusCompletionAfterCommit?(.cancelled)
-              return
-            }
-            let requestID = self.focus(
-              focusWindowIDAfterCommit,
-              unlessUserInputAfter: focusInputTimestampAfterCommit,
-              cursorWarpUnlessPointerMovedAfter:
-                cursorWarpTimestampAfterFrameCompletion(
-                  requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-                  targetWindowID: focusWindowIDAfterCommit,
-                  completion: result
-                ),
-              cursorWarpPrefersTargetFrame: true,
-              cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
-              completion: focusCompletionAfterCommit
-            )
-            focusRequestIDAfterCommit?(requestID)
+            guard focusInputCurrent(self, focusID) else { focusCompletionAfterCommit?(.cancelled); return }
+            let warpTimestamp = cursorWarpTimestampAfterFrameCompletion(
+              requestedTimestamp: cursorWarpInputTimestampAfterCommit, targetWindowID: focusID, completion: result)
+            focusTargetNow(self, focusID, warpTimestamp)
           }
         }
       }
@@ -417,91 +441,53 @@ extension MacOSPlatform {
       // confirm their targets; the next layout may omit equal optimistic frames.
       snapshotEngine.withLockedStorage { $0.pendingFrameDebtWindowIDs.formUnion(unwrittenWindowIDs) }
     }
-    let commandSuccessfulWrite:
-      (@Sendable (WindowID, TimeInterval) -> Void)?
+    var commandSuccessfulWrite: (@Sendable (WindowID, TimeInterval) -> Void)?
     if !writePerformanceByWindowID.isEmpty {
-      let writePerformanceByWindowID = writePerformanceByWindowID
-      commandSuccessfulWrite = { [weak self] windowID, timestamp in
-        guard let writePerformance = writePerformanceByWindowID[windowID] else {
-          return
-        }
-        NavigationActor.enqueue {
-          self?.recordCommandFirstWrite(writePerformance, at: timestamp)
-        }
+      commandSuccessfulWrite = { [weak self, writePerformanceByWindowID] windowID, timestamp in
+        guard let writePerformance = writePerformanceByWindowID[windowID] else { return }
+        NavigationActor.enqueue { self?.recordCommandFirstWrite(writePerformance, at: timestamp) }
       }
-    } else {
-      commandSuccessfulWrite = nil
     }
     frameCoordinator.submit(
-      asynchronousWrites,
-      source: source,
-      monitorFrames: lastMonitorFrames,
+      asynchronousWrites, source: source, monitorFrames: lastMonitorFrames,
       // A slide the overlay refused lands for real: arrivals go before departures, as without one.
       stagesVisibleBeforeParking: stagesVisibleBeforeParking || (requestsSlide && !slid),
-      successfulWrite: commandSuccessfulWrite,
-      cursorWarpAfterWindowCommit: cursorWarpAfterWindowCommit,
+      successfulWrite: commandSuccessfulWrite, cursorWarpAfterWindowCommit: windowCommitted,
       completion: frameCompletion
     )
+    // A target this frame does not move is ready now; the other windows' writes need not hold it.
+    if !asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit,
+      asynchronousWrites[focusID] == nil,
+      deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs),
+      focusInputCurrent(self, focusID), claimFocus()
+    {
+      focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
+    }
     if tracesInitialFrame {
-      let elapsedMS =
-        (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
       frameCoordinator.recordTrace(
-        "initial-apply-complete ms=\(String(format: "%.2f", elapsedMS))"
+        "initial-apply-complete ms=\(String(format: "%.2f", (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000))"
       )
     }
-    if asynchronousWrites.isEmpty, let focusWindowIDAfterCommit {
-      let frameReady = deferredFocusFrameIsReady(
-        targetWindowID: focusWindowIDAfterCommit,
-        pendingFrameWindowIDs: pendingFrameWindowIDs
-      )
-      if frameReady, deferredFocusInputIsCurrent(
-        requestedTimestamp: focusInputTimestampAfterCommit,
-        latestUserInputTimestamp: userInputTracker.latestEventTimestamp
-      ),
-        shouldApplyDeferredFocus(
-        targetWindowID: focusWindowIDAfterCommit,
-        selectedWindowID: desiredSelectedWindowID
-      ) {
-        let requestID = focus(
-          focusWindowIDAfterCommit,
-          unlessUserInputAfter: focusInputTimestampAfterCommit,
-          cursorWarpUnlessPointerMovedAfter:
-          cursorWarpInputTimestampAfterCommit,
-          cursorWarpPrefersTargetFrame: true,
-          cursorWarpIsCurrent: cursorWarpIsCurrentAfterCommit,
-          completion: focusCompletionAfterCommit
-        )
-        focusRequestIDAfterCommit?(requestID)
-      } else if !frameReady {
-        focusCompletionAfterCommit?(.frameSuperseded)
+    if asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit {
+      let frameReady = deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs)
+      if frameReady, focusInputCurrent(self, focusID) {
+        focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
       } else {
-        focusCompletionAfterCommit?(.cancelled)
+        focusCompletionAfterCommit?(frameReady ? .cancelled : .frameSuperseded)
       }
     }
     if asynchronousWrites.isEmpty,
-      let cursorWarpWindowIDAfterCommit,
-      let cursorWarpInputTimestampAfterCommit,
-      deferredFocusFrameIsReady(
-        targetWindowID: cursorWarpWindowIDAfterCommit,
-        pendingFrameWindowIDs: pendingFrameWindowIDs
-      ),
+      let warpID = cursorWarpWindowIDAfterCommit,
+      let warpTimestamp = cursorWarpInputTimestampAfterCommit,
+      deferredFocusFrameIsReady(targetWindowID: warpID, pendingFrameWindowIDs: pendingFrameWindowIDs),
       deferredFocusInputIsCurrent(
-        requestedTimestamp: cursorWarpInputTimestampAfterCommit,
-        latestUserInputTimestamp: userInputTracker.latestEventTimestamp
-      ),
+        requestedTimestamp: warpTimestamp, latestUserInputTimestamp: userInputTracker.latestEventTimestamp),
       cursorWarpIsCurrentAfterCommit?() ?? true
     {
-      warpCursor(
-        to: cursorWarpWindowIDAfterCommit,
-        unlessUserInputAfter: cursorWarpInputTimestampAfterCommit,
-        preferringTargetFrame: true
-      )
+      warpCursor(to: warpID, unlessUserInputAfter: warpTimestamp, preferringTargetFrame: true)
     }
-    if updateVisibility {
-      lastHiddenWindowIDs = effectiveHiddenWindowIDs
-    }
-    lastFrameApplyDurationMS =
-      (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
+    if updateVisibility { lastHiddenWindowIDs = effectiveHiddenWindowIDs }
+    lastFrameApplyDurationMS = (ProcessInfo.processInfo.systemUptime - applyStartedAt) * 1_000
   }
 
 }
@@ -528,6 +514,18 @@ let windowProxySources: Set<String> = [
   "window-lifecycle-animation", "mouse-drop-animation",
   "command-animation", "command-layout-animation", "workspace-transition", "native-focus-animation",
 ]
+
+/// Tabs sent behind the shown one, from the ribbon: each stays under the shown tab while the motion
+/// runs. Sent to its parking spot, it flew across the screen.
+func windowProxyTuckedTabs(_ indicators: [WindowID: TabIndicator], ribbonTargets: [WindowID: Rect],
+  previousRibbonFrames: [WindowID: Rect]) -> [WindowID: Rect] {
+  Dictionary(indicators.values.flatMap { indicator -> [(WindowID, Rect)] in
+    guard let shown = ribbonTargets[indicator.selectedWindowID] else { return [] }
+    return indicator.tabs.compactMap { id in
+      id != indicator.selectedWindowID && previousRibbonFrames[id] != nil ? (id, shown) : nil
+    }
+  }) { first, _ in first }
+}
 
 /// Windows whose ribbon place changed but that this layout skips: they have not moved yet.
 func windowProxyDeferredMoves(_ ribbonFrames: [FrameAssignment], previous: [WindowID: Rect],
@@ -633,13 +631,20 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
     let shift = ribbonTargets[id] == nil && !arrives ? .zero : ribbonShift(logicalTo)
     let start = leavingFrom ?? (arrives ? nil : previousLogical[id])
       ?? Rect(x: logicalTo.x - shift.x, y: logicalTo.y - shift.y, width: logicalTo.width, height: logicalTo.height)
+    // Start from the window's actual clamped y/height even when the target height changes
+    // (stacking, unstacking, or height resize), so frame 1 does not jump vertically.
+    let startClamped = !opened.contains(id) && id != dropped && previousLogical[id] != nil
+      && abs(native.height - start.height) < 40 && abs(native.y - start.y) < 40
+    let from = startClamped
+      ? Rect(x: start.x, y: native.y, width: start.width, height: native.height)
+      : Rect(x: start.x, y: start.y + clamp, width: start.width, height: clamped ? native.height : start.height)
     // Where this app really put the window last time it had this size (its own cell
     // grid or clamp): the picture lands exactly on the window, not a few points off.
     if let settle = settled[id], settle.matches(logicalTo) {
-      return (id, settle.apply(to: start), settle.apply(to: logicalTo))
+      let settledFrom = settle.matches(start) ? settle.apply(to: start) : from
+      return (id, settledFrom, settle.apply(to: logicalTo))
     }
-    return (id,
-      Rect(x: start.x, y: start.y + clamp, width: start.width, height: clamped ? native.height : start.height),
+    return (id, from,
       Rect(x: logicalTo.x, y: logicalTo.y + clamp, width: logicalTo.width,
         height: clamped ? native.height : logicalTo.height))
   }
@@ -682,6 +687,7 @@ extension MacOSPlatform {
         previousRibbonFrames: previousRibbonFrames, previousPlaceholderFrames: previousPlaceholderFrames,
         skippedWindowIDs: skippedWindowIDs, hiddenWindowIDs: hiddenWindowIDs, allWindows: allWindows,
         toggledScratchpad: toggled, isLifecycle: source == "window-lifecycle-animation",
+        isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
           hasRibbon: !ribbon.isEmpty || !toggled.isEmpty || presenter.releasesPan,
           workspaceShift: monitor.workspaceShift))
@@ -695,7 +701,8 @@ extension MacOSPlatform {
     assignments: [FrameAssignment], ribbonFrames: [FrameAssignment],
     previousRibbonFrames: [WindowID: Rect], previousPlaceholderFrames: [WindowID: Rect],
     skippedWindowIDs: Set<WindowID>, hiddenWindowIDs: Set<WindowID>, allWindows: [WindowID: Window],
-    toggledScratchpad: [WindowID: Bool], isLifecycle: Bool, motion duration: TimeInterval?) -> Bool {
+    toggledScratchpad: [WindowID: Bool], isLifecycle: Bool, isLayoutTransform: Bool = false,
+    motion duration: TimeInterval?) -> Bool {
     let viewport = monitor.viewport, workspaceShift = monitor.workspaceShift
     // A fullscreen Space hides this desktop: the layout lands at once, ready when it slides back.
     guard monitor.windowIDs.isDisjoint(with: activeNativeFullscreenWindowIDs) else {
@@ -706,15 +713,32 @@ extension MacOSPlatform {
     var observed = latestObservedFrames
     for (id, window) in windows where observed[id] == nil { observed[id] = window.frame }
     let native = assignments.filter { !skippedWindowIDs.contains($0.windowID) }
-    // Back from full screen: macOS animated the return, and a motion from the window's
-    // last ribbon place would show its full-screen picture.
-    let returning = isLifecycle && native.contains { previousPlaceholderFrames[$0.windowID] != nil }
+    // Back from full screen: capture each returning window's fresh post-exit pixels at its
+    // live AppKit frame before writing AX, so it morphs smoothly into its tiled slot instead
+    // of snapping. Without a fresh capture, fall back to no overlay rather than stale pixels.
+    let returningIDs = isLifecycle
+      ? Set(native.filter { previousPlaceholderFrames[$0.windowID] != nil }.map(\.windowID))
+      : []
     let ribbonTargets = Dictionary(ribbonFrames.filter { !skippedWindowIDs.contains($0.windowID) }
       .map { ($0.windowID, $0.frame) }) { first, _ in first }
+    let returningToCapture = returningIDs.compactMap { id -> RibbonProxyRefresh? in
+      guard let frame = observed[id], let window = windows[id], let processID = window.processID,
+        windowProxyVisibleOverlap(frame, viewport) > 1.01
+      else { return nil }
+      return RibbonProxyRefresh(id: id, appID: window.appID, processID: processID, frame: frame, distance: 0)
+    }
+    let capturedReturning = returningToCapture.isEmpty
+      ? Set<WindowID>()
+      : captureSpawnedWindows(returningToCapture, forceRefresh: true)
+    let returningReady = !returningToCapture.isEmpty && capturedReturning.count == returningToCapture.count
+    let returningMoves = returningReady && returningToCapture.contains { item in
+      ribbonTargets[item.id].map { frameDistance(item.frame, $0) > 1.0 } ?? false
+    }
+    let returningBlocked = !returningIDs.isEmpty && !returningReady
     // Windows discovered by this snapshot grow in at their place instead of sliding.
     let opened = newlyDiscoveredWindowIDs
     // A released scroll gesture settles from the drawn ribbon, even back to where it was.
-    let moves = !returning && (presenter.releasesPan || !toggledScratchpad.isEmpty
+    let moves = !returningBlocked && (returningMoves || presenter.releasesPan || !toggledScratchpad.isEmpty
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
       dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs))
@@ -745,9 +769,11 @@ extension MacOSPlatform {
       }
       return false
     }
+    let tucked = windowProxyTuckedTabs(tabIndicators, ribbonTargets: ribbonTargets,
+      previousRibbonFrames: previousRibbonFrames)
     // Leaving windows (a vertical switch) only have native targets.
     let otherTargets = Dictionary(native.filter { ribbonTargets[$0.windowID] == nil }
-      .map { ($0.windowID, $0.frame) }) { first, _ in first }
+      .map { ($0.windowID, $0.frame) }) { first, _ in first }.merging(tucked) { _, tab in tab }
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
@@ -767,9 +793,11 @@ extension MacOSPlatform {
       return RibbonProxyRefresh(id: plan.id, appID: window.appID, processID: processID, frame: frame, distance: 0)
     }
     captureSpawnedWindows(spawned)
-    // macOS already shows these where they spawned: they travel from there into their slot.
-    // Faded in at the slot instead, they vanished for the first frames of the motion.
+    // macOS already shows these where they spawned or exited fullscreen: they travel from there
+    // into their slot instead of jumping from an old ribbon position.
+    let returningFrames = Dictionary(returningToCapture.map { ($0.id, $0.frame) }) { first, _ in first }
     let spawnedFrames = Dictionary(spawned.map { ($0.id, $0.frame) }) { first, _ in first }
+      .merging(returningFrames) { spawned, _ in spawned }
     var proxies = planned.compactMap { plan -> RibbonProxyWindow? in
       guard let window = windows[plan.id], let processID = window.processID else { return nil }
       let appears = opened.contains(plan.id) && spawnedFrames[plan.id] == nil
@@ -781,7 +809,8 @@ extension MacOSPlatform {
       }
       let from = plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
-        from: from, to: plan.to, appears: appears, pinned: pinnedWindowIDs.contains(plan.id))
+        from: from, to: plan.to, appears: appears, pinned: pinnedWindowIDs.contains(plan.id),
+        tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)
     // Visible managed windows without a planned motion (skipped writes, floating
@@ -817,6 +846,7 @@ extension MacOSPlatform {
               self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs, includingHidden: true)
             }
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
+            self.tabIndicatorManager.setPresentationHidden(windowIDs, for: display)
             // A display landing settles every border on real frames, others still moving included.
             if windowIDs.isEmpty { self.settleWindowBordersOnRealFrames() } else { self.borderSettleTask?.cancel() }
           }
@@ -839,7 +869,7 @@ extension MacOSPlatform {
       generation: frameSubmissionGeneration, nativeTargets: targets, requestedTargets: requested,
       duration: duration,
       selectedWindowID: desiredSelectedWindowID, managedWindowIDs: Set(allWindows.keys),
-      borderWindowIDs: monitor.windowIDs)
+      borderWindowIDs: monitor.windowIDs, isLayoutTransform: isLayoutTransform)
   }
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
@@ -866,30 +896,48 @@ extension MacOSPlatform {
   /// Once every full-screen window has left full screen, the borders on its display
   /// order again: the desktop slides back before the Space change
   /// lands, while the window's own frame events already come in.
-  /// Nothing covers the return: macOS animates it, and a picture of the window would show
-  /// its content as it was before full screen.
+  /// Frame application then captures a fresh post-exit picture at the live return frame
+  /// so the overlay morphs the window into its slot.
   func noteNativeFullscreenReturn() {
     guard !activeNativeFullscreenWindowIDs.isEmpty else { return }
-    let fullscreen = activeNativeFullscreenWindowIDs.map { id -> Bool? in
-      guard let element = elements[id] else { return false }
-      var value: CFTypeRef?
-      // A busy full-screen app must not hold command intake.
-      let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
-        AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
-      }
-      guard read == .success else { return nil }
-      return value as? Bool == true
-    }
-    // An unanswered read proves nothing: the snapshots report a return all the same.
-    guard !fullscreen.contains(nil) else { return }
-    guard !fullscreen.contains(true) else {
-      // Back in full screen before a snapshot saw it leave: its display hides borders again.
-      returnedNativeFullscreenWindowIDs = []
+    // One probe at a time; a request during it probes again with the newer state.
+    guard !nativeFullscreenReturnProbe.inFlight else {
+      nativeFullscreenReturnProbe.again = true
       return
     }
-    guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
-    returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
-    enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+    nativeFullscreenReturnProbe = (true, false)
+    let probed = activeNativeFullscreenWindowIDs
+    let probedElements = AssumedThreadSafe(probed.map { elements[$0] })
+    // A busy full-screen app must not hold command intake: the reads run off the navigation actor.
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let fullscreen = probedElements.value.map { element -> Bool? in
+        guard let element else { return false }
+        var value: CFTypeRef?
+        let read = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [element]) {
+          AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
+        }
+        guard read == .success else { return nil }
+        return value as? Bool == true
+      }
+      NavigationActor.enqueue { [weak self] in
+        guard let self else { return }
+        let again = nativeFullscreenReturnProbe.again
+        nativeFullscreenReturnProbe = (false, false)
+        defer { if again { noteNativeFullscreenReturn() } }
+        guard probed == activeNativeFullscreenWindowIDs,
+          // An unanswered read proves nothing: the snapshots report a return all the same.
+          !fullscreen.contains(nil)
+        else { return }
+        guard !fullscreen.contains(true) else {
+          // Back in full screen before a snapshot saw it leave: its display hides borders again.
+          returnedNativeFullscreenWindowIDs = []
+          return
+        }
+        guard returnedNativeFullscreenWindowIDs != activeNativeFullscreenWindowIDs else { return }
+        returnedNativeFullscreenWindowIDs = activeNativeFullscreenWindowIDs
+        enqueuePresentation { $0.presentSuspendBorderOrderingOnFullscreenDisplays([]) }
+      }
+    }
   }
 
   /// `frame` is nil for a dialog, a panel or a tab. A new native tab can also show
@@ -905,18 +953,25 @@ extension MacOSPlatform {
     if opensColumn { RibbonProxyPresenter.extendHolds() } else { RibbonProxyPresenter.releaseHolds() }
   }
 
-  private func captureSpawnedWindows(_ windows: [RibbonProxyRefresh]) {
+  @discardableResult
+  private func captureSpawnedWindows(
+    _ windows: [RibbonProxyRefresh],
+    forceRefresh: Bool = false
+  ) -> Set<WindowID> {
     guard !windows.isEmpty, RibbonProxyStore.shared.isAuthorized,
-      let capture = ribbonProxySpawnedWindowCapture else { return }
+      let capture = ribbonProxySpawnedWindowCapture else { return [] }
     let started = CACurrentMediaTime()
+    var captured: Set<WindowID> = []
     // A window missed here grows in and dissolves its own capture on arrival.
-    for window in windows where WindowCaptureStore.shared.picture(window.id) == nil {
+    for window in windows where forceRefresh || WindowCaptureStore.shared.picture(window.id) == nil {
       guard CACurrentMediaTime() - started < 0.04 else { break }
       guard let number = CGWindowID(exactly: window.id.rawValue), let images = capture([number]),
         images.count == 1, let image = images.first,
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }
       WindowCaptureStore.shared.setPicture(ribbonProxyGrowingPicture(image, scale: scale), for: window)
+      captured.insert(window.id)
     }
-    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) force=\(forceRefresh) captured=\(captured.count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+    return captured
   }
 }

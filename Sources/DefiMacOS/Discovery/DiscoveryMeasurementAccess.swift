@@ -13,21 +13,21 @@ struct DiscoveryMeasurementAccess: Sendable {
 
 extension SnapshotEngine {
   var discoveryNow: TimeInterval {
-    discoveryMeasurementAccess?.now() ?? ProcessInfo.processInfo.systemUptime
+    self.discoveryMeasurementAccess?.now() ?? ProcessInfo.processInfo.systemUptime
   }
 
   func readDiscoveryApplicationWindows(_ element: AXUIElement, processID: pid_t) -> [AXUIElement]? {
-    if let access = discoveryMeasurementAccess { return access.applicationWindows(element, processID) }
+    if let access = self.discoveryMeasurementAccess { return access.applicationWindows(element, processID) }
     return copyElements(element, attribute: kAXWindowsAttribute)
   }
 
   func readDiscoveryRelationships(_ element: AXUIElement) -> (parent: AXUIElement?, sheets: [AXUIElement]) {
-    if let access = discoveryMeasurementAccess { return access.relationships(element) }
+    if let access = self.discoveryMeasurementAccess { return access.relationships(element) }
     return copyTransientOwnerRelationships(element)
   }
 
   func readDiscoveryParent(_ element: AXUIElement) -> AXUIElement? {
-    if let access = discoveryMeasurementAccess { return access.relationships(element).parent }
+    if let access = self.discoveryMeasurementAccess { return access.relationships(element).parent }
     guard let parent = copyAttribute(element, name: kAXParentAttribute),
       CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
     return (parent as! AXUIElement)

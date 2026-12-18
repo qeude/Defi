@@ -460,7 +460,8 @@ public func nativeFocusMutationIsReady(
   keyboardFocusIntentCurrent: Bool,
   nativeFocusSuppressed: Bool = false,
   applicationActivationTimestamp: Double? = nil,
-  latestCommandInputTimestamp: Double = 0
+  latestCommandInputTimestamp: Double = 0,
+  sameApplicationFocusIntentCurrent: Bool = false
 ) -> Bool {
   if nativeFocusChanged,
     let applicationActivationTimestamp,
@@ -478,7 +479,7 @@ public func nativeFocusMutationIsReady(
   if leftMouseButtonDown {
     return nativeFocusChanged && keyboardFocusIntentCurrent
   }
-  if keyboardFocusIntentCurrent && nativeFocusChanged {
+  if (keyboardFocusIntentCurrent || sameApplicationFocusIntentCurrent) && nativeFocusChanged {
     return true
   }
   if deferredMouseFocusPending ?? mouseInteractionEnded {

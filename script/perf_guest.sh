@@ -9,7 +9,15 @@ APP=~/Applications/Defi.app
 CLI=$APP/Contents/MacOS/defi
 CONFIG=~/.config/defi/config.toml
 DIAGNOSTICS=~/Library/Logs/Defi/Diagnostics # holds each command's input time
-mkdir -p "$DIR/out" ~/.config/defi
+mkdir -p "$DIR/out" ~/.config/defi ~/Applications
+TCC='/Library/Application Support/com.apple.TCC/TCC.db'
+for service in kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServicePostEvent; do
+  sudo -n sqlite3 "$TCC" \
+    "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', '$APP/Contents/MacOS/defi-daemon', 1, 2, 4, 1, 0);"
+  sudo -n sqlite3 "$TCC" \
+    "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', 'com.qeude.defi', 0, 2, 4, 1, 0);"
+done
+sudo -n pkill tccd || true
 
 stop_daemon() {
   [[ ! -x "$CLI" ]] || "$CLI" service stop >/dev/null 2>&1 || true
@@ -50,6 +58,7 @@ restore() {
 }
 trap restore EXIT
 printf '[layout]\ndefault_column_width = 0.6\n\n[menu_bar]\nenabled = false\n' > "$CONFIG"
+defaults write com.qeude.defi hasCompletedOnboarding -bool true
 
 for round in $(seq 1 "$ROUNDS"); do
   order=("$BASE" "$CANDIDATE")

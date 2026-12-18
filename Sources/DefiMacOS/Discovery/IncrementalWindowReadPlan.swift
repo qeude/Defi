@@ -47,12 +47,12 @@ extension SnapshotEngine {
     frameRefreshWindowIDs: Set<WindowID>?, explicitlyDestroyedWindowIDs: Set<WindowID>,
     shouldReadProcess: (pid_t) -> Bool
   ) -> PreparedIncrementalDiscoveryReads {
-    let revisions = preparedWindowReadRevisions
+    let revisions = self.preparedWindowReadRevisions
     let timestamp = userInputTracker.latestEventTimestamp
     var result = PreparedIncrementalDiscoveryReads(revisions: revisions, inputTimestamp: timestamp)
     let isCurrent: @Sendable (pid_t) -> Bool = { [self] pid in
       userInputTracker.latestEventTimestamp == timestamp
-        && !preparedWindowReadRevisions.invalidatedProcessIDs(since: revisions, candidates: [pid]).contains(pid)
+        && !self.preparedWindowReadRevisions.invalidatedProcessIDs(since: revisions, candidates: [pid]).contains(pid)
     }
     let previousElements = elements
     let previousPIDs = processIDs
@@ -66,9 +66,9 @@ extension SnapshotEngine {
       }
       bindings = known
     }
-    let previousWindows = Set(lastSnapshotWindows.map(\.id))
+    let previousWindows = Set(self.lastSnapshotWindows.map(\.id))
     let applicationElements = applications
-    let cachedLists = lastApplicationWindowElements
+    let cachedLists = self.lastApplicationWindowElements
     let admitted = requested.filter { pid in
       guard applicationElements[pid] != nil else { return false }
       guard shouldReadProcess(pid) else { result.deferredProcessIDs.insert(pid); return false }
@@ -135,11 +135,11 @@ extension SnapshotEngine {
   func prepareIncrementalOwnerReads(
     windowIDs: Set<WindowID>, elements: [WindowID: AXUIElement], processIDs: [WindowID: pid_t]
   ) -> [WindowID: AXUIElement?] {
-    let revisions = preparedWindowReadRevisions
+    let revisions = self.preparedWindowReadRevisions
     let timestamp = userInputTracker.latestEventTimestamp
     let isCurrent: @Sendable (pid_t) -> Bool = { [self] pid in
       userInputTracker.latestEventTimestamp == timestamp
-        && !preparedWindowReadRevisions.invalidatedProcessIDs(since: revisions, candidates: [pid]).contains(pid)
+        && !self.preparedWindowReadRevisions.invalidatedProcessIDs(since: revisions, candidates: [pid]).contains(pid)
     }
     let candidates = windowIDs.compactMap { id -> PreparedAXWindowElement? in
       guard let pid = processIDs[id], let element = elements[id] else { return nil }

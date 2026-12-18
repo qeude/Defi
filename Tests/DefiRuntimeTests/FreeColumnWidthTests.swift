@@ -9,16 +9,13 @@ struct FreeColumnWidthTests {
   let viewport = Rect(x: 0, y: 0, width: 1_000, height: 800)
 
   func state(widths: [Double], focused: Int, centering: CenterFocusedColumn = .never) -> RuntimeState {
-    var state = RuntimeState(config: Config(layout: LayoutConfig(centerFocusedColumn: centering)))
-    state.attachMonitor(monitorID)
+    var state = makeSingleMonitorState(monitorID, config: Config(layout: LayoutConfig(centerFocusedColumn: centering)))
     state.monitors[0].workspaces[0].columns = widths.indices.map {
-      let id = WindowID(rawValue: UInt64($0 + 1))
-      state.windows[id] = Window(
-        id: id, appID: "app", title: "\($0)", frame: Rect(x: 0, y: 0, width: 400, height: 800))
+      let id = wid(UInt64($0 + 1))
+      state.windows[id] = testWindow(id.rawValue, title: "\($0)", frame: Rect(x: 0, y: 0, width: 400, height: 800), monitorID: nil)
       return Column(window: id, width: .fraction(widths[$0]))
     }
     state.monitors[0].workspaces[0].focusedColumn = focused
-    // Adds the trailing workspace every reduce keeps, so a no-op command changes nothing.
     state.maintainWorkspaceLifecycle()
     return state
   }

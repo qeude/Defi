@@ -77,13 +77,8 @@ public func applyOverviewLayoutCommand(
   else { throw OverviewRuntimeError.unknownWorkspace(intent.sourceWorkspaceID) }
   var floatingFrames: [WindowID: Rect] = [:]
   if command == .toggleFloating, state.windows[intent.windowID]?.floating == false,
-    let viewport = viewports[intent.sourceMonitorID],
-    let tiledFrame = computeLayout(
-      workspace: state.monitors[source.monitorIndex].workspaces[source.workspaceIndex],
-      viewport: viewport, windows: Array(state.windows.values), settings: state.layout
-    ).first(where: { $0.windowID == intent.windowID })?.frame {
-    let frame = rebasedFloatingFrame(tiledFrame, from: viewport, to: viewport)
-    next.windows[intent.windowID]?.frame = frame
+    let frame = next.windows[intent.windowID]?.frame
+  {
     floatingFrames[intent.windowID] = frame
   }
   // Local edits cannot transfer windows or workspaces. Preserve the original
@@ -93,6 +88,7 @@ public func applyOverviewLayoutCommand(
   state.windows = next.windows
   state.pendingNativeFullscreenWidthResetWindowIDs = next.pendingNativeFullscreenWidthResetWindowIDs
   state.suspendedTiledPlacements[intent.windowID] = next.suspendedTiledPlacements[intent.windowID]
+  state.lastFloatingFrames = next.lastFloatingFrames
   return floatingFrames
 }
 
@@ -223,7 +219,8 @@ public func applyOverviewDrop(
     var column = Column(
       window: intent.windowID,
       width: sourceColumn?.width ?? .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
-      preMaximizedWidth: sourceColumn?.preMaximizedWidth
+      preMaximizedWidth: sourceColumn?.preMaximizedWidth,
+      display: sourceColumnWasRemoved ? sourceColumn?.display : next.layout(on: destination.monitorID).newColumnDisplay
     )
     scalePixelWidths(in: &column, by: widthScale)
     next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
@@ -251,9 +248,15 @@ public func applyOverviewDrop(
     var windowIndex = requestedWindowIndex
     if sameWorkspace, sourceColumnWasRemoved == false,
       sourceColumnIndex == requestedColumnIndex,
-      let sourceWindowIndex, sourceWindowIndex < windowIndex
+      let sourceWindowIndex
     {
-      windowIndex -= 1
+      if next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
+        .columns[columnIndex].isTabbed
+      {
+        windowIndex = sourceWindowIndex
+      } else if sourceWindowIndex < windowIndex {
+        windowIndex -= 1
+      }
     }
     guard (0...next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
       .columns[columnIndex].windows.count).contains(windowIndex)
@@ -315,7 +318,9 @@ public func applyOverviewDrop(
     } else if !movedTiledColumns.windowIDs.contains(windowID) {
       next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .columns.insert(
-          Column(window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth)),
+          Column(
+            window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
+            display: next.layout(on: destination.monitorID).newColumnDisplay),
           at: auxiliaryColumnInsertionIndex
         )
       auxiliaryColumnInsertionIndex += 1
@@ -340,11 +345,11 @@ public func applyOverviewDrop(
   }
   repairWorkspaceScroll(
     &next.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-    settings: next.layout
+    settings: next.layout(on: sourceLocation.monitorID)
   )
   repairWorkspaceScroll(
     &next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex],
-    settings: next.layout
+    settings: next.layout(on: destination.monitorID)
   )
   _ = focusWindow(intent.windowID, state: &next)
   next.monitors[targetMonitorIndex].activeWorkspace = destination.workspaceID

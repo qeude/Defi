@@ -115,7 +115,7 @@ func applicationLifecycleRefreshDelays(for kind: PlatformEventKind) -> [Int] {
   case .application:
     return [50, 150, 350, 700, 1_200, 2_000, 3_500, 5_500, 8_000, 12_000]
   case .applicationTerminated:
-    // A quit app shows no late window; each retry is a full snapshot of every app.
+    // A quit app shows no late window; each retry rereads that app alone.
     return [50, 150, 350, 700]
   case .applicationVisibility:
     // Hidden state is read live from NSRunningApplication; retries only reread that app's windows.
@@ -131,17 +131,19 @@ func applicationLifecycleRefreshDelays(for kind: PlatformEventKind) -> [Int] {
 
 // A launch's first event refreshes the whole inventory; until the launched app
 // shows a window, its retries only need that process, so the first window is
-// not queued behind full snapshots. Process reads are urgent, so later retries
-// stay full and deferrable during animation.
+// not queued behind full snapshots. Once a window is known the launch needs no
+// more retries (`.none`): window events take over.
 func applicationLifecycleRetryInvalidation(
   for kind: PlatformEventKind,
   processID: pid_t?,
   knownWindowCount: Int?
 ) -> WindowSnapshotInvalidation {
   guard let processID else { return .full }
-  if kind == .applicationVisibility { return .process(processID) }
-  guard kind == .application, (knownWindowCount ?? 0) == 0 else { return .full }
-  return .process(processID)
+  switch kind {
+  case .applicationVisibility, .applicationTerminated: return .process(processID)
+  case .application: return (knownWindowCount ?? 0) == 0 ? .process(processID) : .none
+  default: return .full
+  }
 }
 
 func windowTopologyRefreshDelays(for kind: PlatformEventKind) -> [Int] {
@@ -282,7 +284,10 @@ func windowSnapshotInvalidation(
     // Launch, hide and unhide name their app; reading it alone skips a full
     // snapshot that would block on a not-yet-responsive Accessibility server.
     return processID.map(WindowSnapshotInvalidation.process) ?? .full
-  case .applicationTerminated, .screens, .space:
+  case .applicationTerminated:
+    // Its windows are dropped by process; the other apps have nothing new to read.
+    return processID.map(WindowSnapshotInvalidation.process) ?? .full
+  case .screens, .space:
     return .full
   case .focus:
     // Closing a window can emit only a focus change. Refresh that application's

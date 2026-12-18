@@ -151,6 +151,29 @@ struct PinColumnRuntimeTests {
     }
   }
 
+  @Test
+  func `Pinned column width limit uses the display's outer gaps`() throws {
+    let config = Config(
+      layout: LayoutConfig(
+        gaps: 8, monitors: ["Built-in": MonitorLayoutConfig(outerRightGap: 120, outerLeftGap: 120)]),
+      decorations: DecorationsConfig(borders: BordersConfig(enabled: false)))
+    var state = try makeRuntimeState(windowCount: 2, monitorID: monitorID, config: config)
+    state.retainMonitors([monitorID], names: [monitorID: "Built-in"])
+    try reduce(.setColumnWidth(.set(.fraction(1))), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    let workspace = state.monitors[0].workspaces[0]
+    let settings = state.layout(on: monitorID)
+    let frame = try #require(computeLayout(
+      workspace: workspace, viewport: viewport,
+      windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
+      settings: settings
+    ).first { $0.windowID == WindowID(rawValue: 2) }?.frame)
+    let strip = stripViewport(viewport, settings: settings)
+    let slotWidth = strip.width * maximumPinnedColumnFraction
+    #expect(abs(frame.width - (slotWidth - 2 * settings.innerHorizontalGap)) < 0.001)
+    #expect(abs(frame.x - settings.outerLeftGap) < 0.001)
+  }
+
   private func frame(_ windowID: WindowID, _ state: RuntimeState) throws -> Rect {
     let workspace = state.monitors[0].workspaces[0]
     return try #require(computeLayout(
@@ -161,15 +184,6 @@ struct PinColumnRuntimeTests {
   }
 
   private func makeState(windowCount: Int) throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...windowCount {
-      let window = Window(
-        id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-        frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID)
-      try discoverWindow(
-        window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
-    return state
+    try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }
 }

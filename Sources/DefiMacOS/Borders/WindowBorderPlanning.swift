@@ -9,6 +9,8 @@ package struct WindowBorderStyle: Equatable, Sendable {
   package let enabled: Bool
   package let width: Double
   package let activeColor: UInt32
+  /// The focused floating window's ring; defaults to `activeColor`.
+  package let floatingColor: UInt32
   package let inactiveEnabled: Bool
   package let inactiveColor: UInt32
   /// Opacity of the black laid over unfocused tiled windows; 0 draws nothing.
@@ -20,6 +22,7 @@ package struct WindowBorderStyle: Equatable, Sendable {
     enabled: Bool,
     width: Double,
     activeColor: UInt32,
+    floatingColor: UInt32? = nil,
     inactiveEnabled: Bool,
     inactiveColor: UInt32,
     inactiveDim: Float = 0,
@@ -29,6 +32,7 @@ package struct WindowBorderStyle: Equatable, Sendable {
     self.enabled = enabled
     self.width = width
     self.activeColor = activeColor
+    self.floatingColor = floatingColor ?? activeColor
     self.inactiveEnabled = inactiveEnabled
     self.inactiveColor = inactiveColor
     self.inactiveDim = inactiveDim
@@ -39,15 +43,18 @@ package struct WindowBorderStyle: Equatable, Sendable {
   /// Increase Contrast makes a visible focus ring opaque and deepens a configured dim; the
   /// width stays, since an outside ring reserves layout room.
   package init(config: BordersConfig, increaseContrast: Bool = false) {
-    let activeColor = parseBorderColor(config.color) ?? 0xffc0_99ff
+    let activeColor = parseBorderColor(config.color) ?? 0xff7f_c8ff
+    let floatingColor = config.floatingColor.flatMap(parseBorderColor) ?? activeColor
     let inactiveDim = Float(config.inactiveDim)
     self.init(
       enabled: config.enabled,
       width: config.width,
       activeColor: increaseContrast && windowBorderAlpha(of: activeColor) > 0
         ? activeColor | 0xff00_0000 : activeColor,
+      floatingColor: increaseContrast && windowBorderAlpha(of: floatingColor) > 0
+        ? floatingColor | 0xff00_0000 : floatingColor,
       inactiveEnabled: config.inactiveEnabled,
-      inactiveColor: parseBorderColor(config.inactiveColor) ?? 0x66c0_99ff,
+      inactiveColor: parseBorderColor(config.inactiveColor) ?? 0x667f_c8ff,
       inactiveDim: increaseContrast && inactiveDim > 0 ? max(inactiveDim, 0.3) : inactiveDim,
       captureEnabled: config.captureEnabled,
       placement: WindowBorderPlacement(configValue: config.placement)
@@ -58,14 +65,25 @@ package struct WindowBorderStyle: Equatable, Sendable {
 
   var drawsAnything: Bool { drawsRings || inactiveDim > 0 }
 
-  var ringsFocusedWindow: Bool { drawsRings && windowBorderAlpha(of: activeColor) > 0 }
+  func activeColor(floating: Bool) -> UInt32 {
+    floating ? floatingColor : activeColor
+  }
+
+  var ringsFocusedWindow: Bool { ringsFocusedWindow(floating: false) }
+
+  func ringsFocusedWindow(floating: Bool) -> Bool {
+    drawsRings && windowBorderAlpha(of: activeColor(floating: floating)) > 0
+  }
 
   /// This style, with a ring on the focused window even where it draws none. That ring
   /// lies inside the window, where no layout reserved room for it, and is all but
   /// transparent: it only carries a flash.
-  var ringingFocusedWindow: WindowBorderStyle {
-    ringsFocusedWindow ? self : WindowBorderStyle(
+  var ringingFocusedWindow: WindowBorderStyle { ringingFocusedWindow(floating: false) }
+
+  func ringingFocusedWindow(floating: Bool) -> WindowBorderStyle {
+    ringsFocusedWindow(floating: floating) ? self : WindowBorderStyle(
       enabled: true, width: width > 0 ? width : 4, activeColor: 0x01ff_ffff,
+      floatingColor: 0x01ff_ffff,
       inactiveEnabled: inactiveEnabled && drawsRings, inactiveColor: inactiveColor,
       inactiveDim: inactiveDim, captureEnabled: captureEnabled,
       placement: drawsRings ? placement : .inside)
@@ -137,8 +155,9 @@ func planWindowBorders(
   // A floating window, such as a dialog, gets only the focus ring: it may sit under other apps.
   let unfocused = tracked.filter { $0.windowID != selectedWindowID && !floatingWindowIDs.contains($0.windowID) }
   let dimmed = style.inactiveDim > 0 ? unfocused : []
+  let selectedIsFloating = selectedWindowID.map(floatingWindowIDs.contains) ?? false
   let active =
-    style.drawsRings && windowBorderAlpha(of: style.activeColor) > 0
+    style.drawsRings && windowBorderAlpha(of: style.activeColor(floating: selectedIsFloating)) > 0
     ? tracked.first { $0.windowID == selectedWindowID } : nil
   guard style.drawsRings, style.inactiveEnabled, windowBorderAlpha(of: style.inactiveColor) > 0 else {
     return WindowBorderRenderPlan(active: active, inactive: [], tracked: tracked, style: style, dimmed: dimmed,
@@ -151,13 +170,18 @@ func planWindowBorders(
 
 package func overviewWindowBorderAppearance(
   isSelected: Bool,
+  isFloating: Bool = false,
   style: WindowBorderStyle,
   scale: Double
 ) -> (color: UInt32, width: Double)? {
   let width = style.width * scale
   guard style.enabled, width > 0 else { return nil }
-  if isSelected, windowBorderAlpha(of: style.activeColor) > 0 {
-    return (style.activeColor, width)
+  if isSelected {
+    let color = style.activeColor(floating: isFloating)
+    if windowBorderAlpha(of: color) > 0 {
+      return (color, width)
+    }
+    if isFloating { return nil }
   }
   guard style.inactiveEnabled, windowBorderAlpha(of: style.inactiveColor) > 0 else {
     return nil
@@ -187,9 +211,12 @@ func borderCornerRadius(windowRadius: Double) -> Double {
   max(windowRadius, 0)
 }
 
+/// A window's corner radius when macOS does not say: borders and the ribbon's cards agree on it.
+package let defaultWindowCornerRadius = 12.0
+
 func resolvedWindowBorderRadius(nativeRadius: Double?) -> Double {
   guard let nativeRadius, nativeRadius.isFinite, nativeRadius > 0 else {
-    return 9
+    return defaultWindowCornerRadius
   }
   return nativeRadius
 }

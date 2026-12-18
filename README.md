@@ -23,7 +23,11 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-https://github.com/user-attachments/assets/677f3d5e-28ca-412a-9380-e9df3eed48e6
+
+
+https://github.com/user-attachments/assets/690e4301-b95d-4412-9df8-6e8c9f94c489
+
+
 
 Defi lays out your windows as columns on a strip that scrolls sideways. Each new
 window adds a column, and focusing one off screen scrolls it into view. Clicks,
@@ -35,7 +39,7 @@ the release notes list every configuration change.
 
 ## Features
 
-- **Scrolling columns**: automatic tiling, vertical stacks, adjustable widths.
+- **Scrolling columns**: automatic tiling, vertical stacks, tabbed columns, adjustable widths.
 - **Workspaces**: each display keeps its own, with an empty one always ready.
   The Overview shows them all.
 - **Smooth motion**: windows glide on an overlay, then move once underneath.
@@ -83,9 +87,16 @@ System Settings › Privacy & Security, and confirm. Later updates skip this ste
 Defi asks for Accessibility on first launch and picks it up without a restart,
 then asks for Screen Recording.
 
+On macOS 27.3 and later, macOS renamed this permission to **System & App
+Protection Override** and no longer shows a grant prompt. In System Settings ›
+Privacy & Security › System & App Protection Override, click **+**, choose
+**Choose App…**, pick Defi, click **Override System Protections** (not Choose
+Apps), confirm each warning, and enter your Mac password. Defi needs control
+of every app, so Choose Apps is not enough.
+
 | Permission | Used to | Without it |
 | --- | --- | --- |
-| **Accessibility** (required) | Focus and arrange windows | Defi cannot manage windows |
+| **Accessibility** (macOS 27.3+: **System & App Protection Override**) (required) | Focus and arrange windows | Defi cannot manage windows |
 | **Screen Recording** | Animate window pictures and show Overview and recent windows previews | Windows move at once; Overview and recent windows cards have no pictures |
 
 Window pictures stay in memory and never leave your Mac. To start Defi with
@@ -179,7 +190,8 @@ privacy permissions. Other Defi app bundles stay but lose that shared data.
 <details>
 <summary>Shortcuts do nothing</summary>
 
-1. Check that the installed Defi app has Accessibility permission.
+1. Check that the installed Defi app has Accessibility permission, or full
+   control in System & App Protection Override on macOS 27.3 and later.
 2. With a Hyper `mod`, make sure your keyboard remap sends the same keys.
 3. Quit other window managers to rule out conflicting shortcuts.
 

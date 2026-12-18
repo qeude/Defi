@@ -172,66 +172,52 @@ public func reduce(
 
   // macOS orders the focused window of another app above a shown scratchpad, so a focused one
   // keeps the focus as it rides a workspace switch.
-  let focusedScratchpadWindowID = state.selectedWindowID(on: state.monitors[monitorIndex].id)
+  let monitorID = state.monitors[monitorIndex].id
+  let defaultViewport = viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1)
+  let focusedScratchpadWindowID = state.selectedWindowID(on: monitorID)
     .flatMap { state.scratchpadWindowIDs.contains($0) ? $0 : nil }
+  func tiledWindows(in workspace: Workspace, from windows: [WindowID: Window]) -> [Window] {
+    workspace.columns.flatMap(\.windows).compactMap { windows[$0] }
+  }
   do {
     switch command {
     case .focusColumn(let direction):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       if !state.monitors[monitorIndex].workspaces[index].columns.isEmpty {
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        let workspace = state.monitors[monitorIndex].workspaces[index]
-        try focusColumn(
-          direction,
-          in: &state.monitors[monitorIndex].workspaces[index],
-          viewport: viewports[state.monitors[monitorIndex].id]
-            ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
-          windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-          settings: layout
-        )
+        let windows = tiledWindows(in: state.monitors[monitorIndex].workspaces[index], from: state.windows)
+        try focusColumn(direction, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: defaultViewport, windows: windows, settings: layout)
       }
     case .pinColumn(let edge):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let workspace = state.monitors[monitorIndex].workspaces[index]
       if workspace.columns.indices.contains(workspace.focusedColumn) {
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        try togglePinnedColumn(
-          edge,
-          in: &state.monitors[monitorIndex].workspaces[index],
-          viewport: viewports[state.monitors[monitorIndex].id]
-            ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
-          windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-          settings: layout
-        )
+        try togglePinnedColumn(edge, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: defaultViewport, windows: tiledWindows(in: workspace, from: state.windows), settings: layout)
+      }
+    case .toggleColumnTabbedDisplay:
+      let index = try workspaceIndex(state.monitors[monitorIndex])
+      let workspace = state.monitors[monitorIndex].workspaces[index]
+      if workspace.columns.indices.contains(workspace.focusedColumn) {
+        state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
+        // Stack heights stay stored, so the stack comes back as it was.
+        state.monitors[monitorIndex].workspaces[index].columns[workspace.focusedColumn].display =
+          workspace.columns[workspace.focusedColumn].isTabbed ? nil : .tabbed
       }
     case .moveColumn(let direction), .moveWindow(let direction):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       if !state.monitors[monitorIndex].workspaces[index].columns.isEmpty {
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        try moveFocusedWindow(
-          direction,
-          in: &state.monitors[monitorIndex].workspaces[index],
-          settings: layout
-        )
+        try moveFocusedWindow(direction, in: &state.monitors[monitorIndex].workspaces[index], settings: layout)
       }
     case .moveColumnToMonitor(let direction):
-      try moveFocusedSelectionToMonitor(
-        direction,
-        movesWholeColumn: true,
-        sourceMonitorIndex: monitorIndex,
-        monitorFrames: monitorFrames,
-        viewports: viewports,
-        state: &state
-      )
+      try moveFocusedSelectionToMonitor(direction, movesWholeColumn: true, sourceMonitorIndex: monitorIndex,
+        monitorFrames: monitorFrames, viewports: viewports, state: &state)
     case .moveWindowToMonitor(let direction):
-      try moveFocusedSelectionToMonitor(
-        direction,
-        movesWholeColumn: false,
-        sourceMonitorIndex: monitorIndex,
-        monitorFrames: monitorFrames,
-        viewports: viewports,
-        state: &state
-      )
+      try moveFocusedSelectionToMonitor(direction, movesWholeColumn: false, sourceMonitorIndex: monitorIndex,
+        monitorFrames: monitorFrames, viewports: viewports, state: &state)
     case .focusWindow(let direction):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       if !state.monitors[monitorIndex].workspaces[index].columns.isEmpty {
@@ -242,39 +228,27 @@ public func reduce(
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let columnIndex = state.monitors[monitorIndex].workspaces[index].focusedColumn
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex) {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        let column = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
-        let stripWidth = viewports[state.monitors[monitorIndex].id].map {
-          stripViewport($0, settings: state.layout).width
-        }
+        let stripWidth = viewports[monitorID].map { stripViewport($0, settings: layout).width }
         let (minimumFraction, maximumFraction) = columnWidthBounds(
-          column, stripWidth: stripWidth, state: &state)
+          before, stripWidth: stripWidth, settings: layout, state: &state)
         var presets = layout.presetColumnWidths
-        if column.windows.indices.contains(column.focusedWindow),
-          let window = state.windows[column.windows[column.focusedWindow]]
+        if before.windows.indices.contains(before.focusedWindow),
+          let window = state.windows[before.windows[before.focusedWindow]]
         {
           let decision = Config.decision(
-            appID: window.appID, title: window.title, role: window.role, rules: state.windowRules
+            appID: window.appID, title: window.title, role: window.role, subrole: window.subrole, rules: state.windowRules
           )
-          if decision.includeInitialWidthInCycle,
-            let width = decision.initialColumnWidth,
-            !presets.contains(width)
-          {
+          if decision.includeInitialWidthInCycle, let width = decision.initialColumnWidth, !presets.contains(width) {
             presets.insert(width, at: presets.firstIndex(where: { $0 > width }) ?? presets.endIndex)
           }
         }
-        cycleWidth(
-          of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
-          direction: direction,
-          presets: presets,
-          minimumFraction: minimumFraction,
-          maximumFraction: maximumFraction,
-          viewportWidth: stripWidth
-        )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+        cycleWidth(of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
+          direction: direction, presets: presets, minimumFraction: minimumFraction,
+          maximumFraction: maximumFraction, viewportWidth: stripWidth)
+        scrollToResizedColumn(from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewports[monitorID], windows: state.windows, settings: layout)
       }
     case .maximizeColumn:
       let index = try workspaceIndex(state.monitors[monitorIndex])
@@ -283,61 +257,50 @@ public func reduce(
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex),
         state.monitors[monitorIndex].workspaces[index].columns[columnIndex].pin == nil
       {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
-        maximizeColumn(
-          &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
-          defaultWidth: layout.defaultColumnWidth
-        )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+        maximizeColumn(&state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
+          defaultWidth: layout.defaultColumnWidth)
+        scrollToResizedColumn(from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewports[monitorID], windows: state.windows, settings: layout)
       }
     case .setColumnWidth(let change):
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let columnIndex = state.monitors[monitorIndex].workspaces[index].focusedColumn
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex),
-        let viewport = viewports[state.monitors[monitorIndex].id]
+        let viewport = viewports[monitorID]
       {
+        let before = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let stripWidth = stripViewport(viewport, settings: layout).width
         let (minimumFraction, maximumFraction) = columnWidthBounds(
-          state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
-          stripWidth: stripWidth, state: &state)
-        setWidth(
-          of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex],
-          change,
-          stripWidth: stripWidth,
-          gaps: horizontalGaps(settings: layout),
-          minimumFraction: minimumFraction,
-          maximumFraction: maximumFraction
-        )
-        state.monitors[monitorIndex].workspaces[index].targetScrollOffset =
-          focusedColumnLeftScrollOffset(
-            workspace: state.monitors[monitorIndex].workspaces[index]
-          )
+          before, stripWidth: stripWidth, settings: layout, state: &state)
+        setWidth(of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex], change,
+          stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout),
+          minimumFraction: minimumFraction, maximumFraction: maximumFraction)
+        scrollToResizedColumn(from: before, in: &state.monitors[monitorIndex].workspaces[index],
+          viewport: viewport, windows: state.windows, settings: layout)
       }
     case .expandColumnToAvailableWidth:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let columnIndex = state.monitors[monitorIndex].workspaces[index].focusedColumn
       if state.monitors[monitorIndex].workspaces[index].columns.indices.contains(columnIndex),
-        let viewport = viewports[state.monitors[monitorIndex].id]
+        let viewport = viewports[monitorID]
       {
         let column = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
+        let stripWidth = stripViewport(viewport, settings: layout).width
         let (_, maximumFraction) = columnWidthBounds(
-          column, stripWidth: stripViewport(viewport, settings: layout).width, state: &state)
+          column, stripWidth: stripWidth, settings: layout, state: &state)
         let workspace = state.monitors[monitorIndex].workspaces[index]
         // The available width counts in the room a pinned column leaves; fractions count
         // in the whole strip.
         let room = scrollingStripWidth(
-          workspace.columns, viewport: viewport, windowsByID: state.windows, settings: layout)
-          / stripViewport(viewport, settings: layout).width
+          workspace.columns, viewport: viewport, windowsByID: state.windows, settings: layout) / stripWidth
         if column.windows.indices.contains(column.focusedWindow),
           let available = focusedColumnAvailableWidth(
             workspace: workspace, viewport: viewport,
-            windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-            settings: layout,
-            maximumWidth: maximumFraction.map { $0 / room })
+            windows: tiledWindows(in: workspace, from: state.windows),
+            settings: layout, maximumWidth: maximumFraction.map { $0 / room })
         {
           state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
           state.monitors[monitorIndex].workspaces[index].columns[columnIndex].width =
@@ -353,50 +316,37 @@ public func reduce(
       }
     case .setWindowHeight, .resetWindowHeight, .switchPresetWindowHeight:
       let index = try workspaceIndex(state.monitors[monitorIndex])
-      setFocusedWindowHeight(
-        command,
-        workspace: &state.monitors[monitorIndex].workspaces[index],
-        viewport: viewports[state.monitors[monitorIndex].id],
-        state: state
-      )
+      setFocusedWindowHeight(command, workspace: &state.monitors[monitorIndex].workspaces[index],
+        viewport: viewports[monitorID], settings: layout, state: state)
     case .centerColumn:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let workspace = state.monitors[monitorIndex].workspaces[index]
-      if workspace.columns.indices.contains(workspace.focusedColumn) {
-        let column = workspace.columns[workspace.focusedColumn]
-        if column.windows.indices.contains(column.focusedWindow) {
-          let windowID = column.windows[column.focusedWindow]
-          let recorded = workspace.scrollFocus
-          state.monitors[monitorIndex].workspaces[index].scrollFocus = ScrollFocus(
-            windowID: windowID,
-            centered: recorded?.windowID == windowID && recorded?.centered == true,
-            pinned: true
-          )
-        }
+      if workspace.columns.indices.contains(workspace.focusedColumn),
+        // A pinned column always shows: the strip has no place to centre it in.
+        workspace.columns[workspace.focusedColumn].pin == nil,
+        case let column = workspace.columns[workspace.focusedColumn],
+        column.windows.indices.contains(column.focusedWindow)
+      {
+        let windowID = column.windows[column.focusedWindow]
+        let recorded = workspace.scrollFocus
+        state.monitors[monitorIndex].workspaces[index].scrollFocus = ScrollFocus(
+          windowID: windowID, centered: recorded?.windowID == windowID && recorded?.centered == true, pinned: true)
       }
     case .centerVisibleColumns:
       let index = try workspaceIndex(state.monitors[monitorIndex])
       let workspace = state.monitors[monitorIndex].workspaces[index]
-      if workspace.columns.indices.contains(workspace.focusedColumn) {
-        let column = workspace.columns[workspace.focusedColumn]
-        if column.windows.indices.contains(column.focusedWindow),
-          let offset = visibleColumnsCenteredOffset(
-            workspace: workspace,
-            viewport: viewports[state.monitors[monitorIndex].id]
-              ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
-            windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-            settings: layout
-          )
-        {
-          state.monitors[monitorIndex].workspaces[index].targetScrollOffset = offset
-          let windowID = column.windows[column.focusedWindow]
-          let recorded = workspace.scrollFocus
-          state.monitors[monitorIndex].workspaces[index].scrollFocus = ScrollFocus(
-            windowID: windowID,
-            centered: recorded?.windowID == windowID && recorded?.centered == true,
-            heldOffset: offset
-          )
-        }
+      if workspace.columns.indices.contains(workspace.focusedColumn),
+        case let column = workspace.columns[workspace.focusedColumn],
+        column.windows.indices.contains(column.focusedWindow),
+        let offset = visibleColumnsCenteredOffset(
+          workspace: workspace, viewport: defaultViewport,
+          windows: tiledWindows(in: workspace, from: state.windows), settings: layout)
+      {
+        let windowID = column.windows[column.focusedWindow]
+        state.monitors[monitorIndex].workspaces[index].targetScrollOffset = offset
+        let recorded = workspace.scrollFocus
+        state.monitors[monitorIndex].workspaces[index].scrollFocus = ScrollFocus(
+          windowID: windowID, centered: recorded?.windowID == windowID && recorded?.centered == true, heldOffset: offset)
       }
     case .switchWorkspace(let workspaceID):
       guard let target = state.workspaceLocation(for: workspaceID) else {
@@ -531,7 +481,8 @@ public func reduce(
         )
       }
     case .toggleFloating:
-      try toggleFocusedFloating(monitorIndex: monitorIndex, state: &state)
+      try toggleFocusedFloating(
+        monitorIndex: monitorIndex, viewport: viewports[monitorID], state: &state)
     case .toggleScratchpadWindow:
       try toggleScratchpadWindow(monitorIndex: monitorIndex, state: &state)
     case .toggleScratchpad:
@@ -570,6 +521,17 @@ public func reduce(
   normalizeNativeFullscreenColumns(state: &state)
 }
 
+/// A refused width change leaves the strip where it is, so the command reads as a no-op.
+private func scrollToResizedColumn(
+  from before: Column, in workspace: inout Workspace, viewport: Rect?,
+  windows: [WindowID: Window], settings: LayoutSettings
+) {
+  guard workspace.columns[workspace.focusedColumn] != before else { return }
+  workspace.targetScrollOffset = focusedColumnLeftScrollOffset(
+    workspace: workspace, viewport: viewport ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
+    windows: workspace.columns.flatMap(\.windows).compactMap { windows[$0] }, settings: settings)
+}
+
 /// Why a width command left the focused column unchanged.
 public enum ResizeRefusal: String, Equatable, Sendable {
   case fullWidth = "column already fills the screen"
@@ -599,11 +561,12 @@ public func resizeRefusal(
   let layout = state.layout(on: monitor.id)
   let stripWidth = stripViewport(viewport, settings: layout).width
   var scratch = state
-  let (minimum, maximum) = columnWidthBounds(column, stripWidth: stripWidth, state: &scratch)
+  let (minimum, maximum) = columnWidthBounds(
+    column, stripWidth: stripWidth, settings: layout, state: &scratch)
   switch command {
   case .setColumnWidth(let change):
     switch setWidth(
-      of: &column, change, stripWidth: stripWidth, gaps: horizontalGaps(settings: layout),
+      of: &column, change, stripWidth: stripWidth, gaps: columnHorizontalGaps(column, settings: layout),
       minimumFraction: minimum, maximumFraction: maximum)
     {
     case .upper:
@@ -625,6 +588,7 @@ public func resizeRefusal(
 private func columnWidthBounds(
   _ column: Column,
   stripWidth: Double?,
+  settings: LayoutSettings,
   state: inout RuntimeState
 ) -> (minimum: Double?, maximum: Double?) {
   for windowID in column.windows
@@ -633,7 +597,7 @@ private func columnWidthBounds(
     state.windows[windowID]?.maximumTiledWidth = nil
   }
   guard let stripWidth else { return (nil, nil) }
-  let gaps = horizontalGaps(settings: state.layout)
+  let gaps = columnHorizontalGaps(column, settings: settings)
   let minimum = column.windows.compactMap { state.windows[$0]?.minimumTiledWidth }.max()
   let maximumWidths = column.windows.compactMap { state.windows[$0]?.maximumTiledWidth }
   // One unbounded window leaves the column unbounded.
@@ -650,20 +614,22 @@ private func setFocusedWindowHeight(
   _ command: Command,
   workspace: inout Workspace,
   viewport: Rect?,
+  settings: LayoutSettings,
   state: RuntimeState
 ) {
   guard workspace.focusedLayer == .tiled,
     workspace.columns.indices.contains(workspace.focusedColumn)
   else { return }
   var column = workspace.columns[workspace.focusedColumn]
-  guard column.windows.indices.contains(column.focusedWindow) else { return }
+  // Each tab fills the column.
+  guard !column.isTabbed, column.windows.indices.contains(column.focusedWindow) else { return }
   let focusedID = column.windows[column.focusedWindow]
   // Native fullscreen windows leave the stack while fullscreen.
   let windowIDs = column.windows.filter { !state.nativeFullscreenWindowIDs.contains($0) }
   guard windowIDs.count > 1, let index = windowIDs.firstIndex(of: focusedID) else { return }
   let current = stackWindowShares(
     windowIDs, proportions: column.windowHeights,
-    windowsByID: state.windows, viewport: viewport, settings: state.layout
+    windowsByID: state.windows, viewport: viewport, settings: settings
   )
   let share: Double
   switch command {
@@ -679,16 +645,16 @@ private func setFocusedWindowHeight(
     guard let viewport, viewport.height > 0 else { return }
     share = stackWindowShare(
       height: points, index: index, count: windowIDs.count,
-      viewportHeight: viewport.height, settings: state.layout
+      viewportHeight: viewport.height, settings: settings
     )
   case .switchPresetWindowHeight:
-    let presets = state.layout.presetWindowHeights
+    let presets = settings.presetWindowHeights
     guard !presets.isEmpty else { return }
     // Match what was asked for, not what constraints allowed, and each preset as the
     // stack can hold it, so cycling never sticks.
     let requested = stackWindowShares(
       windowIDs, proportions: column.windowHeights,
-      windowsByID: state.windows, viewport: nil, settings: state.layout
+      windowsByID: state.windows, viewport: nil, settings: settings
     )[index]
     let reachable = presets.map { clampedStackWindowShare($0, count: windowIDs.count) }
     let tolerance = 0.005
@@ -735,7 +701,7 @@ private func commandMutatesNativeFullscreenSelection(_ command: Command) -> Bool
     .moveColumnToWorkspace, .moveWindowToWorkspaceTarget, .moveWindowOrToWorkspace,
     .reorderWorkspace, .moveWorkspaceToMonitor,
     .maximizeColumn, .setColumnWidth, .expandColumnToAvailableWidth, .centerColumn, .centerVisibleColumns,
-    .pinColumn,
+    .pinColumn, .toggleColumnTabbedDisplay,
     .toggleFloating, .toggleScratchpadWindow, .joinWindow, .unjoinWindows, .consumeOrExpelWindow,
     .swapWindow, .setWindowHeight, .resetWindowHeight, .switchPresetWindowHeight:
     true
@@ -823,7 +789,8 @@ func groupedTiledColumns(
       focusedWindow: focusedWindowID.flatMap(windows.firstIndex(of:))
         ?? min(column.focusedWindow, windows.count - 1),
       width: column.width,
-      preMaximizedWidth: column.preMaximizedWidth
+      preMaximizedWidth: column.preMaximizedWidth,
+      display: column.display
     )
     tiledWindowIDs.formUnion(windows)
   }
@@ -836,15 +803,17 @@ func removeWindowFromEveryWorkspace(
   state: inout RuntimeState
 ) {
   for monitorIndex in state.monitors.indices {
+    let monitorID = state.monitors[monitorIndex].id
+    let settings = state.layout(on: monitorID)
+    let viewport = viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       removeWindow(
         windowID,
         from: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-        settings: state.layout,
-        viewport: viewports[state.monitors[monitorIndex].id]
-          ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
+        settings: settings,
+        viewport: viewport,
         // Window bounds are in points: on the default viewport they would overstate the shift.
-        windowsByID: viewports[state.monitors[monitorIndex].id] == nil ? [:] : state.windows
+        windowsByID: viewports[monitorID] == nil ? [:] : state.windows
       )
     }
   }
@@ -852,6 +821,7 @@ func removeWindowFromEveryWorkspace(
 
 private func toggleFocusedFloating(
   monitorIndex: Int,
+  viewport: Rect?,
   state: inout RuntimeState
 ) throws {
   let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(
@@ -859,11 +829,14 @@ private func toggleFocusedFloating(
   )
   guard let workspaceIndex else { throw ReducerError.noMonitor }
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
+  let settings = state.layout(on: state.monitors[monitorIndex].id)
   if let windowID = effectiveSelectedFloatingWindowID(in: workspace) {
+    if let frame = state.windows[windowID]?.frame {
+      state.lastFloatingFrames[windowID] = frame
+    }
     state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: state.layout)
-    insertNewWindow(
-      windowID, into: &workspace, settings: state.layout(on: state.monitors[monitorIndex].id))
+    removeWindow(windowID, from: &workspace, settings: settings)
+    insertNewWindow(windowID, into: &workspace, settings: settings)
     state.windows[windowID]?.floating = false
     state.windows[windowID]?.floatingOrigin = .user
     workspace.focusedLayer = .tiled
@@ -873,12 +846,26 @@ private func toggleFocusedFloating(
       throw ReducerError.noFocusedWindow
     }
     let windowID = column.windows[column.focusedWindow]
+    let tiledFrame = viewport.flatMap { viewport in
+      computeLayout(
+        workspace: workspace, viewport: viewport, windows: Array(state.windows.values),
+        settings: settings
+      ).first(where: { $0.windowID == windowID })?.frame
+    }
     state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: state.layout)
+    removeWindow(windowID, from: &workspace, settings: settings)
     workspace.floatingWindows.append(windowID)
     workspace.focusedFloatingWindow = workspace.floatingWindows.count - 1
     state.windows[windowID]?.floating = true
     state.windows[windowID]?.floatingOrigin = .user
+    if let viewport, let currentFrame = state.windows[windowID]?.frame {
+      state.windows[windowID]?.frame = toggledFloatingFrame(
+        currentFrame: currentFrame,
+        tiledFrame: tiledFrame,
+        lastFloatingFrame: state.lastFloatingFrames[windowID],
+        viewport: viewport
+      )
+    }
     workspace.focusedLayer = .floating
   } else {
     throw ReducerError.noFocusedWindow

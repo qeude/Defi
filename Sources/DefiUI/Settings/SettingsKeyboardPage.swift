@@ -28,7 +28,7 @@ struct KeyboardSettingsView: View {
         // weighed on every keystroke's update.
         SettingsIsolatedHost(hidden: active, content: SettingsShortcutListForm(
           model: model, commands: commands, slots: slots, request: request,
-          onAdd: { shortcutSheet = ShortcutSheet(row: nil) }
+          onAdd: { shortcutSheet = ShortcutSheet() }
         ).equatable())
         ShortcutSearchResults(model: model, commands: commands, slots: slots, search: search)
           .opacity(active ? 1 : 0)
@@ -44,8 +44,8 @@ struct KeyboardSettingsView: View {
         search.set(.query(""))
       }
     }
-    .settingsSubpage(item: $shortcutSheet, title: { $0.row == nil ? "New Shortcut" : "Edit Shortcut" }) { sheet in
-      SettingsShortcutEditor(model: model, row: sheet.row)
+    .settingsSubpage(item: $shortcutSheet, title: { _ in "New Shortcut" }) { _ in
+      SettingsShortcutEditor(model: model)
     }
   }
 
@@ -216,10 +216,8 @@ struct SettingsShortcutListForm: View, Equatable {
           isOn: $displayMod
         )
           .settingsSearchTarget(.modSymbol)
-        Toggle(SettingsOption.cheatsheet.title, isOn: Binding(
-          get: { model.config.showCheatsheetOnModifierHold },
-          set: { model.set(table: "", key: "show_cheatsheet_on_modifier_hold", value: $0 ? "true" : "false") }
-        ))
+        settingsToggle(model, title: SettingsOption.cheatsheet.title, table: "",
+          key: "show_cheatsheet_on_modifier_hold", value: model.config.showCheatsheetOnModifierHold)
         .settingsSearchTarget(.cheatsheet)
       }
       Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo) {
@@ -335,7 +333,6 @@ struct SettingsShortcutActionRow: View, Equatable {
 
 struct ShortcutSheet: Identifiable {
   let id = UUID()
-  let row: SettingsShortcutRow?
 }
 
 @MainActor
@@ -343,13 +340,11 @@ struct SettingsShortcutEditor: View {
   @AppStorage(displayModDefaultsKey) private var displayMod = false
   let model: DefiSettingsModel
   @Environment(\.closeSettingsSubpage) private var dismiss
-  @State private var sourceRow: SettingsShortcutRow?
-  @State private var sourceWasRemoved = false
-  @State private var accelerator: String
-  @State private var action: String
-  @State private var argument: String
-  @State private var customCommand: String
-  @State private var usesCustomCommand: Bool
+  @State private var accelerator = ""
+  @State private var action = "focus-column"
+  @State private var argument = "left"
+  @State private var customCommand = "focus-column left"
+  @State private var usesCustomCommand = false
 
   private var argumentKind: CommandArgument {
     SettingsShortcutActions.argumentKind(for: action)
@@ -358,21 +353,6 @@ struct SettingsShortcutEditor: View {
   private var isArgumentValid: Bool {
     SettingsShortcutActions.accepted(
       argument, for: action, workspaces: model.config.workspaces.names)
-  }
-
-  init(model: DefiSettingsModel, row: SettingsShortcutRow?) {
-    self.model = model
-    _sourceRow = State(initialValue: row)
-    _sourceWasRemoved = State(initialValue: false)
-    let command = row?.command ?? "focus-column left"
-    let parts = command.split(whereSeparator: \.isWhitespace).map(String.init)
-    let isKnown = SettingsShortcutActions.isKnown(parts.first ?? "")
-    _accelerator = State(initialValue: row?.accelerator ?? "")
-    _action = State(initialValue: isKnown ? parts[0] : SettingsShortcutActions.actions[0])
-    _argument = State(initialValue: isKnown && parts.count > 1
-      ? parts[1] : SettingsShortcutActions.defaultArgument(workspaces: model.config.workspaces.names))
-    _customCommand = State(initialValue: command)
-    _usesCustomCommand = State(initialValue: !isKnown)
   }
 
   var body: some View {
@@ -384,7 +364,7 @@ struct SettingsShortcutEditor: View {
             : shortcutKeyLabel(accelerator, aliases: model.config.modifierAliases,
               displayMod: displayMod,
               resolved: model.shortcutResolution),
-          command: sourceRow?.command ?? "New shortcut",
+          command: "New shortcut",
           unset: accelerator.isEmpty,
           onRecord: { accelerator = $0 }
         )
@@ -441,11 +421,11 @@ struct SettingsShortcutEditor: View {
           let command = usesCustomCommand
             ? customCommand
             : argumentKind == .none ? action : "\(action) \(argument)"
-          model.saveShortcut(sourceRow, accelerator: accelerator, command: command)
+          model.saveShortcut(nil, accelerator: accelerator, command: command)
           if model.message == nil { dismiss() }
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(sourceWasRemoved || accelerator.isEmpty || (usesCustomCommand ? customCommand.isEmpty : !isArgumentValid))
+        .disabled(accelerator.isEmpty || (usesCustomCommand ? customCommand.isEmpty : !isArgumentValid))
       }
     }
     .onChange(of: action) { _, newAction in
@@ -467,46 +447,6 @@ struct SettingsShortcutEditor: View {
         break
       }
     }
-    .onChange(of: model.shortcutRows) { _, rows in
-      refreshEditedShortcut(from: rows)
-    }
-    .onAppear { refreshEditedShortcut(from: model.shortcutRows) }
-    .overlay(alignment: .bottom) {
-      if sourceWasRemoved {
-        Text("This shortcut was removed in the configuration file. Close this editor and choose another shortcut.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .padding(.bottom, 12)
-      }
-    }
-  }
-
-  private func refreshEditedShortcut(from rows: [SettingsShortcutRow]) {
-    guard let sourceRow else { return }
-    let matches = rows.filter { $0.accelerator == sourceRow.accelerator }
-    let matchingRow = matches.first ?? {
-      if let defaultAccelerator = sourceRow.defaultAccelerator {
-        let defaultMatches = rows.filter { $0.defaultAccelerator == defaultAccelerator }
-        if defaultMatches.count == 1 { return defaultMatches.first }
-      }
-      let commandMatches = rows.filter { $0.command == sourceRow.command }
-      return commandMatches.count == 1 ? commandMatches.first : nil
-    }()
-    guard let matchingRow else {
-      sourceWasRemoved = true
-      return
-    }
-    guard matchingRow != sourceRow else { return }
-    self.sourceRow = matchingRow
-    sourceWasRemoved = false
-    accelerator = matchingRow.accelerator
-    let parts = matchingRow.command.split(whereSeparator: \.isWhitespace).map(String.init)
-    let isKnown = SettingsShortcutActions.isKnown(parts.first ?? "")
-    action = isKnown ? parts[0] : SettingsShortcutActions.actions[0]
-    argument = isKnown && parts.count > 1
-      ? parts[1] : SettingsShortcutActions.defaultArgument(workspaces: model.config.workspaces.names)
-    customCommand = matchingRow.command
-    usesCustomCommand = !isKnown
   }
 }
 

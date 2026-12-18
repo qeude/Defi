@@ -164,14 +164,28 @@ public struct Config: Equatable, Sendable {
     guard (0...256).contains(layout.gaps) else {
       throw ConfigError.invalidValue("layout.gaps")
     }
-    for (key, value) in [
-      ("outer_top_gap", layout.outerTopGap),
-      ("outer_right_gap", layout.outerRightGap),
-      ("outer_bottom_gap", layout.outerBottomGap),
-      ("outer_left_gap", layout.outerLeftGap),
-    ] {
-      if let value, value.isFinite == false || (0...256).contains(value) == false {
-        throw ConfigError.invalidValue("layout.\(key)")
+    let outerGaps: [(String, MonitorLayoutConfig?)] =
+      [("layout", nil)]
+      + layout.monitors.sorted { $0.key < $1.key }.map {
+        ("layout.monitors.\($0.key)", $0.value)
+      }
+    for (table, monitor) in outerGaps {
+      let values: [(String, Double?)] =
+        monitor.map { [
+          ("outer_top_gap", $0.outerTopGap),
+          ("outer_right_gap", $0.outerRightGap),
+          ("outer_bottom_gap", $0.outerBottomGap),
+          ("outer_left_gap", $0.outerLeftGap),
+        ] } ?? [
+          ("outer_top_gap", layout.outerTopGap),
+          ("outer_right_gap", layout.outerRightGap),
+          ("outer_bottom_gap", layout.outerBottomGap),
+          ("outer_left_gap", layout.outerLeftGap),
+        ]
+      for (key, value) in values {
+        if let value, value.isFinite == false || (0...256).contains(value) == false {
+          throw ConfigError.invalidValue("\(table).\(key)")
+        }
       }
     }
     guard layout.reservedTop.isFinite, (0...512).contains(layout.reservedTop) else {
@@ -199,6 +213,11 @@ public struct Config: Equatable, Sendable {
     }
     guard parseBorderColor(decorations.borders.color) != nil else {
       throw ConfigError.invalidValue("decorations.borders.color")
+    }
+    if let floatingColor = decorations.borders.floatingColor,
+      parseBorderColor(floatingColor) == nil
+    {
+      throw ConfigError.invalidValue("decorations.borders.floating_color")
     }
     guard parseBorderColor(decorations.borders.inactiveColor) != nil else {
       throw ConfigError.invalidValue("decorations.borders.inactive_color")
@@ -235,11 +254,14 @@ public struct Config: Equatable, Sendable {
         throw ConfigError.invalidValue("workspaces.monitors.\(name)")
       }
     }
-    for (name, monitorID) in workspaces.monitorIDs {
+    for (name, monitorIDs) in workspaces.monitorIDs {
       guard workspaces.names.contains(name) else {
         throw ConfigError.unknownWorkspace(name)
       }
-      guard !monitorID.isEmpty else {
+      guard !monitorIDs.isEmpty,
+        monitorIDs.allSatisfy({ !$0.isEmpty }),
+        Set(monitorIDs).count == monitorIDs.count
+      else {
         throw ConfigError.invalidValue("workspaces.monitor_ids.\(name)")
       }
       guard workspaces.monitors[name] == nil else {
@@ -290,6 +312,11 @@ public struct Config: Equatable, Sendable {
       if let pattern = rule.titleRegex, Rule.titleExpression(pattern) == nil {
         throw ConfigError.invalidValue("rules.title_regex")
       }
+      if rule.subrole != nil,
+        rule.appID == nil, rule.title == nil, rule.titleRegex == nil, rule.role == nil
+      {
+        throw ConfigError.invalidValue("rules.subrole needs app_id, title, title_regex, or role")
+      }
       if let monitor = rule.monitor {
         guard !monitor.isEmpty else { throw ConfigError.invalidValue("rules.monitor") }
         // A named workspace already decides its monitor.
@@ -301,22 +328,23 @@ public struct Config: Equatable, Sendable {
   }
 
   public func decision(for window: Window) -> RuleDecision {
-    decision(appID: window.appID, title: window.title, role: window.role)
+    decision(appID: window.appID, title: window.title, role: window.role, subrole: window.subrole)
   }
 
   public func decision(
     appID: String,
     title: String,
-    role: String?
+    role: String?,
+    subrole: String? = nil
   ) -> RuleDecision {
-    Self.decision(appID: appID, title: title, role: role, rules: rules)
+    Self.decision(appID: appID, title: title, role: role, subrole: subrole, rules: rules)
   }
 
   public static func decision(
-    appID: String, title: String, role: String?, rules: [Rule]
+    appID: String, title: String, role: String?, subrole: String? = nil, rules: [Rule]
   ) -> RuleDecision {
     var result = RuleDecision()
-    for rule in rules where rule.matches(appID: appID, title: title, role: role) {
+    for rule in rules where rule.matches(appID: appID, title: title, role: role, subrole: subrole) {
       if let workspace = rule.workspace {
         result.workspace = WorkspaceID(rawValue: workspace)
         result.monitor = nil
@@ -392,6 +420,7 @@ public struct Config: Equatable, Sendable {
       "\(modifier)-period": "unjoin-windows",
       "\(modifier)-semicolon": "join-window left",
       "\(modifier)-quote": "join-window right",
+      "\(modifier)-w": "toggle-column-tabbed-display",
       "\(modifier)-r": "cycle-width next",
       "\(modifier)-minus": "cycle-width previous",
       "\(modifier)-equal": "cycle-width next",

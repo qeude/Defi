@@ -9,11 +9,11 @@ import Synchronization
 
 /// Chromium's link URL bubble is one window, reported created again each time a hovered
 /// link shows it: holding the screen for it froze the page at every link.
-private let openedWindowNumbers = Mutex<Set<CGWindowID>>([])
+private let openedWindowNumbers = Mutex<[CGWindowID: pid_t]>([:])
 
-private func windowOpenedBefore(_ number: CGWindowID?) -> Bool {
+private func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t) -> Bool {
   guard let number else { return false }
-  return openedWindowNumbers.withLock { !$0.insert(number).inserted }
+  return openedWindowNumbers.withLock { $0.updateValue(processID, forKey: number) != nil }
 }
 
 @MainActor
@@ -68,6 +68,12 @@ extension MacOSPlatform {
     let handleEvent: (PlatformEventKind, pid_t?, AXUIElement?) -> Void = {
       [weak self] kind, processID, element in
       let processID = positiveProcessID(processID)
+      if kind == .applicationTerminated, let processID {
+        openedWindowNumbers.withLock { $0 = $0.filter { $0.value != processID } }
+      }
+      // A helper or an app Defi never read quits with no window to drop.
+      if kind == .applicationTerminated, let processID, let self,
+        self.applicationWindowCounts[processID] == nil, !self.processIDs.values.contains(processID) { return }
       defer { if self?.observationMeasurementAccess == nil { self?.publishPresentationStatus() } }
       let eventInput = self?.userInputTracker.snapshot
       let eventInputTimestamp = eventInput?.latestEventTimestamp
@@ -114,7 +120,7 @@ extension MacOSPlatform {
         NSRunningApplication(processIdentifier: processID)?.activationPolicy == .regular,
         processID != ProcessInfo.processInfo.processIdentifier || isStandardWindow(element),
         case let createdNumber = self?.windowIDProvider.windowID(for: element),
-        !windowOpenedBefore(createdNumber), !floatsAtCreation(createdNumber, processID: processID) {
+        !windowOpenedBefore(createdNumber, processID: processID), !floatsAtCreation(createdNumber, processID: processID) {
         // Only the latest window's check may release the hold: an earlier one timing out
         // would cut short the hold a later window still waits on.
         let opening = ProcessInfo.processInfo.systemUptime
@@ -140,7 +146,9 @@ extension MacOSPlatform {
           if typesWithInputMethod, isTextInputAccessory(created.value) { return }
           var verdict = "new-window-timeout"
           defer {
-            ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(createdWindowSummary(created.value, number: createdNumber), privacy: .public)")
+            // The summary costs an Accessibility and a WindowServer read: only an odd verdict needs it.
+            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: createdNumber)
+            ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(summary, privacy: .public)")
           }
           // Native fullscreen creates an AX window during the zoom. Holding the ribbon
           // before checking its type can flash the desktop back over the animation.
@@ -317,12 +325,14 @@ extension MacOSPlatform {
           lane: lane, delays: lifecycleRefreshDelays, platform: self
         ) { [weak self] _, generation in
           guard let self else { return }
-          if case .process(let processID) = applicationLifecycleRetryInvalidation(
+          switch applicationLifecycleRetryInvalidation(
             for: kind, processID: processID,
             knownWindowCount: processID.flatMap { self.applicationWindowCounts[$0] }
           ) {
+          case .none: return
+          case .process(let processID):
             self.snapshotEngine.recordObservation(.windows, processID: processID)
-          } else {
+          case .full:
             self.invalidateWindowSnapshot()
             self.snapshotEngine.recordObservation(.windows, processID: nil)
           }
@@ -390,6 +400,7 @@ extension MacOSPlatform {
   }
 
   func presentScheduleWindowBorderStackingRefresh(reusingSnapshot: Bool = false) {
+    borderManager.noteStackingMayHaveChanged()
     if !reusingSnapshot { invalidateWindowSnapshot() }
     let request = borderStackingRefreshState.request(
       for: borderManager.activeWindowID
@@ -402,8 +413,12 @@ extension MacOSPlatform {
       // The window-list read below waits on a WindowServer transaction; during an overlay
       // motion that wait stalls the compositor, and the hidden border can wait for landing.
       while frameCoordinator.isBusy(for: request.windowID) || RibbonProxyStore.shared.isMoving {
-        // A motion lasts hundreds of milliseconds: polling it at frame rate only wakes the main actor.
-        try? await Task.sleep(for: .milliseconds(RibbonProxyStore.shared.isMoving ? 50 : 4))
+        // The landing itself wakes the refresh: a poll would hold the static overlay up to its period.
+        if RibbonProxyStore.shared.isMoving {
+          await RibbonProxyStore.shared.untilStill()
+        } else {
+          try? await Task.sleep(for: .milliseconds(4))
+        }
         guard !Task.isCancelled else { return }
       }
       let monitorFrames = lastMonitorFrames
@@ -437,7 +452,8 @@ extension MacOSPlatform {
           targetWindowID: request.windowID,
           ownProcessID: ProcessInfo.processInfo.processIdentifier,
           floatingLevel: NSWindow.Level.floating.rawValue, entries: entries,
-          monitorFrames: monitorFrames, knownWindowIDs: knownWindowIDs
+          monitorFrames: monitorFrames, knownWindowIDs: knownWindowIDs,
+          hiddenWindowIDs: borderHiddenWindowIDs.union(lastHiddenWindowIDs)
         )
         refreshWindowBorderStacking(request, stacking: stacking)
         refreshWindowDimElevations(inventory.filter(\.isOnscreen).map {
@@ -456,6 +472,7 @@ extension MacOSPlatform {
         targetFrame: targetFrame,
         monitorFrames: monitorFrames,
         knownWindowIDs: knownWindowIDs,
+        hiddenWindowIDs: borderHiddenWindowIDs.union(lastHiddenWindowIDs),
         onScreen: onScreen
       )
       refreshWindowBorderStacking(request, stacking: stacking)
@@ -514,6 +531,7 @@ extension MacOSPlatform {
     }
     watchBorderAccessibility()
     guard !bordersLackAccessibility else { return }
+    presentStageWindowBorderSelection(selectedWindowID)
     presentRefreshWindowBorders()
     if let ownedWindowID = borderManager.ownedSurfaceWindowID {
       borderBoundsProvider.probe(ownedWindowID: ownedWindowID)
@@ -538,10 +556,29 @@ extension MacOSPlatform {
     let selectedFrame = selectedWindowID.flatMap { windowID in
       resolvedBorderFrame(for: windowID)
     }
-    borderManager.prepareForSelection(
+    let plannedFrame = selectedWindowID.flatMap { windowID in
+      borderFrames.first(where: { $0.windowID == windowID })?.frame
+    }
+    let previousActiveWindowID = borderManager.activeWindowID
+    let previousActiveIsHidden = previousActiveWindowID.map {
+      lastHiddenWindowIDs.contains($0) || borderHiddenWindowIDs.contains($0)
+    } ?? false
+    let keptVisible = borderManager.prepareForSelection(
       selectedWindowID,
-      displayedFrame: selectedFrame
+      displayedFrame: selectedFrame,
+      plannedFrame: plannedFrame,
+      previousActiveIsHidden: previousActiveIsHidden
     )
+    if keptVisible, let selectedWindowID,
+      windowBorderStacking.targetWindowID == previousActiveWindowID
+    {
+      windowBorderStacking = WindowBorderStacking(
+        targetWindowID: selectedWindowID,
+        activeWindowIsFrontmost: windowBorderStacking.activeWindowIsFrontmost,
+        upperBoundWindowID: windowBorderStacking.upperBoundWindowID,
+        upperBoundLevel: windowBorderStacking.upperBoundLevel
+      )
+    }
   }
 
   public func presentCommitWindowBorderSelection(_ selectedWindowID: WindowID?) {
@@ -582,7 +619,7 @@ extension MacOSPlatform {
     return false
   }
 
-  /// While borders or dims draw, checks once a second that Accessibility is still granted:
+  /// While borders or dims draw, checks every few seconds that Accessibility is still granted:
   /// revoked, focus changes stop arriving and the dims would stay on whatever windows they covered.
   func watchBorderAccessibility() {
     guard borderStyle.drawsAnything else {
@@ -591,9 +628,10 @@ extension MacOSPlatform {
       return
     }
     guard borderTrustTimer == nil else { return }
-    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.applyBorderAccessibility(trusted: AXIsProcessTrusted()) }
+    let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.applyBorderAccessibility(trusted: AccessibilityPermission.isTrusted()) }
     }
+    timer.tolerance = 1
     borderTrustTimer = timer
     RunLoop.main.add(timer, forMode: .common)
   }
@@ -606,8 +644,10 @@ extension MacOSPlatform {
 
   /// The configured style, ringing the focused window while it shows a refused resize.
   var drawnBorderStyle: WindowBorderStyle {
-    refusalRingWindowID != nil && refusalRingWindowID == borderSelectedWindowID
-      ? borderStyle.ringingFocusedWindow : borderStyle
+    guard refusalRingWindowID != nil, refusalRingWindowID == borderSelectedWindowID,
+      let selected = borderSelectedWindowID
+    else { return borderStyle }
+    return borderStyle.ringingFocusedWindow(floating: borderFloatingWindowIDs.contains(selected))
   }
 
   public func presentRefreshWindowBorders() {
@@ -618,7 +658,7 @@ extension MacOSPlatform {
       !borderFrames.contains(where: { $0.windowID == active })
         || activeIsMinimizedOrHidden(active)
     {
-      presentHideWindowBorders()
+      borderManager.hide()
       return
     }
     let liveGeometryWindowIDs = borderManager.liveGeometryWindowIDs
@@ -627,6 +667,7 @@ extension MacOSPlatform {
       return
     }
     if frameCoordinator.isBusy {
+      let pendingWindowIDs = frameCoordinator.pendingWindowIDs
       let displayedFrames: [WindowID: Rect] = Dictionary(
         uniqueKeysWithValues: liveGeometryWindowIDs.compactMap { windowID in
           guard
@@ -634,6 +675,11 @@ extension MacOSPlatform {
               $0.windowID == windowID
             })
           else { return nil }
+          if pendingWindowIDs.contains(windowID),
+            borderManager.hasVisibleOverlay(for: windowID, at: assignment.frame)
+          {
+            return (windowID, assignment.frame)
+          }
           return (
             windowID,
             displayedBorderFrame(for: assignment, nativeFrame: nil)
@@ -754,18 +800,32 @@ extension MacOSPlatform {
       : .inactive(for: targetWindowID)
   }
 
+  /// True when a ring moved.
+  @discardableResult
   func refreshWindowBorderGeometry(
     windowIDs: Set<WindowID>, includingHidden: Bool = false
-  ) {
-    guard !windowIDs.isEmpty else { return }
+  ) -> Bool {
+    guard !windowIDs.isEmpty else { return false }
     for windowID in windowIDs { snapshotEngine.recordCachedBorderFrame(for: windowID) }
     let frames = Dictionary(
-      uniqueKeysWithValues: windowIDs.compactMap { windowID in
-        resolvedBorderFrame(for: windowID).map { (windowID, $0) }
+      uniqueKeysWithValues: windowIDs.compactMap { windowID -> (WindowID, Rect)? in
+        guard let resolved = resolvedBorderFrame(for: windowID) else { return nil }
+        // A ring handed off onto an incoming tab stays at its column instead of jumping to the tab's stale parked spot.
+        if let planned = borderFrames.first(where: { $0.windowID == windowID })?.frame,
+          borderManager.hasVisibleOverlay(for: windowID, at: planned),
+          !lastMonitorFrames.isEmpty,
+          lastMonitorFrames.allSatisfy({
+            min(resolved.x + resolved.width, $0.x + $0.width) - max(resolved.x, $0.x) <= parkedSliverWidth + 1
+              || min(resolved.y + resolved.height, $0.y + $0.height) - max(resolved.y, $0.y) <= parkedSliverWidth + 1
+          })
+        {
+          return (windowID, planned)
+        }
+        return (windowID, resolved)
       }
     )
     guard !frames.isEmpty else {
-      return
+      return false
     }
     let geometryChanged = borderManager.updateGeometry(
       frames: frames,
@@ -775,6 +835,7 @@ extension MacOSPlatform {
     if geometryChanged {
       invalidatePointerCacheFromPresentation()
     }
+    return geometryChanged
   }
 
   /// Keeps visible rings on the real frames for a moment: an app can still clamp,
@@ -782,9 +843,15 @@ extension MacOSPlatform {
   func settleWindowBordersOnRealFrames() {
     borderSettleTask?.cancel()
     borderSettleTask = Task { @MainActor [weak self] in
+      var unchangedChecks = 0
       for _ in 0..<45 {
         guard let self, !Task.isCancelled else { return }
-        refreshWindowBorderGeometry(windowIDs: borderManager.liveGeometryWindowIDs)
+        let live = borderManager.liveGeometryWindowIDs
+        let changed = refreshWindowBorderGeometry(windowIDs: live)
+        let committing = !live.isDisjoint(with: frameCommitExpectations.keys)
+        unchangedChecks = changed || committing ? 0 : unchangedChecks + 1
+        // Two quiet reads with every write confirmed: the windows sit on their targets.
+        if unchangedChecks >= 2 { return }
         try? await Task.sleep(for: .milliseconds(33))
       }
     }
@@ -792,9 +859,23 @@ extension MacOSPlatform {
 
   public func presentHideWindowBorders() {
     borderManager.hide()
+    tabIndicatorManager.hide()
+  }
+
+  /// Shows these tab indicators beside their selected tabs, and a click on one focuses that tab.
+  public func presentUpdateTabIndicators(
+    _ placements: [TabIndicatorPlacement], onSelect: @escaping @MainActor (WindowID) -> Void
+  ) {
+    tabIndicatorManager.onSelect = onSelect
+    tabIndicatorManager.update(placements)
+    // NSApp is nil in tests.
+    guard let appearance = NSApp?.effectiveAppearance else { return }
+    let colors = TabIndicatorColors(appearance: appearance)
+    NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
   }
 
   public func presentSetWindowBordersSuppressed(_ suppressed: Bool) {
+    tabIndicatorManager.isSuppressed = suppressed
     guard borderManager.isSuppressed != suppressed else { return }
     borderManager.setSuppressed(suppressed)
     if suppressed {
@@ -882,14 +963,13 @@ extension MacOSPlatform {
   public func presentSetFrameNotificationsEnabled(_ enabled: Bool) {
     let suppressedRefresh = eventMonitor?.setFrameNotificationsEnabled(enabled)
     guard enabled else { return }
-    // Notifications were ignored while animated writes ran. Force fresh reads
-    // before trusting the final committed frames.
+    // Notifications were ignored while animated writes ran. Force fresh reads of the
+    // committed frames and of the apps whose notifications were dropped, never of every app.
     let committedWindowIDs = Set(frameCommitExpectations.keys)
     let committedProcessIDs = Set(committedWindowIDs.compactMap { processIDs[$0] })
     snapshotEngine.recordFrameRefresh(
       windowIDs: committedWindowIDs,
-      processIDs: (committedProcessIDs.isEmpty ? lastSnapshotProcessIDs : committedProcessIDs)
-        .union(suppressedRefresh?.processIDs ?? []),
+      processIDs: committedProcessIDs.union(suppressedRefresh?.processIDs ?? []),
       requiresFullSnapshot: suppressedRefresh?.requiresFullSnapshot ?? false
     )
   }
@@ -922,15 +1002,13 @@ private func floatsAtCreation(_ number: CGWindowID?, processID: pid_t) -> Bool {
 }
 
 func windowFloatsAboveRibbon(_ number: CGWindowID) -> Bool {
-  (ribbonProxyWindowDescriptions([number]).first?[kCGWindowLayer as String] as? Int).map { $0 > 0 } ?? false
+  (ribbonProxyWindowDescriptions([number]).first?.cgWindowLayer).map { $0 > 0 } ?? false
 }
 
 private func windowShownOnRibbon(_ number: CGWindowID) -> Bool {
   guard let info = ribbonProxyWindowDescriptions([number]).first,
-    (info[kCGWindowIsOnscreen as String] as? Bool) == true,
-    (info[kCGWindowLayer as String] as? Int) == 0,
-    let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-    let rect = CGRect(dictionaryRepresentation: bounds)
+    info.cgWindowIsOnscreen, info.cgWindowLayer == 0,
+    let rect = info.cgWindowBounds
   else { return false }
   return rect.width > 100 && rect.height > 100
 }
@@ -973,9 +1051,7 @@ func createdWindowSummary(_ element: AXUIElement, number: CGWindowID?) -> String
 }
 
 private func isStandardWindow(_ element: AXUIElement) -> Bool {
-  var subrole: CFTypeRef?
-  return AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success
-    && subrole as? String == kAXStandardWindowSubrole
+  copyAXAttribute(element, name: kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
 }
 
 extension MacOSPlatform {

@@ -61,12 +61,13 @@ func relocateTransientIfNeeded(
         .focusedLayer = .floating
     }
   } else {
+    let settings = state.layout(on: target.monitorID)
     insertNewWindow(
       windowID,
       width: relocatedTiledColumn?.width
-        ?? .fraction(state.layout(on: target.monitorID).defaultColumnWidth),
+        ?? .fraction(settings.defaultColumnWidth),
       into: &state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex],
-      settings: state.layout,
+      settings: settings,
       focusInsertedWindow: wasSelected
     )
     if let preMaximizedWidth = relocatedTiledColumn?.preMaximizedWidth,
@@ -170,7 +171,7 @@ func reclassifyTiledWindowAsAutomaticFloater(
   let wasFocused = workspace.focusedLayer == .tiled
     && selectedTiledWindowID == windowID
   let previousTargetScrollOffset = workspace.targetScrollOffset
-  removeWindow(windowID, from: &workspace, settings: state.layout)
+  removeWindow(windowID, from: &workspace, settings: state.layout(on: location.monitorID))
   workspace.floatingWindows.append(windowID)
   if wasFocused {
     workspace.focusedFloatingWindow = workspace.floatingWindows.count - 1
@@ -237,7 +238,7 @@ func reclassifyAutomaticWindow(
     ]
     : nil
   let previousTargetScrollOffset = workspace.targetScrollOffset
-  removeWindow(windowID, from: &workspace, settings: state.layout)
+  removeWindow(windowID, from: &workspace, settings: state.layout(on: location.monitorID))
   let suspendedPlacement = state.suspendedTiledPlacements.removeValue(forKey: windowID)
   if let placement = suspendedPlacement,
     placement.monitorID == location.monitorID,

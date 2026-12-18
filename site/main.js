@@ -1,5 +1,5 @@
 import './style.css';
-import { mountDesk, appIcon, cheatsheetMarkup, windowMarkup } from './desk.js';
+import { mountDesk, appIcon, windowMarkup } from './desk.js';
 
 const repo = 'https://github.com/qeude/Defi';
 const release = `${repo}/releases/latest`;
@@ -87,14 +87,24 @@ swipeArt.innerHTML = `<div class="x-strip"><div class="x-strip-track">${STRIP.ma
     requestAnimationFrame(tick);
   }
 }
-// Command-Tab, with the switcher's real icons and the two keys as they look on a Mac keyboard; each press of tab moves on.
-const APPS = [['safari', 'Safari'], ['ghostty', 'Ghostty'], ['xcode', 'Xcode'], ['messages', 'Messages'], ['music', 'Music']];
-$('[data-cmdtab]').innerHTML = `<div class="x-switcher">${APPS.map(([a], i) => `<span class="${i === 2 ? 'on' : ''}">${appIcon(a)}</span>`).join('')}</div><p class="x-switch-name">Xcode</p><p class="x-keys"><span class="x-cap r"><i>⌘</i><b>command</b></span><span class="x-cap tab"><i>⇥</i><b>tab</b></span></p>`;
-if (anim) {
-  const box = $('[data-cmdtab]'), slots = [...box.querySelectorAll('.x-switcher span')], tab = box.querySelector('.tab');
-  let at = 2, t = 0;
-  const press = () => { at = (at + 1) % APPS.length; slots.forEach((s, i) => s.classList.toggle('on', i === at)); box.querySelector('.x-switch-name').textContent = APPS[at][1]; tab.classList.remove('down'); void tab.offsetWidth; tab.classList.add('down'); };
-  new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(press, 1200); }, { threshold: .4 }).observe(box);
+// Recent windows switcher: live window previews across workspaces (including two Safari windows), driven by ⌃⌥⇥.
+const RECENT = [['safari', 'GitHub — qeude/Defi', 'qeude/Defi'], ['xcode', 'WorkspaceScrolling.swift', 'WorkspaceScrolling.swift'], ['safari', 'docs', 'Developer Documentation'], ['ghostty', '~', 'Ghostty']];
+$('[data-recent]').innerHTML = `<div class="x-rw-track"><div class="x-rw-bar">${RECENT.map(([app, title, label], i) => `<div class="x-rw-card${i === 1 ? ' on' : ''}"><div class="x-rw-shot"><div class="x-rw-win">${windowMarkup({ app, title })}</div>${appIcon(app)}</div><span>${label}</span></div>`).join('')}</div></div><p class="x-keys"><span class="x-cap sm"><i>⌃</i><b>control</b></span><span class="x-cap sm"><i>⌥</i><b>option</b></span><span class="x-cap tab"><i>⇥</i><b>tab</b></span></p>`;
+{
+  const box = $('[data-recent]'), bar = box.querySelector('.x-rw-bar'), cards = [...bar.children], tab = box.querySelector('.tab');
+  let at = 1, t = 0;
+  const paint = () => {
+    cards.forEach((c, i) => c.classList.toggle('on', i === at));
+    const card = cards[at];
+    const shift = card.offsetLeft + card.offsetWidth / 2 - bar.parentElement.clientWidth / 2;
+    bar.style.transform = `translateX(${-shift}px)`;
+  };
+  requestAnimationFrame(paint);
+  new ResizeObserver(paint).observe(box);
+  if (anim) {
+    const press = () => { at = (at + 1) % RECENT.length; paint(); tab.classList.remove('down'); void tab.offsetWidth; tab.classList.add('down'); };
+    new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(press, 2200); }, { threshold: .4 }).observe(box);
+  }
 }
 // A MacBook and a Studio Display, each with its own strip: the laptop scrolls along its columns while the display
 // switches between its workspaces, on their own schedules.
@@ -136,31 +146,107 @@ const WS = [
   ['build', '<path d="M14 6l4 4-9 9-4-4zM14 6l2-2 4 4-2 2"/>', [[.5], [.5]]],
   ['tools', '<path d="M5 19l7-7M14 5a4 4 0 0 0 5 5l-3 3-5-5zM5 5l4 4"/>', [[.8], [.33]]],
 ];
-$('[data-menu]').innerHTML = `<div class="x-mb"><span class="x-mb-ws">${WS.map(([n, d]) => `<i title="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg></i>`).join('')}<i class="empty">5</i></span><span class="x-mb-cols"><span></span><b></b></span><svg viewBox="0 0 20 14"><path d="M10 13l2.2-2.6a3 3 0 0 0-4.4 0zM4.5 7.3l1.6 1.8a5.5 5.5 0 0 1 7.8 0l1.6-1.8a8 8 0 0 0-11 0zM1 3.6l1.6 1.8a10.5 10.5 0 0 1 14.8 0L19 3.6a13 13 0 0 0-18 0z" fill="currentColor"/></svg></div><p class="x-mb-tags"><span>Your workspaces</span><span>Your place in the strip</span></p>`;
 {
-  const box = $('[data-menu]'), ws = [...box.querySelectorAll('.x-mb-ws i')], bars = box.querySelector('.x-mb-cols span'), frame = box.querySelector('.x-mb-cols b');
-  // Bars are as wide as their columns, the frame as wide as the screen; the frame scrolls to keep the focused column in.
   const U = 30, GAP = 2;
-  let w = 0, c = 1, view = 0;
+  const rowWidths = WS.map(([, , cols]) => Math.ceil(cols.reduce((a, [f]) => a + f, 0) * U) + 2);
+  const maxW = Math.max(...rowWidths), minW = Math.min(...rowWidths);
+  const rowsMarkup = WS.map(([, , cols], i) =>
+    `<div class="x-mb-row" style="width:${rowWidths[i]}px"><span>${cols.map(([f]) => `<i style="width:${f * U - GAP}px"></i>`).join('')}</span><b style="width:${U + 2}px"></b></div>`
+  ).join('');
+  $('[data-menu]').innerHTML = `<div class="x-mb"><span class="x-mb-ws"><b></b>${WS.map(([n, d]) => `<i title="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg></i>`).join('')}<i class="empty">5</i></span><span class="x-mb-cols" style="width:${maxW}px"><span class="x-mb-track">${rowsMarkup}</span></span><svg viewBox="0 0 20 14"><path d="M10 13l2.2-2.6a3 3 0 0 0-4.4 0zM4.5 7.3l1.6 1.8a5.5 5.5 0 0 1 7.8 0l1.6-1.8a8 8 0 0 0-11 0zM1 3.6l1.6 1.8a10.5 10.5 0 0 1 14.8 0L19 3.6a13 13 0 0 0-18 0z" fill="currentColor"/></svg></div><p class="x-mb-tags"><span>Your workspaces</span><span>Your place in the strip</span></p>`;
+
+  const box = $('[data-menu]'), mb = box.querySelector('.x-mb'), wsWrap = box.querySelector('.x-mb-ws'), ws = [...wsWrap.querySelectorAll('i')], wsHi = wsWrap.querySelector('b');
+  const track = box.querySelector('.x-mb-track'), rows = [...box.querySelectorAll('.x-mb-row')], [tagWs, tagCols] = box.querySelectorAll('.x-mb-tags span');
+  const fit = () => {
+    if (!box.clientWidth) return;
+    const z = Math.min(1.45, box.clientWidth / 270);
+    mb.style.zoom = z;
+    // Anchor each static arrow to the overlap midpoint of its item so it always points at it without moving text.
+    const colsRight = box.clientWidth - (16 + 16 + 12) * z;
+    const colsX = colsRight - (minW / 2) * z;
+    const wsX = colsRight - ((maxW + minW) / 2 + 12 + 66) * z;
+    tagCols.style.left = `${Math.min(colsX, box.clientWidth - tagCols.offsetWidth / 2 - 12)}px`;
+    tagWs.style.left = `${Math.max(wsX, tagWs.offsetWidth / 2 + 12)}px`;
+  };
+  fit();
+  new ResizeObserver(fit).observe(box);
+  // Each workspace keeps its own column bars, focus and scroll position; items stay right-aligned against Wi-Fi.
+  const state = WS.map(([, , cols], i) => {
+    const widths = cols.map(([f]) => f);
+    const lefts = widths.map((_, j) => widths.slice(0, j).reduce((a, b) => a + b, 0));
+    return { widths, lefts, rowW: rowWidths[i], c: i === 0 ? 1 : 0, view: 0, bars: [...rows[i].querySelectorAll('i')], frame: rows[i].querySelector('b') };
+  });
+  let w = 0;
+  const paintRow = i => {
+    const s = state[i];
+    s.view = Math.min(s.lefts[s.c], Math.max(s.view, s.lefts[s.c] + s.widths[s.c] - 1));
+    const seen = j => s.lefts[j] < s.view + 1 - .01 && s.lefts[j] + s.widths[j] > s.view + .01;
+    s.bars.forEach((el, j) => { el.className = j === s.c ? 'on' : seen(j) ? 'in' : ''; });
+    s.frame.style.transform = `translateX(${s.view * U}px)`;
+  };
   const paint = () => {
     ws.forEach((el, i) => el.classList.toggle('on', i === w));
-    const widths = WS[w][2].map(([f]) => f), lefts = widths.map((_, i) => widths.slice(0, i).reduce((a, b) => a + b, 0));
-    view = Math.min(lefts[c], Math.max(view, lefts[c] + widths[c] - 1));
-    const seen = i => lefts[i] < view + 1 - .01 && lefts[i] + widths[i] > view + .01;
-    bars.innerHTML = widths.map((f, i) => `<i class="${i === c ? 'on' : seen(i) ? 'in' : ''}" style="width:${f * U - GAP}px"></i>`).join('');
-    frame.style.cssText = `left:${view * U - 2}px;width:${U + 2}px`;
+    wsWrap.style.transform = `translateX(${maxW - state[w].rowW}px)`;
+    wsHi.style.transform = `translateX(${w * 27}px)`;
+    track.style.transform = `translateY(${-w * 21}px)`;
+    rows.forEach((el, i) => el.classList.toggle('on', i === w));
+    paintRow(w);
   };
+  state.forEach((_, i) => paintRow(i));
   paint();
   if (anim) {
     let t = 0, n = 0;
     // Three column moves, then a workspace switch.
-    const step = () => { if (++n % 4) c = (c + 1) % WS[w][2].length; else { w = (w + 1) % WS.length; c = 0; view = 0; } paint(); };
+    const step = () => {
+      if (++n % 4) state[w].c = (state[w].c + 1) % state[w].widths.length;
+      else w = (w + 1) % WS.length;
+      paint();
+    };
     new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(step, 1300); }, { threshold: .4 }).observe(box);
   }
 }
-const sheet = $('[data-sheet]');
-sheet.innerHTML = `<div class="cheatsheet on">${cheatsheetMarkup()}</div>`;
-new ResizeObserver(() => { const p = sheet.firstChild; p.style.zoom = 1; p.style.zoom = Math.min(.66, (sheet.clientWidth - 24) / p.offsetWidth); }).observe(sheet);
+// Tabbed & stacked column inside a real strip: neighboring columns on both sides, Defi's left icon rail toggling tabs and a vertical stack.
+const TABS = [['safari', 'GitHub — qeude/Defi', 'qeude/Defi'], ['ghostty', '~', 'Ghostty']];
+const tabBox = $('[data-tabbed]');
+tabBox.innerHTML = `<div class="x-tab-strip"><div class="x-tab-row">
+  <div class="x-tab-side"><div class="win">${windowMarkup({ app: 'xcode', title: 'WorkspaceScrolling.swift' })}</div></div>
+  <div class="x-tab-main">
+    <div class="x-tab-rail"><i class="x-tab-disc"></i>${TABS.map(([app, , label], i) => `<button type="button" class="x-tab-ico${i === 0 ? ' on' : ''}" data-i="${i}" tabindex="-1" aria-label="${label}">${appIcon(app)}<span class="x-tab-tip">${label}</span></button>`).join('')}</div>
+    <div class="x-tab-col">${TABS.map(([app, title], i) => `<div class="x-tab-win${i === 0 ? ' on' : ''}"><div class="win${i === 0 ? ' is-focused' : ''}">${windowMarkup({ app, title })}</div></div>`).join('')}</div>
+  </div>
+  <div class="x-tab-side"><div class="win">${windowMarkup({ app: 'notes', title: 'Launch list' })}</div></div>
+</div></div>`;
+{
+  const main = tabBox.querySelector('.x-tab-main'), disc = tabBox.querySelector('.x-tab-disc');
+  const icos = [...tabBox.querySelectorAll('.x-tab-ico')], wins = [...tabBox.querySelectorAll('.x-tab-win')];
+  let active = 0, stacked = false, step = 0, t = 0;
+  const paint = () => {
+    main.classList.toggle('is-stacked', stacked);
+    disc.style.transform = `translateY(${active * 32}px)`;
+    icos.forEach((el, i) => el.classList.toggle('on', i === active));
+    wins.forEach((el, i) => {
+      const focused = stacked ? i === 0 : i === active;
+      el.classList.toggle('on', i === active);
+      el.firstElementChild.classList.toggle('is-focused', focused);
+    });
+  };
+  paint();
+  tabBox.querySelector('.x-tab-rail').addEventListener('click', ev => {
+    const b = ev.target.closest('.x-tab-ico');
+    if (!b) return;
+    stacked = false; active = Number(b.dataset.i); paint();
+  });
+  if (anim) {
+    // 0, 1: step through the 2 tabs; 2: unfold into a vertical stack.
+    const next = () => {
+      step = (step + 1) % 3;
+      if (step < 2) { stacked = false; active = step; }
+      else stacked = true;
+      paint();
+    };
+    new IntersectionObserver(([e]) => { clearInterval(t); if (e.isIntersecting) t = setInterval(next, 2400); }, { threshold: .4 }).observe(tabBox);
+  }
+}
 
 // The agent card: a prompt is typed and sent, the agent reads the docs, edits config.toml, Defi reloads it.
 const RUNS = [
@@ -207,7 +293,7 @@ const icon = d => `<svg aria-hidden="true" width="40" height="40" viewBox="0 0 2
 const GRID = [
   ['<g class="m"><path d="M9 4v10l3-3 2.5 5 2-1-2.5-5H18z"/></g>', 'Drag to reorder'],
   ['<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><g class="m"><path d="M12.5 15h4"/></g>', 'CLI & Raycast extension'],
-  ['<rect x="4" y="4" width="16" height="16" rx="3"/><g class="m"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/></g>', 'Built-in window decorations'],
+  ['<rect x="3" y="4" width="18" height="16" rx="2.5"/><g class="m"><rect x="6.5" y="4" width="11" height="8" rx="1.5"/><path d="M10 9.5h4"/></g>', 'Scratchpad'],
   ['<g class="m"><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8.5 8.5-9 9z"/><circle cx="8" cy="8" r="1.4"/></g>', 'Named workspaces'],
   ['<rect x="3" y="8" width="13" height="11" rx="2"/><g class="m"><rect x="9" y="4" width="12" height="9" rx="2"/></g>', 'Floating windows'],
   ['<rect x="9" y="5" width="5" height="14" rx="1.5"/><rect x="16" y="5" width="5" height="14" rx="1.5"/><g class="m"><path d="M2.5 4v16"/><rect x="3" y="5" width="4" height="14" rx="1.5"/></g>', 'Pinned columns'],

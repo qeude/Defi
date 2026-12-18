@@ -5,91 +5,35 @@ import DefiRuntime
 import Testing
 
 struct PointerFocusTests {
-  @Test
-  func pointerFocusRecoveryTargetsLogicalWindowAfterUnmanagedExit() {
-    let logicalWindowID = WindowID(rawValue: 1)
-
-    #expect(
-      pointerFocusRecoveryWindowID(
-        pointerWindowIsManaged: false,
-        pointerWindowIsReady: false,
-        targetAccepted: false,
-        logicalFocusWindowID: logicalWindowID
-      ) == logicalWindowID
-    )
-    #expect(
-      pointerFocusRecoveryWindowID(
-        pointerWindowIsManaged: true,
-        pointerWindowIsReady: false,
-        targetAccepted: false,
-        logicalFocusWindowID: logicalWindowID
-      ) == logicalWindowID
-    )
-  }
-
-  @Test
-  func completedPointerFocusRecoveryKeepsLogicalTargetAfterCancellationRace() {
-    let logicalWindowID = WindowID(rawValue: 1)
-
-    #expect(
-      pointerFocusRecoveryTargetAfterCancellation(
-        cancellationSucceeded: false,
-        logicalFocusWindowID: logicalWindowID
-      ) == logicalWindowID
-    )
-    #expect(
-      pointerFocusRecoveryTargetAfterCancellation(
-        cancellationSucceeded: true,
-        logicalFocusWindowID: logicalWindowID
-      ) == nil
-    )
-  }
-  @Test
-  func rejectedPointerTargetDoesNotAdvanceFocusGuard() {
-    #expect(
-      pointerFocusGuardTimestamp(
-        pointerTimestamp: 12,
-        targetAccepted: false
-      ) == nil
-    )
-    #expect(
-      pointerFocusGuardTimestamp(
-        pointerTimestamp: 12,
-        targetAccepted: true
-      ) == 12
-    )
-  }
-
-  private let monitorID = MonitorID(rawValue: 1)
+  private let monitorID = mid(1)
   private let viewport = Rect(x: 0, y: 0, width: 1_000, height: 800)
+  private var vp: [MonitorID: Rect] { [monitorID: viewport] }
+
+  @Test
+  func pointerFocusRecoveryAndGuardTimestamp() {
+    for managed in [false, true] {
+      #expect(pointerFocusRecoveryWindowID(
+        pointerWindowIsManaged: managed, pointerWindowIsReady: false,
+        targetAccepted: false, logicalFocusWindowID: wid(1)) == wid(1))
+    }
+    #expect(pointerFocusRecoveryTargetAfterCancellation(cancellationSucceeded: false, logicalFocusWindowID: wid(1)) == wid(1))
+    #expect(pointerFocusRecoveryTargetAfterCancellation(cancellationSucceeded: true, logicalFocusWindowID: wid(1)) == nil)
+    #expect(pointerFocusGuardTimestamp(pointerTimestamp: 12, targetAccepted: false) == nil)
+    #expect(pointerFocusGuardTimestamp(pointerTimestamp: 12, targetAccepted: true) == 12)
+  }
 
   @Test(arguments: [false, true])
   func pointerFocusChangesVisibleSelectionWithoutScrolling(sameProcess: Bool) throws {
     var state = try makeState(columnWidths: [0.4, 0.4])
     if sameProcess {
-      for id in [WindowID(rawValue: 1), WindowID(rawValue: 2)] {
-        state.windows[id]?.appID = "same.app"
-        state.windows[id]?.processID = 42
-      }
+      for id in [wid(1), wid(2)] { state.windows[id]?.appID = "same.app"; state.windows[id]?.processID = 42 }
     }
     let originalOffset = state.monitors[0].workspaces[0].targetScrollOffset
     let original = state
-    #expect(pointerFocusMonitor(
-      WindowID(rawValue: 2), activeMonitorID: monitorID,
-      state: state, viewports: [monitorID: viewport], maximumScrollAmount: 0
-    ) == monitorID)
+    #expect(pointerFocusMonitor(wid(2), activeMonitorID: monitorID, state: state, viewports: vp, maximumScrollAmount: 0) == monitorID)
     #expect(state == original, "the preview does not mutate the selection")
-
-    let focusedMonitor = focusWindowFromPointer(
-      WindowID(rawValue: 2),
-      activeMonitorID: monitorID,
-      state: &state,
-      viewports: [monitorID: viewport],
-      maximumScrollAmount: 0
-    )
-
-    #expect(focusedMonitor == monitorID)
-    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 2))
+    #expect(focusPointer(2, state: &state, maxScroll: 0) == monitorID)
+    #expect(state.selectedWindowID(on: monitorID) == wid(2))
     #expect(state.monitors[0].workspaces[0].targetScrollOffset == originalOffset)
   }
 
@@ -97,37 +41,23 @@ struct PointerFocusTests {
   func halfWidthPointerFocusNeverMovesTheStrip(gaps: Double) throws {
     var state = try makeState(columnWidths: [0.8, 0.5, 0.5], gaps: gaps)
     state.monitors[0].workspaces[0].columns = [
-      Column(window: WindowID(rawValue: 1), width: .fraction(0.8)),
-      Column(window: WindowID(rawValue: 2), width: .fraction(0.5)),
-      Column(window: WindowID(rawValue: 3), width: .fraction(0.5)),
+      Column(window: wid(1), width: .fraction(0.8)),
+      Column(window: wid(2), width: .fraction(0.5)),
+      Column(window: wid(3), width: .fraction(0.5)),
     ]
-    for id in [WindowID(rawValue: 2), WindowID(rawValue: 3)] {
-      state.windows[id]?.appID = "same.app"
-      state.windows[id]?.processID = 42
-    }
-    _ = focusWindow(WindowID(rawValue: 2), state: &state)
+    for id in [wid(2), wid(3)] { state.windows[id]?.appID = "same.app"; state.windows[id]?.processID = 42 }
+    _ = focusWindow(wid(2), state: &state)
     let originalOffset = focusedColumnLeftScrollOffset(
       workspace: state.monitors[0].workspaces[0], viewport: viewport,
-      windows: Array(state.windows.values), settings: state.layout
-    )
+      windows: Array(state.windows.values), settings: state.layout)
     state.monitors[0].workspaces[0].scrollOffset = originalOffset
     state.monitors[0].workspaces[0].targetScrollOffset = originalOffset
-    let originalFrames = computeLayout(
-      workspace: state.monitors[0].workspaces[0], viewport: viewport,
-      windows: Array(state.windows.values), settings: state.layout
-    )
-    for target in [3, 2, 3, 2] {
-      #expect(focusWindowFromPointer(
-        WindowID(rawValue: UInt64(target)), activeMonitorID: monitorID,
-        state: &state, viewports: [monitorID: viewport], maximumScrollAmount: 0
-      ) == monitorID)
+    let originalFrames = layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport)
+    for target: UInt64 in [3, 2, 3, 2] {
+      #expect(focusPointer(target, state: &state, maxScroll: 0) == monitorID)
       #expect(state.monitors[0].workspaces[0].targetScrollOffset == originalOffset)
-      state.monitors[0].workspaces[0].scrollOffset =
-        state.monitors[0].workspaces[0].targetScrollOffset
-      #expect(computeLayout(
-        workspace: state.monitors[0].workspaces[0], viewport: viewport,
-        windows: Array(state.windows.values), settings: state.layout
-      ) == originalFrames)
+      state.monitors[0].workspaces[0].scrollOffset = state.monitors[0].workspaces[0].targetScrollOffset
+      #expect(layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport) == originalFrames)
     }
   }
 
@@ -135,112 +65,52 @@ struct PointerFocusTests {
   func pointerFocusStillRejectsClippedContent() throws {
     var state = try makeState(columnWidths: [0.5, 0.51, 0.5], gaps: 0)
     state.monitors[0].workspaces[0].columns = [
-      Column(window: WindowID(rawValue: 1), width: .fraction(0.5)),
-      Column(window: WindowID(rawValue: 2), width: .fraction(0.51)),
-      Column(window: WindowID(rawValue: 3), width: .fraction(0.5)),
+      Column(window: wid(1), width: .fraction(0.5)),
+      Column(window: wid(2), width: .fraction(0.51)),
+      Column(window: wid(3), width: .fraction(0.5)),
     ]
-    #expect(pointerFocusMonitor(
-      WindowID(rawValue: 2), activeMonitorID: monitorID,
-      state: state, viewports: [monitorID: viewport], maximumScrollAmount: 0
-    ) == nil)
+    #expect(pointerFocusMonitor(wid(2), activeMonitorID: monitorID, state: state, viewports: vp, maximumScrollAmount: 0) == nil)
   }
 
   @Test
   func pointerFocusRejectsCenteringThatWouldMoveVisibleStrip() throws {
-    var state = try makeState(
-      columnWidths: [0.4, 0.4, 0.4],
-      centerFocusedColumn: .always
-    )
+    var state = try makeState(columnWidths: [0.4, 0.4, 0.4], centerFocusedColumn: .always)
     let original = state
-
-    let focusedMonitor = focusWindowFromPointer(
-      WindowID(rawValue: 2),
-      activeMonitorID: monitorID,
-      state: &state,
-      viewports: [monitorID: viewport],
-      maximumScrollAmount: 0
-    )
-
-    #expect(focusedMonitor == nil)
-    #expect(state == original)
+    #expect(focusPointer(2, state: &state, maxScroll: 0) == nil && state == original)
   }
 
   @Test
   func pointerFocusFromAnEdgeColumnCenteredWithEdgeSpaceFollowsTheScrollLimit() throws {
-    var state = try makeState(
-      columnWidths: [0.4, 0.4], gaps: 0, centerFocusedColumn: .always
-    )
+    var state = try makeState(columnWidths: [0.4, 0.4], gaps: 0, centerFocusedColumn: .always)
     #expect(state.monitors[0].workspaces[0].targetScrollOffset == -0.3)
     let original = state
-
-    // Centering the second column moves the strip from -0.3 to 0.1.
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 2), activeMonitorID: monitorID, state: &state,
-        viewports: [monitorID: viewport], maximumScrollAmount: 0.39
-      ) == nil
-    )
-    #expect(state == original)
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 2), activeMonitorID: monitorID, state: &state,
-        viewports: [monitorID: viewport], maximumScrollAmount: 0.4
-      ) == monitorID
-    )
+    #expect(focusPointer(2, state: &state, maxScroll: 0.39) == nil && state == original)
+    #expect(focusPointer(2, state: &state, maxScroll: 0.4) == monitorID)
   }
 
   @Test
   func modalBlocksPointerFocusBehindItButAllowsDescendants() throws {
     var state = try makeState(columnWidths: [0.3, 0.3, 0.3])
-    let ownerID = WindowID(rawValue: 1)
-    let modalID = WindowID(rawValue: 2)
-    let descendantID = WindowID(rawValue: 3)
-    state.windows[ownerID]?.appID = "app"
-    state.windows[modalID]?.appID = "app"
-    state.windows[modalID]?.isModal = true
-    state.windows[modalID]?.transientOwnerID = ownerID
-    state.windows[descendantID]?.appID = "app"
-    state.windows[descendantID]?.transientOwnerID = modalID
-
-    #expect(modalAllowsPointerFocus(ownerID, state: state) == false)
-    #expect(modalAllowsPointerFocus(modalID, state: state))
-    #expect(modalAllowsPointerFocus(descendantID, state: state))
+    for id in [wid(1), wid(2), wid(3)] { state.windows[id]?.appID = "app" }
+    state.windows[wid(2)]?.isModal = true
+    state.windows[wid(2)]?.transientOwnerID = wid(1)
+    state.windows[wid(3)]?.transientOwnerID = wid(2)
+    #expect(!modalAllowsPointerFocus(wid(1), state: state))
+    #expect(modalAllowsPointerFocus(wid(2), state: state) && modalAllowsPointerFocus(wid(3), state: state))
   }
 
   @Test
   func selectedNonmodalTransientHoldsPointerFocus() throws {
     var state = try makeState(columnWidths: [0.3, 0.3, 0.3])
-    let ownerID = WindowID(rawValue: 1)
-    let popupID = WindowID(rawValue: 2)
-    let otherWindowID = WindowID(rawValue: 3)
-    state.windows[ownerID]?.appID = "browser"
-    state.windows[popupID]?.appID = "browser"
-    state.windows[popupID]?.transientOwnerID = ownerID
-    state.windows[otherWindowID]?.appID = "other-app"
-    _ = focusWindow(popupID, state: &state)
-
-    #expect(state.selectedWindowID(on: monitorID) == popupID)
-    #expect(state.windows[popupID]?.transientOwnerID == ownerID)
-    #expect(state.location(containing: otherWindowID) != nil)
-    #expect(state.windows[popupID]?.isModal == false)
+    state.windows[wid(1)]?.appID = "browser"
+    state.windows[wid(2)]?.appID = "browser"
+    state.windows[wid(2)]?.transientOwnerID = wid(1)
+    state.windows[wid(3)]?.appID = "other-app"
+    _ = focusWindow(wid(2), state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(2) && state.windows[wid(2)]?.transientOwnerID == wid(1))
+    #expect(state.location(containing: wid(3)) != nil && state.windows[wid(2)]?.isModal == false)
     let original = state
-    #expect(
-      focusWindowFromPointer(
-        ownerID,
-        activeMonitorID: monitorID,
-        state: &state,
-        viewports: [monitorID: viewport]
-      ) == nil
-    )
-    #expect(
-      focusWindowFromPointer(
-        otherWindowID,
-        activeMonitorID: monitorID,
-        state: &state,
-        viewports: [monitorID: viewport]
-      ) == nil
-    )
-    #expect(state == original)
+    #expect(focusPointer(1, state: &state) == nil && focusPointer(3, state: &state) == nil && state == original)
   }
 
   @Test(arguments: [FloatingOrigin.automatic, .configured, .user], [
@@ -255,158 +125,72 @@ struct PointerFocusTests {
     ("AXWindow", "", "", false),
   ])
   func selectedOwnerlessFloatingWindowProtectsAutomaticPopup(
-    origin: FloatingOrigin,
-    metadata: (role: String, subrole: String, title: String, popup: Bool)
+    origin: FloatingOrigin, metadata: (role: String, subrole: String, title: String, popup: Bool)
   ) throws {
     var state = try makeState(columnWidths: [0.3, 0.3])
-    let ownerID = WindowID(rawValue: 1)
-    let otherWindowID = WindowID(rawValue: 2)
-    let popupID = WindowID(rawValue: 3)
-    let owner = try #require(state.windows[ownerID])
+    let owner = try #require(state.windows[wid(1)])
     try discoverWindow(
-      Window(
-        id: popupID,
-        appID: owner.appID,
-        title: metadata.title,
-        frame: Rect(x: 100, y: 100, width: 480, height: 632),
-        role: metadata.role,
-        subrole: metadata.subrole,
-        monitorID: monitorID,
-        floating: true,
-        floatingOrigin: origin
-      ),
-      decision: RuleDecision(),
-      state: &state
-    )
-    for targetID in [ownerID, otherWindowID] {
-      _ = focusWindow(popupID, state: &state)
+      testWindow(
+        3, appID: owner.appID, title: metadata.title, frame: Rect(x: 100, y: 100, width: 480, height: 632),
+        role: metadata.role, subrole: metadata.subrole, monitorID: monitorID, floating: true, floatingOrigin: origin),
+      decision: RuleDecision(), state: &state)
+    for target: UInt64 in [1, 2] {
+      _ = focusWindow(wid(3), state: &state)
       let original = state
-      #expect(focusWindowFromPointer(
-        targetID,
-        activeMonitorID: monitorID,
-        state: &state,
-        viewports: [monitorID: viewport]
-      ) == (origin == .automatic && metadata.popup ? nil : monitorID))
+      #expect(focusPointer(target, state: &state) == (origin == .automatic && metadata.popup ? nil : monitorID))
       if origin == .automatic && metadata.popup { #expect(state == original) }
     }
-
-    // An explicit click or keyboard command can still leave the popup.
-    _ = focusWindow(ownerID, state: &state)
-    #expect(focusWindowFromPointer(
-      otherWindowID,
-      activeMonitorID: monitorID,
-      state: &state,
-      viewports: [monitorID: viewport]
-    ) == monitorID)
+    _ = focusWindow(wid(1), state: &state)
+    #expect(focusPointer(2, state: &state) == monitorID)
   }
 
   @Test
-  func documentModalAllowsPointerFocusInAnUnrelatedDocument() throws {
-    var state = try makeState(columnWidths: [0.25, 0.25, 0.25, 0.25])
-    let ownerID = WindowID(rawValue: 1)
-    let modalID = WindowID(rawValue: 2)
-    let unrelatedDocumentID = WindowID(rawValue: 4)
-    for windowID in [ownerID, modalID, unrelatedDocumentID] {
-      state.windows[windowID]?.appID = "app"
-    }
-    state.windows[modalID]?.isModal = true
-    state.windows[modalID]?.transientOwnerID = ownerID
+  func modalBlockingScopesByDocumentProcessAndMonitor() throws {
+    var docState = try makeState(columnWidths: [0.25, 0.25, 0.25, 0.25])
+    for id in [wid(1), wid(2), wid(4)] { docState.windows[id]?.appID = "app" }
+    docState.windows[wid(2)]?.isModal = true
+    docState.windows[wid(2)]?.transientOwnerID = wid(1)
+    #expect(modalAllowsPointerFocus(wid(4), state: docState))
 
-    #expect(modalAllowsPointerFocus(unrelatedDocumentID, state: state))
-  }
+    var ownerless = try makeState(columnWidths: [0.5, 0.5])
+    ownerless.windows[wid(1)]?.appID = "app"
+    ownerless.windows[wid(1)]?.isModal = true
+    ownerless.windows[wid(2)]?.appID = "app"
+    #expect(!modalAllowsPointerFocus(wid(2), state: ownerless) && modalAllowsPointerFocus(wid(1), state: ownerless))
 
-  @Test
-  func ownerlessModalStillBlocksTheRestOfItsApplication() throws {
-    var state = try makeState(columnWidths: [0.5, 0.5])
-    let modalID = WindowID(rawValue: 1)
-    let documentID = WindowID(rawValue: 2)
-    state.windows[modalID]?.appID = "app"
-    state.windows[modalID]?.isModal = true
-    state.windows[documentID]?.appID = "app"
+    var otherPID = ownerless
+    otherPID.windows[wid(1)]?.processID = 100
+    otherPID.windows[wid(2)]?.processID = 200
+    #expect(modalAllowsPointerFocus(wid(2), state: otherPID))
 
-    #expect(modalAllowsPointerFocus(documentID, state: state) == false)
-    #expect(modalAllowsPointerFocus(modalID, state: state))
-  }
-
-  @Test
-  func ownerlessModalDoesNotBlockAnotherInstanceOfTheSameApplication() throws {
-    var state = try makeState(columnWidths: [0.5, 0.5])
-    let modalID = WindowID(rawValue: 1)
-    let documentID = WindowID(rawValue: 2)
-    state.windows[modalID]?.appID = "app"
-    state.windows[modalID]?.processID = 100
-    state.windows[modalID]?.isModal = true
-    state.windows[documentID]?.appID = "app"
-    state.windows[documentID]?.processID = 200
-
-    #expect(modalAllowsPointerFocus(documentID, state: state))
-  }
-
-  @Test
-  func ownerlessModalBlocksItsApplicationAcrossMonitors() throws {
-    var state = try makeState(columnWidths: [0.5, 0.5])
-    let modalID = WindowID(rawValue: 1)
-    let documentID = WindowID(rawValue: 2)
-    let otherMonitorID = MonitorID(rawValue: 2)
-    state.windows[modalID]?.appID = "app"
-    state.windows[modalID]?.isModal = true
-    state.windows[documentID]?.appID = "app"
-    state.monitors[0].workspaces[0].columns.removeLast()
-    state.attachMonitor(otherMonitorID)
-    state.monitors[1].workspaces[0].columns = [
-      Column(window: documentID, width: .fraction(0.5))
-    ]
-    state.windows[documentID]?.monitorID = otherMonitorID
-
-    #expect(modalAllowsPointerFocus(documentID, state: state) == false)
+    var acrossMonitors = ownerless
+    acrossMonitors.monitors[0].workspaces[0].columns.removeLast()
+    acrossMonitors.attachMonitor(mid(2))
+    acrossMonitors.monitors[1].workspaces[0].columns = [Column(window: wid(2), width: .fraction(0.5))]
+    acrossMonitors.windows[wid(2)]?.monitorID = mid(2)
+    #expect(!modalAllowsPointerFocus(wid(2), state: acrossMonitors))
   }
 
   @Test
   func pointerFocusFromTransitOverDocumentKeepsFocusedModal() throws {
     var state = try makeState(columnWidths: [0.5, 0.5])
-    let documentID = WindowID(rawValue: 1)
-    let modalID = WindowID(rawValue: 2)
-    state.windows[documentID]?.appID = "editor"
-    state.windows[modalID]?.appID = "com.apple.finder"
-    state.windows[modalID]?.isModal = true
-    _ = focusWindow(modalID, state: &state)
-    #expect(state.selectedWindowID(on: monitorID) == modalID)
-    #expect(modalAllowsPointerFocus(documentID, state: state) == false)
-    #expect(modalAllowsPointerFocus(modalID, state: state))
+    state.windows[wid(1)]?.appID = "editor"
+    state.windows[wid(2)]?.appID = "com.apple.finder"
+    state.windows[wid(2)]?.isModal = true
+    _ = focusWindow(wid(2), state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(2))
+    #expect(!modalAllowsPointerFocus(wid(1), state: state) && modalAllowsPointerFocus(wid(2), state: state))
     let original = state
-
-    #expect(
-      focusWindowFromPointer(
-        documentID,
-        activeMonitorID: monitorID,
-        state: &state,
-        viewports: [monitorID: viewport],
-        maximumScrollAmount: 0
-      ) == nil
-    )
-    #expect(state == original)
+    #expect(focusPointer(1, state: &state, maxScroll: 0) == nil && state == original)
   }
 
   @Test
   func alreadySelectedPointerTargetCanRestoreNativeFocus() throws {
     var state = try makeState(columnWidths: [0.4, 0.4])
     let original = state
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 1), activeMonitorID: monitorID, state: &state,
-        viewports: [monitorID: viewport]
-      ) == nil,
-      "repeated pointer focus does nothing")
-
-    let focusedMonitor = focusWindowFromPointer(
-      WindowID(rawValue: 1),
-      activeMonitorID: monitorID,
-      state: &state,
-      viewports: [monitorID: viewport],
-      acceptsAlreadySelectedWindow: true
-    )
-
-    #expect(focusedMonitor == monitorID)
+    #expect(focusPointer(1, state: &state) == nil, "repeated pointer focus does nothing")
+    #expect(focusWindowFromPointer(
+      wid(1), activeMonitorID: monitorID, state: &state, viewports: vp, acceptsAlreadySelectedWindow: true) == monitorID)
     #expect(state == original)
   }
 
@@ -414,108 +198,32 @@ struct PointerFocusTests {
   func pointerFocusHonorsViewportFractionScrollLimit() throws {
     let original = try makeState(columnWidths: [0.5, 0.5, 0.5])
     var unrestricted = original
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 3),
-        activeMonitorID: monitorID,
-        state: &unrestricted,
-        viewports: [monitorID: viewport]
-      ) == monitorID
-    )
-    #expect(unrestricted.selectedWindowID(on: monitorID) == WindowID(rawValue: 3))
-    #expect(
-      unrestricted.monitors[0].workspaces[0].targetScrollOffset
-        > original.monitors[0].workspaces[0].targetScrollOffset
-    )
-    let requiredAmount =
-      abs(
-        unrestricted.monitors[0].workspaces[0].targetScrollOffset
-          - original.monitors[0].workspaces[0].targetScrollOffset
-      )
-
+    #expect(focusPointer(3, state: &unrestricted) == monitorID)
+    #expect(unrestricted.selectedWindowID(on: monitorID) == wid(3))
+    #expect(unrestricted.monitors[0].workspaces[0].targetScrollOffset > original.monitors[0].workspaces[0].targetScrollOffset)
+    let required = abs(
+      unrestricted.monitors[0].workspaces[0].targetScrollOffset - original.monitors[0].workspaces[0].targetScrollOffset)
     var rejected = original
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 3),
-        activeMonitorID: monitorID,
-        state: &rejected,
-        viewports: [monitorID: viewport],
-        maximumScrollAmount: requiredAmount / 2
-      ) == nil
-    )
-    #expect(rejected == original)
-
+    #expect(focusPointer(3, state: &rejected, maxScroll: required / 2) == nil && rejected == original)
     var accepted = original
-    #expect(
-      focusWindowFromPointer(
-        WindowID(rawValue: 3),
-        activeMonitorID: monitorID,
-        state: &accepted,
-        viewports: [monitorID: viewport],
-        maximumScrollAmount: requiredAmount
-      ) == monitorID
-    )
+    #expect(focusPointer(3, state: &accepted, maxScroll: required) == monitorID)
   }
 
   @Test
   func displayChangeRequeueKeepsPointerInputGuard() {
-    #expect(
-      pointerDisplacedFocusInputTimestamp(
-        commandInputTimestamp: 12,
-        pointerInputTimestamp: 18
-      ) == 18
-    )
-    #expect(
-      pointerDisplacedFocusInputTimestamp(
-        commandInputTimestamp: 18,
-        pointerInputTimestamp: 12
-      ) == 18
-    )
+    #expect(pointerDisplacedFocusInputTimestamp(commandInputTimestamp: 12, pointerInputTimestamp: 18) == 18)
+    #expect(pointerDisplacedFocusInputTimestamp(commandInputTimestamp: 18, pointerInputTimestamp: 12) == 18)
   }
 
-  struct PointerFocusRetryCase: CustomTestStringConvertible, Sendable {
-    let name: String
-    var windowUnderPointerID = WindowID(rawValue: 42)
-    var currentGeneration: UInt64 = 4
-    var latestUserInputTimestamp = 12.0
-    let isCurrent: Bool
-
-    var testDescription: String { name }
-  }
-
-  static let pointerFocusRetryCases = [
-    PointerFocusRetryCase(
-      name: "same window without newer input is current",
-      isCurrent: true
-    ),
-    PointerFocusRetryCase(
-      name: "different window under pointer is not current",
-      windowUnderPointerID: WindowID(rawValue: 43),
-      isCurrent: false
-    ),
-    PointerFocusRetryCase(
-      name: "newer general input is not current",
-      latestUserInputTimestamp: 13,
-      isCurrent: false
-    ),
-    PointerFocusRetryCase(
-      name: "newer pointer transition is not current",
-      currentGeneration: 5,
-      isCurrent: false
-    ),
-  ]
-
-  @Test(arguments: pointerFocusRetryCases)
-  func pendingPointerFocusRequiresSameWindowAndNoNewerInput(_ scenario: PointerFocusRetryCase) {
-    #expect(
-      pointerFocusRetryIsCurrent(
-        pendingWindowID: WindowID(rawValue: 42),
-        windowUnderPointerID: scenario.windowUnderPointerID,
-        requestGeneration: 4,
-        currentGeneration: scenario.currentGeneration,
-        pointerTimestamp: 12,
-        latestUserInputTimestamp: scenario.latestUserInputTimestamp
-      ) == scenario.isCurrent)
+  @Test(arguments: [
+    (42, 4, 12.0, true), (43, 4, 12.0, false), (42, 4, 13.0, false), (42, 5, 12.0, false),
+  ] as [(UInt64, UInt64, Double, Bool)])
+  func pendingPointerFocusRequiresSameWindowAndNoNewerInput(
+    underPointer: UInt64, currentGen: UInt64, latestInput: Double, expected: Bool
+  ) {
+    #expect(pointerFocusRetryIsCurrent(
+      pendingWindowID: wid(42), windowUnderPointerID: wid(underPointer), requestGeneration: 4,
+      currentGeneration: currentGen, pointerTimestamp: 12, latestUserInputTimestamp: latestInput) == expected)
   }
 
   @Test
@@ -531,10 +239,8 @@ struct PointerFocusTests {
   func pointerFocusIntentYieldsOnlyToNewerInputOrTransition() {
     #expect(!pointerFocusRequestIsCurrent(requestGeneration: 4, currentGeneration: 5, pointerTimestamp: 12,
       latestUserInputTimestamp: 12), "a newer pointer transition invalidates without general input")
-    #expect(!pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 10,
-      latestPointerMotionTimestamp: 13))
-    #expect(pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 10,
-      latestPointerMotionTimestamp: 12))
+    #expect(!pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 10, latestPointerMotionTimestamp: 13))
+    #expect(pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 10, latestPointerMotionTimestamp: 12))
     #expect(pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 12))
     #expect(!pointerFocusIntentIsCurrent(pointerTimestamp: 12, latestUserInputTimestamp: 13))
     #expect(cancelledPointerFocusShouldRearm(pointerTimestamp: 12, latestUserInputTimestamp: 12))
@@ -543,105 +249,36 @@ struct PointerFocusTests {
   }
 
   @Test
-  func commandFocusRefreshesPendingOrSubmittedPreservedTarget() {
-    let windowID = WindowID(rawValue: 42)
-
-    #expect(
-      commandFocusIsPreserved(
-        pendingWindowID: windowID,
-        submittedWindowID: nil,
-        selectedWindowID: windowID
-      )
-    )
-    #expect(
-      commandFocusIsPreserved(
-        pendingWindowID: nil,
-        submittedWindowID: windowID,
-        selectedWindowID: windowID
-      )
-    )
-    #expect(
-      commandFocusIsPreserved(
-        pendingWindowID: WindowID(rawValue: 43),
-        submittedWindowID: nil,
-        selectedWindowID: windowID
-      ) == false)
-    #expect(
-      commandFocusIsPreserved(
-        pendingWindowID: nil,
-        submittedWindowID: WindowID(rawValue: 43),
-        selectedWindowID: windowID
-      ) == false)
-    #expect(
-      commandFocusIsPreserved(
-        pendingWindowID: nil,
-        submittedWindowID: nil,
-        selectedWindowID: windowID
-      ) == false)
-  }
-
-  @Test
-  func pointerFocusRetryIsBoundedAndRequiresCurrentIntent() {
-    #expect(
-      nextPointerFocusRetryCount(
-        currentRetryCount: 0,
-        maximumRetryCount: 1,
-        intentCurrent: true
-      ) == 1
-    )
-    #expect(
-      nextPointerFocusRetryCount(
-        currentRetryCount: 1,
-        maximumRetryCount: 1,
-        intentCurrent: true
-      ) == nil
-    )
-    #expect(
-      nextPointerFocusRetryCount(
-        currentRetryCount: 0,
-        maximumRetryCount: 1,
-        intentCurrent: false
-      ) == nil
-    )
-  }
-
-  @Test
-  func pointerReadinessIsMonitorWide() {
-    let other = MonitorID(rawValue: 2)
+  func commandFocusPreservationRetriesAndMonitorReadiness() {
+    for (pending, submitted, expected) in [
+      (wid(42), nil, true), (nil, wid(42), true), (wid(43), nil, false), (nil, wid(43), false), (nil, nil, false),
+    ] as [(WindowID?, WindowID?, Bool)] {
+      #expect(commandFocusIsPreserved(pendingWindowID: pending, submittedWindowID: submitted, selectedWindowID: wid(42)) == expected)
+    }
+    #expect(nextPointerFocusRetryCount(currentRetryCount: 0, maximumRetryCount: 1, intentCurrent: true) == 1)
+    #expect(nextPointerFocusRetryCount(currentRetryCount: 1, maximumRetryCount: 1, intentCurrent: true) == nil)
+    #expect(nextPointerFocusRetryCount(currentRetryCount: 0, maximumRetryCount: 1, intentCurrent: false) == nil)
     #expect(!focusMonitorIsReady(targetMonitorID: monitorID, pendingFrameMonitorIDs: [monitorID]))
-    #expect(focusMonitorIsReady(targetMonitorID: monitorID, pendingFrameMonitorIDs: [other]))
+    #expect(focusMonitorIsReady(targetMonitorID: monitorID, pendingFrameMonitorIDs: [mid(2)]))
+  }
+
+  private func focusPointer(_ rawID: UInt64, state: inout RuntimeState, maxScroll: Double? = nil) -> MonitorID? {
+    focusWindowFromPointer(wid(rawID), activeMonitorID: monitorID, state: &state, viewports: vp, maximumScrollAmount: maxScroll)
   }
 
   private func makeState(
-    columnWidths: [Double],
-    gaps: Double = 8,
-    centerFocusedColumn: CenterFocusedColumn = .never
+    columnWidths: [Double], gaps: Double = 8, centerFocusedColumn: CenterFocusedColumn = .never
   ) throws -> RuntimeState {
-    let config = Config(
-      layout: LayoutConfig(centerFocusedColumn: centerFocusedColumn, gaps: gaps)
-    )
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitorID)
+    let config = Config(layout: LayoutConfig(centerFocusedColumn: centerFocusedColumn, gaps: gaps))
+    var state = makeSingleMonitorState(monitorID, config: config)
     for (index, width) in columnWidths.enumerated() {
-      let id = WindowID(rawValue: UInt64(index + 1))
       try discoverWindow(
-        Window(
-          id: id,
-          appID: "app-\(index + 1)",
-          title: "Window \(index + 1)",
-          frame: viewport,
-          monitorID: monitorID
-        ),
-        decision: RuleDecision(),
-        state: &state
-      )
+        testWindow(UInt64(index + 1), appID: "app-\(index + 1)", frame: viewport, monitorID: monitorID),
+        decision: RuleDecision(), state: &state)
       state.monitors[0].workspaces[0].columns[index].width = .fraction(width)
     }
-    _ = focusWindow(WindowID(rawValue: 1), state: &state)
-    synchronizeScrollOffsets(
-      state: &state,
-      viewports: [monitorID: viewport]
-    )
+    _ = focusWindow(wid(1), state: &state)
+    synchronizeScrollOffsets(state: &state, viewports: vp)
     return state
   }
 }

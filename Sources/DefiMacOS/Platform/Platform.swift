@@ -54,6 +54,90 @@ struct CGWindowInventory: Sendable {
   }
 }
 
+func cgWindowInfoList(
+  options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements],
+  relativeTo windowID: CGWindowID = kCGNullWindowID
+) -> [NSDictionary]? {
+  // NSDictionary rows: bridging every entry to [String: Any] costs more than the copy.
+  CGWindowListCopyWindowInfo(options, windowID) as? [NSDictionary]
+}
+
+func cgWindowDescriptions(_ windowIDs: [CGWindowID]) -> [NSDictionary]? {
+  guard !windowIDs.isEmpty else { return [] }
+  // Raw window numbers, not boxed objects: bridging `as CFArray` matches no window.
+  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
+  return pointers.withUnsafeBufferPointer { buffer in
+    guard let baseAddress = buffer.baseAddress,
+      let array = CFArrayCreate(
+        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
+      )
+    else { return nil }
+    return CGWindowListCreateDescriptionFromArray(array) as? [NSDictionary]
+  }
+}
+
+extension NSDictionary {
+  var cgWindowID: CGWindowID? { (self[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+  var cgWindowNumber: WindowID? { (self[kCGWindowNumber as String] as? NSNumber).map { WindowID(rawValue: $0.uint64Value) } }
+  var cgWindowOwnerPID: pid_t? { (self[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value }
+  var cgWindowLayer: Int? { (self[kCGWindowLayer as String] as? NSNumber)?.intValue }
+  var cgWindowAlpha: Double { (self[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 }
+  var cgWindowIsOnscreen: Bool { (self[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false }
+  var cgWindowBounds: CGRect? {
+    (self[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
+  }
+  var cgWindowRect: Rect? {
+    cgWindowBounds.map { Rect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
+  }
+}
+
+func srgbCGColor(argb: UInt32, alpha: CGFloat? = nil) -> CGColor {
+  CGColor(
+    srgbRed: CGFloat((argb >> 16) & 0xff) / 255,
+    green: CGFloat((argb >> 8) & 0xff) / 255,
+    blue: CGFloat(argb & 0xff) / 255,
+    alpha: alpha ?? CGFloat((argb >> 24) & 0xff) / 255
+  )
+}
+
+func srgbNSColor(argb: UInt32, alpha: CGFloat? = nil) -> NSColor {
+  NSColor(
+    srgbRed: CGFloat((argb >> 16) & 0xff) / 255,
+    green: CGFloat((argb >> 8) & 0xff) / 255,
+    blue: CGFloat(argb & 0xff) / 255,
+    alpha: alpha ?? CGFloat((argb >> 24) & 0xff) / 255
+  )
+}
+
+func copyAXAttribute(_ element: AXUIElement, name: String) -> CFTypeRef? {
+  var value: CFTypeRef?
+  return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+@MainActor
+func makeOverlayPanel(
+  frame: CGRect = .zero,
+  styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel],
+  level: NSWindow.Level = .normal,
+  ignoresMouseEvents: Bool = true,
+  sharingType: NSWindow.SharingType = .readOnly,
+  collectionBehavior: NSWindow.CollectionBehavior = [.ignoresCycle, .stationary, .transient]
+) -> NSPanel {
+  let panel = NSPanel(contentRect: frame, styleMask: styleMask, backing: .buffered, defer: false)
+  panel.isOpaque = false
+  panel.backgroundColor = .clear
+  panel.hasShadow = false
+  panel.ignoresMouseEvents = ignoresMouseEvents
+  panel.level = level
+  panel.sharingType = sharingType
+  panel.collectionBehavior = collectionBehavior
+  panel.animationBehavior = .none
+  panel.hidesOnDeactivate = false
+  panel.isReleasedWhenClosed = false
+  panel.isExcludedFromWindowsMenu = true
+  return panel
+}
+
 func copyCGWindows(
   options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
 ) -> [CGWindowRecord] {
@@ -63,31 +147,11 @@ func copyCGWindows(
 func copyCGWindowsIfAvailable(
   options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
 ) -> [CGWindowRecord]? {
-  guard
-    let info = CGWindowListCopyWindowInfo(
-      options,
-      kCGNullWindowID
-    ) as? [NSDictionary]
-  else {
-    return nil
-  }
-  // NSDictionary rows: bridging every entry to [String: Any] cost more than the copy.
-  return info.compactMap(cgWindowRecord)
+  cgWindowInfoList(options: options)?.compactMap(cgWindowRecord)
 }
 
 func copyCGWindowsByID(_ windowIDs: [CGWindowID]) -> [CGWindowRecord]? {
-  guard !windowIDs.isEmpty else { return [] }
-  let pointers = windowIDs.map { UnsafeRawPointer(bitPattern: Int($0)) }
-  let raw: CFArray? = pointers.withUnsafeBufferPointer { buffer in
-    guard let baseAddress = buffer.baseAddress,
-      let array = CFArrayCreate(
-        nil, UnsafeMutablePointer(mutating: baseAddress), buffer.count, nil
-      )
-    else { return nil }
-    return CGWindowListCreateDescriptionFromArray(array)
-  }
-  guard let info = raw as? [NSDictionary] else { return nil }
-  return info.compactMap(cgWindowRecord)
+  cgWindowDescriptions(windowIDs)?.compactMap(cgWindowRecord)
 }
 
 /// Fetches onscreen windows (fast) plus any known offscreen/fullscreen windows by ID,
@@ -117,9 +181,10 @@ func copyOnScreenAndKnownCGWindows(
   guard !missingIDs.isEmpty else { return records }
   // A description read costs with the number of IDs; one full copy stays cheaper than many.
   guard missingIDs.count <= 64 else { return copyCGWindowsIfAvailable() }
-  if let extra = copyCGWindowsByID(missingIDs) {
-    records.append(contentsOf: extra)
+  guard let extra = copyCGWindowsByID(missingIDs) else {
+    return copyCGWindowsIfAvailable()
   }
+  records.append(contentsOf: extra)
   return records
 }
 
@@ -136,28 +201,19 @@ func cgInventoryNeedsFullCopy(
 }
 
 func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {
-  guard let layer = item[kCGWindowLayer as String] as? NSNumber,
-      let number = item[kCGWindowNumber as String] as? NSNumber,
-      let ownerPID = item[kCGWindowOwnerPID as String] as? NSNumber,
-      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-      let cgRect = CGRect(dictionaryRepresentation: bounds)
-  else {
-    return nil
-  }
+  guard let layer = item.cgWindowLayer,
+    let id = item.cgWindowID,
+    let ownerPID = item.cgWindowOwnerPID,
+    let frame = item.cgWindowRect
+  else { return nil }
   return CGWindowRecord(
-    id: number.uint32Value,
-    processID: ownerPID.int32Value,
+    id: id,
+    processID: ownerPID,
     ownerName: item[kCGWindowOwnerName as String] as? String ?? "",
-    layer: layer.intValue,
+    layer: layer,
     title: item[kCGWindowName as String] as? String ?? "",
-    frame: Rect(
-      x: cgRect.minX,
-      y: cgRect.minY,
-      width: cgRect.width,
-      height: cgRect.height
-    ),
-    isOnscreen: (item[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue
-      ?? false,
+    frame: frame,
+    isOnscreen: item.cgWindowIsOnscreen,
     memoryUsage: (item[kCGWindowMemoryUsage as String] as? NSNumber)?.intValue,
     alpha: (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
   )
@@ -260,6 +316,111 @@ package func nativeFullscreenWindowIDs(
   return result
 }
 
+/// Binds each active HTML5 fullscreen companion window to its originating host browser window,
+/// preserving existing bindings so focusing another window of the same browser (or returning an
+/// unrelated native-fullscreen window of that browser) never moves or blocks the wrong window.
+func resolvedCompanionFullscreenHosts(
+  activeCompanionIDs: Set<WindowID>,
+  previous: [WindowID: WindowID],
+  cgWindows: [CGWindowRecord],
+  windows: [Window],
+  lastFocusedWindowByProcess: [pid_t: WindowID]
+) -> [WindowID: WindowID] {
+  guard !activeCompanionIDs.isEmpty else { return [:] }
+  let liveWindowIDs = Set(windows.map(\.id))
+  var result: [WindowID: WindowID] = [:]
+  for (companionID, hostID) in previous
+  where activeCompanionIDs.contains(companionID) && liveWindowIDs.contains(hostID) {
+    result[companionID] = hostID
+  }
+  let processByCGID = Dictionary(
+    cgWindows.map { (WindowID(rawValue: UInt64($0.id)), $0.processID) },
+    uniquingKeysWith: { first, _ in first }
+  )
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  for companionID in activeCompanionIDs where result[companionID] == nil {
+    guard let processID = processByCGID[companionID] else { continue }
+    let processWindows = windowsByProcess[processID] ?? []
+    if let focusedID = lastFocusedWindowByProcess[processID], liveWindowIDs.contains(focusedID) {
+      result[companionID] = focusedID
+    } else if processWindows.count == 1 {
+      result[companionID] = processWindows[0].id
+    }
+  }
+  return result
+}
+
+/// Untitled fullscreen companion windows (such as WebKit's `WKFullScreenWindow` for HTML5 video)
+/// spawned directly in native fullscreen while their process already owns another managed window.
+func elementFullscreenCompanionWindowIDs(
+  windows: [Window],
+  previousWindowIDs: Set<WindowID>,
+  lastFocusedWindowByProcess: [pid_t: WindowID],
+  monitors: [MonitorSnapshot],
+  fullscreenSpaceWindowIDs: Set<WindowID> = []
+) -> Set<WindowID> {
+  // On startup or restart every window is unseen; do not drop ordinary untitled fullscreen windows.
+  guard !previousWindowIDs.isEmpty else { return [] }
+  let physicalFrames = monitors.map(\.physicalFrame)
+  let windowsByProcess = Dictionary(grouping: windows) { $0.processID ?? -1 }
+  return Set(windows.compactMap { window in
+    guard !previousWindowIDs.contains(window.id),
+      window.title.isEmpty,
+      let processID = window.processID
+    else { return nil }
+    let hasSibling = (windowsByProcess[processID]?.contains { $0.id != window.id } ?? false)
+      || lastFocusedWindowByProcess[processID].map { $0 != window.id } == true
+    guard hasSibling else { return nil }
+    let matchesFullscreen = fullscreenSpaceWindowIDs.contains(window.id)
+      || physicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+    return matchesFullscreen ? window.id : nil
+  })
+}
+
+/// Processes and window IDs for untitled full-display layer-0 windows inside a native fullscreen
+/// Space (such as WebKit's `WKFullScreenWindow` for HTML5 video while the host browser window stays
+/// visible on the desktop Space showing "Click to Exit Full Screen").
+func elementFullscreenCompanions(
+  cgWindows: [CGWindowRecord],
+  monitors: [MonitorSnapshot],
+  spaceObserver: SkyLightSpaceObserver = .live
+) -> (processIDs: Set<pid_t>, windowIDs: Set<WindowID>) {
+  let physicalFrames = monitors.map(\.physicalFrame)
+  guard !physicalFrames.isEmpty else { return ([], []) }
+  let candidates = cgWindows.filter { record in
+    record.layer == 0 && record.title.isEmpty
+      && physicalFrames.contains { fullscreenFrameMatches(record.frame, $0) }
+  }
+  guard !candidates.isEmpty else { return ([], []) }
+  let candidateIDs = Set(candidates.map { WindowID(rawValue: UInt64($0.id)) })
+  let inFullscreenSpace: Set<WindowID>
+  if let spaceWindows = spaceObserver.fullscreenWindowIDs(among: candidateIDs) {
+    inFullscreenSpace = spaceWindows
+  } else {
+    // Public fallback when SkyLight Space metadata is unavailable: an off-Space untitled
+    // full-display layer-0 window whose process also owns another layer-0 window.
+    let processesWithSiblingWindow = Set(
+      cgWindows
+        .filter { $0.layer == 0 && !candidateIDs.contains(WindowID(rawValue: UInt64($0.id))) }
+        .map(\.processID)
+    )
+    inFullscreenSpace = Set(
+      candidates
+        .filter { !$0.isOnscreen && processesWithSiblingWindow.contains($0.processID) }
+        .map { WindowID(rawValue: UInt64($0.id)) }
+    )
+  }
+  var processIDs: Set<pid_t> = []
+  var windowIDs: Set<WindowID> = []
+  for record in candidates {
+    let windowID = WindowID(rawValue: UInt64(record.id))
+    guard inFullscreenSpace.contains(windowID) else { continue }
+    processIDs.insert(record.processID)
+    windowIDs.insert(windowID)
+  }
+  return (processIDs, windowIDs)
+}
+
 func nativeFullscreenProcessIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]
@@ -323,11 +484,13 @@ func retainedNativeFullscreenProcessIDsByWindowID(
   observedProcessIDs: [WindowID: pid_t],
   fullscreenProcessIDs: Set<pid_t>,
   fullscreenSurfaceProcessIDs: [WindowID: pid_t] = [:],
+  confirmedFullscreenWindowIDs: Set<WindowID> = [],
   explicitlyRemovedWindowIDs: Set<WindowID>
 ) -> [WindowID: pid_t] {
   let detectedProcessIDs = Set(detectedWindowIDs.compactMap { observedProcessIDs[$0] })
   var retained = previous.filter {
     !detectedProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value
+      || confirmedFullscreenWindowIDs.contains($0.key)
   }
   for windowID in detectedWindowIDs {
     if let processID = observedProcessIDs[windowID] {
@@ -337,7 +500,9 @@ func retainedNativeFullscreenProcessIDsByWindowID(
   // The window's own surface still covering a display holds it even while another
   // window of its app shows on the desktop.
   return retained.filter {
-    (fullscreenProcessIDs.contains($0.value) || fullscreenSurfaceProcessIDs[$0.key] == $0.value)
+    (fullscreenProcessIDs.contains($0.value)
+      || fullscreenSurfaceProcessIDs[$0.key] == $0.value
+      || confirmedFullscreenWindowIDs.contains($0.key))
       && !explicitlyRemovedWindowIDs.contains($0.key)
   }
 }
@@ -397,37 +562,40 @@ private func fullscreenSurfaceGroupMatches(
   _ physicalFrame: Rect,
   tolerance: Double = 2
 ) -> Bool {
-  let fullWidthSurfaces = surfaces.filter { surface in
-    abs(surface.frame.x - physicalFrame.x) <= tolerance
+  let hasOnscreenSurface = surfaces.contains(where: \.isOnscreen)
+  if surfaces.contains(where: {
+    fullscreenFrameMatches($0.frame, physicalFrame, tolerance: tolerance)
+      && ($0.isOnscreen || !hasOnscreenSurface)
+  }) {
+    return true
+  }
+
+  // Split-surface fullscreen (menu bar visible) only matches onscreen surfaces: apps also own
+  // offscreen menu-bar strips that would otherwise combine with an edge-to-edge tiled window.
+  // Offscreen split-surface fullscreen on a hidden Space relies on SkyLight Space metadata.
+  let onscreenFullWidthSurfaces = surfaces.filter { surface in
+    surface.isOnscreen
+      && abs(surface.frame.x - physicalFrame.x) <= tolerance
       && abs(surface.frame.width - physicalFrame.width) <= tolerance
       && surface.frame.y >= physicalFrame.y - tolerance
       && surface.frame.y + surface.frame.height
         <= physicalFrame.y + physicalFrame.height + tolerance
   }
   guard
-    fullWidthSurfaces.contains(where: {
+    onscreenFullWidthSurfaces.contains(where: {
       $0.frame.height >= physicalFrame.height * 0.8
     })
   else { return false }
 
   var coveredThrough = physicalFrame.y
-  for surface in fullWidthSurfaces.sorted(by: { $0.frame.y < $1.frame.y }) {
+  for surface in onscreenFullWidthSurfaces.sorted(by: { $0.frame.y < $1.frame.y }) {
     guard surface.frame.y <= coveredThrough + tolerance else { break }
     coveredThrough = max(
       coveredThrough,
       surface.frame.y + surface.frame.height
     )
   }
-  guard coveredThrough >= physicalFrame.y + physicalFrame.height - tolerance
-  else { return false }
-  if fullWidthSurfaces.contains(where: {
-    $0.isOnscreen
-      && ($0.title.isEmpty
-        || fullscreenFrameMatches($0.frame, physicalFrame))
-  }) {
-    return true
-  }
-  return !surfaces.contains(where: \.isOnscreen)
+  return coveredThrough >= physicalFrame.y + physicalFrame.height - tolerance
 }
 
 func fullscreenFrameMatches(
@@ -502,14 +670,11 @@ func topologyWindowsRequiringCoverage(
   observed: [AXUIElement],
   applicationWindows: [AXUIElement]
 ) -> [AXUIElement] {
-  var required = requested.filter { candidate in
-    applicationWindows.contains(where: { CFEqual($0, candidate) })
-  }
+  let windows = Set(applicationWindows), observed = Set(observed)
+  var required = requested.filter { windows.contains($0) }
+  var requiredSet = Set(required)
   for candidate in previouslyRequired
-  where applicationWindows.contains(where: { CFEqual($0, candidate) })
-    && !observed.contains(where: { CFEqual($0, candidate) })
-    && !required.contains(where: { CFEqual($0, candidate) })
-  {
+  where windows.contains(candidate) && !observed.contains(candidate) && requiredSet.insert(candidate).inserted {
     required.append(candidate)
   }
   return required
@@ -520,41 +685,26 @@ func frameWindowsRequiringCoverage(
   transientGeometry: [AXUIElement],
   applicationWindows: [AXUIElement]
 ) -> [AXUIElement] {
-  var required = requested.filter { candidate in
-    applicationWindows.contains(where: { CFEqual($0, candidate) })
-  }
-  for candidate in transientGeometry
-  where applicationWindows.contains(where: { CFEqual($0, candidate) })
-    && !required.contains(where: { CFEqual($0, candidate) })
-  {
+  let windows = Set(applicationWindows)
+  var required = requested.filter { windows.contains($0) }
+  var requiredSet = Set(required)
+  for candidate in transientGeometry where windows.contains(candidate) && requiredSet.insert(candidate).inserted {
     required.append(candidate)
   }
   return required
 }
 
 func windowStackEntries(_ info: [NSDictionary]) -> [WindowStackEntry] {
-  info.compactMap { item -> WindowStackEntry? in
-    guard
-      let layer = item[kCGWindowLayer as String] as? NSNumber,
-      let processID = item[kCGWindowOwnerPID as String] as? NSNumber,
-      let number = item[kCGWindowNumber as String] as? NSNumber,
-      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-      let cgRect = CGRect(dictionaryRepresentation: bounds)
-    else {
-      return nil
-    }
-    return WindowStackEntry(
-      windowID: WindowID(rawValue: number.uint64Value),
-      processID: processID.int32Value,
-      layer: layer.intValue,
-      frame: Rect(x: cgRect.minX, y: cgRect.minY, width: cgRect.width, height: cgRect.height)
-    )
+  info.compactMap { item in
+    guard let layer = item.cgWindowLayer, let processID = item.cgWindowOwnerPID,
+      let windowID = item.cgWindowNumber, let frame = item.cgWindowRect
+    else { return nil }
+    return WindowStackEntry(windowID: windowID, processID: processID, layer: layer, frame: frame)
   }
 }
 
 func copyOnScreenWindowStackEntries() -> [WindowStackEntry] {
-  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-  return windowStackEntries(info as? [NSDictionary] ?? [])
+  windowStackEntries(cgWindowInfoList() ?? [])
 }
 
 func copyWindowBorderStacking(
@@ -563,27 +713,20 @@ func copyWindowBorderStacking(
   targetFrame: Rect?,
   monitorFrames: [Rect],
   knownWindowIDs: Set<WindowID>,
+  hiddenWindowIDs: Set<WindowID> = [],
   onScreen: [WindowStackEntry]? = nil
 ) -> WindowBorderStacking {
-  let canQueryAboveTarget = targetWindowID != nil
-    && targetProcessID != nil
-    && targetFrame != nil
+  let canQueryAboveTarget = targetWindowID != nil && targetProcessID != nil && targetFrame != nil
   // A list already read front to back holds the windows above the target: no second read.
   let above = canQueryAboveTarget
     ? onScreen.flatMap { list in list.firstIndex { $0.windowID == targetWindowID }.map { Array(list[..<$0]) } }
     : nil
-  guard
-    let info = above != nil ? [] : CGWindowListCopyWindowInfo(
-      canQueryAboveTarget
-        ? [.optionOnScreenAboveWindow, .excludeDesktopElements]
-        : [.optionOnScreenOnly, .excludeDesktopElements],
-      canQueryAboveTarget
-        ? CGWindowID(targetWindowID!.rawValue)
-        : kCGNullWindowID
-    ) as? [NSDictionary]
-  else {
-    return .inactive(for: targetWindowID)
-  }
+  guard let info = above != nil ? [] : cgWindowInfoList(
+    options: canQueryAboveTarget
+      ? [.optionOnScreenAboveWindow, .excludeDesktopElements]
+      : [.optionOnScreenOnly, .excludeDesktopElements],
+    relativeTo: canQueryAboveTarget ? CGWindowID(targetWindowID!.rawValue) : kCGNullWindowID
+  ) else { return .inactive(for: targetWindowID) }
   let ownProcessID = ProcessInfo.processInfo.processIdentifier
   var entries = above ?? windowStackEntries(info)
   if let targetWindowID, let targetProcessID, let targetFrame {
@@ -600,7 +743,8 @@ func copyWindowBorderStacking(
     floatingLevel: NSWindow.Level.floating.rawValue,
     entries: entries,
     monitorFrames: monitorFrames,
-    knownWindowIDs: knownWindowIDs
+    knownWindowIDs: knownWindowIDs,
+    hiddenWindowIDs: hiddenWindowIDs
   )
 }
 
@@ -731,26 +875,6 @@ func ownWindowFrame(_ element: AXUIElement) -> Rect?? {
   }
 }
 
-func fallbackDispositionForTransientWindowMetadata(
-  role: String?,
-  subrole: String?,
-  closeButtonError: AXError,
-  sizeSettableError: AXError,
-  previousDisposition: WindowDisposition?
-) -> WindowDisposition? {
-  guard role == kAXWindowRole,
-    subrole == kAXStandardWindowSubrole
-  else {
-    return nil
-  }
-  guard axMetadataErrorIsTransient(closeButtonError)
-    || axMetadataErrorIsTransient(sizeSettableError)
-  else {
-    return nil
-  }
-  return previousDisposition ?? .unavailable
-}
-
 func windowCanResize(
   sizeSettableError: AXError,
   isSettable: Bool
@@ -758,7 +882,7 @@ func windowCanResize(
   switch sizeSettableError {
   case .success:
     isSettable
-  case .attributeUnsupported:
+  case .attributeUnsupported, .noValue:
     false
   default:
     true
@@ -780,27 +904,12 @@ func resolvedWindowModalState(
   }
 }
 
-private func axMetadataErrorIsTransient(_ error: AXError) -> Bool {
+func axMetadataErrorIsTransient(_ error: AXError) -> Bool {
   switch error {
   case .success, .attributeUnsupported, .noValue:
     false
   default:
     true
-  }
-}
-
-func shouldTreatWindowAsClosable(
-  error: AXError,
-  hasValue: Bool,
-  wasPreviouslyManaged: Bool
-) -> Bool {
-  switch error {
-  case .success:
-    hasValue
-  case .attributeUnsupported, .noValue:
-    false
-  default:
-    wasPreviouslyManaged
   }
 }
 

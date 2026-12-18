@@ -15,6 +15,7 @@ WAIT=0
 STAGE=0
 LOCKED=0
 INTERRUPTED=0
+WAIT_SIGNALED=0
 STEP_PID=""
 LOCK_PID=""
 
@@ -60,7 +61,8 @@ kill_tree() { # kill_tree SIGNAL PID: signal a process and every descendant
 # Background commands ignore SIGINT without a terminal, so interruptions travel as SIGTERM down the
 # process tree.
 on_signal() {
-  [[ "$INTERRUPTED" -eq 0 ]] || return
+  WAIT_SIGNALED=1
+  [[ "$INTERRUPTED" -eq 0 ]] || return 0
   INTERRUPTED=1
   if [[ -n "$LOCK_PID" ]]; then
     # desktop_lock.sh passes it to the locked phase, which still restores the session.
@@ -80,9 +82,10 @@ finish() {
 wait_for() { # wait_for PID: wait through signal interruptions, then return its exit status
   local code=0
   while :; do
+    WAIT_SIGNALED=0
     wait "$1"
     code=$?
-    kill -0 "$1" 2>/dev/null || return "$code"
+    [[ "$WAIT_SIGNALED" -eq 1 ]] || return "$code"
   done
 }
 

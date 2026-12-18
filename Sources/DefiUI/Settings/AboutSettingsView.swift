@@ -14,6 +14,24 @@ struct AboutSettingsView: View {
           .settingsEdgeToEdge()
       }
       Section("Links", symbol: "link", color: .blue) {
+        Button {
+          OnboardingController.show()
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "hand.wave")
+              .frame(width: 20)
+            Text("Welcome Guide")
+            Spacer(minLength: 12)
+            Text("Onboarding walkthrough")
+              .foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+              .font(.caption)
+              .foregroundStyle(.tertiary)
+          }
+          .frame(maxWidth: .infinity)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         AboutSettingsLink(
           title: "Website", symbol: "globe", detail: "getdefi.app",
           url: "https://getdefi.app/")

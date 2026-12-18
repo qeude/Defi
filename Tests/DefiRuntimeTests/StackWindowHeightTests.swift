@@ -10,17 +10,11 @@ struct StackWindowHeightTests {
   private let ids = (1...8).map { WindowID(rawValue: $0) }
 
   private func stackState(focusedWindow: Int = 0, count: Int = 3) -> RuntimeState {
-    var state = RuntimeState(config: Config())
+    var state = makeSingleMonitorState(monitorID)
     state.layout = LayoutSettings(
-      innerHorizontalGap: 0, innerVerticalGap: 0,
-      outerTopGap: 0, outerRightGap: 0, outerBottomGap: 0, outerLeftGap: 0
-    )
-    state.attachMonitor(monitorID)
+      innerHorizontalGap: 0, innerVerticalGap: 0, outerTopGap: 0, outerRightGap: 0, outerBottomGap: 0, outerLeftGap: 0)
     for id in ids.prefix(count) {
-      state.windows[id] = Window(
-        id: id, appID: "app", title: "\(id.rawValue)",
-        frame: Rect(x: 0, y: 0, width: 500, height: 300), monitorID: monitorID
-      )
+      state.windows[id] = testWindow(id.rawValue, title: "\(id.rawValue)", frame: Rect(x: 0, y: 0, width: 500, height: 300), monitorID: monitorID)
     }
     state.monitors[0].workspaces[0].columns = [
       Column(windows: Array(ids.prefix(count)), focusedWindow: focusedWindow, width: .fraction(0.5))

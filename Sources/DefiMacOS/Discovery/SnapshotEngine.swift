@@ -20,6 +20,7 @@ final class AssumedThreadSafe<T>: @unchecked Sendable {
 
 /// Snapshot passes run on a serial queue; shared snapshot state is lock-guarded
 /// for concurrent main-thread readers.
+@dynamicMemberLookup
 final class SnapshotEngine: @unchecked Sendable {
   private let lock = NSLock()
   private var storage = Storage()
@@ -30,9 +31,12 @@ final class SnapshotEngine: @unchecked Sendable {
   var overlayMoving: @Sendable () -> Bool = { RibbonProxyStore.shared.isMoving }
 
   func withLockedStorage<T>(_ body: (inout Storage) -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return body(&storage)
+    lock.withLock { body(&storage) }
+  }
+
+  subscript<T>(dynamicMember keyPath: WritableKeyPath<Storage, T>) -> T {
+    get { withLockedStorage { $0[keyPath: keyPath] } }
+    set { withLockedStorage { $0[keyPath: keyPath] = newValue } }
   }
 
   /// Each NSRunningApplication read is a LaunchServices round trip that a background queue never
@@ -53,7 +57,7 @@ final class SnapshotEngine: @unchecked Sendable {
   var readApplicationFacts: (pid_t, NSRunningApplication?) -> RunningApplicationFacts? = { processID, application in
     (application ?? NSRunningApplication(processIdentifier: processID)).map {
       RunningApplicationFacts(terminated: $0.isTerminated, regular: $0.activationPolicy == .regular,
-        bundleIdentifier: $0.bundleIdentifier, localizedName: $0.localizedName)
+        hidden: $0.isHidden, bundleIdentifier: $0.bundleIdentifier, localizedName: $0.localizedName)
     }
   }
 
@@ -104,29 +108,22 @@ final class SnapshotEngine: @unchecked Sendable {
     return box.value
   }
 
+  /// Like `onMain` without waiting; inline on the main thread (synchronous test path).
+  func onMainAsync(_ work: @escaping @MainActor @Sendable (MacOSPlatform) -> Void) {
+    guard let host else { preconditionFailure("SnapshotEngine.host must be assigned before snapshotting") }
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { work(host) }
+      return
+    }
+    let platform = AssumedThreadSafe(host)
+    DispatchQueue.main.async { MainActor.assumeIsolated { work(platform.value) } }
+  }
+
   func invalidateWindowSnapshot() {
     withLockedStorage {
       $0.windowSnapshotObservationGeneration &+= 1
       $0.preparedWindowReadRevisions.invalidate(processID: nil)
     }
-  }
-
-  var processWindowRetryDeadlines: [pid_t: TimeInterval] {
-    get { withLockedStorage { $0.processWindowRetryDeadlines } }
-    set { withLockedStorage { $0.processWindowRetryDeadlines = newValue } }
-  }
-
-  var discoveryMeasurementAccess: DiscoveryMeasurementAccess? {
-    get { withLockedStorage { $0.discoveryMeasurementAccess } }
-    set { withLockedStorage { $0.discoveryMeasurementAccess = newValue } }
-  }
-
-  var preparedWindowReadRevisions: PreparedWindowReadRevisions {
-    withLockedStorage { $0.preparedWindowReadRevisions }
-  }
-
-  var pendingObservations: SnapshotObservations {
-    withLockedStorage { $0.pendingObservations }
   }
 
   func recordObservation(
@@ -152,6 +149,8 @@ final class SnapshotEngine: @unchecked Sendable {
         }
       default: break
       }
+      if let processID, kind == .applicationTerminated { storage.terminatedProcessIDs.insert(processID) }
+      if let processID, kind == .application { storage.terminatedProcessIDs.remove(processID) }
       if kind == .applicationTerminated || (kind == .windows && windowID != nil) {
         let invalidated = kind == .applicationTerminated
           ? Set(storage.processIDs.compactMap { $0.value == processID ? $0.key : nil })
@@ -290,105 +289,6 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
-  var initialFrameSettlementDeadlines: [WindowID: TimeInterval] {
-    get { withLockedStorage { $0.initialFrameSettlementDeadlines } }
-    set { withLockedStorage { $0.initialFrameSettlementDeadlines = newValue } }
-  }
-
-  var mouseResizeGesturePending: Bool {
-    get { withLockedStorage { $0.mouseResizeGesturePending } }
-    set { withLockedStorage { $0.mouseResizeGesturePending = newValue } }
-  }
-
-  var mouseFocusReleasePending: Bool {
-    get { withLockedStorage { $0.mouseFocusReleasePending } }
-    set { withLockedStorage { $0.mouseFocusReleasePending = newValue } }
-  }
-
-  var nativeFocusEventGeneration: UInt64 {
-    get { withLockedStorage { $0.nativeFocusEventGeneration } }
-    set { withLockedStorage { $0.nativeFocusEventGeneration = newValue } }
-  }
-
-  var mouseFocusReleaseEventGeneration: UInt64? {
-    get { withLockedStorage { $0.mouseFocusReleaseEventGeneration } }
-    set { withLockedStorage { $0.mouseFocusReleaseEventGeneration = newValue } }
-  }
-
-  var nativeFocusEventPending: Bool {
-    get { withLockedStorage { $0.nativeFocusEventPending } }
-    set { withLockedStorage { $0.nativeFocusEventPending = newValue } }
-  }
-
-  var nativeFocusEventProcessIDs: Set<pid_t> {
-    get { withLockedStorage { $0.nativeFocusEventProcessIDs } }
-    set { withLockedStorage { $0.nativeFocusEventProcessIDs = newValue } }
-  }
-
-  var nativeFocusEventHasUnknownProcess: Bool {
-    get { withLockedStorage { $0.nativeFocusEventHasUnknownProcess } }
-    set { withLockedStorage { $0.nativeFocusEventHasUnknownProcess = newValue } }
-  }
-
-  var nativeFocusEventTimestamp: TimeInterval {
-    get { withLockedStorage { $0.nativeFocusEventTimestamp } }
-    set { withLockedStorage { $0.nativeFocusEventTimestamp = newValue } }
-  }
-
-  var lastFocusedWindowByProcess: [pid_t: WindowID] {
-    get { withLockedStorage { $0.lastFocusedWindowByProcess } }
-    set { withLockedStorage { $0.lastFocusedWindowByProcess = newValue } }
-  }
-
-  var nativeFullscreenExitDeadlines: [WindowID: TimeInterval] {
-    get { withLockedStorage { $0.nativeFullscreenExitDeadlines } }
-    set { withLockedStorage { $0.nativeFullscreenExitDeadlines = newValue } }
-  }
-  var nativeFullscreenProcessIDsByWindowID: [WindowID: pid_t] {
-    get { withLockedStorage { $0.nativeFullscreenProcessIDsByWindowID } }
-    set { withLockedStorage { $0.nativeFullscreenProcessIDsByWindowID = newValue } }
-  }
-  var lastActiveNativeFullscreenWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.lastActiveNativeFullscreenWindowIDs } }
-    set { withLockedStorage { $0.lastActiveNativeFullscreenWindowIDs = newValue } }
-  }
-
-  var internalFocusSuppressions: [WindowID: InternalFocusSuppression] {
-    get { withLockedStorage { $0.internalFocusSuppressions } }
-    set { withLockedStorage { $0.internalFocusSuppressions = newValue } }
-  }
-
-  var lastMonitorFrames: [Rect] {
-    get { withLockedStorage { $0.lastMonitorFrames } }
-    set { withLockedStorage { $0.lastMonitorFrames = newValue } }
-  }
-
-  var pendingFrameDebtWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.pendingFrameDebtWindowIDs } }
-    set { withLockedStorage { $0.pendingFrameDebtWindowIDs = newValue } }
-  }
-
-  var lastNativeFocusedWindowID: WindowID? {
-    get { withLockedStorage { $0.lastNativeFocusedWindowID } }
-    set { withLockedStorage { $0.lastNativeFocusedWindowID = newValue } }
-  }
-
-  /// The focused window is an unmanaged app-drawn popup (a custom menu or palette).
-  var nativeFocusIsAppPopup: Bool {
-    get { withLockedStorage { $0.nativeFocusIsAppPopup } }
-    set { withLockedStorage { $0.nativeFocusIsAppPopup = newValue } }
-  }
-
-  var verifiedNativeFocusedWindowID: WindowID? {
-    get { withLockedStorage { $0.verifiedNativeFocusedWindowID } }
-    set { withLockedStorage { $0.verifiedNativeFocusedWindowID = newValue } }
-  }
-
-  var lastUnconfirmedActivationTimestamp: TimeInterval? {
-    get { withLockedStorage { $0.lastUnconfirmedActivationTimestamp } }
-    set { withLockedStorage { $0.lastUnconfirmedActivationTimestamp = newValue } }
-  }
-
   // MARK: registries
 
   func borderGeometryTargets(for windowIDs: Set<WindowID>) -> [BorderGeometryReadTarget] {
@@ -412,35 +312,20 @@ final class SnapshotEngine: @unchecked Sendable {
 
   func recordCachedBorderFrame(for windowID: WindowID) {
     withLockedStorage { storage in
-      frameCoordinator.lock.lock()
-      defer { frameCoordinator.lock.unlock() }
-      guard storage.elements[windowID] != nil, !storage.accessibilitySessionResetPending,
-        let frame = frameCoordinator.borderGeometries[windowID]?.frame
-      else { return }
-      storage.latestObservedFrames[windowID] = frame
+      frameCoordinator.lock.withLock {
+        guard storage.elements[windowID] != nil, !storage.accessibilitySessionResetPending,
+          let frame = frameCoordinator.borderGeometries[windowID]?.frame
+        else { return }
+        storage.latestObservedFrames[windowID] = frame
+      }
     }
   }
 
   func acceptBorderObservation(_ observation: BorderGeometryObservation) -> Bool {
     withLockedStorage { storage in
-      frameCoordinator.lock.lock()
-      defer { frameCoordinator.lock.unlock() }
-      guard storage.borderBindingIsCurrent(observation.ticket.target),
-        frameCoordinator.acceptBorderObservationLocked(observation)
-      else { return false }
-      storage.latestObservedFrames[observation.windowID] = observation.frame
-      return true
-    }
-  }
-
-  func reconcileAcceptedObservations(_ observations: [BorderGeometryObservation])
-    -> [BorderGeometryObservation] {
-    withLockedStorage { storage in
-      frameCoordinator.lock.lock()
-      defer { frameCoordinator.lock.unlock() }
-      return observations.filter { observation in
+      frameCoordinator.lock.withLock {
         guard storage.borderBindingIsCurrent(observation.ticket.target),
-          frameCoordinator.acceptBorderObservationLocked(observation, completingWrite: true)
+          frameCoordinator.acceptBorderObservationLocked(observation)
         else { return false }
         storage.latestObservedFrames[observation.windowID] = observation.frame
         return true
@@ -448,19 +333,34 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
+  func reconcileAcceptedObservations(_ observations: [BorderGeometryObservation])
+    -> [BorderGeometryObservation] {
+    withLockedStorage { storage in
+      frameCoordinator.lock.withLock {
+        observations.filter { observation in
+          guard storage.borderBindingIsCurrent(observation.ticket.target),
+            frameCoordinator.acceptBorderObservationLocked(observation, completingWrite: true)
+          else { return false }
+          storage.latestObservedFrames[observation.windowID] = observation.frame
+          return true
+        }
+      }
+    }
+  }
+
   func consumeAcceptedFrames(_ observations: [BorderGeometryObservation]) -> [WindowID: Rect] {
     withLockedStorage { storage in
-      frameCoordinator.lock.lock()
-      defer { frameCoordinator.lock.unlock() }
-      var frames: [WindowID: Rect] = [:]
-      for observation in observations {
-        guard storage.borderBindingIsCurrent(observation.ticket.target),
-          frameCoordinator.observationIsCurrentLocked(observation)
-        else { continue }
-        storage.latestObservedFrames[observation.windowID] = observation.frame
-        frames[observation.windowID] = observation.frame
+      frameCoordinator.lock.withLock {
+        var frames: [WindowID: Rect] = [:]
+        for observation in observations {
+          guard storage.borderBindingIsCurrent(observation.ticket.target),
+            frameCoordinator.observationIsCurrentLocked(observation)
+          else { continue }
+          storage.latestObservedFrames[observation.windowID] = observation.frame
+          frames[observation.windowID] = observation.frame
+        }
+        return frames
       }
-      return frames
     }
   }
 
@@ -524,154 +424,11 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
-  var applicationIDsByProcess: [pid_t: String] {
-    get { withLockedStorage { $0.applicationIDsByProcess } }
-    set { withLockedStorage { $0.applicationIDsByProcess = newValue } }
-  }
-
-  var applicationWindowCounts: [pid_t: Int] {
-    get { withLockedStorage { $0.applicationWindowCounts } }
-    set { withLockedStorage { $0.applicationWindowCounts = newValue } }
-  }
-
-  var overviewPresentationActive: Bool {
-    get { withLockedStorage { $0.overviewPresentationActive } }
-    set { withLockedStorage { $0.overviewPresentationActive = newValue } }
-  }
-
-  var lastSnapshotWindows: [Window] {
-    get { withLockedStorage { $0.lastSnapshotWindows } }
-    set { withLockedStorage { $0.lastSnapshotWindows = newValue } }
-  }
-
-  var lastSnapshotWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.lastSnapshotWindowIDs } }
-    set { withLockedStorage { $0.lastSnapshotWindowIDs = newValue } }
-  }
-
-  var lastSnapshotProcessIDs: Set<pid_t> {
-    get { withLockedStorage { $0.lastSnapshotProcessIDs } }
-    set { withLockedStorage { $0.lastSnapshotProcessIDs = newValue } }
-  }
-
-  var lastResolvedFrontmostProcessID: pid_t? {
-    get { withLockedStorage { $0.lastResolvedFrontmostProcessID } }
-    set { withLockedStorage { $0.lastResolvedFrontmostProcessID = newValue } }
-  }
-
-  var floatingWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.floatingWindowIDs } }
-    set { withLockedStorage { $0.floatingWindowIDs = newValue } }
-  }
-
-  // MARK: discovery caches and retry bookkeeping
-
-  var lastApplicationWindowElements: [pid_t: [AXUIElement]] {
-    get { withLockedStorage { $0.lastApplicationWindowElements } }
-    set { withLockedStorage { $0.lastApplicationWindowElements = newValue } }
-  }
-
-  var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { withLockedStorage { $0.minimizedWindowElementsByProcess } }
-    set { withLockedStorage { $0.minimizedWindowElementsByProcess = newValue } }
-  }
-
-  var transientGeometryWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { withLockedStorage { $0.transientGeometryWindowElementsByProcess } }
-    set { withLockedStorage { $0.transientGeometryWindowElementsByProcess = newValue } }
-  }
-
-  var unmatchedWindowElementsByProcess: [pid_t: [AXUIElement]] {
-    get { withLockedStorage { $0.unmatchedWindowElementsByProcess } }
-    set { withLockedStorage { $0.unmatchedWindowElementsByProcess = newValue } }
-  }
-
-  var unmatchedWindowRetryAttemptsByProcess: [pid_t: Int] {
-    get { withLockedStorage { $0.unmatchedWindowRetryAttemptsByProcess } }
-    set { withLockedStorage { $0.unmatchedWindowRetryAttemptsByProcess = newValue } }
-  }
-
-  var windowListReadRetryAttemptsByProcess: [pid_t: Int] {
-    get { withLockedStorage { $0.windowListReadRetryAttemptsByProcess } }
-    set { withLockedStorage { $0.windowListReadRetryAttemptsByProcess = newValue } }
-  }
-
-  var cgWindowInventoryRetryAttempts: Int? {
-    get { withLockedStorage { $0.cgWindowInventoryRetryAttempts } }
-    set { withLockedStorage { $0.cgWindowInventoryRetryAttempts = newValue } }
-  }
-
-  var retainedWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.retainedWindowIDs } }
-    set { withLockedStorage { $0.retainedWindowIDs = newValue } }
-  }
-
-  var retainedWindowDeadlines: [WindowID: TimeInterval] {
-    get { withLockedStorage { $0.retainedWindowDeadlines } }
-    set { withLockedStorage { $0.retainedWindowDeadlines = newValue } }
-  }
-
-  var transientOwnerWindowIDs: [WindowID: WindowID] {
-    get { withLockedStorage { $0.transientOwnerWindowIDs } }
-    set { withLockedStorage { $0.transientOwnerWindowIDs = newValue } }
-  }
-
-  var transientOwnerResolutionAttempts: [WindowID: Int] {
-    get { withLockedStorage { $0.transientOwnerResolutionAttempts } }
-    set { withLockedStorage { $0.transientOwnerResolutionAttempts = newValue } }
-  }
-
-  var transientOwnerResolutionRetryAfter: [WindowID: TimeInterval] {
-    get { withLockedStorage { $0.transientOwnerResolutionRetryAfter } }
-    set { withLockedStorage { $0.transientOwnerResolutionRetryAfter = newValue } }
-  }
-
-  var windowManagementCapabilities: [WindowID: WindowManagementCapabilities] {
-    get { withLockedStorage { $0.windowManagementCapabilities } }
-    set { withLockedStorage { $0.windowManagementCapabilities = newValue } }
-  }
-
   func forgetWindowClassificationTraces(keeping retained: (WindowID) -> Bool) {
     withLockedStorage { $0.windowClassificationTraces = $0.windowClassificationTraces.filter { retained($0.key) } }
   }
 
-  var nativeTabHiddenMembersByWindowID: [WindowID: Set<WindowID>] {
-    get { withLockedStorage { $0.nativeTabHiddenMembersByWindowID } }
-    set { withLockedStorage { $0.nativeTabHiddenMembersByWindowID = newValue } }
-  }
-
-  var nativeTabSettleDeadlines: [pid_t: TimeInterval] {
-    get { withLockedStorage { $0.nativeTabSettleDeadlines } }
-    set { withLockedStorage { $0.nativeTabSettleDeadlines = newValue } }
-  }
-
-  var enhancedUIByProcess: [pid_t: Bool] {
-    get { withLockedStorage { $0.enhancedUIByProcess } }
-    set { withLockedStorage { $0.enhancedUIByProcess = newValue } }
-  }
-
-  var multipleAttributeReadsSupportedByProcess: [pid_t: Bool] {
-    get { withLockedStorage { $0.multipleAttributeReadsSupportedByProcess } }
-    set { withLockedStorage { $0.multipleAttributeReadsSupportedByProcess = newValue } }
-  }
-
-  var failedBatchedWindowAttributeReadsByElement: [AXWindowElementIdentity: Int]
-  {
-    get { withLockedStorage { $0.failedBatchedWindowAttributeReadsByElement } }
-    set { withLockedStorage { $0.failedBatchedWindowAttributeReadsByElement = newValue } }
-  }
-
   // MARK: frame reconciliation inputs
-
-  var targetFrames: [WindowID: Rect] {
-    get { withLockedStorage { $0.targetFrames } }
-    set { withLockedStorage { $0.targetFrames = newValue } }
-  }
-
-  var latestObservedFrames: [WindowID: Rect] {
-    get { withLockedStorage { $0.latestObservedFrames } }
-    set { withLockedStorage { $0.latestObservedFrames = newValue } }
-  }
 
   func recordObservedFrame(_ frame: Rect, for windowID: WindowID) {
     withLockedStorage { $0.latestObservedFrames[windowID] = frame }
@@ -684,11 +441,6 @@ final class SnapshotEngine: @unchecked Sendable {
       $0.frameCommitExpectations[windowID] = nil
       $0.latestObservedFrames[windowID] = frame
     }
-  }
-
-  var frameCommitExpectations: [WindowID: FrameCommitExpectation] {
-    get { withLockedStorage { $0.frameCommitExpectations } }
-    set { withLockedStorage { $0.frameCommitExpectations = newValue } }
   }
 
   var nextFrameCommitVerificationAt: TimeInterval? {
@@ -798,21 +550,6 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
-  var pendingFrameCorrections: [WindowID: Rect] {
-    get { withLockedStorage { $0.pendingFrameCorrections } }
-    set { withLockedStorage { $0.pendingFrameCorrections = newValue } }
-  }
-
-  var newlyDiscoveredWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.newlyDiscoveredWindowIDs } }
-    set { withLockedStorage { $0.newlyDiscoveredWindowIDs = newValue } }
-  }
-
-  var hasCompletedWindowSnapshot: Bool {
-    get { withLockedStorage { $0.hasCompletedWindowSnapshot } }
-    set { withLockedStorage { $0.hasCompletedWindowSnapshot = newValue } }
-  }
-
   // MARK: pending observation events
 
   var windowSnapshotObservationGeneration: UInt64 {
@@ -839,21 +576,6 @@ final class SnapshotEngine: @unchecked Sendable {
     withLockedStorage { $0.lastCGWindowInventory = inventory }
   }
 
-  var cgWindowDiscoveryRetries: CGWindowDiscoveryRetryTracker {
-    get { withLockedStorage { $0.cgWindowDiscoveryRetries } }
-    set { withLockedStorage { $0.cgWindowDiscoveryRetries = newValue } }
-  }
-
-  var cgWindowDiscoveryDiagnostics: [CGWindowDiscoveryDiagnostic] {
-    get { withLockedStorage { $0.cgWindowDiscoveryDiagnostics } }
-    set { withLockedStorage { $0.cgWindowDiscoveryDiagnostics = newValue } }
-  }
-
-  var cgWindowDiscoveryTraceSignatures: [CGWindowDiscoveryIdentity: String] {
-    get { withLockedStorage { $0.cgWindowDiscoveryTraceSignatures } }
-    set { withLockedStorage { $0.cgWindowDiscoveryTraceSignatures = newValue } }
-  }
-
   func cgWindowDiscoveryStatus(now: TimeInterval) -> String {
     withLockedStorage { formattedCGWindowDiscoveryStatus($0.cgWindowDiscoveryDiagnostics, now: now) }
   }
@@ -874,144 +596,6 @@ final class SnapshotEngine: @unchecked Sendable {
     }
   }
 
-  // MARK: freshness budgets
-
-  var deferredFreshReadProcessIDs: Set<pid_t> {
-    get { withLockedStorage { $0.deferredFreshReadProcessIDs } }
-    set { withLockedStorage { $0.deferredFreshReadProcessIDs = newValue } }
-  }
-
-  var deferredFreshReadsStartedAt: TimeInterval? {
-    get { withLockedStorage { $0.deferredFreshReadsStartedAt } }
-    set { withLockedStorage { $0.deferredFreshReadsStartedAt = newValue } }
-  }
-
-  var chunkedFullRefreshRemainingProcessIDs: Set<pid_t>? {
-    get { withLockedStorage { $0.chunkedFullRefreshRemainingProcessIDs } }
-    set { withLockedStorage { $0.chunkedFullRefreshRemainingProcessIDs = newValue } }
-  }
-
-  var fallbackFreshReadDeadlines: [pid_t: TimeInterval] {
-    get { withLockedStorage { $0.fallbackFreshReadDeadlines } }
-    set { withLockedStorage { $0.fallbackFreshReadDeadlines = newValue } }
-  }
-
-  // MARK: telemetry
-
-  var lastHiddenWindowIDs: Set<WindowID> {
-    get { withLockedStorage { $0.lastHiddenWindowIDs } }
-    set { withLockedStorage { $0.lastHiddenWindowIDs = newValue } }
-  }
-
-  var deferredFrameCommitMismatchCount: Int {
-    get { withLockedStorage { $0.deferredFrameCommitMismatchCount } }
-    set { withLockedStorage { $0.deferredFrameCommitMismatchCount = newValue } }
-  }
-
-  var observedFrameCommitCount: Int {
-    get { withLockedStorage { $0.observedFrameCommitCount } }
-    set { withLockedStorage { $0.observedFrameCommitCount = newValue } }
-  }
-
-  var maximumObservedFrameCommitLatencyMS: Double {
-    get { withLockedStorage { $0.maximumObservedFrameCommitLatencyMS } }
-    set { withLockedStorage { $0.maximumObservedFrameCommitLatencyMS = newValue } }
-  }
-
-  var batchedWindowAttributeReadCount: Int {
-    get { withLockedStorage { $0.batchedWindowAttributeReadCount } }
-    set { withLockedStorage { $0.batchedWindowAttributeReadCount = newValue } }
-  }
-
-  var fallbackWindowAttributeReadCount: Int {
-    get { withLockedStorage { $0.fallbackWindowAttributeReadCount } }
-    set { withLockedStorage { $0.fallbackWindowAttributeReadCount = newValue } }
-  }
-
-  var windowManagementMetadataReadCount: Int {
-    get { withLockedStorage { $0.windowManagementMetadataReadCount } }
-    set { withLockedStorage { $0.windowManagementMetadataReadCount = newValue } }
-  }
-
-  var windowManagementMetadataReuseCount: Int {
-    get { withLockedStorage { $0.windowManagementMetadataReuseCount } }
-    set { withLockedStorage { $0.windowManagementMetadataReuseCount = newValue } }
-  }
-
-  var privateWindowIDLookupCount: Int {
-    get { withLockedStorage { $0.privateWindowIDLookupCount } }
-    set { withLockedStorage { $0.privateWindowIDLookupCount = newValue } }
-  }
-
-  var publicWindowIDFallbackCount: Int {
-    get { withLockedStorage { $0.publicWindowIDFallbackCount } }
-    set { withLockedStorage { $0.publicWindowIDFallbackCount = newValue } }
-  }
-
-  var lastWindowSnapshotDurationMS: Double {
-    get { withLockedStorage { $0.lastWindowSnapshotDurationMS } }
-    set { withLockedStorage { $0.lastWindowSnapshotDurationMS = newValue } }
-  }
-
-  var maximumWindowSnapshotDurationMS: Double {
-    get { withLockedStorage { $0.maximumWindowSnapshotDurationMS } }
-    set { withLockedStorage { $0.maximumWindowSnapshotDurationMS = newValue } }
-  }
-
-  var windowSnapshotDurationSamplesMS: [Double] {
-    get { withLockedStorage { $0.windowSnapshotDurationSamplesMS } }
-    set { withLockedStorage { $0.windowSnapshotDurationSamplesMS = newValue } }
-  }
-
-  var fullWindowSnapshotCount: Int {
-    get { withLockedStorage { $0.fullWindowSnapshotCount } }
-    set { withLockedStorage { $0.fullWindowSnapshotCount = newValue } }
-  }
-
-  var incrementalWindowSnapshotCount: Int {
-    get { withLockedStorage { $0.incrementalWindowSnapshotCount } }
-    set { withLockedStorage { $0.incrementalWindowSnapshotCount = newValue } }
-  }
-
-  var cachedWindowSnapshotCount: Int {
-    get { withLockedStorage { $0.cachedWindowSnapshotCount } }
-    set { withLockedStorage { $0.cachedWindowSnapshotCount = newValue } }
-  }
-
-  var applicationInventorySnapshotCount: Int {
-    get { withLockedStorage { $0.applicationInventorySnapshotCount } }
-    set { withLockedStorage { $0.applicationInventorySnapshotCount = newValue } }
-  }
-
-  var applicationWindowListReadCount: Int {
-    get { withLockedStorage { $0.applicationWindowListReadCount } }
-    set { withLockedStorage { $0.applicationWindowListReadCount = newValue } }
-  }
-
-  var applicationInventoryDurationSamplesMS: [Double] {
-    get { withLockedStorage { $0.applicationInventoryDurationSamplesMS } }
-    set { withLockedStorage { $0.applicationInventoryDurationSamplesMS = newValue } }
-  }
-
-  var applicationWindowListDurationSamplesMS: [Double] {
-    get { withLockedStorage { $0.applicationWindowListDurationSamplesMS } }
-    set { withLockedStorage { $0.applicationWindowListDurationSamplesMS = newValue } }
-  }
-
-  var snapshotCGWindowCopyCount: Int {
-    get { withLockedStorage { $0.snapshotCGWindowCopyCount } }
-    set { withLockedStorage { $0.snapshotCGWindowCopyCount = newValue } }
-  }
-
-  var lastSnapshotCGWindowCopyDurationMS: Double {
-    get { withLockedStorage { $0.lastSnapshotCGWindowCopyDurationMS } }
-    set { withLockedStorage { $0.lastSnapshotCGWindowCopyDurationMS = newValue } }
-  }
-
-  var maximumSnapshotCGWindowCopyDurationMS: Double {
-    get { withLockedStorage { $0.maximumSnapshotCGWindowCopyDurationMS } }
-    set { withLockedStorage { $0.maximumSnapshotCGWindowCopyDurationMS = newValue } }
-  }
   init(
     frameCoordinator: AXFrameCoordinator,
     userInputTracker: UserInputTracker
@@ -1056,7 +640,7 @@ extension SnapshotEngine {
     let title = attributes.title
     let role = attributes.role
     let subrole = attributes.subrole
-    let decision = config.decision(appID: appID, title: title, role: role)
+    let decision = config.decision(appID: appID, title: title, role: role, subrole: subrole)
     guard let publicCGWindows = publicCGWindows() else {
       return .unavailable
     }
@@ -1092,13 +676,15 @@ extension SnapshotEngine {
         ))
     {
       let axWindowID = {
+        let provider = host!.windowIDProvider
+        guard provider.probeResult == nil else { return provider.probedWindowID(for: element) }
         let assumedElement = AssumedThreadSafe(element)
         return onMain { $0.windowIDProvider.windowID(for: assumedElement.value) }
       }()
       if axWindowID == nil {
-        publicWindowIDFallbackCount += 1
+        self.publicWindowIDFallbackCount += 1
       } else {
-        privateWindowIDLookupCount += 1
+        self.privateWindowIDLookupCount += 1
       }
       if let axWindowID {
         // The exact window is not listed yet: discovery retries rather than taking
@@ -1119,18 +705,21 @@ extension SnapshotEngine {
       return .unmatched(title: title)
     }
     let windowID = WindowID(rawValue: UInt64(resolvedWindowID))
-    let previousWindow = lastSnapshotWindows.first {
+    let previousWindow = self.lastSnapshotWindows.first {
       $0.id == windowID && $0.processID == processID
     }
     let sizeConstraints = windowSizeConstraintsForSnapshot(
-      previousWindow: previousWindow, overviewActive: overviewPresentationActive
+      previousWindow: previousWindow, overviewActive: self.overviewPresentationActive
     ) {
-      onMain { platform in
-        if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
-          platform.borderBoundsProvider.probe(ownedWindowID: ownedWindowID)
+      let provider = host!.borderBoundsProvider
+      if !provider.constraintProbeSettled {
+        onMain { platform in
+          if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
+            provider.probe(ownedWindowID: ownedWindowID)
+          }
         }
-        return platform.borderBoundsProvider.sizeConstraints(for: windowID)
       }
+      return provider.sizeConstraints(for: windowID)
     }
     let monitorID = monitor(containing: frame, monitors: monitors)?.id
     return .discovered(
@@ -1163,12 +752,22 @@ extension SnapshotEngine {
   ) -> WindowClassification {
     // Discovery already dropped windows whose layer is ineligible.
     var input = WindowClassificationInput(
-      appID: window.appID, role: window.role, subrole: window.subrole, title: window.title)
+      appID: window.appID, role: window.role, subrole: window.subrole, title: window.title,
+      fixedHeight: windowHasNonTilingSizeConstraints(
+        minimumWidth: window.minimumTiledWidth,
+        maximumWidth: window.maximumTiledWidth,
+        minimumHeight: window.minimumTiledHeight,
+        maximumHeight: window.maximumTiledHeight
+      ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
       if rule == nil, window.subrole == kAXDialogSubrole {
         var modal: CFTypeRef?
         AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
-        input.closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        let closeButton = windowButtonState(element, kAXCloseButtonAttribute)
+        if closeButton == .unavailable {
+          return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+        }
+        input.closeButton = closeButton.value
         input.modal = modal as? Bool ?? false
       } else if rule == nil, isAppDrawnPopup(subrole: window.subrole, isModal: false) {
         // Only popup subroles hinge on modality: a modal one is a real dialog.
@@ -1181,9 +780,9 @@ extension SnapshotEngine {
       return tracedClassification(window.id, input, rule: rule)
     }
     if reuseCachedCapabilities,
-      var capabilities = windowManagementCapabilities[window.id]
+      var capabilities = self.windowManagementCapabilities[window.id]
     {
-      windowManagementMetadataReuseCount += 1
+      self.windowManagementMetadataReuseCount += 1
       let refreshedModalState: Bool?
       if let preparedModalState {
         refreshedModalState = preparedModalState
@@ -1202,18 +801,13 @@ extension SnapshotEngine {
       }
       if let refreshedModalState {
         capabilities.isModal = refreshedModalState
-        windowManagementCapabilities[window.id] = capabilities
+        self.windowManagementCapabilities[window.id] = capabilities
       }
       capabilities.apply(to: &input)
       return tracedClassification(window.id, input, rule: nil)
     }
-    windowManagementMetadataReadCount += 1
-    var closeButton: CFTypeRef?
-    let closeButtonError = AXUIElementCopyAttributeValue(
-      element,
-      kAXCloseButtonAttribute as CFString,
-      &closeButton
-    )
+    self.windowManagementMetadataReadCount += 1
+    let closeButtonRead = windowButtonState(element, kAXCloseButtonAttribute)
     var sizeSettable = DarwinBoolean(false)
     let sizeSettableError = AXUIElementIsAttributeSettable(
       element,
@@ -1230,41 +824,37 @@ extension SnapshotEngine {
       let isModal = resolvedWindowModalState(
         error: modalError,
         observedValue: modalValue as? Bool,
-        cachedValue: windowManagementCapabilities[window.id]?.isModal
+        cachedValue: self.windowManagementCapabilities[window.id]?.isModal
       )
     else {
       return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-modal-unavailable")
     }
-    if let fallbackDisposition = fallbackDispositionForTransientWindowMetadata(
-        role: window.role,
-        subrole: window.subrole,
-        closeButtonError: closeButtonError,
-        sizeSettableError: sizeSettableError,
-        previousDisposition: previousDisposition
-      )
-    {
-      return WindowClassification(disposition: fallbackDisposition, reason: "AX-metadata-unavailable")
+    if closeButtonRead == .unavailable || axMetadataErrorIsTransient(sizeSettableError) {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
     }
-    let hasCloseButton = shouldTreatWindowAsClosable(
-      error: closeButtonError,
-      hasValue: closeButton != nil,
-      wasPreviouslyManaged: previousDisposition != nil
-    )
     let canResize = windowCanResize(
       sizeSettableError: sizeSettableError,
       isSettable: sizeSettable.boolValue
     )
-    // Only a window that would tile needs the extra reads.
-    let growable = hasCloseButton && canResize
-    let fullScreenButton = growable ? windowButtonState(element, kAXFullScreenButtonAttribute) : nil
+    // Only a window whose cached AX capabilities could tile needs the extra reads.
+    let growable = closeButtonRead.value != nil && canResize
+    let fullScreenRead: WindowButtonRead = growable ? windowButtonState(element, kAXFullScreenButtonAttribute) : .absent
+    if fullScreenRead == .unavailable {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+    }
+    let zoomRead: WindowButtonRead =
+      growable && fullScreenRead.value != true ? windowButtonState(element, kAXZoomButtonAttribute) : .absent
+    if zoomRead == .unavailable {
+      return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
+    }
     let capabilities = WindowManagementCapabilities(
-      hasCloseButton: hasCloseButton,
+      closeButton: closeButtonRead.value,
       canResize: canResize,
-      zoomButton: growable && fullScreenButton != true ? windowButtonState(element, kAXZoomButtonAttribute) : nil,
-      fullScreenButton: fullScreenButton,
+      zoomButton: zoomRead.value,
+      fullScreenButton: fullScreenRead.value,
       isModal: isModal
     )
-    windowManagementCapabilities[window.id] = capabilities
+    self.windowManagementCapabilities[window.id] = capabilities
     capabilities.apply(to: &input)
     return tracedClassification(window.id, input, rule: nil)
   }
@@ -1286,10 +876,10 @@ extension SnapshotEngine {
     frontmostProcessID: pid_t?,
     requiresConfirmedWindow: Bool = false
   ) -> WindowID? {
-    if let focus = discoveryMeasurementAccess?.nativeFocus { return focus(windows) }
+    if let focus = self.discoveryMeasurementAccess?.nativeFocus { return focus(windows) }
     // Stored once per read, on every exit: pointer focus never sees a half-done read.
     var focusedPopup = false
-    defer { nativeFocusIsAppPopup = focusedPopup }
+    defer { self.nativeFocusIsAppPopup = focusedPopup }
     let system = AXUIElementCreateSystemWide()
     let focusedApplication: CFTypeRef? = AXMessagingTimeoutAccess.shared
       .withTimeout(
@@ -1320,9 +910,9 @@ extension SnapshotEngine {
     } ?? false
     let verifiedNativeFocusProcessID = frontmostProcessID.flatMap { processID in
       nativeFocusEventMatchesTarget(
-        eventPending: nativeFocusEventPending,
-        eventProcessIDs: nativeFocusEventProcessIDs,
-        hasUnknownEventProcess: nativeFocusEventHasUnknownProcess,
+        eventPending: self.nativeFocusEventPending,
+        eventProcessIDs: self.nativeFocusEventProcessIDs,
+        hasUnknownEventProcess: self.nativeFocusEventHasUnknownProcess,
         focusedProcessID: processID
       ) ? processID : nil
     }
@@ -1334,7 +924,7 @@ extension SnapshotEngine {
     guard let resolvedProcessID else {
       return nil
     }
-    if !readFocusedProcessID && nativeFocusEventPending
+    if !readFocusedProcessID && self.nativeFocusEventPending
       && verifiedNativeFocusProcessID != resolvedProcessID
     { return nil }
     // A missing system-wide AX answer can still be confirmed by a fresh
@@ -1436,13 +1026,13 @@ extension SnapshotEngine {
     let candidates = windows.filter { $0.processID == processID }
     let verifiedSingleWindowPendingFocus =
       nativeFocusEventMatchesTarget(
-        eventPending: nativeFocusEventPending,
-        eventProcessIDs: nativeFocusEventProcessIDs,
-        hasUnknownEventProcess: nativeFocusEventHasUnknownProcess,
+        eventPending: self.nativeFocusEventPending,
+        eventProcessIDs: self.nativeFocusEventProcessIDs,
+        hasUnknownEventProcess: self.nativeFocusEventHasUnknownProcess,
         focusedProcessID: processID
       ) && candidates.count == 1
-    guard !nativeFocusEventPending || verifiedSingleWindowPendingFocus else { return nil }
-    if let previous = lastFocusedWindowByProcess[processID],
+    guard !self.nativeFocusEventPending || verifiedSingleWindowPendingFocus else { return nil }
+    if let previous = self.lastFocusedWindowByProcess[processID],
       candidates.contains(where: { $0.id == previous })
     {
       return previous
@@ -1479,7 +1069,7 @@ extension SnapshotEngine {
   func windowAttributeDiscoveryRead(
     _ element: AXUIElement, processID: pid_t, includingRelationships: Bool
   ) -> (attributes: AXWindowAttributes, parent: AXUIElement?, sheets: [AXUIElement]?) {
-    if let access = discoveryMeasurementAccess {
+    if let access = self.discoveryMeasurementAccess {
       let attributes = access.windowAttributes(element, processID)
       let relation = includingRelationships ? access.relationships(element) : (parent: nil, sheets: [])
       return (attributes, relation.parent, relation.sheets)
@@ -1488,7 +1078,7 @@ extension SnapshotEngine {
       processID: processID,
       element: element
     )
-    if multipleAttributeReadsSupportedByProcess[processID] != false {
+    if self.multipleAttributeReadsSupportedByProcess[processID] != false {
       let copied = copyBatchedWindowAttributes(element, includingTransientRelationships: includingRelationships)
       let fallBack = withLockedStorage { storage in
         if copied.attributes != nil {
@@ -1552,11 +1142,7 @@ extension SnapshotEngine {
   }
 
   func copyAttribute(_ element: AXUIElement, name: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
-      return nil
-    }
-    return value
+    copyAXAttribute(element, name: name)
   }
 
   func value<Value>(

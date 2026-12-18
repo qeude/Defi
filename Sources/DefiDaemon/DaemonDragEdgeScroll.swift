@@ -44,14 +44,19 @@ extension Daemon {
   /// Every held frame: scrolls the strip while the dragged window rests at a side edge and
   /// updates the drop under the pointer. Only the overlay moves; the drop commits the scroll.
   func advanceDragEdgeScroll() {
-    guard var edge = dragEdgeScroll, let pointer = mousePointer() else { return }
+    guard var edge = dragEdgeScroll else { return }
+    // The pointer the carried window follows, on the refresh that shows it: the strip then
+    // scrolls frame by frame with it, and no event is made to read the cursor each tick.
+    let uptime = ProcessInfo.processInfo.systemUptime
+    let frame = platform.windowProxyPointer.flatMap { uptime - $0.time < 0.05 ? $0 : nil }
+    guard let pointer = frame.map({ ($0.x, $0.y) }) ?? mousePointer() else { return }
     guard dragEdgeScrollIsCurrent(edge) else {
       presentMouseDropPreview(edge.windowID, pointer: pointer)
       return
     }
     let wasInZone = edge.isInEdgeZone
     let changed = edge.advance(
-      pointer: pointer, now: ProcessInfo.processInfo.systemUptime, refreshRate: activeDisplayRefreshRate,
+      pointer: pointer, now: frame?.time ?? uptime, refreshRate: activeDisplayRefreshRate,
       state: state)
     dragEdgeScroll = edge
     if edge.isInEdgeZone != wasInZone {
@@ -157,10 +162,11 @@ extension Daemon {
       .first { $0.id == edge.anchor.workspaceID }
     let windowIDs = workspace.map {
       Set($0.columns.flatMap(\.windows)).subtracting(pinnedWindowIDs($0.columns))
+        .subtracting(inactiveTabWindowIDs($0.columns))
     } ?? []
     let strip = viewports[edge.anchor.monitorID].map {
       scrollingStripWidth(workspace?.columns ?? [], viewport: $0, windowsByID: state.windows,
-        settings: state.layout)
+        settings: state.layout(on: edge.anchor.monitorID))
     } ?? 0
     return ((offset - edge.offset) * strip, windowIDs)
   }

@@ -8,21 +8,7 @@ struct StackConstraintRuntimeTests {
   private let monitorID = MonitorID(rawValue: 1)
 
   private func makeState(windowCount: Int, minimumHeight: Double) throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...windowCount {
-      let window = Window(
-        id: WindowID(rawValue: UInt64(rawID)),
-        appID: "editor",
-        title: "Window \(rawID)",
-        frame: Rect(x: 0, y: 0, width: 784, height: 684),
-        monitorID: monitorID,
-        minimumTiledHeight: minimumHeight
-      )
-      try discoverWindow(
-        window, decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
-    return state
+    try makeRuntimeState(windowCount: windowCount, monitorID: monitorID, minimumTiledHeight: minimumHeight)
   }
 
   @Test
@@ -100,22 +86,17 @@ struct StackConstraintRuntimeTests {
 
   @Test
   func `A stacked height the app keeps taller than asked becomes its minimum`() throws {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    let ids = (1...3).map { WindowID(rawValue: $0) }
+    var state = makeSingleMonitorState(monitorID)
+    let ids = (1...3 as ClosedRange<UInt64>).map(wid)
     for id in ids {
       try discoverWindow(
-        Window(id: id, appID: id.rawValue == 2 ? "com.apple.finder" : "editor", title: "Window",
+        testWindow(id.rawValue, appID: id.rawValue == 2 ? "com.apple.finder" : "editor", title: "Window",
           frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID),
         decision: RuleDecision(), state: &state)
     }
     state.monitors[0].workspaces[0].columns = [Column(windows: ids, focusedWindow: 1, width: .fraction(0.5))]
     let viewport = Rect(x: 0, y: 0, width: 1_000, height: 714)
-    func target(_ id: WindowID) -> Rect {
-      computeLayout(workspace: state.monitors[0].workspaces[0], viewport: viewport,
-        windows: Array(state.windows.values), settings: state.layout)
-        .first { $0.windowID == id }!.frame
-    }
+    func target(_ id: WindowID) -> Rect { layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport)[id]! }
     let finder = ids[1]
     let requested = target(finder)
     var refused = requested

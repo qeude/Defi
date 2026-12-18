@@ -7,9 +7,7 @@ import Testing
 struct ObservationCampaignRegressionTests {
   @MainActor @Test
   func queuedFocusRetryRejectsNewerEventAtNavigationDelivery() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let clock = VirtualObservationClock()
     clock.attach(platform)
     platform.observationMeasurementAccess!.receive!(.focus, 41, nil)
@@ -26,9 +24,7 @@ struct ObservationCampaignRegressionTests {
 
   @MainActor @Test
   func creationDeadlinesStayEarlyAndIndependentOfFocusAndLifecycle() {
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     platform.applicationWindowCounts = [41: 0, 42: 0]
     let clock = VirtualObservationClock()
     clock.attach(platform)

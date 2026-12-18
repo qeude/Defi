@@ -47,19 +47,24 @@ options=(-k)
 # must not reach it: run it in its own group and signal the command's whole tree, as a group signal
 # would, so a shell blocked on a synchronous child stops too and then cleans up.
 holder=""
+forwarded=0
+signaled=0
 signal_tree() {
   local child
   for child in $(pgrep -P "$1" || true); do signal_tree "$child"; done
   kill -TERM "$1" 2>/dev/null || true
 }
 forward() {
+  signaled=1
+  [[ "$forwarded" -eq 0 ]] || return 0
   [[ -n "$holder" ]] || exit 143
+  forwarded=1
   local command
   command="$(pgrep -P "$holder" || true)"
   if [[ -n "$command" ]]; then
     for command in $command; do signal_tree "$command"; done
   else
-    kill -TERM "$holder"
+    kill -TERM "$holder" 2>/dev/null || true
   fi
 }
 trap forward INT TERM
@@ -68,7 +73,10 @@ lockf "${options[@]}" "$LOCK" "$SELF" --owned "$@" &
 holder=$!
 set +m
 while :; do
+  signaled=0
   code=0
   wait "$holder" || code=$?
-  kill -0 "$holder" 2>/dev/null || exit "$code"
+  # Bash reaps exited background jobs before wait returns after a trap, so kill -0 cannot tell
+  # whether wait was interrupted or actually collected the child's status.
+  [[ "$signaled" -eq 1 ]] || exit "$code"
 done

@@ -23,7 +23,9 @@ struct AppearanceSettingsView: View {
           key: "enabled", value: borders.enabled
         )
           .settingsSearchTarget(.focusedBorder)
-        if borders.enabled || request.reveals(.borderWidth, .focusedBorderColor, .borderPlacement, .captureBorders) {
+        if borders.enabled || request.reveals(
+          .borderWidth, .focusedBorderColor, .floatingBorderColor, .borderPlacement, .captureBorders
+        ) {
           SettingsNumberRow(
             title: SettingsOption.borderWidth.title, value: borders.width,
             range: 0...64, step: 1, unit: "px",
@@ -32,6 +34,12 @@ struct AppearanceSettingsView: View {
             .settingsSearchTarget(.borderWidth)
           ColorPicker(SettingsOption.focusedBorderColor.title, selection: colorBinding("color"), supportsOpacity: true)
             .settingsSearchTarget(.focusedBorderColor)
+          Toggle("Separate floating border color", isOn: floatingColorBinding)
+          if floatingColorEnabled || request.reveals(.floatingBorderColor) {
+            ColorPicker(SettingsOption.floatingBorderColor.title, selection: colorBinding("floating_color"),
+              supportsOpacity: true)
+              .settingsSearchTarget(.floatingBorderColor)
+          }
           Picker(SettingsOption.borderPlacement.title, selection: stringBinding(
             model, table: "decorations.borders", key: "placement", value: borders.placement
           )) {
@@ -100,6 +108,16 @@ struct AppearanceSettingsView: View {
           key: "search_bar", value: model.config.overview.searchBar
         )
           .settingsSearchTarget(.overviewSearchBar)
+        settingsToggle(
+          model, title: SettingsOption.overviewFreeScroll.title, table: "overview",
+          key: "free_scroll", value: model.config.overview.freeScroll
+        )
+          .settingsSearchTarget(.overviewFreeScroll)
+        settingsToggle(
+          model, title: SettingsOption.overviewPinchZoom.title, table: "overview",
+          key: "pinch_zoom", value: model.config.overview.pinchZoom
+        )
+          .settingsSearchTarget(.overviewPinchZoom)
         SettingsAdvancedButton(expanded: $advanced)
         if advanced || request.reveals(.overviewScale, .overviewCornerRadius) {
           SettingsNumberRow(
@@ -120,18 +138,43 @@ struct AppearanceSettingsView: View {
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: borders.enabled)
     .animation(.smooth(duration: 0.3), value: borders.inactiveEnabled)
+    .animation(.smooth(duration: 0.3), value: floatingColorEnabled)
     .animation(.smooth(duration: 0.3), value: model.config.animation.enabled)
     .animation(.smooth(duration: 0.3), value: advanced)
     .modifier(SettingsRevealModifier(request: request))
   }
 
+  private var floatingColorEnabled: Bool {
+    model.pendingBorderColors["floating_color"] != nil || model.config.decorations.borders.floatingColor != nil
+  }
+
+  private var floatingColorBinding: Binding<Bool> {
+    Binding(
+      get: { floatingColorEnabled },
+      set: { enabled in
+        if enabled {
+          model.setBorderColor(
+            "floating_color", hex: model.pendingBorderColors["color"] ?? model.config.decorations.borders.color)
+        } else {
+          model.resetBorderColor("floating_color")
+        }
+      }
+    )
+  }
+
   private func colorBinding(_ key: String) -> Binding<Color> {
     Binding(
-      get: {
-        settingsColor(model.pendingBorderColors[key] ?? (key == "color"
-          ? model.config.decorations.borders.color : model.config.decorations.borders.inactiveColor))
-      },
+      get: { settingsColor(model.pendingBorderColors[key] ?? configuredBorderColor(key)) },
       set: { model.setBorderColor(key, hex: settingsHexColor($0)) }
     )
+  }
+
+  private func configuredBorderColor(_ key: String) -> String {
+    let borders = model.config.decorations.borders
+    switch key {
+    case "color": return borders.color
+    case "floating_color": return borders.floatingColor ?? borders.color
+    default: return borders.inactiveColor
+    }
   }
 }

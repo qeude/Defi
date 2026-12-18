@@ -28,6 +28,10 @@ struct ResourceFluidityPolicyTests {
     #expect(overlay.orderingCount == 4)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 20, dy: 0) })
     now = 1
+    // At rest nothing restacked the windows: no reorder.
+    overlay.applyCompositorFallback()
+    #expect(overlay.orderingCount == 4)
+    overlay.noteStackingMayHaveChanged()
     overlay.applyCompositorFallback()
     #expect(overlay.orderingCount == 8)
     overlay.setPresentationHidden(true)
@@ -35,6 +39,7 @@ struct ResourceFluidityPolicyTests {
     move(160)
     #expect(overlay.orderingCount == 8)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 20, dy: 0) })
+    overlay.noteStackingMayHaveChanged()
     overlay.setPresentationHidden(false)
     #expect(panels.map(\.frame) == initialFrames.map { $0.offsetBy(dx: 60, dy: 0) })
     overlay.applyCompositorFallback()
@@ -68,30 +73,45 @@ struct ResourceFluidityPolicyTests {
   }
 
   @MainActor @Test func scopedFallbackDiscoversNewWindowsWithoutReadingCoveredApplications() {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     let fixture = DiscoveryReadFixture()
     fixture.failsProcess = nil
     fixture.state.withLock { $0.now = 0.3 }
     engine.discoveryMeasurementAccess = fixture.access()
-    engine.applications = [41: AXUIElementCreateApplication(-41), 42: AXUIElementCreateApplication(-42)]
-    engine.applicationIDsByProcess = [41: "app-41", 42: "app-42"]
-    engine.enhancedUIByProcess = [41: false, 42: false]
-    engine.lastApplicationWindowElements = [41: [], 42: []]
-    engine.hasCompletedWindowSnapshot = true
+    engine.primeCachedWindows(processIDs: [41, 42])
     var deadlines: [pid_t: TimeInterval] = [:]
     let due = fallbackWindowRefreshProcessIDs(uncovered: [42], incompatible: [], eventProcessIDs: [],
       force: false, now: 0.3, deadlines: &deadlines)
-    let result = engine.discoverSnapshotWindows(monitors: [],
-      config: Config(rules: [Rule(appID: "app-42", window: .forceFloating)]), incrementalProcessIDs: due,
-      forceWindowListRefresh: false, forceWindowListRefreshProcessIDs: due.intersection([42]),
-      forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-      topologyProcessIDs: [], createdElements: [:], preparedWindowAttributes: [:],
-      preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:], explicitlyDestroyedWindowIDs: [],
-      publicCGWindows: { [CGWindowRecord(id: 42001, processID: 42, layer: 0, title: "new",
-        frame: fixture.frame, isOnscreen: true)] })
+    let result = engine.testDiscoverWindows(
+      config: Config(rules: [Rule(appID: "app-42", window: .forceFloating)]),
+      incrementalProcessIDs: due,
+      forceWindowListRefreshProcessIDs: due.intersection([42]),
+      publicCGWindows: { [.test(id: 42001, processID: 42, title: "new", frame: fixture.frame)] }
+    )
     #expect(result.windows.map(\.id) == [WindowID(rawValue: 42001)])
     #expect(fixture.state.withLock { $0.listCalls[42] } == 1)
     #expect(fixture.state.withLock { $0.listCalls[41] ?? 0 } == 0)
+  }
+
+  /// A quit app is read alone, not with every app: that read must still drop it.
+  @MainActor @Test func quitApplicationLeavesOnItsOwnRefresh() {
+    let platform = makeTestPlatform()
+    let engine = platform.snapshotEngine
+    let fixture = DiscoveryReadFixture()
+    fixture.revealsNewWindow = false
+    engine.discoveryMeasurementAccess = fixture.access()
+    engine.primeCachedWindows(processIDs: [41, 42])
+    engine.recordObservation(.applicationTerminated, processID: 41)
+    #expect(windowSnapshotInvalidation(for: .applicationTerminated, processID: 41) == .process(41))
+    func discover() -> SnapshotWindowDiscoveryResult {
+      engine.testDiscoverWindows(incrementalProcessIDs: [41], topologyProcessIDs: [41])
+    }
+    let result = discover()
+    #expect(result.nextApplications[41] == nil)
+    #expect(result.nextApplications[42] != nil)
+    // The identifier reused by a new launch is read again.
+    engine.recordObservation(.application, processID: 41)
+    #expect(discover().nextApplications[41] != nil)
   }
 }

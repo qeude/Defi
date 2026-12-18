@@ -4,8 +4,7 @@ import Testing
 @testable import DefiDaemon
 @testable import DefiUI
 
-@MainActor
-private final class ReloadCounter {
+private actor ReloadCounter {
   private(set) var value = 0
   private var waiter: (count: Int, continuation: CheckedContinuation<Bool, Never>)?
 
@@ -17,12 +16,10 @@ private final class ReloadCounter {
   /// Awaits the watcher's callback; false when it never arrives, so a failure names itself here.
   func waitForReload(_ count: Int, timeout: Duration = .seconds(5)) async -> Bool {
     guard value < count else { return true }
-    let deadline = Task { @MainActor in
+    let deadline = Task {
       // real-time: times out a real file-system event
       try? await Task.sleep(for: timeout)
-      guard !Task.isCancelled, let waiter = self.waiter else { return }
-      self.waiter = nil
-      waiter.continuation.resume(returning: false)
+      self.expireWaiterIfStillWaiting()
     }
     let reached = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
       self.waiter = (count, continuation)
@@ -30,6 +27,12 @@ private final class ReloadCounter {
     }
     deadline.cancel()
     return reached
+  }
+
+  private func expireWaiterIfStillWaiting() {
+    guard !Task.isCancelled, let waiter = self.waiter else { return }
+    self.waiter = nil
+    waiter.continuation.resume(returning: false)
   }
 
   private func resumeWaiterIfReached() {
@@ -40,23 +43,26 @@ private final class ReloadCounter {
 }
 
 struct ConfigFileWatcherTests {
-  @Test @MainActor
+  @Test
   func observesFirstConfigCreatedAfterStartup() async throws {
     let directory = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let configURL = directory.appending(path: "defi/config.toml")
     let counter = ReloadCounter()
-    let watcher = ConfigFileWatcher(configURL: configURL) { counter.record() }
+    let watcher = ConfigFileWatcher(configURL: configURL, debounceInterval: 0.05) {
+      Task { await counter.record() }
+    }
     defer { watcher.stop() }
 
     try watcher.start()
+    #expect(await counter.waitForReload(1))
     #expect(FileManager.default.fileExists(atPath: configURL.path) == false)
     try Data("[layout]\ngaps = 10\n".utf8).write(to: configURL, options: .atomic)
-    #expect(await counter.waitForReload(1))
+    #expect(await counter.waitForReload(2))
   }
 
-  @Test @MainActor
+  @Test
   func observesInPlaceAndAtomicConfigSavesAfterDebouncing() async throws {
     let directory = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -69,18 +75,21 @@ struct ConfigFileWatcherTests {
     try Data("[layout]\ngaps = 8\n".utf8).write(to: configURL)
 
     let counter = ReloadCounter()
-    let watcher = ConfigFileWatcher(configURL: configURL) {
-      counter.record()
+    let watcher = ConfigFileWatcher(configURL: configURL, debounceInterval: 0.05) {
+      Task { await counter.record() }
     }
+    defer { watcher.stop() }
     try watcher.start()
-    try Data("[layout]\ngaps = 10\n".utf8).write(to: configURL)
     #expect(await counter.waitForReload(1))
-    #expect(counter.value == 1)
+
+    try Data("[layout]\ngaps = 10\n".utf8).write(to: configURL)
+    #expect(await counter.waitForReload(2))
+    #expect(await counter.value == 2)
 
     try Data("[layout]\ngaps = 12\n".utf8).write(to: configURL, options: .atomic)
-    #expect(await counter.waitForReload(2))
+    #expect(await counter.waitForReload(3))
     watcher.stop()
 
-    #expect(counter.value == 2)
+    #expect(await counter.value == 3)
   }
 }

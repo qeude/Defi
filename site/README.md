@@ -28,7 +28,7 @@ GitHub Pages by `.github/workflows/site.yml`.
   and the reveals on scroll.
 - `desk.js` is the interactive preview: a Mac 900 points tall and at least 1440 wide, in dark mode,
   drawn in HTML at real size and scaled to fit. It uses Defi's built-in
-  defaults: 8 pt gaps, a 4 pt border outside the focused window (drawn in white rather than the app default `#C099FF`),
+  defaults: 8 pt gaps, a 4 pt border outside the focused window (drawn in white rather than the app default `#7FC8FF`),
   widths cycling through 0.33, 0.5, 0.66 and 0.8, scrolling only as far as
   needed (`center_focused_column = "never"`), one empty trailing workspace, an
   Overview drawn like OverviewView (zoom 0.5, rows 28 pt apart on their
@@ -37,8 +37,11 @@ GitHub Pages by `.github/workflows/site.yml`.
   an app's window on its workspace, and holding Control-Option shows the cheatsheet.
   Every built-in Control-Option shortcut drives it while it is on screen, with
   no click needed, following DefiCore: columns, stacks (`J`/`K`, join with `;`
-  and `'`, unjoin with `R`), floating windows (`\`, `,`, `.`), widths, workspaces
-  and 1–9; Shift moves. The monitor shortcuts do nothing, as on a single display.
+  and `'`, unjoin with `.`, consume/expel with `[` and `]`), tabbed columns
+  (`W`, with the clickable left icon rail), floating windows (`V`), scratchpad
+  (`S`), pinned columns (`P`), recent windows switcher (`Tab` with live window
+  previews), widths, workspaces and 1–9; Command moves. The monitor shortcuts
+  do nothing, as on a single display.
   In the Overview, plain arrows put the selected column at the row's left edge,
   the pills page a row by one column, cards drag into a stack or a new column,
   and Return or Escape close it.

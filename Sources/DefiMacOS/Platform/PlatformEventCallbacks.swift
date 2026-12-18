@@ -62,10 +62,13 @@ func observedWindowCount(
 
 func displayReconfigurationCallback(
   _: CGDirectDisplayID,
-  _: CGDisplayChangeSummaryFlags,
+  _ flags: CGDisplayChangeSummaryFlags,
   _ context: UnsafeMutableRawPointer?
 ) {
-  guard let context else { return }
+  // The begin callback precedes every change; the matching end callback carries it.
+  guard let context, !flags.contains(.beginConfigurationFlag),
+    !flags.isDisjoint(with: displayReconfigurationChanges)
+  else { return }
   let monitor = Unmanaged<PlatformEventMonitor>
     .fromOpaque(context)
     .takeUnretainedValue()
@@ -73,3 +76,8 @@ func displayReconfigurationCallback(
     monitor?.handler(.screens, nil)
   }
 }
+
+private let displayReconfigurationChanges: CGDisplayChangeSummaryFlags = [
+  .addFlag, .removeFlag, .movedFlag, .setModeFlag, .setMainFlag, .desktopShapeChangedFlag,
+  .enabledFlag, .disabledFlag, .mirrorFlag, .unMirrorFlag,
+]

@@ -97,6 +97,9 @@ extension MacOSPlatform {
     restoresPreviousFocusOnFailure: Bool = true,
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)? = nil
   ) -> NativeFocusRequestID? {
+    if let simulatedBackend {
+      return simulatedBackend.focusWindow(windowID, completion: completion)
+    }
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID
     if activatesNativeFullscreen { nativeFullscreenActivationWindowID = nil }
     // Restored by a restart while its Space was hidden, the window has no element yet:
@@ -106,6 +109,31 @@ extension MacOSPlatform {
     {
       let activated = NSRunningApplication(processIdentifier: processID)?.activate() == true
       completion?(activated ? .completed : .failed)
+      return nil
+    }
+    // HTML5 element fullscreen (such as Safari's WKFullScreenWindow) keeps the host window on the
+    // desktop Space while the video lives in a fullscreen companion window on another Space.
+    // Probe and raise any AXFullScreen companion off the navigation actor; when none is exposed
+    // (Safari WebKit), leave the desktop host alone so it does not cover the placeholder.
+    let targetCompanionIDs = Set(
+      snapshotEngine.companionFullscreenHostByCompanionID.compactMap {
+        $0.value == windowID ? $0.key : nil
+      }
+    )
+    if activatesNativeFullscreen,
+      !targetCompanionIDs.isEmpty,
+      let processID = processIDs[windowID] ?? snapshotEngine.nativeFullscreenProcessIDsByWindowID[windowID],
+      hasFullscreenCompanion(processID: processID, companionIDs: targetCompanionIDs)
+    {
+      invalidateFocusRecovery(recoveringTo: nil, preservingCompletedSuppressions: true)
+      activateFullscreenCompanionAsync(
+        processID: processID,
+        windowID: windowID,
+        companionIDs: targetCompanionIDs,
+        intentGeneration: focusRecoveryIntentGeneration,
+        unlessUserInputAfter: maximumUserInputTimestamp,
+        completion: completion
+      )
       return nil
     }
     guard activatesNativeFullscreen || !nativeFullscreenWindowIDs.contains(windowID) else {
@@ -131,6 +159,103 @@ extension MacOSPlatform {
       restoresFallbackOnFailure: restoresPreviousFocusOnFailure,
       completion: completion
     )
+  }
+
+  private func hasFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
+    guard let descriptions = cgWindowDescriptions(companionIDs.compactMap { CGWindowID(exactly: $0.rawValue) }) else {
+      return false
+    }
+    return descriptions.contains { $0.cgWindowOwnerPID == processID }
+  }
+
+  /// Probes an HTML5 fullscreen companion window (such as WebKit's `WKFullScreenWindow`) off the
+  /// navigation actor with bounded AX timeouts, then re-validates focus intent and user input on
+  /// `@NavigationActor` before mutating native focus or presentation so stale completions never
+  /// steal focus. When no `AXFullScreen` window is exposed (Safari WebKit), leaves the desktop
+  /// host alone, keeps the placeholder card selected, and reports `.completedWithoutMutation`.
+  private func activateFullscreenCompanionAsync(
+    processID: pid_t,
+    windowID: WindowID,
+    companionIDs: Set<WindowID>,
+    intentGeneration: UInt64,
+    unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
+    completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+  ) {
+    let windowIDProvider = self.windowIDProvider
+    let userInputTracker = self.userInputTracker
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let appElement = AXUIElementCreateApplication(processID)
+      var matched: AXUIElement?
+      var rawWindows: CFTypeRef?
+      let listRead = AXMessagingTimeoutAccess.shared.withTimeout(
+        accessibilityReadTimeoutSeconds,
+        elements: [appElement]
+      ) {
+        AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
+      }
+      if listRead == .success, let axWindows = rawWindows as? [AXUIElement] {
+        for candidate in axWindows {
+          guard let rawID = windowIDProvider.probedWindowID(for: candidate),
+            companionIDs.contains(WindowID(rawValue: UInt64(rawID)))
+          else { continue }
+          var fsValue: CFTypeRef?
+          let isFS = AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidate]
+          ) {
+            AXUIElementCopyAttributeValue(candidate, "AXFullScreen" as CFString, &fsValue)
+          } == .success && (fsValue as? Bool == true)
+          if isFS {
+            matched = candidate
+            break
+          }
+        }
+      }
+      let probedCandidate = AssumedThreadSafe(matched)
+      NavigationActor.enqueue { [weak self] in
+        guard let self else {
+          completion?(.superseded)
+          return
+        }
+        let supersededByInput = maximumUserInputTimestamp.map {
+          userInputTracker.latestEventTimestamp > $0
+        } ?? false
+        guard self.focusRecoveryIntentGeneration == intentGeneration, !supersededByInput else {
+          completion?(.superseded)
+          return
+        }
+        guard let candidate = probedCandidate.value else {
+          self.enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID) }
+          completion?(.completedWithoutMutation)
+          return
+        }
+        let candidateRef = AssumedThreadSafe(candidate)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          AXMessagingTimeoutAccess.shared.withTimeout(
+            accessibilityReadTimeoutSeconds,
+            elements: [candidateRef.value]
+          ) {
+            _ = AXUIElementSetAttributeValue(candidateRef.value, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementPerformAction(candidateRef.value, kAXRaiseAction as CFString)
+          }
+          NavigationActor.enqueue { [weak self] in
+            guard let self else {
+              completion?(.superseded)
+              return
+            }
+            let inputArrivedDuringWrite = maximumUserInputTimestamp.map {
+              userInputTracker.latestEventTimestamp > $0
+            } ?? false
+            guard self.focusRecoveryIntentGeneration == intentGeneration, !inputArrivedDuringWrite else {
+              completion?(.superseded)
+              return
+            }
+            _ = NSRunningApplication(processIdentifier: processID)?.activate()
+            completion?(.completed)
+          }
+        }
+      }
+    }
   }
 
   @discardableResult
@@ -238,7 +363,8 @@ extension MacOSPlatform {
             maximumTimestamp: $0
           )
         },
-        recoveryRequest: focusRecoveryRequest
+        recoveryRequest: focusRecoveryRequest,
+        targetDisplay: focusDisplay(for: windowID)
       )
     ) { [weak self] nativeCompletion in
       NavigationActor.enqueue { [weak self] in
@@ -270,8 +396,10 @@ extension MacOSPlatform {
           self?.verifiedNativeFocusedWindowID = windowID
           // Native full-screen detection falls back on this before AX reports the new frame.
           self?.snapshotEngine.withLockedStorage { $0.lastFocusedWindowByProcess[processID] = windowID }
-          self?.enqueuePresentation { $0.presentScheduleWindowBorderStackingRefresh() }
-          self?.enqueuePresentation { $0.presentRevealWindowBordersIfReady() }
+          self?.enqueuePresentation {
+            $0.presentScheduleWindowBorderStackingRefresh()
+            $0.presentRevealWindowBordersIfReady()
+          }
           if let cursorWarpInputTimestamp = cursorWarpTimestampAfterNativeFocus(
             result: result,
             requestedTimestamp: cursorWarpInputTimestamp
@@ -304,6 +432,7 @@ extension MacOSPlatform {
     _ requestID: NativeFocusRequestID,
     recoveringTo windowID: WindowID? = nil
   ) -> Bool {
+    if let simulatedBackend { return simulatedBackend.cancelFocus(requestID) }
     let fallback = windowID.flatMap { fallbackWindowID in
       processIDs[fallbackWindowID].map {
         NativeFocusRecoveryFallback(
@@ -450,23 +579,28 @@ extension MacOSPlatform {
     submittedFocusRecoveryGeneration = recoveryGeneration
   }
 
+  /// Where a window is headed: a window moving to another display is raised on that one.
+  private func focusFrame(_ windowID: WindowID) -> Rect? {
+    targetFrames[windowID] ?? latestObservedFrames[windowID]
+      ?? lastSnapshotWindows.first(where: { $0.id == windowID })?.frame
+  }
+
+  private func focusDisplay(for windowID: WindowID) -> Rect? {
+    focusFrame(windowID).flatMap { frame in lastMonitorFrames.first { targetIntersects(frame, monitor: $0) } }
+  }
+
   private func foregroundFloatingWindowElements(
     above targetWindowID: WindowID
   ) -> [AXUIElement] {
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
     guard !floatingWindowIDs.contains(targetWindowID),
-      let targetFrame = lastSnapshotWindows.first(where: {
-        $0.id == targetWindowID
-      })?.frame,
-      let targetMonitor = lastMonitorFrames.first(where: {
-        targetIntersects(targetFrame, monitor: $0)
-      })
+      let targetMonitor = focusDisplay(for: targetWindowID)
     else { return [] }
 
     var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
       windowID in
-      lastSnapshotWindows.first(where: { $0.id == windowID }).map {
-        targetIntersects($0.frame, monitor: targetMonitor)
+      focusFrame(windowID).map {
+        targetIntersects($0, monitor: targetMonitor)
       } == true
     }
     var ordered = (snapshotEngine.lastCGWindowInventory ?? []).reversed()
@@ -574,6 +708,7 @@ extension MacOSPlatform {
   /// Presses the window's close button off the input path. The window leaves the model only when
   /// macOS reports it destroyed: an app may answer with a sheet and keep it.
   public func pressCloseButton(_ windowID: WindowID) -> Bool {
+    if let simulatedBackend { return simulatedBackend.pressCloseButton(windowID) }
     guard let element = elements[windowID] else { return false }
     let window = PreparedAXWindowElement(
       windowID: windowID, processID: processIDs[windowID] ?? 0, element: element, usesBatchedAttributeReads: false)

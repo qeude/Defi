@@ -7,8 +7,23 @@ import DefiModel
 struct RunningApplicationFacts: Equatable {
   let terminated: Bool
   let regular: Bool
+  let hidden: Bool
   let bundleIdentifier: String?
   let localizedName: String?
+
+  init(
+    terminated: Bool,
+    regular: Bool,
+    hidden: Bool = false,
+    bundleIdentifier: String?,
+    localizedName: String?
+  ) {
+    self.terminated = terminated
+    self.regular = regular
+    self.hidden = hidden
+    self.bundleIdentifier = bundleIdentifier
+    self.localizedName = localizedName
+  }
 }
 
 struct Storage {
@@ -85,6 +100,8 @@ struct Storage {
   var lastSnapshotWindows: [Window] = []
   var lastSnapshotWindowIDs = Set<WindowID>()
   var lastSnapshotProcessIDs = Set<pid_t>()
+  /// Processes reported quit, until a launch reuses the identifier.
+  var terminatedProcessIDs = Set<pid_t>()
   var lastResolvedFrontmostProcessID: pid_t?
   var lastApplicationWindowElements: [pid_t: [AXUIElement]] = [:]
   var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]
@@ -136,6 +153,7 @@ struct Storage {
   var lastFocusedWindowByProcess: [pid_t: WindowID] = [:]
   var nativeFullscreenExitDeadlines: [WindowID: TimeInterval] = [:]
   var nativeFullscreenProcessIDsByWindowID: [WindowID: pid_t] = [:]
+  var companionFullscreenHostByCompanionID: [WindowID: WindowID] = [:]
   var lastActiveNativeFullscreenWindowIDs: Set<WindowID> = []
   var internalFocusSuppressions: [WindowID: InternalFocusSuppression] = [:]
   var lastMonitorFrames: [Rect] = []

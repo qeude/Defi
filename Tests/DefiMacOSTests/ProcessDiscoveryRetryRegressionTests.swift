@@ -9,7 +9,7 @@ import Testing
 struct ProcessDiscoveryRetryRegressionTests {
   @MainActor @Test(arguments: [0.05, 0.095, 0.1, 0.15])
   func cgRetryDeadlineSurvivesLaterClockSample(tickTime: Double) {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let fixture = DiscoveryReadFixture()
     let engine = platform.snapshotEngine
     engine.discoveryMeasurementAccess = fixture.access()
@@ -20,20 +20,18 @@ struct ProcessDiscoveryRetryRegressionTests {
     tracker.observe(observed: [identity], unresolved: [identity: "AX-no-window-match"], now: 0)
     engine.cgWindowDiscoveryRetries = tracker
     fixture.state.withLock { $0.now = tickTime + 0.01 }
-    NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated {
-        let deadline = platform.nextWindowDiscoveryRetryAt
-        #expect(deadline == 0.1)
-        let due = platform.dueWindowDiscoveryRetryProcessIDs(now: tickTime)
-        #expect(due == (tickTime >= 0.1 ? [42] : []))
-        let request = windowDiscoveryRefreshRequest(
-          now: tickTime, globalDeadline: 10, interval: 1,
-          retryDeadline: deadline, userInputIdleDuration: 2, dueProcessIDs: due
-        )
-        #expect(request.due == (tickTime >= 0.1))
-        #expect(request.targeted == (tickTime >= 0.1))
-        #expect(!request.global)
-      }
+    onNavigationActor {
+      let deadline = platform.nextWindowDiscoveryRetryAt
+      #expect(deadline == 0.1)
+      let due = platform.dueWindowDiscoveryRetryProcessIDs(now: tickTime)
+      #expect(due == (tickTime >= 0.1 ? [42] : []))
+      let request = windowDiscoveryRefreshRequest(
+        now: tickTime, globalDeadline: 10, interval: 1,
+        retryDeadline: deadline, userInputIdleDuration: 2, dueProcessIDs: due
+      )
+      #expect(request.due == (tickTime >= 0.1))
+      #expect(request.targeted == (tickTime >= 0.1))
+      #expect(!request.global)
     }
   }
 
@@ -78,23 +76,17 @@ struct ProcessDiscoveryRetryRegressionTests {
   }
 
   @MainActor @Test func deferredReadsDoNotConsumeRetriesAndExhaustionKeepsBindings() {
-    let platform = NavigationActor.shared.queue.sync { NavigationActor.assumeIsolated { MacOSPlatform() } }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     let fixture = DiscoveryReadFixture()
     engine.discoveryMeasurementAccess = fixture.access()
-    engine.applications = [41: AXUIElementCreateApplication(-41)]
-    engine.applicationIDsByProcess = [41: "measurement"]
-    engine.enhancedUIByProcess = [41: false]
-    engine.lastApplicationWindowElements = [41: []]
-    engine.hasCompletedWindowSnapshot = true
+    engine.primeCachedWindows(processIDs: [41], appID: { _ in "measurement" })
     engine.windowListReadRetryAttemptsByProcess = [41: 0]
     _ = engine.nextProcessWindowRetryAt(now: 0)
     fixture.state.withLock { $0.now = 0.1 }
-    let deferred = engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [41],
-      forceWindowListRefresh: false, forceWindowListRefreshProcessIDs: [41], forceApplicationInventoryRefresh: false,
-      capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-      preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-      explicitlyDestroyedWindowIDs: [], shouldReadProcess: { _ in false }, publicCGWindows: { [] })
+    let deferred = engine.testDiscoverWindows(
+      incrementalProcessIDs: [41], forceWindowListRefreshProcessIDs: [41], shouldReadProcess: { _ in false }
+    )
     #expect(deferred.nextApplications[41] != nil)
     #expect(fixture.state.withLock { $0.listCalls[41] ?? 0 } == 0)
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 0)
@@ -102,11 +94,7 @@ struct ProcessDiscoveryRetryRegressionTests {
       let now = Double(index) / 10
       fixture.state.withLock { $0.now = now }
       #expect(engine.dueProcessWindowRetryIDs(now: now) == [41])
-      _ = engine.discoverSnapshotWindows(monitors: [], config: Config(), incrementalProcessIDs: [41],
-        forceWindowListRefresh: false, forceWindowListRefreshProcessIDs: [41], forceApplicationInventoryRefresh: false,
-        capturedTopologyRequiresFullSnapshot: false, topologyProcessIDs: [], createdElements: [:],
-        preparedWindowAttributes: [:], preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-        explicitlyDestroyedWindowIDs: [], publicCGWindows: { [] })
+      _ = engine.testDiscoverWindows(incrementalProcessIDs: [41], forceWindowListRefreshProcessIDs: [41])
     }
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 3)
     #expect(engine.nextProcessWindowRetryAt(now: 0.3) == nil)

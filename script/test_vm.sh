@@ -20,7 +20,6 @@ if [[ -z "${DEFI_VM_LOCKED:-}" && -n "${DEFI_VM_PRODUCTS:-}" ]]; then
   vm_lock "$ROOT_DIR/script/test_vm.sh" "$@"
 elif [[ -z "${DEFI_VM_LOCKED:-}" ]]; then
   ./script/test_desktop.sh --build-tests
-  swiftc -swift-version 6 -parse-as-library Tests/Fixtures/ClampFixture.swift -o .build/desktop-fixtures/ClampFixture
   if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
     clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
       Tests/Fixtures/VirtualDisplayFixture.m -o .build/desktop-fixtures/DefiVirtualDisplay
@@ -33,10 +32,6 @@ fi
 vm 'rm -rf ~/defi-e2e; mkdir -p ~/defi-e2e'
 COPYFILE_DISABLE=1 tar -C "$DEBUG" -cf - DefiMacOSTests.xctest $(cd "$DEBUG" && ls -d ./*.bundle 2>/dev/null) | vm 'tar -C ~/defi-e2e -xf -'
 vm 'cat > ~/defi-e2e/fixture && chmod +x ~/defi-e2e/fixture' < "$FIXTURES/DefiDesktopFocusFixture"
-# The daemon lane runs the real daemon beside its resource bundles; a rewritten inode keeps a stale signature.
-for tool in "$DEBUG/defi-daemon" "$FIXTURES/ClampFixture"; do
-  vm "rm -f ~/defi-e2e/${tool##*/} && cat > ~/defi-e2e/${tool##*/} && chmod +x ~/defi-e2e/${tool##*/}" < "$tool"
-done
 if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]] && ! vm 'pgrep -f defi-e2e/DefiVirtualDisplay >/dev/null'; then
   vm 'cat > ~/defi-e2e/DefiVirtualDisplay && chmod +x ~/defi-e2e/DefiVirtualDisplay' < "$FIXTURES/DefiVirtualDisplay"
   vm 'sudo -n launchctl asuser 501 sudo -n -u admin nohup ~/defi-e2e/DefiVirtualDisplay >/dev/null 2>&1 & sleep 4'
@@ -47,7 +42,6 @@ X="/Volumes/My Shared Files/xcode/Contents/Developer"
 P="$X/Platforms/MacOSX.platform/Developer"
 cd ~/defi-e2e
 exec /usr/bin/env DEVELOPER_DIR="$X" DEFI_E2E=1 DEFI_DESKTOP_FIXTURE_BINARY="$HOME/defi-e2e/fixture" \
-  DEFI_E2E_DAEMON_BINARY="$HOME/defi-e2e/defi-daemon" DEFI_E2E_CLAMP_FIXTURE_BINARY="$HOME/defi-e2e/ClampFixture" \
   DEFI_E2E_FIXTURE_DISCOVERY_SECONDS=20 DEFI_E2E_NOTIFICATIONS=1 \
   DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" \
   DYLD_LIBRARY_PATH="$P/usr/lib:$X/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx" \

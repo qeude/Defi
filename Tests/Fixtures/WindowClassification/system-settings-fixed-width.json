@@ -1,0 +1,15 @@
+{
+  "disposition" : "tiled",
+  "reason" : "standard-window",
+  "window" : {
+    "appID" : "com.apple.systempreferences",
+    "closeButton" : true,
+    "fullScreenButton" : false,
+    "modal" : false,
+    "resizable" : true,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "System Settings",
+    "zoomButton" : true
+  }
+}

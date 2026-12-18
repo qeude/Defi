@@ -140,6 +140,26 @@ struct DragEdgeScrollTests {
   }
 
   @Test
+  func `Edge scrolling measures the display's outer gaps`() throws {
+    let config = Config(
+      layout: LayoutConfig(
+        gaps: 8, monitors: ["Built-in": MonitorLayoutConfig(outerRightGap: 100, outerLeftGap: 100)]),
+      decorations: DecorationsConfig(borders: BordersConfig(enabled: false)))
+    var state = try makeState(config: config)
+    state.retainMonitors([monitorID], names: [monitorID: "Built-in"])
+    var edge = try #require(session(state))
+    edge.advance(pointer: right, now: 0, refreshRate: rate, state: state)
+    edge.advance(pointer: right, now: DragEdgeScroll.dwell, refreshRate: rate, state: state)
+    let now = DragEdgeScroll.dwell + 1 / rate
+    edge.advance(pointer: right, now: now, refreshRate: rate, state: state)
+    let strip = stripViewport(viewport, settings: state.layout(on: monitorID)).width
+    let depth = right.x - (viewport.width - DragEdgeScroll.zoneWidth)
+    let speed = DragEdgeScroll.speeds.lowerBound
+      + (DragEdgeScroll.speeds.upperBound - DragEdgeScroll.speeds.lowerBound) / DragEdgeScroll.zoneWidth * depth
+    #expect(abs(edge.offset - speed * viewport.width * (1 / rate) / strip) < 1e-9)
+  }
+
+  @Test
   func topologyChangesEndTheSession() throws {
     var state = try makeState()
     let edge = try #require(session(state))
@@ -158,15 +178,8 @@ struct DragEdgeScrollTests {
   }
 
   /// Five single-window columns, the strip scrolled to its start.
-  private func makeState() throws -> RuntimeState {
-    var state = RuntimeState(config: Config())
-    state.attachMonitor(monitorID)
-    for rawID in 1...5 {
-      try discoverWindow(
-        Window(id: WindowID(rawValue: UInt64(rawID)), appID: "editor", title: "Window \(rawID)",
-          frame: Rect(x: 0, y: 0, width: 784, height: 684), monitorID: monitorID),
-        decision: RuleDecision(followFocus: true), isNativelyFocused: true, state: &state)
-    }
+  private func makeState(config: Config = Config()) throws -> RuntimeState {
+    var state = try makeRuntimeState(windowCount: 5, monitorID: monitorID, config: config)
     restoreWorkspaceScroll(
       WorkspaceScrollAnchor(monitorID: monitorID, workspaceID: state.monitors[0].workspaces[0].id, scrollOffset: 0),
       state: &state)

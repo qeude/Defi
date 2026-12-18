@@ -67,9 +67,10 @@ extension Daemon {
     var oversizedWindowIDs: [WindowID] = []
     for monitor in state.monitors {
       guard let viewport = viewports[monitor.id] else { continue }
+      let settings = state.layout(on: monitor.id)
       for workspace in monitor.workspaces {
         oversizedWindowIDs += oversizedStackWindowIDs(
-          in: workspace, windowsByID: state.windows, viewport: viewport, settings: state.layout)
+          in: workspace, windowsByID: state.windows, viewport: viewport, settings: settings)
       }
     }
     let oversizedWindows = oversizedWindowIDs
@@ -183,6 +184,9 @@ extension Daemon {
     }()
     let bundle = DiagnosticRecorder.bundleVersion
     let displaySizes = displaySizeDescription(latestMonitors)
+    let conflictingWindowManagers = ConflictingWindowManager.running()
+      .map(\.name)
+      .joined(separator: ",")
     return
       "running session=\(desktopSessionActive ? "active" : "inactive") monitors=\(latestMonitors.count)[\(displaySizes)] windows=\(managedCount) floating=\(floatingCount) workspace=\(workspace) focused=\(focused) fullscreenSuspended=\(state.nativeFullscreenWindowIDs.count)[\(fullscreenWindowIDs)] columnWidth=\(focusedColumnState) menuBar=\(config.menuBar.enabled ? "installed" : "missing") hotkeys=\(hotKeyState) bindings=\(bindingCount) captured=\(capturedHotKeyCount) processed=\(processedHotKeyCount) queued=\(pendingHotKeyCommands.count) tapReenables=\(tapReenableCount) cheatsheet=\(cheatsheetState.isVisible ? "open" : "closed") overview=\(overviewOpen ? "open" : "closed") overviewPanels=\(overviewPanels) overviewRetainedPanels=\(overviewState.retainedPanelCount) overviewPreviewConfig=\(config.overview.windowPreviews) overviewPermission=\(overviewPermission) overviewCaptures=\(overviewCaptures) overviewPreviews=\(overviewPreviews) windowCaptureMiB=\(overviewPreviewCacheMiB) overviewPreviewFailures=\(overviewPreviewFailures) overviewFirstPreviewMs=\(overviewFirstPreviewMs) overviewLastPreviewMs=\(overviewLastPreviewMs) overviewReceivedPreviews=\(overviewState.receivedPreviews) events=\(observedPlatformEventCount) focusDedup=\(ignoredRedundantNativeFocusCount) closeFocusPreserved=\(preservedWindowRemovalFocusCount) displayEvents=\(displayConfigurationEventCount) displayRetries=\(pendingDisplaySyncDeadlines.count) drift=\(targetMismatches.count)[\(driftDetails)] resize=\(resize) visibility=topology-parking hidden=\(platform.hiddenWindowCount) borders=\(borders.visible) borderNodes=\(borders.allocated) borderDormant=\(borders.dormant) borderOpacity=\(borderOpacity) borderSurfaceMiB=\(borderSurfaceMiB) borderCapture=\(borders.captureEnabled) borderPlans=\(borders.appliedPlans) borderSkips=\(borders.skippedPlans) borderGeometry=\(borders.geometryUpdates) snapshots=\(snapshotPerformance.full)/\(snapshotPerformance.incremental)/\(snapshotPerformance.cached) appInventories=\(snapshotPerformance.applicationInventories) snapshotMs=\(snapshotMS) snapshotMaxMs=\(snapshotMaxMS) snapshotCG=\(snapshotPerformance.cgCopies)/\(snapshotCGMS)/\(snapshotCGMaxMS) axReads=\(attributeReads.batched)/\(attributeReads.fallback) parkingChecks=\(parking.checks) parkingRepairs=\(parking.repairs) initialChecks=\(initialSettlement.checks) initialRepairs=\(initialSettlement.repairs) settling=\(frameCommit.settling) deferredCommits=\(frameCommit.deferred) observedCommits=\(frameCommit.observed) observedCommitMaxMs=\(observedCommitMaxMS) slowApps=\(platform.latencySensitiveProcessCount) slowAppDetails=[\(platform.latencySensitiveProcessDescription)] axAppDetails=[\(platform.processLatencyDescription)] posWrites=\(platform.successfulPositionWriteCount) stalePos=\(platform.skippedStalePositionWriteCount) droppedFrames=\(platform.droppedPositionFrameCount) sizeWrites=\(platform.successfulSizeWriteCount) displayHz=\(displayHz) timerHz=\(timerHz) axPending=\(platform.windowProxiesMoving) axFrameMs=\(axFrameMS) axFrameMaxMs=\(axFrameMaxMS) axSlowFrames=\(axFramePerformance.slowFrames) focusPending=\(platform.hasPendingFocusWrite) focusFast=\(focusPerformance.fastPaths) focusCancelled=\(focusPerformance.cancelled) focusRetries=\(focusPerformance.retries) focusMainMs=\(focusMainMS) focusRaiseMs=\(focusRaiseMS) focusActivateMs=\(focusActivateMS) animating=\(platform.windowProxiesMoving) commandMs=\(commandMS) frameMs=\(frameMS) focusMs=\(focusMS)"
       + " oversized-stack-windows=\(oversizedWindows.isEmpty ? "none" : oversizedWindows)"
@@ -209,7 +213,8 @@ extension Daemon {
       + " inputFocusN/P50/P95/P99=\(latencyStatus(commandLatency.focus))"
       + " windowDiscovery{\(platform.windowDiscoveryStatus)}"
       + " version=\(bundle.version)+\(bundle.build)"
-      + " accessibility=\(platform.accessibilityTrusted(prompt: false) ? "granted" : "denied")"
+      + " accessibility=\(platform.accessibilityStateForStatus.statusName)"
+      + " conflictingWindowManagers=[\(conflictingWindowManagers)]"
   }
 
   private func columnWidthStatus(_ width: ColumnWidth) -> String {
@@ -236,11 +241,15 @@ extension Daemon {
               icon: workspace.name.map { config.workspaces.icons[$0] ?? "square.grid.2x2" },
               position: offset + 1, isEmpty: state.holdsOnlyCarriedWindows(workspace))
           },
-          columns: strip?.columns ?? [], focusedColumn: strip?.focused, stripWidth: strip?.width ?? 0)
+          columns: strip?.columns ?? [], focusedColumn: strip?.focused, screenWidth: strip?.width ?? 0)
       }
     let menuBarConfig = config.menuBar
-    DispatchQueue.main.async { [menuBar] in
-      menuBar.update(monitors: monitors, config: menuBarConfig)
+    // Most commands leave the menu bar as it was: no main-thread hop for them.
+    if lastMenuBarUpdate?.monitors != monitors || lastMenuBarUpdate?.config != menuBarConfig {
+      lastMenuBarUpdate = (monitors, menuBarConfig)
+      DispatchQueue.main.async { [menuBar] in
+        menuBar.update(monitors: monitors, config: menuBarConfig)
+      }
     }
     announceWorkspaceSwitch()
     publishWorkspaceStateIfNeeded()
@@ -251,21 +260,23 @@ extension Daemon {
     guard let viewport = viewportsByMonitor[monitor.id],
       let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
     else { return nil }
-    let strip = stripViewport(viewport, settings: state.layout)
+    let settings = state.layout(on: monitor.id)
+    let inner = max(settings.innerHorizontalGap, 0)
     var heading = workspace
     heading.scrollOffset = workspace.targetScrollOffset
-    let slots = columnSlots(heading, viewport: viewport, windowsByID: state.windows, settings: state.layout)
+    let slots = columnSlots(heading, viewport: viewport, windowsByID: state.windows, settings: settings)
     var columns: [MenuColumn] = []
     var focused: Int?
     for (index, (column, slot)) in zip(workspace.columns, slots).enumerated() {
-      let (x, columnWidth) = (slot.x - strip.x, slot.width)
+      // Slots include the gaps; the menu bar maps the windows onto the screen.
+      let (x, columnWidth) = (slot.x + inner - viewport.x, max(slot.width - 2 * inner, 1))
       guard let windowID = column.windows.indices.contains(column.focusedWindow)
         ? column.windows[column.focusedWindow] : column.windows.first
       else { continue }
       if index == workspace.focusedColumn, workspace.focusedLayer == .tiled { focused = columns.count }
-      columns.append(MenuColumn(x: x, width: columnWidth, windows: column.windows.count, windowID: windowID.rawValue))
+      columns.append(MenuColumn(x: x, width: columnWidth, windows: column.isTabbed ? 1 : column.windows.count, windowID: windowID.rawValue, tabbed: column.isTabbed))
     }
-    return (columns, focused, strip.width)
+    return (columns, focused, viewport.width)
   }
 
   var activeDisplayRefreshRate: Double {
@@ -318,9 +329,10 @@ extension Daemon {
     let leewayNanoseconds = frequencyHz <= 10
       ? intervalNanoseconds / 10
       : max(intervalNanoseconds / 20_000, 250_000)
+    // The first tick waits one interval: callers that need one now call scheduleTick().
     if let timer {
       timer.schedule(
-        deadline: .now(),
+        deadline: .now() + .nanoseconds(intervalNanoseconds),
         repeating: .nanoseconds(intervalNanoseconds),
         leeway: .nanoseconds(leewayNanoseconds)
       )
@@ -329,7 +341,7 @@ extension Daemon {
     }
     let timer = DispatchSource.makeTimerSource(queue: NavigationActor.shared.queue)
     timer.schedule(
-      deadline: .now(),
+      deadline: .now() + .nanoseconds(intervalNanoseconds),
       repeating: .nanoseconds(intervalNanoseconds),
       leeway: .nanoseconds(leewayNanoseconds)
     )
@@ -438,7 +450,7 @@ extension Daemon {
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
     configReloadTask?.cancel()
-    await configWatcher?.stop()
+    configWatcher?.stop()
     timer?.cancel()
     ipcSource?.cancel()
     flushPendingTopologyWrite()
@@ -507,12 +519,13 @@ func windowRestorationAssignments(
     viewport.y += physical.y - previous.physicalFrame.y
     viewport.width += physical.width - previous.physicalFrame.width
     viewport.height += physical.height - previous.physicalFrame.height
+    let settings = state.layout(on: monitor.id)
     for var workspace in monitor.workspaces {
       workspace.scrollOffset = 0
       let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
       assignments.append(contentsOf: computeLayout(
         workspace: workspace, viewport: viewport, windows: windows,
-        settings: state.layout
+        settings: settings
       ).filter { !state.nativeFullscreenWindowIDs.contains($0.windowID) })
       for windowID in workspace.floatingWindows + (workspace.scratchpadWindows ?? []) {
         guard !state.nativeFullscreenWindowIDs.contains(windowID),

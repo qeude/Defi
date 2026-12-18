@@ -4,24 +4,16 @@ import DefiRuntime
 import Testing
 
 struct FocusWindowOrWorkspaceTests {
-  private let monitorID = MonitorID(rawValue: 1)
+  private let monitorID = mid(1)
   private let first = WorkspaceID(rawValue: "first")
   private let second = WorkspaceID(rawValue: "second")
   private let third = WorkspaceID(rawValue: "third")
 
-  /// Named workspaces first, second and third, with `second` active and a trailing
-  /// workspace after them. Stacks are windows `[10, 11]`, `[20, 21]` and `[30, 31]`.
   private func makeState() -> RuntimeState {
-    var state = RuntimeState(
-      config: Config(workspaces: WorkspacesConfig(names: ["first", "second", "third"]))
-    )
-    state.attachMonitor(monitorID)
+    var state = makeSingleMonitorState(monitorID, config: Config(workspaces: WorkspacesConfig(names: ["first", "second", "third"])))
     for (index, base) in [10, 20, 30].enumerated() {
       state.monitors[0].workspaces[index].columns = [
-        Column(
-          windows: [WindowID(rawValue: UInt64(base)), WindowID(rawValue: UInt64(base + 1))],
-          focusedWindow: 0, width: .fraction(0.5)
-        )
+        Column(windows: [wid(UInt64(base)), wid(UInt64(base + 1))], focusedWindow: 0, width: .fraction(0.5))
       ]
     }
     state.monitors[0].activeWorkspace = second
@@ -29,139 +21,102 @@ struct FocusWindowOrWorkspaceTests {
   }
 
   private func active(_ state: RuntimeState) -> WorkspaceID { state.monitors[0].activeWorkspace }
-
   private func focusedWindow(_ state: RuntimeState, in id: WorkspaceID) -> Int? {
     state.monitors[0].workspaces.first { $0.id == id }?.columns.first?.focusedWindow
   }
-
   private func resolved(_ direction: Direction, _ state: RuntimeState) -> Command {
     resolvedCommand(.focusWindowOrWorkspace(direction), on: monitorID, state: state)
   }
 
   @Test(arguments: [(Direction.down, 0, 1), (.up, 1, 0)])
-  func `Inside a stack the focus moves within it`(
-    direction: Direction, from start: Int, to expected: Int
-  ) throws {
+  func `Inside a stack the focus moves within it`(direction: Direction, from start: Int, to expected: Int) throws {
     var state = makeState()
     state.monitors[0].workspaces[1].columns[0].focusedWindow = start
     #expect(resolved(direction, state) == .focusWindow(direction))
-
     try reduce(.focusWindowOrWorkspace(direction), on: monitorID, state: &state)
-
-    #expect(active(state) == second)
-    #expect(focusedWindow(state, in: second) == expected)
+    #expect(active(state) == second && focusedWindow(state, in: second) == expected)
   }
 
   @Test
-  func `Down at the bottom of a stack enters the next workspace on its remembered window`() throws {
-    var state = makeState()
-    state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
-    state.monitors[0].workspaces[2].columns[0].focusedWindow = 1
-    #expect(resolved(.down, state) == .focusWorkspace(.relative(.down)))
+  func `Stack ends cross to adjacent workspaces on their remembered windows`() throws {
+    var down = makeState()
+    down.monitors[0].workspaces[1].columns[0].focusedWindow = 1
+    down.monitors[0].workspaces[2].columns[0].focusedWindow = 1
+    #expect(resolved(.down, down) == .focusWorkspace(.relative(.down)))
+    try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &down)
+    #expect(active(down) == third && focusedWindow(down, in: third) == 1 && focusedWindow(down, in: second) == 1)
 
-    try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &state)
-
-    #expect(active(state) == third)
-    #expect(focusedWindow(state, in: third) == 1)
-    #expect(focusedWindow(state, in: second) == 1)
-  }
-
-  @Test
-  func `Up at the top of a stack enters the previous workspace on its remembered window`() throws {
-    var state = makeState()
-    #expect(resolved(.up, state) == .focusWorkspace(.relative(.up)))
-
-    try reduce(.focusWindowOrWorkspace(.up), on: monitorID, state: &state)
-
-    #expect(active(state) == first)
-    #expect(focusedWindow(state, in: first) == 0)
+    var up = makeState()
+    #expect(resolved(.up, up) == .focusWorkspace(.relative(.up)))
+    try reduce(.focusWindowOrWorkspace(.up), on: monitorID, state: &up)
+    #expect(active(up) == first && focusedWindow(up, in: first) == 0)
   }
 
   @Test(arguments: [Direction.up, .down])
-  func `A single-window column crosses to the adjacent workspace`(direction: Direction) {
-    var state = makeState()
-    state.monitors[0].workspaces[1].columns = [Column(window: WindowID(rawValue: 10), width: .fraction(0.5))]
+  func `Single window, empty, or floating-only workspace crosses to adjacent workspace`(direction: Direction) {
+    var single = makeState()
+    single.monitors[0].workspaces[1].columns = [Column(window: wid(10), width: .fraction(0.5))]
+    #expect(resolved(direction, single) == .focusWorkspace(.relative(direction)))
 
-    #expect(resolved(direction, state) == .focusWorkspace(.relative(direction)))
-  }
-
-  @Test(arguments: [Direction.up, .down], [false, true])
-  func `An empty or floating-only workspace crosses to the adjacent workspace`(
-    direction: Direction, floating: Bool
-  ) {
-    var state = makeState()
-    state.monitors[0].workspaces[1].columns = []
-    if floating {
-      state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
-      state.monitors[0].workspaces[1].focusedLayer = .floating
+    for floating in [false, true] {
+      var empty = makeState()
+      empty.monitors[0].workspaces[1].columns = []
+      if floating {
+        empty.monitors[0].workspaces[1].floatingWindows = [wid(99)]
+        empty.monitors[0].workspaces[1].focusedLayer = .floating
+      }
+      #expect(resolved(direction, empty) == .focusWorkspace(.relative(direction)))
     }
-
-    #expect(resolved(direction, state) == .focusWorkspace(.relative(direction)))
   }
 
   @Test
   func `A floating selection beside tiled columns behaves as focus-window`() throws {
     var state = makeState()
-    state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
+    state.monitors[0].workspaces[1].floatingWindows = [wid(99)]
     state.monitors[0].workspaces[1].focusedLayer = .floating
     state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
     #expect(resolved(.down, state) == .focusWindow(.down))
-
     try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &state)
-
-    #expect(active(state) == second)
-    #expect(state.monitors[0].workspaces[1].focusedLayer == .tiled)
+    #expect(active(state) == second && state.monitors[0].workspaces[1].focusedLayer == .tiled)
   }
 
   @Test
-  func `The topmost workspace has nothing above it`() throws {
-    var state = makeState()
-    state.monitors[0].activeWorkspace = first
+  func `Workspace boundaries and command resolution idempotence`() throws {
+    var top = makeState(); top.monitors[0].activeWorkspace = first
+    #expect(try changedState(after: .focusWindowOrWorkspace(.up), on: monitorID, from: top) == nil)
+    #expect(try changedState(after: .moveWindowOrToWorkspace(.up), on: monitorID, from: top) == nil)
 
-    #expect(try changedState(after: .focusWindowOrWorkspace(.up), on: monitorID, from: state) == nil)
-  }
+    var bottom = makeState()
+    bottom.monitors[0].activeWorkspace = third
+    bottom.monitors[0].workspaces[2].columns[0].focusedWindow = 1
+    try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &bottom)
+    #expect(bottom.monitors[0].workspaces.first { $0.id == active(bottom) }?.kind == .trailing)
 
-  @Test
-  func `The last workspace with windows leads down to the trailing one`() throws {
-    var state = makeState()
-    state.monitors[0].activeWorkspace = third
-    state.monitors[0].workspaces[2].columns[0].focusedWindow = 1
-
-    try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &state)
-
-    #expect(state.monitors[0].workspaces.first { $0.id == active(state) }?.kind == .trailing)
-  }
-
-  @Test(arguments: [Direction.up, .down])
-  func `Resolving twice gives the same command`(direction: Direction) {
-    for focusedWindow in 0...1 {
-      var state = makeState()
-      state.monitors[0].workspaces[1].columns[0].focusedWindow = focusedWindow
-      let once = resolved(direction, state)
-
-      #expect(resolvedCommand(once, on: monitorID, state: state) == once)
+    for dir in [Direction.up, .down] {
+      for fw in 0...1 {
+        var s = makeState(); s.monitors[0].workspaces[1].columns[0].focusedWindow = fw
+        let once = resolved(dir, s)
+        #expect(resolvedCommand(once, on: monitorID, state: s) == once)
+      }
     }
-  }
-
-  @Test
-  func `Other commands resolve to themselves`() {
     let state = makeState()
-    for command in [Command.focusWindow(.down), .focusWorkspace(.relative(.up)), .centerColumn] {
-      #expect(resolvedCommand(command, on: monitorID, state: state) == command)
+    for cmd in [Command.focusWindow(.down), .focusWorkspace(.relative(.up)), .centerColumn] {
+      #expect(resolvedCommand(cmd, on: monitorID, state: state) == cmd)
     }
   }
 
   @Test
-  func `Move inside a stack swaps the window with its neighbour`() throws {
+  func `Move inside stack swaps and floating selection behaves as move-window`() throws {
     var state = makeState()
-    #expect(
-      resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: state)
-        == .moveWindow(.down))
-
+    #expect(resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: state) == .moveWindow(.down))
     try reduce(.moveWindowOrToWorkspace(.down), on: monitorID, state: &state)
+    #expect(active(state) == second && state.monitors[0].workspaces[1].columns[0].windows == [wid(21), wid(20)])
 
-    #expect(active(state) == second)
-    #expect(state.monitors[0].workspaces[1].columns[0].windows == [21, 20].map { WindowID(rawValue: $0) })
+    var floating = makeState()
+    floating.monitors[0].workspaces[1].floatingWindows = [wid(99)]
+    floating.monitors[0].workspaces[1].focusedLayer = .floating
+    floating.monitors[0].workspaces[1].columns[0].focusedWindow = 1
+    #expect(resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: floating) == .moveWindow(.down))
   }
 
   @Test(arguments: [(Direction.down, 1), (.up, 0)])
@@ -171,55 +126,22 @@ struct FocusWindowOrWorkspaceTests {
     var state = makeState()
     state.monitors[0].workspaces[1].columns[0].focusedWindow = focusedWindow
     let moved = state.monitors[0].workspaces[1].columns[0].windows[focusedWindow]
-    #expect(
-      resolvedCommand(.moveWindowOrToWorkspace(direction), on: monitorID, state: state)
-        == .moveWindowToWorkspaceTarget(.relative(direction), follow: true))
-
+    #expect(resolvedCommand(.moveWindowOrToWorkspace(direction), on: monitorID, state: state)
+      == .moveWindowToWorkspaceTarget(.relative(direction), follow: true))
     try reduce(.moveWindowOrToWorkspace(direction), on: monitorID, state: &state)
-
     #expect(active(state) == (direction == .down ? third : first))
     #expect(state.selectedWindowID(on: monitorID) == moved)
     #expect(state.monitors[0].workspaces[1].columns.flatMap(\.windows).count == 1)
   }
 
   @Test
-  func `Move from a floating selection behaves as move-window`() {
+  func `Focusing a window by ID activates its workspace or rejects unknown ID`() throws {
     var state = makeState()
-    state.monitors[0].workspaces[1].floatingWindows = [WindowID(rawValue: 99)]
-    state.monitors[0].workspaces[1].focusedLayer = .floating
-    state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
-
-    #expect(
-      resolvedCommand(.moveWindowOrToWorkspace(.down), on: monitorID, state: state)
-        == .moveWindow(.down))
-  }
-
-  @Test
-  func `Move up from the topmost workspace leaves the window in place`() throws {
-    var state = makeState()
-    state.monitors[0].activeWorkspace = first
-
-    #expect(try changedState(after: .moveWindowOrToWorkspace(.up), on: monitorID, from: state) == nil)
-  }
-
-  @Test
-  func `Focusing a window by ID activates its workspace and selects it`() throws {
-    var state = makeState()
-
-    try reduce(.focusWindowID(WindowID(rawValue: 31)), on: monitorID, state: &state)
-
-    #expect(active(state) == third)
-    #expect(focusedWindow(state, in: third) == 1)
-    #expect(state.selectedWindowID(on: monitorID) == WindowID(rawValue: 31))
-  }
-
-  @Test
-  func `Focusing an unknown window ID changes nothing`() {
-    var state = makeState()
+    try reduce(.focusWindowID(wid(31)), on: monitorID, state: &state)
+    #expect(active(state) == third && focusedWindow(state, in: third) == 1 && state.selectedWindowID(on: monitorID) == wid(31))
     let before = state
-
-    #expect(throws: ReducerError.unknownWindow(WindowID(rawValue: 99))) {
-      try reduce(.focusWindowID(WindowID(rawValue: 99)), on: monitorID, state: &state)
+    #expect(throws: ReducerError.unknownWindow(wid(99))) {
+      try reduce(.focusWindowID(wid(99)), on: monitorID, state: &state)
     }
     #expect(state == before)
   }

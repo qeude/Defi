@@ -4,7 +4,6 @@ import DefiMacOS
 
 // Rasterize small, unchanged labels once; moving a card must not invoke the
 // typesetter or resolve application icon representations on every refresh.
-@MainActor
 func overviewLabelBitmap(size: CGSize, scale: CGFloat, draw: () -> Void) -> NSImage? {
   guard size.width.isFinite, size.height.isFinite, scale.isFinite,
     size.width > 0, size.height > 0, scale > 0 else { return nil }
@@ -29,10 +28,18 @@ final class OverviewTitleCache {
   struct Label {
     let image: NSImage
     let intrinsicSize: CGSize
+    /// The width the image holds, at the requested font size.
+    let drawnWidth: CGFloat
+
+    func scaled(_ factor: CGFloat) -> Label {
+      Label(image: image, intrinsicSize: CGSize(width: intrinsicSize.width * factor,
+        height: intrinsicSize.height * factor), drawnWidth: drawnWidth * factor)
+    }
   }
+  // Every size is drawn once at this one and scaled by Core Animation, so a pinch redraws nothing.
+  static let canonicalFontSize: CGFloat = 13
   private struct Entry {
     let text: String
-    let fontSize: CGFloat
     let maximumWidth: CGFloat
     let scale: CGFloat
     let label: Label
@@ -53,10 +60,11 @@ final class OverviewTitleCache {
 
   func label(for id: WindowID, text: String, fontSize: CGFloat,
     maximumWidth: CGFloat, scale: CGFloat) -> Label? {
-    if let entry = entries[id], entry.text == text, entry.fontSize == fontSize,
-      entry.maximumWidth == maximumWidth, entry.scale == scale { return entry.label }
+    let factor = fontSize / Self.canonicalFontSize
+    if let entry = entries[id], entry.text == text, entry.maximumWidth == maximumWidth,
+      entry.scale == scale { return entry.label.scaled(factor) }
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+      .font: NSFont.systemFont(ofSize: Self.canonicalFontSize, weight: .medium),
       .foregroundColor: NSColor.white.withAlphaComponent(0.9),
     ]
     let title = text as NSString
@@ -66,14 +74,26 @@ final class OverviewTitleCache {
       title.draw(in: CGRect(origin: .zero, size: size), withAttributes: attributes)
     }) else { return nil }
     rasterizationCount += 1
-    let label = Label(image: image, intrinsicSize: intrinsic)
+    let label = Label(image: image, intrinsicSize: intrinsic, drawnWidth: size.width)
     let bytes = Int(ceil(size.width * scale)) * Int(ceil(size.height * scale)) * 4
     byteCount -= entries.removeValue(forKey: id)?.bytes ?? 0
-    guard bytes <= maximumBytes else { return label }
+    guard bytes <= maximumBytes else { return label.scaled(factor) }
     if byteCount + bytes > maximumBytes { entries.removeAll(); byteCount = 0 }
-    entries[id] = Entry(text: text, fontSize: fontSize, maximumWidth: maximumWidth,
-      scale: scale, label: label, bytes: bytes)
+    entries[id] = Entry(text: text, maximumWidth: maximumWidth, scale: scale, label: label, bytes: bytes)
     byteCount += bytes
-    return label
+    return label.scaled(factor)
   }
 }
+
+func overviewRasterizedIcon(_ image: NSImage) -> NSImage {
+  let size = CGSize(width: 24, height: 24)
+  return overviewLabelBitmap(size: size, scale: 2) {
+    image.draw(in: CGRect(origin: .zero, size: size), from: .zero,
+      operation: .sourceOver, fraction: 1, respectFlipped: true,
+      hints: [.interpolation: NSImageInterpolation.high])
+  } ?? image
+}
+
+@MainActor let overviewPlaceholderIcon = overviewRasterizedIcon(
+  NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 24, height: 24))
+)

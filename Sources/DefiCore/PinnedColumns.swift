@@ -178,7 +178,7 @@ private func minimumSlotWidth(
   _ column: Column, windowsByID: [WindowID: Window], settings: LayoutSettings
 ) -> Double {
   column.windows.compactMap { windowsByID[$0]?.minimumTiledWidth }.max()
-    .map { $0 + horizontalGaps(settings: settings) } ?? 0
+    .map { $0 + columnHorizontalGaps(column, settings: settings) } ?? 0
 }
 
 /// Moves the pinned column to its end of the columns and returns any other claim to the

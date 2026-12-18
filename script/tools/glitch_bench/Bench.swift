@@ -506,12 +506,14 @@ final class Bench {
     return layout
   }
 
-  /// Labels that must not show: windows of every inactive workspace.
+  /// Labels that must not show: windows of every inactive workspace, and tabs behind another.
   func expectedHidden(_ layout: JSON) -> JSON {
     var hidden: [String] = []
     for monitor in layout["monitors"].array {
-      for workspace in monitor["workspaces"].array where !workspace["active"].truthy {
-        hidden += workspace["windows"].array.compactMap { $0["id"].int.flatMap { hueOf[$0] } }
+      for workspace in monitor["workspaces"].array {
+        let windows = workspace["active"].truthy
+          ? workspace["windows"].array.filter { $0["tab"].string == "hidden" } : workspace["windows"].array
+        hidden += windows.compactMap { $0["id"].int.flatMap { hueOf[$0] } }
       }
     }
     return JSON(["hidden": JSON(hidden)])

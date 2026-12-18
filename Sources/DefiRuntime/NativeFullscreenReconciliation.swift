@@ -61,11 +61,12 @@ private func suspendNativeFullscreenWindow(
   let targetScrollOffset = workspace.targetScrollOffset
   if workspace.floatingWindows.contains(windowID) {
     let savedColumn = state.suspendedTiledPlacements[windowID]?.column
-    removeWindow(windowID, from: &workspace, settings: state.layout)
+    let settings = state.layout(on: location.monitorID)
+    removeWindow(windowID, from: &workspace, settings: settings)
     workspace.columns.append(
       Column(
         window: windowID,
-        width: savedColumn?.width ?? .fraction(state.layout(on: location.monitorID).defaultColumnWidth),
+        width: savedColumn?.width ?? .fraction(settings.defaultColumnWidth),
         preMaximizedWidth: savedColumn?.preMaximizedWidth
       )
     )
@@ -134,7 +135,7 @@ private func resumeNativeFullscreenWindow(
     var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
     let selectedWindowID = workspace.selectedWindowID
     let targetScrollOffset = workspace.targetScrollOffset
-    removeWindow(windowID, from: &workspace, settings: state.layout)
+    removeWindow(windowID, from: &workspace, settings: state.layout(on: location.monitorID))
     workspace.floatingWindows.append(windowID)
     restoreSelection(selectedWindowID, in: &workspace)
     workspace.targetScrollOffset = targetScrollOffset
@@ -152,7 +153,7 @@ private func resumeNativeFullscreenWindow(
   let scroll = (offset: workspace.scrollOffset, target: workspace.targetScrollOffset, focus: workspace.scrollFocus)
   let columnCount = workspace.columns.count
   let slot = workspace.columns.firstIndex { $0.windows.contains(windowID) }
-  removeWindow(windowID, from: &workspace, settings: state.layout)
+  removeWindow(windowID, from: &workspace, settings: state.layout(on: placement.monitorID))
   normalizeNativeFullscreenColumns(
     &workspace,
     fullscreenWindowIDs: state.nativeFullscreenWindowIDs,
@@ -180,7 +181,8 @@ private func resumeNativeFullscreenWindow(
     var column = Column(
       window: windowID,
       width: placement.column.width,
-      preMaximizedWidth: placement.column.preMaximizedWidth
+      preMaximizedWidth: placement.column.preMaximizedWidth,
+      display: placement.column.display
     )
     // A pinned window leaving fullscreen pins again unless another column was pinned since.
     if let pin = placement.column.pin, pinnedColumnIndices(workspace.columns).isEmpty {

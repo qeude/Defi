@@ -37,10 +37,11 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case defaultColumnWidth
   case focusedColumn
   case centerLoneColumn
+  case newColumns
   case widthPresets
   case heightPresets
-  case displayLayouts
   case screenMargins
+  case displayLayouts
   case animations
   case animationStiffness
   case animationDamping
@@ -66,6 +67,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case focusedBorder
   case borderWidth
   case focusedBorderColor
+  case floatingBorderColor
   case unfocusedBorders
   case unfocusedBorderColor
   case captureBorders
@@ -75,6 +77,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case overviewCornerRadius
   case windowPreviews
   case overviewSearchBar
+  case overviewFreeScroll
+  case overviewPinchZoom
   case namedWorkspaces
   case defaultWorkspace
   case workspaceNameOnSwitch
@@ -83,7 +87,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
 
   private var metadata: (page: SettingsPage, title: String, terms: String) {
     switch self {
-    case .accessibility: (.general, "Accessibility", "permissions accessibility settings")
+    case .accessibility: (.general, "Accessibility", "permissions accessibility settings system app protection override control all apps")
     case .screenRecording: (.general, "Screen Recording", "permissions screen recording capture animations previews")
     case .launchAtLogin: (.general, "Launch Defi at login", "startup launch login")
     case .automaticUpdates: (.general, "Automatically check for updates", "updates automatic check")
@@ -103,13 +107,14 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .defaultColumnWidth: (.layout, "Default column width", "layout.default_column_width")
     case .focusedColumn: (.layout, "Focused column", "layout.center_focused_column reveal as needed always center on overflow")
     case .centerLoneColumn: (.layout, "Center a lone column", "layout.always_center_single_column single only one column middle")
+    case .newColumns: (.layout, "New columns", "layout.default_column_display tabbed tabs normal stacked column display")
     case .widthPresets: (.layout, "Width presets", "layout.preset_column_widths cycle width preset add remove")
     case .heightPresets: (
       .layout, "Height presets", "layout.preset_window_heights switch stacked window height preset add remove"
     )
     case .displayLayouts: (
-      .layout, "Per-display column widths",
-      "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths"
+      .layout, "Per-display layout",
+      "layout.monitors display monitor screen ultrawide laptop override default_column_width preset_column_widths per-display column widths gaps outer_top_gap outer_right_gap outer_bottom_gap outer_left_gap edges struts"
     )
     case .screenMargins: (
       .layout, "Spacing",
@@ -130,7 +135,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .scrollGestureModifier: (.input, "Only while holding the modifier", "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier")
     case .scrollGestureSnap: (.input, "Snap to columns", "input.scroll_gesture_snap trackpad swipe free position center")
     case .scrollGestureSpeed: (.input, "Swipe speed", "input.scroll_gesture_speed trackpad swipe gesture faster slower")
-    case .haptics: (.input, "Haptic feedback", "input.haptics trackpad tap vibration force touch swipe drag")
+    case .haptics: (.input, "Haptic feedback", "input.haptics trackpad tap vibration force touch swipe drag resize limit")
     case .overviewGesture: (.input, "Overview swipe", "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control")
     case .overviewGestureFocusesHovered: (.input, "Swipe down focuses the window under the pointer", "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control")
     case .modKey: (.keyboard, "Mod key", "mod modifier keyboard hyper prefix")
@@ -140,6 +145,10 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .focusedBorder: (.appearance, "Show focused window border", "decorations.borders.enabled")
     case .borderWidth: (.appearance, "Border width", "decorations.borders.width")
     case .focusedBorderColor: (.appearance, "Focused border color", "decorations.borders.color")
+    case .floatingBorderColor: (
+      .appearance, "Floating border color",
+      "decorations.borders.floating_color separate floating window dialog focus ring color"
+    )
     case .unfocusedBorders: (.appearance, "Show unfocused window borders", "decorations.borders.inactive_enabled")
     case .unfocusedBorderColor: (.appearance, "Unfocused border color", "decorations.borders.inactive_color")
     case .captureBorders: (.appearance, "Include borders in screenshots", "decorations.borders.capture_enabled")
@@ -149,6 +158,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .overviewCornerRadius: (.appearance, "Corner radius", "overview.window_corner_radius")
     case .windowPreviews: (.appearance, "Show optional window previews", "overview.window_previews screen recording")
     case .overviewSearchBar: (.appearance, "Show search bar", "overview.search_bar filter type to filter")
+    case .overviewFreeScroll: (.appearance, "Scroll the Overview freely", "overview.free_scroll pan trackpad two finger scroll diagonal canvas command strip")
+    case .overviewPinchZoom: (.appearance, "Pinch to zoom the Overview", "overview.pinch_zoom trackpad pinch zoom magnify scale two finger")
     case .namedWorkspaces: (.workspaces, "Named workspaces", "workspaces.names workspace name rename reorder add delete")
     case .defaultWorkspace: (.workspaces, "Default workspace", "workspaces.default startup workspace")
     case .workspaceNameOnSwitch: (.workspaces, "Show the workspace name when switching", "workspaces.show_name_on_switch hud overlay announce lost")
@@ -178,7 +189,7 @@ enum SettingsWorkspaceField: CaseIterable, Sendable {
     switch self {
     case .name: "workspaces.names rename"
     case .icon: "workspaces.icons SF Symbol"
-    case .display: "workspaces.monitor_ids workspaces.monitors monitor affinity"
+    case .display: "workspaces.monitor_ids workspaces.monitors monitor affinity priority fallback"
     case .displayNumber: "workspaces.monitors display position"
     }
   }

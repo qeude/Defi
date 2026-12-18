@@ -12,10 +12,18 @@ public struct MenuBarContent: View {
 
   public var body: some View {
     Group {
-      if state.needsAccessibilityPermission {
-        Button("Grant Accessibility Permission…") {
+      if let title = AccessibilityPermissionCopy.menuActionTitle(for: state.accessibilityState) {
+        Button(title) {
           openDefiAccessibilitySettings()
         }
+      }
+      if !state.conflictingWindowManagers.isEmpty {
+        ForEach(state.conflictingWindowManagers) { manager in
+          Button("Quit \(manager.name) (Conflicts with Defi)") {
+            state.quitConflictingWindowManager(manager)
+          }
+        }
+        Divider()
       }
       if !state.workspaces.isEmpty {
         Menu("Workspaces") {

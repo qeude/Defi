@@ -2,6 +2,7 @@ import CoreGraphics
 import DefiConfig
 import DefiCore
 import QuartzCore
+import Synchronization
 import DefiModel
 import Testing
 @testable import DefiMacOS
@@ -43,6 +44,21 @@ struct RibbonProxyTests {
     #expect(!store.isMoving)
   }
 
+  @Test func untilStillWakesOnTheLandingNotBefore() async {
+    let store = RibbonProxyStore(), display: CGDirectDisplayID = 3
+    await store.untilStill()
+    store.setMoving(true, display)
+    store.setOverviewZooming(true, MonitorID(rawValue: 3))
+    let woke = Mutex(false)
+    let waiter = Task { await store.untilStill(); woke.withLock { $0 = true } }
+    store.setMoving(false, display)
+    await Task.yield()
+    #expect(!woke.withLock { $0 }, "The Overview zoom still moves")
+    store.setOverviewZooming(false, MonitorID(rawValue: 3))
+    await waiter.value
+    #expect(woke.withLock { $0 })
+  }
+
   @Test func landingWaitsForEveryVisibleTarget() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let targets = [a: Rect(x: 10, y: 40, width: 800, height: 900),
@@ -59,6 +75,17 @@ struct RibbonProxyTests {
     #expect(ribbonProxyLanded(native: [a: Rect(x: 10, y: 44, width: 800, height: 896)],
       targets: [a: targets[a]!]))
     #expect(!ribbonProxyLanded(native: [a: Rect(x: 14, y: 40, width: 800, height: 900)],
+      targets: [a: targets[a]!]))
+    // An app clamping to its minimum width (e.g. Safari at 504 pt when asked for 492 pt)
+    // is positioned once its width actually moved from its start size; a slow app still at
+    // its pre-resize size keeps waiting so it does not land early and pop.
+    #expect(!ribbonProxyLanded(native: [a: Rect(x: 10, y: 40, width: 812, height: 900)],
+      targets: [a: targets[a]!]))
+    #expect(ribbonProxyPositioned(native: [a: Rect(x: 10, y: 40, width: 812, height: 900)],
+      targets: [a: targets[a]!], starts: [a: Rect(x: 10, y: 40, width: 1000, height: 900)]))
+    #expect(!ribbonProxyPositioned(native: [a: Rect(x: 10, y: 40, width: 600, height: 900)],
+      targets: [a: targets[a]!], starts: [a: Rect(x: 10, y: 40, width: 600, height: 900)]))
+    #expect(!ribbonProxyPositioned(native: [a: Rect(x: 24, y: 40, width: 812, height: 900)],
       targets: [a: targets[a]!]))
   }
 
@@ -163,6 +190,19 @@ struct RibbonProxyTests {
     // Only a skipped window whose place changed waits: written or unmoved ones do not.
     #expect(windowProxyDeferredMoves(frames, previous: [a: slot, b: slot, c: slot], skipped: [a, c]) == [a])
     #expect(windowProxyDeferredMoves(frames, previous: [:], skipped: [a]).isEmpty)
+  }
+
+  @Test func `A tab sent behind the shown one stays under it, and a parked tab stays parked`() {
+    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), c = WindowID(rawValue: 3)
+    let shown = Rect(x: 16, y: 40, width: 484, height: 800)
+    let indicators = tabIndicators([
+      Column(windows: [a, b, c], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+    ])
+    // a was on screen before this layout, c already parked.
+    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [b: shown],
+      previousRibbonFrames: [a: Rect(x: 0, y: 40, width: 500, height: 400)]) == [a: shown])
+    // The shown tab out of this layout: nothing to stay under.
+    #expect(windowProxyTuckedTabs(indicators, ribbonTargets: [:], previousRibbonFrames: [a: shown]).isEmpty)
   }
 
   @Test func aLayoutLimitedToOneDisplayLeavesTheOtherStillOnTheNextFullLayout() {
@@ -303,16 +343,39 @@ struct RibbonProxyTests {
   @Test func windowEnteringMidFlightStartsBesideItsDrawnNeighbour() {
     func column(_ x: Double) -> CGRect { CGRect(x: x, y: 40, width: 744, height: 900) }
     // The left neighbour is drawn 95 pt behind its planned start, moving left.
-    let left: RibbonProxyDrawn = (column(18), column(113), CGPoint(x: -3_000, y: 0), false)
-    let far: RibbonProxyDrawn = (column(-1_500), column(-1_480), CGPoint(x: -100, y: 0), false)
+    let left: RibbonProxyDrawn = (column(18), column(113), CGPoint(x: -3_000, y: 0), .zero, false)
+    let far: RibbonProxyDrawn = (column(-1_500), column(-1_480), CGPoint(x: -100, y: 0), .zero, false)
     let above: RibbonProxyDrawn = (CGRect(x: 780, y: -900, width: 744, height: 900),
-      CGRect(x: 790, y: -900, width: 744, height: 900), .zero, false)
+      CGRect(x: 790, y: -900, width: 744, height: 900), .zero, .zero, false)
     let entering = ribbonProxyEnteringStart(column(774), to: column(18), beside: [far, above, left])
     #expect(entering?.from == column(869))
     #expect(entering?.velocity == CGPoint(x: -3_000, y: 0))
     #expect(ribbonProxyEnteringStart(column(774), to: column(18), beside: [above]) == nil)
     // Parked on another workspace, it stays put: riding a neighbour would fly it across the screen.
     #expect(ribbonProxyEnteringStart(column(774), to: column(774), beside: [far, above, left]) == nil)
+  }
+
+  @Test func fullWidthColumnSwapIsTheNeighbourCrossingBeneathIt() {
+    let area = Rect(x: 0, y: 0, width: 2560, height: 1440)
+    let column = Rect(x: 16, y: 40, width: 2528, height: 1384)
+    let left = Rect(x: -2528, y: 40, width: 2528, height: 1384)
+    let right = Rect(x: 2560, y: 40, width: 2528, height: 1384)
+    func swap(_ selected: (Rect, Rect), _ neighbour: (Rect, Rect)) -> CGFloat? {
+      ribbonColumnSwap(selected: WindowID(rawValue: 1), windows: [
+        RibbonProxyWindow(id: WindowID(rawValue: 1), appID: "a", processID: 1, from: selected.0, to: selected.1),
+        RibbonProxyWindow(id: WindowID(rawValue: 2), appID: "b", processID: 2, from: neighbour.0, to: neighbour.1),
+      ], area: area)?.direction
+    }
+    // Moved left, the column stays put while its left neighbour ends on its right.
+    #expect(swap((column, column), (left, right)) == -1)
+    #expect(swap((column, column), (right, left)) == 1)
+    // A narrower column, or one moving itself, already shows the move.
+    let narrow = Rect(x: 680, y: 40, width: 1200, height: 1384)
+    #expect(swap((narrow, narrow), (left, right)) == nil)
+    #expect(swap((column, Rect(x: 40, y: 40, width: 2528, height: 1384)), (left, right)) == nil)
+    // A neighbour staying on one side, or leaving with a workspace switch, swapped nothing.
+    #expect(swap((column, column), (left, left)) == nil)
+    #expect(swap((column, column), (left, Rect(x: 2560, y: -1400, width: 2528, height: 1384))) == nil)
   }
 
   @Test func macOSActivatedSwitchSlidesLeavingWindowsOffVertically() {
@@ -370,6 +433,18 @@ struct RibbonProxyTests {
       previousLogical: [stacked: Rect(x: 10, y: 34, width: 800, height: 1360)],
       observed: [stacked: Rect(x: 10, y: 34, width: 800, height: 1360)])
     #expect(plan.first?.from == Rect(x: 10, y: 34, width: 800, height: 1360))
+    #expect(plan.first?.to == Rect(x: 10, y: 720, width: 800, height: 674))
+  }
+
+  @Test func stackingStartsFromNativeClampedHeightWithoutJumping() {
+    let stacked = WindowID(rawValue: 1)
+    // A terminal snapped 4 pt lower and 10 pt shorter on its cell grid before stacking.
+    let plan = windowProxyMotion(
+      ribbonTargets: [stacked: Rect(x: 10, y: 720, width: 800, height: 674)],
+      otherTargets: [:],
+      previousLogical: [stacked: Rect(x: 10, y: 34, width: 800, height: 1360)],
+      observed: [stacked: Rect(x: 10, y: 38, width: 800, height: 1350)])
+    #expect(plan.first?.from == Rect(x: 10, y: 38, width: 800, height: 1350))
     #expect(plan.first?.to == Rect(x: 10, y: 720, width: 800, height: 674))
   }
 
@@ -468,6 +543,95 @@ struct RibbonProxyTests {
     #expect(layer.animationKeys() == ["position"])
   }
 
+  @Test func aReverseFlickLaunchesNoFasterThanTheSpring() {
+    let layer = CALayer(), frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+    let omega = RibbonProxyStore.shared.spring.omega
+    let reverse = ribbonProxyMove(layer, from: frame, to: frame.offsetBy(dx: 10, dy: 0),
+      velocity: CGPoint(x: -50_000, y: 0))
+    #expect(reverse.position == -omega)
+    let forward = ribbonProxyMove(layer, from: frame, to: frame.offsetBy(dx: 10, dy: 0),
+      velocity: CGPoint(x: 50_000, y: 0))
+    #expect(forward.position == omega)
+  }
+
+  @Test func resizeRetargetKeepsSizeVelocityCoherentWithPosition() {
+    let layer = CALayer()
+    let from = CGRect(x: 0, y: 0, width: 500, height: 800)
+    let to = CGRect(x: 0, y: 0, width: 900, height: 800)
+    let sizeVel = ribbonProxySpringSizeVelocity(from: CGSize(width: 300, height: 800), to: from.size, elapsed: 0.05)
+    #expect(sizeVel.width > 500 && sizeVel.height == 0)
+    let launched = ribbonProxyMove(layer, from: from, to: to,
+      velocity: CGPoint(x: sizeVel.width / 2, y: 0), sizeVelocity: sizeVel)
+    #expect(launched.size > 0)
+    #expect(abs(launched.position - launched.size) < 1e-6)
+    let sizeAnim = layer.animation(forKey: "bounds.size") as? CASpringAnimation
+    #expect(sizeAnim != nil && abs((sizeAnim?.initialVelocity ?? 0) - launched.size) < 1e-6)
+  }
+
+  @Test func stackedColumnWindowsShareSelectionGroupAndNudgeTogether() {
+    let area = Rect(x: 0, y: 0, width: 2560, height: 1440)
+    let top = WindowID(rawValue: 1), bottom = WindowID(rawValue: 2), neighbor = WindowID(rawValue: 3)
+    let windows = [
+      RibbonProxyWindow(id: top, appID: "a", processID: 1,
+        from: Rect(x: 16, y: 40, width: 2528, height: 684), to: Rect(x: 16, y: 40, width: 2528, height: 684)),
+      RibbonProxyWindow(id: bottom, appID: "b", processID: 2,
+        from: Rect(x: 16, y: 740, width: 2528, height: 684), to: Rect(x: 16, y: 740, width: 2528, height: 684)),
+      RibbonProxyWindow(id: neighbor, appID: "c", processID: 3,
+        from: Rect(x: 2560, y: 40, width: 2528, height: 1384), to: Rect(x: -2528, y: 40, width: 2528, height: 1384)),
+    ]
+    #expect(ribbonSelectedColumnWindowIDs(selected: top, windows: windows) == [top, bottom])
+    #expect(ribbonColumnSwap(selected: top, windows: windows, area: area)?.direction == 1)
+  }
+
+  @Test func landingFadeDurationReflectsResizedAndVeiledWindows() {
+    #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: false) == 0.06)
+    #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: true) == 0.11)
+    #expect(ribbonProxyLandingFadeDuration(veiled: true, resized: false) == 0.18)
+    #expect(ribbonProxyLandingFadeDuration(veiled: true, resized: true) == 0.18)
+  }
+
+  @Test func landingMicroAdjustmentMatchesFadeDuration() throws {
+    let layer = CALayer()
+    let from = CGRect(x: 10, y: 40, width: 800, height: 900)
+    let to = CGRect(x: 10, y: 44, width: 800, height: 896)
+    ribbonProxyGlide(layer, from: from, to: to, duration: 0.11, timing: .easeOut)
+    let pos = try #require(layer.animation(forKey: "position") as? CABasicAnimation)
+    let size = try #require(layer.animation(forKey: "bounds.size") as? CABasicAnimation)
+    #expect(pos.duration == 0.11 && size.duration == 0.11)
+  }
+
+  @Test func previewContentMaskStaysClippedWhileGrowingBack() {
+    let picture = CGSize(width: 800, height: 1000)
+    let half = CGSize(width: 800, height: 492)
+    // Shrinking into a stack clips.
+    #expect(ribbonProxyNeedsContentMask(picture: picture, from: picture, to: half))
+    // Growing back to full height still clips until the frame finishes expanding.
+    #expect(ribbonProxyNeedsContentMask(picture: picture, from: half, to: picture))
+    // Unchanged full size needs no mask.
+    #expect(!ribbonProxyNeedsContentMask(picture: picture, from: picture, to: picture))
+  }
+
+  @Test func horizontalStretchResizesColumnSiblingsInLockstep() {
+    let base = Rect(x: 500, y: 40, width: 600, height: 450)
+    let held = Rect(x: 500, y: 40, width: 750, height: 450)
+    let sibling = Rect(x: 500, y: 500, width: 600, height: 450)
+    let right = Rect(x: 1110, y: 40, width: 600, height: 910)
+    let left = Rect(x: -110, y: 40, width: 600, height: 910)
+    #expect(ribbonStretchWindowRect(sibling, held: held, originalBase: base) == Rect(x: 500, y: 500, width: 750, height: 450))
+    #expect(ribbonStretchWindowRect(right, held: held, originalBase: base) == Rect(x: 1260, y: 40, width: 600, height: 910))
+    #expect(ribbonStretchWindowRect(left, held: held, originalBase: base) == left)
+  }
+
+  @Test func layoutTransformSpringIsCriticallyDampedAndRespectsSlowerUserConfig() {
+    let defaultLayout = ribbonLayoutTransformSpring(AnimationConfig())
+    #expect(defaultLayout.stiffness == 800)
+    #expect(defaultLayout.dampingRatio == 1.0)
+    // Zero overshoot across the whole settle curve (matching Niri's window-resize / window-movement defaults).
+    #expect(stride(from: 0.0, to: 0.8, by: 0.01).allSatisfy { defaultLayout.remaining(after: $0) >= -1e-9 })
+    let slowUser = ribbonLayoutTransformSpring(AnimationConfig(stiffness: 300, dampingRatio: 1.0))
+    #expect(slowUser.stiffness == 300 && slowUser.dampingRatio == 1.0)
+  }
+
   @Test func theCardRingHugsTheWindowLikeTheNativeRing() throws {
     let layer = CALayer(), ring = CALayer()
     ring.name = "border"; ring.borderWidth = 4
@@ -477,6 +641,141 @@ struct RibbonProxyTests {
       borderStyle: WindowBorderStyle(config: BordersConfig(placement: "outside")))
     #expect(frames.first?.1 == CGRect(x: -4, y: -4, width: 808, height: 608))
     #expect(ring.cornerRadius == 20)
+  }
+
+  @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool) -> CGImage {
+      var pixels = [UInt8](repeating: 20, count: width * height * 4)
+      for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
+      if paintRightStrip {
+        for y in 40..<(height - 40) {
+          for x in (width - 80)..<(width - 40) {
+            let offset = (y * width + x) * 4
+            pixels[offset] = 220; pixels[offset + 1] = 220; pixels[offset + 2] = 220
+          }
+        }
+      }
+      let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      return context.makeImage()!
+    }
+    let from = CGSize(width: 200, height: 200), wider = CGSize(width: 400, height: 200)
+    let blankWiden = makeImage(width: 400, height: 200, paintRightStrip: false)
+    let paintedWiden = makeImage(width: 400, height: 200, paintRightStrip: true)
+    let unchanged = makeImage(width: 200, height: 200, paintRightStrip: false)
+    let shrunk = makeImage(width: 120, height: 200, paintRightStrip: false)
+    #expect(!ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1))
+    #expect(ribbonProxyResizeCommitReady(paintedWiden, from: from, to: wider, scale: 1))
+    #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
+    #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+  }
+
+  @Test @NavigationActor func transparentUnmanagedStillDrawsNoShadowDimBorderOrEdgeFill() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(alpha: CGFloat, centerDot: Bool = false) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+      }
+      if centerDot {
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+      }
+      return try #require(context.makeImage())
+    }
+    let presenter = RibbonProxyPresenter(display: 0)
+    let borderStyle = WindowBorderStyle(config: BordersConfig(
+      enabled: true, inactiveEnabled: true, inactiveDim: 0.25))
+    let frame = Rect(x: 0, y: 0, width: 120, height: 120)
+    // Captured 1 pt smaller than native frame (still accepted by ribbonProxyPictureMatches).
+    let transparent = WindowPicture(contents: try makeImage(alpha: 0, centerDot: true),
+      size: CGSize(width: 119, height: 119), capturedAt: 0)
+    let unmanaged = RibbonProxyWindow(id: WindowID(rawValue: 86), appID: "", processID: 42,
+      from: frame, to: frame, unmanaged: true)
+    let layer = presenter.makeLayer()
+    _ = presenter.style(layer, for: unmanaged, selected: false, dimFrom: 0.25, leaves: false,
+      picture: transparent, borderStyle: borderStyle)
+    let sublayers = Dictionary((layer.sublayers ?? []).compactMap { s in s.name.map { ($0, s) } }) { a, _ in a }
+    #expect(sublayers["shadow"]?.isHidden == true)
+    #expect(sublayers["dim"]?.opacity == 0)
+    #expect(sublayers["border"]?.isHidden == true)
+    #expect(sublayers["content"]?.backgroundColor == nil)
+
+    // An opaque unmanaged window (e.g. a dialog or floating app) keeps its shadow,
+    // while still getting no Defi dim or border.
+    let opaque = WindowPicture(contents: try makeImage(alpha: 1),
+      size: CGSize(width: 120, height: 120), capturedAt: 0)
+    _ = presenter.style(layer, for: unmanaged, selected: false, dimFrom: 0.25, leaves: false,
+      picture: opaque, borderStyle: borderStyle)
+    #expect(sublayers["shadow"]?.isHidden == false)
+    #expect(sublayers["dim"]?.opacity == 0)
+    #expect(sublayers["border"]?.isHidden == true)
+
+    // A managed inactive window keeps shadow, dim, and inactive border.
+    let managed = RibbonProxyWindow(id: WindowID(rawValue: 87), appID: "com.example.app", processID: 43,
+      from: frame, to: frame)
+    _ = presenter.style(layer, for: managed, selected: false, dimFrom: 0.25, leaves: false,
+      picture: opaque, borderStyle: borderStyle)
+    #expect(sublayers["shadow"]?.isHidden == false)
+    #expect(sublayers["dim"]?.opacity == 0.25)
+    #expect(sublayers["border"]?.isHidden == false)
+  }
+
+  @Test func opaqueInteriorDistinguishesNormalWindowsFromTransparentOverlays() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(
+      alpha: CGFloat,
+      cornerRadius: CGFloat = 0,
+      centerDot: Bool = false,
+      bitmapInfo: CGImageAlphaInfo = .premultipliedLast
+    ) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 120)
+        if cornerRadius > 0 {
+          context.addPath(CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil))
+          context.fillPath()
+        } else {
+          context.fill(rect)
+        }
+      }
+      if centerDot {
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+      }
+      return try #require(context.makeImage())
+    }
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1, cornerRadius: 16)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0.85)))
+    #expect(ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 1, bitmapInfo: .noneSkipLast)))
+    #expect(!ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0)))
+    #expect(!ribbonProxyImageHasOpaqueInterior(try makeImage(alpha: 0, centerDot: true)))
+  }
+
+  @Test func onScreenWindowListSkipsZeroAlphaWindows() {
+    let bounds: NSDictionary = ["X": 0.0, "Y": 0.0, "Width": 1440.0, "Height": 900.0]
+    let invisible: NSDictionary = [
+      kCGWindowNumber as String: 86,
+      kCGWindowOwnerPID as String: 42,
+      kCGWindowLayer as String: 0,
+      kCGWindowBounds as String: bounds,
+      kCGWindowAlpha as String: 0.0,
+    ]
+    let visible: NSDictionary = [
+      kCGWindowNumber as String: 87,
+      kCGWindowOwnerPID as String: 42,
+      kCGWindowLayer as String: 0,
+      kCGWindowBounds as String: bounds,
+      kCGWindowAlpha as String: 1.0,
+    ]
+    #expect(ribbonProxyOnScreenWindow(from: invisible) == nil)
+    #expect(ribbonProxyOnScreenWindow(from: visible)?.id == WindowID(rawValue: 87))
   }
 
 }

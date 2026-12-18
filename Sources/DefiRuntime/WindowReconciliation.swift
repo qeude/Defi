@@ -71,12 +71,12 @@ public func discoverWindow(
     }
   } else {
     let previousSelection = state.monitors[monitorIndex].workspaces[workspaceIndex].selectedWindowID
+    let settings = state.layout(on: state.monitors[monitorIndex].id)
     insertNewWindow(
       window.id,
-      width: .fraction(
-        decision.initialColumnWidth ?? state.layout(on: state.monitors[monitorIndex].id).defaultColumnWidth),
+      width: .fraction(decision.initialColumnWidth ?? settings.defaultColumnWidth),
       into: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-      settings: state.layout,
+      settings: settings,
       focusInsertedWindow: followsFocus
     )
     // One pinned column per monitor: a rule pins only while the monitor has none.
@@ -159,7 +159,7 @@ public func moveFloatingWindow(
   removeWindow(
     windowID,
     from: &state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex],
-    settings: state.layout
+    settings: state.layout(on: state.monitors[sourceMonitorIndex].id)
   )
   state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].floatingWindows.append(
     windowID
@@ -219,6 +219,7 @@ public func reconcileWindows(
     state.nativeFullscreenTiledPlacements[existingID] = nil
     state.pendingNativeFullscreenWidthResetWindowIDs.remove(existingID)
     state.suspendedTiledPlacements[existingID] = nil
+    state.lastFloatingFrames[existingID] = nil
   }
   // Native fullscreen saves a placement that a late rule would not update, so it ends the candidate.
   state.lateTitleRuleCandidates = state.lateTitleRuleCandidates.filter {
@@ -465,7 +466,7 @@ private func applyLateTitleRules(
       let focusedWindow = workspace.columns[workspace.focusedColumn].windows
       workspace.columns.insert(workspace.columns.remove(at: newIndex), at: oldIndex)
       workspace.focusedColumn = workspace.columns.firstIndex { $0.windows == focusedWindow } ?? oldIndex
-      repairWorkspaceScroll(&workspace, settings: state.layout)
+      repairWorkspaceScroll(&workspace, settings: state.layout(on: location.monitorID))
       state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
     }
   }
@@ -500,14 +501,10 @@ private func applyWindowIDReplacements(
 
     for monitorIndex in state.monitors.indices {
       for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
-        for columnIndex in state.monitors[monitorIndex].workspaces[workspaceIndex]
-          .columns.indices
-        {
-          state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex]
-            .windows = state.monitors[monitorIndex].workspaces[workspaceIndex]
-            .columns[columnIndex].windows.map {
-              $0 == previousID ? replacementID : $0
-            }
+        func mapIDs(_ ids: [WindowID]) -> [WindowID] { ids.map { $0 == previousID ? replacementID : $0 } }
+        for columnIndex in state.monitors[monitorIndex].workspaces[workspaceIndex].columns.indices {
+          state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].windows =
+            mapIDs(state.monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].windows)
           if let height = state.monitors[monitorIndex].workspaces[workspaceIndex]
             .columns[columnIndex].windowHeights?.removeValue(forKey: previousID)
           {
@@ -516,43 +513,23 @@ private func applyWindowIDReplacements(
           }
         }
         state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows =
-          state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.map {
-            $0 == previousID ? replacementID : $0
-          }
+          mapIDs(state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows)
         state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows =
-          state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows?.map {
-            $0 == previousID ? replacementID : $0
-          }
+          state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows.map(mapIDs)
       }
     }
-    state.scratchpadWindowIDs = state.scratchpadWindowIDs.map {
-      $0 == previousID ? replacementID : $0
+    state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
+    if let frame = state.lastFloatingFrames.removeValue(forKey: previousID) {
+      state.lastFloatingFrames[replacementID] = frame
     }
-    for windowID in state.windows.keys
-    where state.windows[windowID]?.transientOwnerID == previousID {
+    for windowID in state.windows.keys where state.windows[windowID]?.transientOwnerID == previousID {
       state.windows[windowID]?.transientOwnerID = replacementID
     }
     replace(previousID, with: replacementID, in: &state.nativeFullscreenWindowIDs)
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.nativeFullscreenFloatingWindowIDs
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.pendingNativeFullscreenWidthResetWindowIDs
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.nativeFullscreenTiledPlacements
-    )
-    replace(
-      previousID,
-      with: replacementID,
-      in: &state.suspendedTiledPlacements
-    )
+    replace(previousID, with: replacementID, in: &state.nativeFullscreenFloatingWindowIDs)
+    replace(previousID, with: replacementID, in: &state.pendingNativeFullscreenWidthResetWindowIDs)
+    replace(previousID, with: replacementID, in: &state.nativeFullscreenTiledPlacements)
+    replace(previousID, with: replacementID, in: &state.suspendedTiledPlacements)
   }
 }
 

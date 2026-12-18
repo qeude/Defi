@@ -12,7 +12,7 @@ struct MenuBarTests {
   func swiftUIMenuKeepsWorkspaceSelectionAndCommandRouting() throws {
     _ = NSApplication.shared
     var commands: [String] = []
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     state.update(monitors: [MenuMonitor(id: 1, isFocused: true, activeWorkspace: "dev",
       workspaces: [MenuWorkspace(id: "dev", label: "Dev"), MenuWorkspace(id: "web", label: "Web")])])
     let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { commands.append($0) }))
@@ -34,8 +34,30 @@ struct MenuBarTests {
   }
 
   @Test
+  func swiftUIMenuShowsAndQuitsConflictingWindowManagers() throws {
+    _ = NSApplication.shared
+    var quitNames: [String] = []
+    let magnet = ConflictingWindowManager(
+      name: "Magnet", bundleIdentifier: "com.crowdcafe.windowmagnet", processID: 99)
+    let state = MenuBarState(
+      accessibilityState: { .granted },
+      detectConflictingWindowManagers: { [magnet] },
+      onQuitConflictingWindowManager: { quitNames.append($0.name) }
+    )
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    let quitIndex = try #require(menu.items.firstIndex { $0.title == "Quit Magnet (Conflicts with Defi)" })
+    menu.performActionForItem(at: quitIndex)
+    let deadline = Date().addingTimeInterval(1)
+    // real-time: NSMenu actions dispatch on the main run loop
+    while quitNames.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    #expect(quitNames == ["Magnet"])
+    #expect(state.conflictingWindowManagers.isEmpty)
+  }
+
+  @Test
   func stripShowsEveryDisplayAndHitsTheClickedWorkspace() throws {
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     let left = MenuMonitor(id: 1, isFocused: false, activeWorkspace: "1",
       workspaces: [MenuWorkspace(id: "1", label: "1"), MenuWorkspace(id: "2", label: "2", isEmpty: true)])
     let right = MenuMonitor(id: 2, isFocused: true, activeWorkspace: "web",
@@ -108,7 +130,7 @@ struct MenuBarTests {
 
   @Test
   func idleDisplaysAndMissingDisplaysStayReadable() {
-    let state = MenuBarState(accessibilityTrusted: { true })
+    let state = MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] })
     let busy = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])
     let idle = MenuMonitor(id: 2, isFocused: false, activeWorkspace: "2",
       workspaces: [MenuWorkspace(id: "2", label: "1", isEmpty: true)])
@@ -132,6 +154,12 @@ struct MenuBarTests {
     #expect(interpolate(from, to, 1) == to)
     let middle = interpolate(from, to, 0.5)
     #expect(middle.marks[1].rect.width > to.marks[0].rect.width && middle.marks[1].rect.width < to.marks[1].rect.width)
+    let grown = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
+      workspaces: workspaces + [MenuWorkspace(id: "3", label: "3")])], config: config)
+    let growing = interpolate(from, grown, 0.5)
+    #expect(growing.size.width == grown.size.width)
+    #expect(abs((growing.size.width - growing.marks[0].rect.minX)
+      - ((from.size.width - from.marks[0].rect.minX) + (grown.size.width - grown.marks[0].rect.minX)) / 2) < 0.01)
 
     // A renamed workspace fades its old label out before the new one fades in, never both at full strength.
     let renamed = menuBarLayout([MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
@@ -144,17 +172,40 @@ struct MenuBarTests {
 
   @Test
   func refreshesAccessibilityPermissionWhenMenuOpens() {
-    var trusted = false
-    let state = MenuBarState(accessibilityTrusted: { trusted })
+    var access = AccessibilityPermissionState.denied
+    let state = MenuBarState(accessibilityState: { access })
     #expect(state.needsAccessibilityPermission)
 
-    trusted = true
+    access = .limited
+    state.refreshAccessibilityPermission()
+    #expect(state.needsAccessibilityPermission)
+    #expect(state.accessibilityState == .limited)
+
+    access = .granted
     state.refreshAccessibilityPermission()
     #expect(!state.needsAccessibilityPermission)
+  }
 
-    trusted = false
-    state.refreshAccessibilityPermission()
-    #expect(state.needsAccessibilityPermission)
+  @Test
+  func menuOffersToAllowAllAppsWhenAccessIsLimited() throws {
+    _ = NSApplication.shared
+    let state = MenuBarState(accessibilityState: { .limited }, detectConflictingWindowManagers: { [] })
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    #expect(menu.items.first?.title == "Allow Defi to Control All Apps…")
+  }
+
+  @Test
+  func menuOffersSetupWhenAccessIsDenied() throws {
+    _ = NSApplication.shared
+    let state = MenuBarState(accessibilityState: { .denied }, detectConflictingWindowManagers: { [] })
+    let menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: { _ in }))
+    menu.update()
+    if #available(macOS 27.3, *) {
+      #expect(menu.items.first?.title == "Set Up System & App Protection Override…")
+    } else {
+      #expect(menu.items.first?.title == "Grant Accessibility Permission…")
+    }
   }
 
 
@@ -166,7 +217,7 @@ struct MenuBarTests {
       MenuColumn(x: 500, width: 500, windows: 2, windowID: 12),
       MenuColumn(x: 1000, width: 330, windows: 1, windowID: 13)]
     let monitor = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
-      columns: columns, focusedColumn: 1, stripWidth: 1000)
+      columns: columns, focusedColumn: 1, screenWidth: 1000)
     let layout = menuBarColumnsLayout(monitor, maxWidth: 60)
     #expect(layout.bars.map(\.alpha) == [0.28, 1, 0.55, 0.28])
     #expect(layout.frame.minX < layout.bars[1].rect.minX && layout.bars[2].rect.maxX < layout.frame.maxX)
@@ -175,35 +226,45 @@ struct MenuBarTests {
     // A click near the edge of a wide bar stays on it, even when a narrow neighbor's middle is closer.
     let edge = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: [MenuColumn(x: 0, width: 2000, windows: 1, windowID: 1), MenuColumn(x: 2000, width: 100, windows: 1, windowID: 2)],
-      focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(edge.windowID(atX: edge.bars[0].rect.maxX - 0.5) == 1)
 
     // A column half off the left edge: the frame starts in its middle, not at the focused one.
     let partial = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: [MenuColumn(x: -250, width: 500, windows: 1, windowID: 1), MenuColumn(x: 250, width: 750, windows: 1, windowID: 2)],
-      focusedColumn: 1, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 1, screenWidth: 1000), maxWidth: 60)
     #expect(abs(partial.frame.minX - (partial.bars[0].rect.midX - 1.5)) < 0.01)
     #expect(abs(partial.frame.maxX - (partial.bars[1].rect.maxX + 1.5)) < 0.01)
+
+    // A maximized window between gaps, its neighbor settled 0.2 points wider: the frame hugs it evenly.
+    let maximized = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+      columns: [MenuColumn(x: -1207, width: 1201.2, windows: 1, windowID: 1), MenuColumn(x: 6, width: 1504, windows: 1, windowID: 2)],
+      focusedColumn: 1, screenWidth: 1512), maxWidth: 30)
+    #expect(abs((maximized.bars[1].rect.minX - maximized.frame.minX)
+      - (maximized.frame.maxX - maximized.bars[1].rect.maxX)) < 0.1)
 
     // Scrolling slides the frame over the bars; a new column fades in.
     let scrolled = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows, windowID: $0.windowID) }
         + [MenuColumn(x: 830, width: 300, windows: 1, windowID: 14)],
-      focusedColumn: 2, stripWidth: 1000), maxWidth: 60)
+      focusedColumn: 2, screenWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
     let halfway = interpolate(layout, scrolled, 0.5)
-    #expect(abs(halfway.frame.minX - (layout.frame.minX + scrolled.frame.minX) / 2) < 0.01)
+    // The image keeps its widest size and right-aligns its content, so the item lays out once.
+    #expect(halfway.size.width == max(layout.size.width, scrolled.size.width))
+    #expect(abs((halfway.size.width - halfway.frame.minX)
+      - ((layout.size.width - layout.frame.minX) + (scrolled.size.width - scrolled.frame.minX)) / 2) < 0.01)
     #expect(halfway.bars[4].alpha == scrolled.bars[4].alpha / 2)
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
     let crowded = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(crowded.size.width <= 60)
     let wide = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, stripWidth: 1000), maxWidth: 120)
+      workspaces: [], columns: Array(many.prefix(12)), focusedColumn: 0, screenWidth: 1000), maxWidth: 120)
     #expect(wide.size.width > crowded.size.width && wide.size.width <= 120)
     let packed = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
-      workspaces: [], columns: many, focusedColumn: 0, stripWidth: 1000), maxWidth: 60)
+      workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(packed.bars.allSatisfy { $0.rect.width >= 2 })
     #expect(menuBarColumnsLayout(nil, maxWidth: 60).bars.isEmpty)
   }

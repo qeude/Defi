@@ -22,6 +22,9 @@ delayed 8 of 32 motion starts past the slowest start of the always-ordered
 overlay (up to 75 ms, once 162 ms) and raised late frames from 104 to 135 over
 four trials. Alpha 0 or resetting `ignoresMouseEvents` kept most of the pointer
 cost.
+The panel now also gets an empty event shape through `SLSSetWindowEventShape`,
+resolved at run time and skipped when missing, so WindowServer has no region to
+hit-test; its effect on that pointer cost is not measured yet.
 
 ## Measured limit
 
@@ -99,6 +102,12 @@ compositor showed the zoom's first frame and then nothing for 40 to 70 ms:
 eight such holes in eight closings, none with the lead, so the motion is seen no
 later than before. Releasing the previews after the zoom instead of before it
 did not remove the hole.
+
+The panel's background is an `NSVisualEffectView`, not an `NSGlassEffectView`.
+On a 120 Hz built-in display, four openings and closings with the glass held
+the compositor 100 to 167 ms five times, long enough to hide half the zoom; the
+visual effect view held it twice, and a flat tint never. The two look alike
+behind the Overview.
 
 Measure with rest between actions (`DEFI_PROBE_REST=4` for the probe): one
 second apart, the compositor still holds what the previous action showed, and

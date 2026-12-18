@@ -79,22 +79,13 @@ struct DiscoveryRetryPerformanceTests {
   @MainActor @Test
   func knownProcessRetriesPerformance() {
     let start = ProcessInfo.processInfo.systemUptime
-    let platform = NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { MacOSPlatform() }
-    }
+    let platform = makeTestPlatform()
     let engine = platform.snapshotEngine
     let fixture = DiscoveryReadFixture()
     engine.discoveryMeasurementAccess = fixture.access()
-    let pids = Set((41...49).map { pid_t($0) })
-    engine.applications = Dictionary(uniqueKeysWithValues: pids.map { ($0, AXUIElementCreateApplication(-$0)) })
-    engine.applicationIDsByProcess = Dictionary(uniqueKeysWithValues: pids.map { ($0, "app-\($0)") })
-    engine.enhancedUIByProcess = Dictionary(uniqueKeysWithValues: pids.map { ($0, false) })
-    engine.lastApplicationWindowElements = Dictionary(uniqueKeysWithValues: pids.map { ($0, []) })
-    engine.hasCompletedWindowSnapshot = true
+    engine.primeCachedWindows(processIDs: Set((41...49).map { pid_t($0) }))
     engine.windowListReadRetryAttemptsByProcess = [41: 0]
-    NavigationActor.shared.queue.sync {
-      NavigationActor.assumeIsolated { platform.presentationStatus.topologyReliable = true }
-    }
+    onNavigationActor { platform.presentationStatus.topologyReliable = true }
     var nextGlobal = 0.25
     var discoveryAt: Double? = nil
     var globalPasses = 0
@@ -103,44 +94,32 @@ struct DiscoveryRetryPerformanceTests {
     for index in 0...35 {
       let now = Double(index) / 100
       fixture.state.withLock { $0.now = now }
-      let decision = NavigationActor.shared.queue.sync {
-        NavigationActor.assumeIsolated {
-          let interval = platform.recommendedGlobalWindowListRefreshInterval
-          let retry = platform.nextWindowDiscoveryRetryAt
-          nextGlobal = boundedSnapshotRefreshDeadline(current: nextGlobal, now: now,
-            interval: interval, reset: false)
-          let due = platform.dueWindowDiscoveryRetryProcessIDs(now: now)
-          return (windowDiscoveryRefreshRequest(now: now, globalDeadline: nextGlobal, interval: interval,
-            retryDeadline: retry, userInputIdleDuration: 2, dueProcessIDs: due), due)
-        }
+      let decision = onNavigationActor {
+        let interval = platform.recommendedGlobalWindowListRefreshInterval
+        let retry = platform.nextWindowDiscoveryRetryAt
+        nextGlobal = boundedSnapshotRefreshDeadline(current: nextGlobal, now: now,
+          interval: interval, reset: false)
+        let due = platform.dueWindowDiscoveryRetryProcessIDs(now: now)
+        return (windowDiscoveryRefreshRequest(now: now, globalDeadline: nextGlobal, interval: interval,
+          retryDeadline: retry, userInputIdleDuration: 2, dueProcessIDs: due), due)
       }
       guard decision.0.due else { continue }
       passes += 1
       if decision.0.global { globalPasses += 1 }
-      let cg = now >= 0.24 ? [CGWindowRecord(id: 42001, processID: 42, layer: 0,
-        title: "new", frame: fixture.frame, isOnscreen: true)] : []
-      let result = engine.discoverSnapshotWindows(monitors: [], config: config,
-        incrementalProcessIDs: decision.0.global ? nil : decision.1,
-        forceWindowListRefresh: decision.0.global,
-        forceWindowListRefreshProcessIDs: decision.1,
-        forceApplicationInventoryRefresh: false, capturedTopologyRequiresFullSnapshot: false,
-        topologyProcessIDs: [], createdElements: [:], preparedWindowAttributes: [:],
-        preparedTransientOwnerWindowIDs: [:], preparedApplicationWindows: [:],
-        explicitlyDestroyedWindowIDs: [], publicCGWindows: { cg })
-      engine.elements = result.nextElements
-      engine.processIDs = result.nextProcessIDs
-      engine.lastSnapshotWindows = result.windows
-      engine.lastApplicationWindowElements = result.applicationWindows
-      engine.retainedWindowIDs = result.nextRetainedWindowIDs
+      let cg = now >= 0.24 ? [CGWindowRecord.test(id: 42001, processID: 42, title: "new", frame: fixture.frame)] : []
+      let result = engine.testDiscoverWindows(
+        config: config, incrementalProcessIDs: decision.0.global ? nil : decision.1,
+        forceWindowListRefresh: decision.0.global, forceWindowListRefreshProcessIDs: decision.1,
+        publicCGWindows: { cg }
+      )
+      engine.applyDiscoveryResult(result)
       if result.windows.contains(where: { $0.id.rawValue == 42001 }), discoveryAt == nil {
         discoveryAt = now
       }
-      NavigationActor.shared.queue.sync {
-        NavigationActor.assumeIsolated {
-          nextGlobal = windowDiscoveryGlobalDeadline(current: nextGlobal, now: now,
-            interval: platform.recommendedGlobalWindowListRefreshInterval,
-            globalRefresh: decision.0.global, targetedRefresh: decision.0.targeted)
-        }
+      onNavigationActor {
+        nextGlobal = windowDiscoveryGlobalDeadline(current: nextGlobal, now: now,
+          interval: platform.recommendedGlobalWindowListRefreshInterval,
+          globalRefresh: decision.0.global, targetedRefresh: decision.0.targeted)
       }
     }
     #expect(discoveryAt == 0.25)

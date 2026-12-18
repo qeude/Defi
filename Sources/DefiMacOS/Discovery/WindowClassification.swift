@@ -15,7 +15,36 @@ struct WindowClassificationInput: Codable, Equatable, Sendable {
   var zoomButton: Bool?
   var fullScreenButton: Bool?
   var resizable = false
+  var fixedHeight: Bool?
   var modal = false
+}
+
+enum WindowButtonRead: Equatable, Sendable {
+  case absent
+  case present(enabled: Bool)
+  case unavailable
+
+  var value: Bool? {
+    switch self {
+    case .absent, .unavailable: nil
+    case .present(let enabled): enabled
+    }
+  }
+}
+
+/// True when WindowServer constraints prevent a window from filling vertical space: either
+/// vertical height is locked (`min == max`, such as Finder copy progress) or width is locked
+/// and height is also capped (such as Finder Get Info at open). Fixed-width windows with
+/// unbounded height like System Settings still tile vertically.
+func windowHasNonTilingSizeConstraints(
+  minimumWidth: Double?,
+  maximumWidth: Double?,
+  minimumHeight: Double?,
+  maximumHeight: Double?
+) -> Bool {
+  let fixedHeight = minimumHeight != nil && maximumHeight != nil && (maximumHeight! - minimumHeight!) <= 1
+  let fixedWidth = minimumWidth != nil && maximumWidth != nil && (maximumWidth! - minimumWidth!) <= 1
+  return fixedHeight || (fixedWidth && maximumHeight != nil)
 }
 
 struct WindowClassification: Codable, Equatable, Sendable {
@@ -24,9 +53,16 @@ struct WindowClassification: Codable, Equatable, Sendable {
 }
 
 private let ignoredWindowApplicationIDs: Set<String> = [
+  "com.apple.controlcenter",
   "com.apple.dock",
+  "com.apple.notificationcenterui",
+  "com.apple.osduihelper",
+  "com.apple.pipagent",
+  "com.apple.screencaptureui",
+  "com.apple.spotlight",
   "com.apple.systemuiserver",
   "com.raycast.macos",
+  "com.runningwithcrayons.alfred",
 ]
 
 let automaticFloatingWindowSubroles: Set<String> = [
@@ -37,7 +73,8 @@ let automaticFloatingWindowSubroles: Set<String> = [
 ]
 
 private let automaticFloatingWindowApplicationIDs: Set<String> = [
-  "com.apple.quicklook.quicklookuiservice"
+  "com.apple.archiveutility",
+  "com.apple.quicklook.quicklookuiservice",
 ]
 
 func isIgnoredWindowApplication(_ appID: String) -> Bool {
@@ -48,7 +85,7 @@ func isIgnoredWindowApplication(_ appID: String) -> Bool {
 func windowLayerIsEligible(_ layer: Int, role: String?, subrole: String?, allowsConfiguredNonzeroLayer: Bool) -> Bool {
   layer == 0
     || (layer > 0
-      && (allowsConfiguredNonzeroLayer || role == kAXSheetRole
+      && (allowsConfiguredNonzeroLayer || role == kAXSheetRole || subrole == kAXSheetRole
         || subrole.map(automaticFloatingWindowSubroles.contains) == true))
 }
 
@@ -80,21 +117,43 @@ func isTextInputAccessory(_ element: AXUIElement) -> Bool {
   }
 }
 
-/// Nil when the window has no such button, else whether it is enabled. An unknown read counts as
-/// an enabled button.
-func windowButtonState(_ element: AXUIElement, _ attribute: String) -> Bool? {
+func resolvedWindowButtonState(
+  attributeError: AXError,
+  hasButton: Bool,
+  enabledError: AXError = .success,
+  enabledValue: Bool? = nil
+) -> WindowButtonRead {
+  switch attributeError {
+  case .noValue, .attributeUnsupported, .notImplemented:
+    return .absent
+  case .success:
+    guard hasButton else { return .absent }
+  default:
+    return .unavailable
+  }
+  switch enabledError {
+  case .success:
+    return .present(enabled: enabledValue ?? true)
+  case .noValue, .attributeUnsupported, .notImplemented:
+    return .present(enabled: true)
+  default:
+    return .unavailable
+  }
+}
+
+/// Distinguishes a missing button from a transient AX failure so a slow app never caches a bogus enabled state.
+func windowButtonState(_ element: AXUIElement, _ attribute: String) -> WindowButtonRead {
   var button: CFTypeRef?
   let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &button)
-  guard error == .success, let button else {
-    return error == .noValue || error == .attributeUnsupported ? nil : true
+  let hasButton = error == .success && button != nil && CFGetTypeID(button!) == AXUIElementGetTypeID()
+  guard hasButton else {
+    return resolvedWindowButtonState(attributeError: error, hasButton: false)
   }
   var enabled: CFTypeRef?
-  guard AXUIElementCopyAttributeValue(
-    (button as! AXUIElement), kAXEnabledAttribute as CFString, &enabled) == .success
-  else {
-    return true
-  }
-  return enabled as? Bool ?? true
+  let enabledError = AXUIElementCopyAttributeValue(
+    (button as! AXUIElement), kAXEnabledAttribute as CFString, &enabled)
+  return resolvedWindowButtonState(
+    attributeError: .success, hasButton: true, enabledError: enabledError, enabledValue: enabled as? Bool)
 }
 
 func classifyWindow(_ window: WindowClassificationInput, rule: RuleWindow?) -> WindowClassification {
@@ -113,7 +172,7 @@ func classifyWindow(_ window: WindowClassificationInput, rule: RuleWindow?) -> W
     return outcome(.ignored, "text-accessory")
   }
   if ignoredWindowApplicationIDs.contains(appID) { return outcome(.ignored, applicationPolicyIgnoreReason) }
-  if window.role == kAXSheetRole { return outcome(.floating, "sheet") }
+  if window.role == kAXSheetRole || window.subrole == kAXSheetRole { return outcome(.floating, "sheet") }
   guard let role = window.role else { return outcome(.unavailable, "role-unavailable") }
   guard role == kAXWindowRole else { return outcome(.ignored, "unsupported-role:\(role)") }
   // Only standard windows and app-drawn popups are read for modality.
@@ -128,6 +187,7 @@ func classifyWindow(_ window: WindowClassificationInput, rule: RuleWindow?) -> W
   if subrole == kAXStandardWindowSubrole {
     guard window.closeButton != nil else { return outcome(.floating, "no-close-button") }
     guard window.resizable else { return outcome(.floating, "fixed-size") }
+    guard window.fixedHeight != true else { return outcome(.floating, "fixed-height") }
     // A window without an enabled full-screen or zoom button is not designed to be big, such as Finder copy progress.
     guard window.fullScreenButton == true || window.zoomButton == true else { return outcome(.floating, "cannot-grow") }
     return outcome(.tiled, "standard-window")
@@ -152,7 +212,8 @@ func windowClassificationTrace(_ id: WindowID, _ window: WindowClassificationInp
     "subrole=\(window.subrole ?? "-")", "titled=\(!window.title.isEmpty)"]
   if rule == nil, window.role == kAXWindowRole, window.subrole == kAXStandardWindowSubrole {
     fields += ["close=\(button(window.closeButton))", "resizable=\(window.resizable)", "modal=\(window.modal)"]
-    if window.closeButton != nil, window.resizable {
+    if window.fixedHeight == true { fields.append("fixed-height=true") }
+    if window.closeButton != nil, window.resizable, window.fixedHeight != true {
       fields.append("fullscreen=\(button(window.fullScreenButton))")
       if window.fullScreenButton != true { fields.append("zoom=\(button(window.zoomButton))") }
     }

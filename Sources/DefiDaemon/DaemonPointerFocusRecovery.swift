@@ -3,19 +3,57 @@ import DefiModel
 import DefiRuntime
 import Foundation
 
+struct SubmittedFocusSlot {
+  var requestID: NativeFocusRequestID?
+  var timestamp: TimeInterval?
+  var recoveryGeneration: UInt64?
+  var nextRecoveryGeneration: UInt64 = 0
+
+  mutating func record(_ requestID: NativeFocusRequestID?, timestamp: TimeInterval) {
+    self.requestID = requestID
+    self.timestamp = requestID == nil ? nil : timestamp
+    recoveryGeneration = nil
+  }
+
+  mutating func clear() {
+    requestID = nil
+    timestamp = nil
+    recoveryGeneration = nil
+  }
+
+  mutating func clearIfGeneration(_ generation: UInt64) {
+    if recoveryGeneration == generation { clear() }
+  }
+
+  mutating func nextGeneration() -> UInt64 {
+    nextRecoveryGeneration &+= 1
+    return nextRecoveryGeneration
+  }
+
+  mutating func recordRecovery(
+    _ requestID: NativeFocusRequestID?,
+    timestamp: TimeInterval,
+    generation: UInt64
+  ) {
+    self.requestID = requestID
+    self.timestamp = requestID == nil ? nil : timestamp
+    recoveryGeneration = requestID == nil ? nil : generation
+  }
+}
+
+private enum FocusSlotKind: Sendable {
+  case command, workspace, pointerRecovery
+}
+
 @NavigationActor
 extension Daemon {
   func rebindFocusRequests(using replacements: [WindowID: WindowID]) {
     let recovery = focus.rebind(
       using: replacements,
-      workspaceWritePending: submittedWorkspaceFocusRequestID != nil
+      workspaceWritePending: submittedWorkspaceFocusSlot.requestID != nil
     )
-    if let windowID = recovery.command {
-      invalidateSubmittedCommandFocus(recoveringTo: windowID)
-    }
-    if let windowID = recovery.workspace {
-      invalidateSubmittedWorkspaceFocus(recoveringTo: windowID)
-    }
+    if let windowID = recovery.command { invalidateSubmittedCommandFocus(recoveringTo: windowID) }
+    if let windowID = recovery.workspace { invalidateSubmittedWorkspaceFocus(recoveringTo: windowID) }
   }
 
   func rearmPointerFocusTransition() {
@@ -24,86 +62,16 @@ extension Daemon {
     hotKeys?.resetPointerWindowTransition()
   }
 
-  func invalidateSubmittedCommandFocus(
-    recoveringTo windowID: WindowID? = nil
-  ) {
-    let timestamp =
-      submittedCommandFocus?.focusInputTimestamp
-      ?? submittedCommandFocusRequestTimestamp
+  func invalidateSubmittedCommandFocus(recoveringTo windowID: WindowID? = nil) {
+    let timestamp = focus.submittedCommandFocus?.focusInputTimestamp
     focus.cancelSubmittedCommand()
-    guard let requestID = submittedCommandFocusRequestID else {
-      submittedCommandFocusRequestTimestamp = nil
-      submittedCommandFocusRecoveryGeneration = nil
-      return
-    }
-    let cancelled = platform.cancelFocus(requestID, recoveringTo: windowID)
-    if !cancelled, let windowID, let timestamp {
-      nextCommandFocusRecoveryGeneration &+= 1
-      let recoveryGeneration = nextCommandFocusRecoveryGeneration
-      let recoveryID = platform.focus(
-        windowID,
-        unlessUserInputAfter: timestamp,
-        completion: { [weak self] _ in
-          guard let self,
-            self.submittedCommandFocusRecoveryGeneration
-              == recoveryGeneration
-          else { return }
-          self.submittedCommandFocusRequestID = nil
-          self.submittedCommandFocusRequestTimestamp = nil
-          self.submittedCommandFocusRecoveryGeneration = nil
-        }
-      )
-      submittedCommandFocusRequestID = recoveryID
-      submittedCommandFocusRequestTimestamp =
-        recoveryID == nil ? nil : timestamp
-      submittedCommandFocusRecoveryGeneration =
-        recoveryID == nil ? nil : recoveryGeneration
-    } else {
-      submittedCommandFocusRequestID = nil
-      submittedCommandFocusRequestTimestamp = nil
-      submittedCommandFocusRecoveryGeneration = nil
-    }
+    invalidateFocusSlot(.command, fallbackTimestamp: timestamp, recoveringTo: windowID)
   }
 
-  func invalidateSubmittedWorkspaceFocus(
-    recoveringTo windowID: WindowID? = nil
-  ) {
-    let timestamp =
-      pendingWorkspaceFocus?.focusInputTimestamp
-      ?? submittedWorkspaceFocusRequestTimestamp
+  func invalidateSubmittedWorkspaceFocus(recoveringTo windowID: WindowID? = nil) {
+    let timestamp = focus.pendingWorkspaceFocus?.focusInputTimestamp
     focus.cancelSubmittedWorkspace()
-    guard let requestID = submittedWorkspaceFocusRequestID else {
-      submittedWorkspaceFocusRequestTimestamp = nil
-      submittedWorkspaceFocusRecoveryGeneration = nil
-      return
-    }
-    let cancelled = platform.cancelFocus(requestID, recoveringTo: windowID)
-    if !cancelled, let windowID, let timestamp {
-      nextWorkspaceFocusRecoveryGeneration &+= 1
-      let recoveryGeneration = nextWorkspaceFocusRecoveryGeneration
-      let recoveryID = platform.focus(
-        windowID,
-        unlessUserInputAfter: timestamp,
-        completion: { [weak self] _ in
-          guard let self,
-            self.submittedWorkspaceFocusRecoveryGeneration
-              == recoveryGeneration
-          else { return }
-          self.submittedWorkspaceFocusRequestID = nil
-          self.submittedWorkspaceFocusRequestTimestamp = nil
-          self.submittedWorkspaceFocusRecoveryGeneration = nil
-        }
-      )
-      submittedWorkspaceFocusRequestID = recoveryID
-      submittedWorkspaceFocusRequestTimestamp =
-        recoveryID == nil ? nil : timestamp
-      submittedWorkspaceFocusRecoveryGeneration =
-        recoveryID == nil ? nil : recoveryGeneration
-    } else {
-      submittedWorkspaceFocusRequestID = nil
-      submittedWorkspaceFocusRequestTimestamp = nil
-      submittedWorkspaceFocusRecoveryGeneration = nil
-    }
+    invalidateFocusSlot(.workspace, fallbackTimestamp: timestamp, recoveringTo: windowID)
   }
 
   func invalidatePointerFocusIntent(recoveringTo windowID: WindowID? = nil) {
@@ -112,93 +80,74 @@ extension Daemon {
   }
 
   func cancelSubmittedPointerFocus(recoveringTo windowID: WindowID? = nil) {
-    invalidateSubmittedPointerFocusRecovery(recoveringTo: windowID)
+    invalidateFocusSlot(.pointerRecovery, fallbackTimestamp: nil, recoveringTo: windowID)
     if let submittedPointerFocusRequestID {
       let timestamp = submittedPointerFocusTimestamp
-      let cancelled = platform.cancelFocus(
-        submittedPointerFocusRequestID,
-        recoveringTo: windowID
-      )
+      let cancelled = platform.cancelFocus(submittedPointerFocusRequestID, recoveringTo: windowID)
       if let recoveryWindowID = pointerFocusRecoveryTargetAfterCancellation(
         cancellationSucceeded: cancelled,
         logicalFocusWindowID: windowID
       ), let timestamp {
-        recoverPointerFocus(
-          to: recoveryWindowID,
-          unlessUserInputAfter: timestamp
-        )
+        recoverPointerFocus(to: recoveryWindowID, unlessUserInputAfter: timestamp)
       }
       self.submittedPointerFocusRequestID = nil
       self.submittedPointerFocusTimestamp = nil
     }
   }
 
-  func recoverPointerFocus(
-    to windowID: WindowID?,
+  func recoverPointerFocus(to windowID: WindowID?, unlessUserInputAfter timestamp: TimeInterval) {
+    guard let windowID else { return }
+    startFocusRecovery(in: .pointerRecovery, to: windowID, unlessUserInputAfter: timestamp)
+  }
+
+  func pointerFocusIsReady(for windowID: WindowID) -> Bool {
+    guard let targetMonitorID = state.monitorID(containing: windowID) else { return false }
+    return focusMonitorIsReady(
+      targetMonitorID: targetMonitorID,
+      pendingFrameMonitorIDs: Set(platform.pendingFrameWindowIDs.compactMap { state.monitorID(containing: $0) })
+    )
+  }
+
+  private func withFocusSlot<T>(_ kind: FocusSlotKind, _ body: (inout SubmittedFocusSlot) -> T) -> T {
+    switch kind {
+    case .command: body(&submittedCommandFocusSlot)
+    case .workspace: body(&submittedWorkspaceFocusSlot)
+    case .pointerRecovery: body(&submittedPointerFocusRecoverySlot)
+    }
+  }
+
+  private func startFocusRecovery(
+    in kind: FocusSlotKind,
+    to windowID: WindowID,
     unlessUserInputAfter timestamp: TimeInterval
   ) {
-    guard let windowID else { return }
-    nextPointerFocusRecoveryGeneration &+= 1
-    let recoveryGeneration = nextPointerFocusRecoveryGeneration
+    let generation = withFocusSlot(kind) { $0.nextGeneration() }
     let recoveryID = platform.focus(
       windowID,
       unlessUserInputAfter: timestamp,
       completion: { [weak self] _ in
-        guard let self,
-          self.submittedPointerFocusRecoveryGeneration == recoveryGeneration
-        else { return }
-        self.submittedPointerFocusRecoveryRequestID = nil
-        self.submittedPointerFocusRecoveryTimestamp = nil
-        self.submittedPointerFocusRecoveryGeneration = nil
+        self?.withFocusSlot(kind) { $0.clearIfGeneration(generation) }
       }
     )
-    submittedPointerFocusRecoveryRequestID = recoveryID
-    submittedPointerFocusRecoveryTimestamp =
-      recoveryID == nil ? nil : timestamp
-    submittedPointerFocusRecoveryGeneration =
-      recoveryID == nil ? nil : recoveryGeneration
+    withFocusSlot(kind) { $0.recordRecovery(recoveryID, timestamp: timestamp, generation: generation) }
   }
 
-  private func invalidateSubmittedPointerFocusRecovery(
+  private func invalidateFocusSlot(
+    _ kind: FocusSlotKind,
+    fallbackTimestamp: TimeInterval?,
     recoveringTo windowID: WindowID?
   ) {
-    guard let recoveryRequestID = submittedPointerFocusRecoveryRequestID else {
-      submittedPointerFocusRecoveryTimestamp = nil
-      submittedPointerFocusRecoveryGeneration = nil
+    let slot = withFocusSlot(kind) { $0 }
+    let timestamp = fallbackTimestamp ?? slot.timestamp
+    guard let requestID = slot.requestID else {
+      withFocusSlot(kind) { $0.clear() }
       return
     }
-    let timestamp = submittedPointerFocusRecoveryTimestamp
-    let recoveryGeneration = submittedPointerFocusRecoveryGeneration
-    let cancelled = platform.cancelFocus(
-      recoveryRequestID,
-      recoveringTo: windowID
-    )
+    let cancelled = platform.cancelFocus(requestID, recoveringTo: windowID)
     if !cancelled, let windowID, let timestamp {
-      recoverPointerFocus(
-        to: windowID,
-        unlessUserInputAfter: timestamp
-      )
+      startFocusRecovery(in: kind, to: windowID, unlessUserInputAfter: timestamp)
+    } else {
+      withFocusSlot(kind) { $0.clear() }
     }
-    guard submittedPointerFocusRecoveryGeneration == recoveryGeneration else {
-      return
-    }
-    submittedPointerFocusRecoveryRequestID = nil
-    submittedPointerFocusRecoveryTimestamp = nil
-    submittedPointerFocusRecoveryGeneration = nil
   }
-
-  func pointerFocusIsReady(for windowID: WindowID) -> Bool {
-    guard let targetMonitorID = state.monitorID(containing: windowID) else {
-      return false
-    }
-    return focusMonitorIsReady(
-      targetMonitorID: targetMonitorID,
-      pendingFrameMonitorIDs: Set(
-        platform.pendingFrameWindowIDs.compactMap {
-          state.monitorID(containing: $0)
-        }
-      )
-    )
-  }
-
 }

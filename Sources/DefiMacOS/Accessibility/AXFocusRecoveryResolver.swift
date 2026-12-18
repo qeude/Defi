@@ -30,10 +30,10 @@ final class AXFocusRecoveryResolver: @unchecked Sendable {
       windowID: windowID,
       processID: processID
     )
-    lock.lock()
-    generation &+= 1
-    let requestGeneration = generation
-    lock.unlock()
+    let requestGeneration = lock.withLock {
+      generation &+= 1
+      return generation
+    }
     queue.async { [weak self] in
       guard let self else { return }
       guard self.isCurrent(requestGeneration) else { return }
@@ -49,15 +49,11 @@ final class AXFocusRecoveryResolver: @unchecked Sendable {
   }
 
   func invalidate() {
-    lock.lock()
-    generation &+= 1
-    lock.unlock()
+    lock.withLock { generation &+= 1 }
   }
 
   private func isCurrent(_ requestGeneration: UInt64) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return requestGeneration == generation
+    lock.withLock { requestGeneration == generation }
   }
 
   private func resolveElement(
@@ -75,15 +71,8 @@ final class AXFocusRecoveryResolver: @unchecked Sendable {
     guard let windows = AXMessagingTimeoutAccess.shared.withTimeout(
       0.025,
       elements: [application],
-      perform: {
-        copyElements(
-          application,
-          attribute: kAXWindowsAttribute
-        )
-      }
-    ) else {
-      return nil
-    }
+      perform: { copyAXAttribute(application, name: kAXWindowsAttribute) as? [AXUIElement] }
+    ) else { return nil }
     let candidates = windows.compactMap { element in
       boundedWindowDescription(element).map {
         (element, $0.frame, $0.title)
@@ -104,38 +93,12 @@ final class AXFocusRecoveryResolver: @unchecked Sendable {
   private func boundedWindowDescription(
     _ element: AXUIElement
   ) -> (frame: Rect, title: String)? {
-    AXMessagingTimeoutAccess.shared.withTimeout(
-      0.01,
-      elements: [element]
-    ) {
-      guard let positionValue = copyAttribute(element, name: kAXPositionAttribute),
-        let sizeValue = copyAttribute(element, name: kAXSizeAttribute),
+    AXMessagingTimeoutAccess.shared.withTimeout(0.01, elements: [element]) {
+      guard let positionValue = copyAXAttribute(element, name: kAXPositionAttribute),
+        let sizeValue = copyAXAttribute(element, name: kAXSizeAttribute),
         let frame = frameFromAXValues(positionValue: positionValue, sizeValue: sizeValue)
       else { return nil }
-      let title = copyAttribute(element, name: kAXTitleAttribute) as? String ?? ""
-      return (frame, title)
+      return (frame, copyAXAttribute(element, name: kAXTitleAttribute) as? String ?? "")
     }
-  }
-
-  private func copyElements(
-    _ element: AXUIElement,
-    attribute: String
-  ) -> [AXUIElement]? {
-    copyAttribute(element, name: attribute) as? [AXUIElement]
-  }
-
-  private func copyAttribute(
-    _ element: AXUIElement,
-    name: String
-  ) -> CFTypeRef? {
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(
-      element,
-      name as CFString,
-      &value
-    ) == .success else {
-      return nil
-    }
-    return value
   }
 }

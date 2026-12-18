@@ -14,19 +14,12 @@ struct MenuBarSettingsView: View {
     Form {
       Section {
         SettingsMenuBarPreview(config: model.config, displayCount: model.displays.count)
-        Toggle(
-          SettingsOption.menuBar.title,
-          isOn: Binding(
-            get: { model.config.menuBar.enabled },
-            set: { model.set(table: "menu_bar", key: "enabled", value: $0 ? "true" : "false") }
-          ))
+        settingsToggle(model, title: SettingsOption.menuBar.title, table: "menu_bar", key: "enabled", value: menuBar.enabled)
           .settingsSearchTarget(.menuBar)
         if menuBar.enabled || request.reveals(.workspaceDisplay, .menuBarIndicator, .menuBarInactiveStyle,
           .menuBarEqualWidth, .menuBarDisplays) {
-          Picker(SettingsOption.workspaceDisplay.title, selection: Binding(
-            get: { model.config.menuBar.workspaceStyle },
-            set: { model.set(table: "menu_bar", key: "workspace_style", value: tomlString($0.rawValue)) }
-          )) {
+          Picker(SettingsOption.workspaceDisplay.title,
+            selection: rawBinding(model, table: "menu_bar", key: "workspace_style", value: menuBar.workspaceStyle)) {
             Text("Name only").tag(WorkspaceLabelStyle.name)
             Text("Icon only").tag(WorkspaceLabelStyle.icon)
             Text("Icon and name").tag(WorkspaceLabelStyle.iconAndName)
@@ -34,47 +27,31 @@ struct MenuBarSettingsView: View {
             Text("None").tag(WorkspaceLabelStyle.none)
           }
           .settingsSearchTarget(.workspaceDisplay)
-          Picker(SettingsOption.menuBarIndicator.title, selection: Binding(
-            get: { model.config.menuBar.indicator },
-            set: { model.set(table: "menu_bar", key: "indicator", value: tomlString($0.rawValue)) }
-          )) {
+          Picker(SettingsOption.menuBarIndicator.title,
+            selection: rawBinding(model, table: "menu_bar", key: "indicator", value: menuBar.indicator)) {
             Text("Dots").tag(MenuBarIndicator.dot)
             Text("Pills").tag(MenuBarIndicator.pill)
             Text("Boxes").tag(MenuBarIndicator.box)
             Text("Circles").tag(MenuBarIndicator.circle)
           }
           .settingsSearchTarget(.menuBarIndicator)
-          Picker(SettingsOption.menuBarInactiveStyle.title, selection: Binding(
-            get: { model.config.menuBar.inactiveStyle },
-            set: { model.set(table: "menu_bar", key: "inactive_style", value: tomlString($0.rawValue)) }
-          )) {
+          Picker(SettingsOption.menuBarInactiveStyle.title,
+            selection: rawBinding(model, table: "menu_bar", key: "inactive_style", value: menuBar.inactiveStyle)) {
             Text("Filled").tag(MenuBarInactiveStyle.filled)
             Text("Outlined").tag(MenuBarInactiveStyle.outlined)
           }
           .settingsSearchTarget(.menuBarInactiveStyle)
-          Toggle(
-            SettingsOption.menuBarEqualWidth.title,
-            isOn: Binding(
-              get: { model.config.menuBar.equalWidth },
-              set: { model.set(table: "menu_bar", key: "equal_width", value: $0 ? "true" : "false") }
-            ))
+          settingsToggle(model, title: SettingsOption.menuBarEqualWidth.title, table: "menu_bar", key: "equal_width", value: menuBar.equalWidth)
             .settingsSearchTarget(.menuBarEqualWidth)
-          Picker(SettingsOption.menuBarDisplays.title, selection: Binding(
-            get: { model.config.menuBar.show },
-            set: { model.set(table: "menu_bar", key: "show", value: tomlString($0.rawValue)) }
-          )) {
+          Picker(SettingsOption.menuBarDisplays.title,
+            selection: rawBinding(model, table: "menu_bar", key: "show", value: menuBar.show)) {
             Text("All displays").tag(MenuBarDisplays.all)
             Text("Focused display").tag(MenuBarDisplays.current)
             Text("Active workspace").tag(MenuBarDisplays.active)
           }
           .settingsSearchTarget(.menuBarDisplays)
         }
-        Toggle(
-          SettingsOption.menuBarColumns.title,
-          isOn: Binding(
-            get: { model.config.menuBar.columns },
-            set: { model.set(table: "menu_bar", key: "columns", value: $0 ? "true" : "false") }
-          ))
+        settingsToggle(model, title: SettingsOption.menuBarColumns.title, table: "menu_bar", key: "columns", value: menuBar.columns)
           .settingsSearchTarget(.menuBarColumns)
         if menuBar.columns || request.reveals(.menuBarColumnsWidth) {
           SettingsNumberRow(

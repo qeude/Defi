@@ -19,6 +19,8 @@ private struct DesktopPreflightFailure: Error, CustomStringConvertible {
 }
 
 /// Every test drives Defi-owned fixture windows only, never the user's windows.
+/// XCTest, not Swift Testing: AppKit's `CFRunLoopStop(CFRunLoopGetMain())` while pumping desktop
+/// events exits `swiftpm-testing-helper`'s `CFMainExecutor` with status 0 mid-suite.
 @MainActor
 final class DesktopE2ETests: XCTestCase {
   // MARK: Focus
@@ -1299,14 +1301,8 @@ final class DesktopE2ETests: XCTestCase {
       drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in }, commitScrollOffsets: { _ in })
     controller.open(snapshot: snapshot, layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close() }
-    func findView(_ view: NSView) -> OverviewView? {
-      (view as? OverviewView) ?? view.subviews.lazy.compactMap(findView).first
-    }
-    let view = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findView) }.first)
-    func minY() -> CGFloat? {
-      view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }
-        .first { $0.accessibilityLabel() == "Swiped window 1" }?.accessibilityFrame().minY
-    }
+    let view = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findOverviewView) }.first)
+    let minY = { self.accessibilityMinY(in: view, label: "Swiped window 1") }
     let faded = await waitUntil(timeout: 1) { view.window?.alphaValue == 1 }
     XCTAssertTrue(faded)
     let before = try XCTUnwrap(minY())
@@ -1325,8 +1321,8 @@ final class DesktopE2ETests: XCTestCase {
       Window(id: WindowID(rawValue: UInt64(index + 1)), appID: "test", title: "Vertical window \(index)",
         frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
     }
-    let workspaces = windows.map { window in
-      Workspace(id: WorkspaceID(rawValue: "vertical-\(window.id.rawValue)"),
+    let workspaces = windows.enumerated().map { index, window in
+      Workspace(id: WorkspaceID(rawValue: "vertical-\(index)"),
         columns: [Column(window: window.id, width: .fraction(0.5))])
     }
     func snapshot(_ active: Int) -> OverviewSnapshot {
@@ -1340,14 +1336,8 @@ final class DesktopE2ETests: XCTestCase {
       openStateChanged: { _ in }, commitScrollOffsets: { _ in })
     controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close(); controller.close() }
-    func findView(_ view: NSView) -> OverviewView? {
-      (view as? OverviewView) ?? view.subviews.lazy.compactMap(findView).first
-    }
-    let input = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findView) }.first)
-    func minY() -> CGFloat? {
-      input.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }
-        .first { $0.accessibilityLabel() == "Vertical window 2" }?.accessibilityFrame().minY
-    }
+    let input = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
+    let minY = { self.accessibilityMinY(in: input, label: "Vertical window 2") }
     func moved(from origin: CGFloat) -> Bool { minY().map { abs($0 - origin) > 1 } == true }
     let faded = await waitUntil(timeout: 1) { input.window?.alphaValue == 1 }
     XCTAssertTrue(faded)
@@ -1423,7 +1413,7 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertTrue(refiltered)
     controller.close()
     controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
-    let reopened = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findView) }.first)
+    let reopened = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
     XCTAssertEqual(query(reopened), "", "A new Overview session must not show the last session's filter")
   }
 
@@ -1477,6 +1467,54 @@ final class DesktopE2ETests: XCTestCase {
         XCTAssertTrue(overlap.isNull || overlap.isEmpty, "Parking leaked into \(other.id): \(overlap)")
       }
     }
+  }
+
+  func testTwoDisplayParksBesideADisplayCenteredUnderAWiderOne() throws {
+    let platform = try preflight()
+    try requireTwoDisplays()
+    let initialFrames = DisplayArrangementController.currentFrames()
+    let primary = MonitorID(rawValue: UInt64(CGMainDisplayID()))
+    defer {
+      XCTAssertEqual(DisplayArrangementController.apply(initialFrames), .success)
+      XCTAssertTrue(pumpRunLoop(until: { DisplayArrangementController.currentFrames() == initialFrames }, timeout: 2))
+    }
+    let main = try XCTUnwrap(initialFrames[primary])
+    let (otherID, other) = try XCTUnwrap(initialFrames.first { $0.key != primary })
+    guard main.width != other.width else {
+      try notRun(lane: "two-display", reason: "requires two displays of different widths")
+    }
+    // The main display stays at the origin; the narrower display sits centered under the wider one.
+    var desk = [primary: Rect(x: 0, y: 0, width: main.width, height: main.height)]
+    desk[otherID] = main.width > other.width
+      ? Rect(x: (main.width - other.width) / 2, y: main.height, width: other.width, height: other.height)
+      : Rect(x: (main.width - other.width) / 2, y: -other.height, width: other.width, height: other.height)
+    XCTAssertEqual(DisplayArrangementController.apply(desk), .success)
+    XCTAssertTrue(pumpRunLoop(until: { DisplayArrangementController.currentFrames() == desk && self.displaysSettled() }, timeout: 2))
+    onNavigation { platform.invalidateFrameStateForDisplayChange() }
+    let fixtures = try openFixtures(platform)
+    defer { closeFixtures(fixtures) }
+    let id = fixtures.tiledWindowID
+    let element = try XCTUnwrap(platform.elements[id])
+    let monitors = platform.discoverMonitors()
+    let lower = try XCTUnwrap(monitors.max { $0.physicalFrame.y < $1.physicalFrame.y })
+    let upper = try XCTUnwrap(monitors.first { $0.id != lower.id })
+    let shown = Rect(x: lower.frame.x + 1, y: lower.frame.y,
+      width: min(lower.frame.width / 2, 600), height: min(lower.frame.height, 400))
+    onNavigation { platform.apply([FrameAssignment(windowID: id, frame: shown)], source: "test-centered-display") }
+    XCTAssertTrue(settleFrames(platform))
+    let target = parkedFrame(shown, display: lower.physicalFrame, visibleFrame: lower.frame,
+      otherDisplays: [upper.physicalFrame])
+    XCTAssertEqual(target.x, lower.physicalFrame.x - shown.width + parkedSliverWidth,
+      "The near side edge lies under the wider display's width but below its rows, so it stays free")
+    onNavigation { platform.apply([FrameAssignment(windowID: id, frame: target)], hiddenWindowIDs: [id]) }
+    XCTAssertTrue(settleFrames(platform))
+    var actual: Rect?
+    XCTAssertTrue(pumpRunLoop(until: {
+      actual = platform.frame(of: element)
+      return actual.map { abs($0.x - target.x) <= 2 && holdsParkedY($0.y, target.y) } == true
+    }, timeout: 1), "macOS must leave the window beside the lower display: target=\(target) actual=\(String(describing: actual))")
+    let overlap = cgRect(try XCTUnwrap(actual)).intersection(cgRect(upper.physicalFrame))
+    XCTAssertTrue(overlap.isNull || overlap.isEmpty, "Parking leaked into the upper display: \(overlap)")
   }
 
   func testTwoDisplayStaircaseKeepsPartialColumnsAndRoutesPointer() throws {
@@ -1657,19 +1695,16 @@ final class DesktopE2ETests: XCTestCase {
 
     controller.open(snapshot: snapshot, layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close() }
-    func findView(_ view: NSView) -> OverviewView? {
-      (view as? OverviewView) ?? view.subviews.lazy.compactMap(findView).first
-    }
     let input = try XCTUnwrap(NSApp.windows.compactMap { window -> OverviewView? in
       guard window !== panel.window, let root = window.contentView else { return nil }
-      return findView(root)
+      return findOverviewView(in: root)
     }.first)
     let group = try XCTUnwrap(input.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .group })
     let label = group.accessibilityLabel()
     let before = group.accessibilityFrame()
     let updates = input.presentationUpdateCount
     for _ in 0..<100 {
-      controller.overviewView(input, scrolled: NSPoint(x: 0, y: -1), hasPreciseScrollingDeltas: true, at: NSPoint(x: 100, y: 100))
+      controller.overviewView(input, scrolled: NSPoint(x: 0, y: -1), hasPreciseScrollingDeltas: true, scrollsStrip: false, at: NSPoint(x: 100, y: 100))
     }
     XCTAssertLessThan(input.presentationUpdateCount - updates, 5, "Precise events must coalesce rather than project every input event")
     let scrolled = await waitUntil(timeout: 1) {
@@ -1680,6 +1715,15 @@ final class DesktopE2ETests: XCTestCase {
   }
 
   // MARK: Harness
+
+  private func findOverviewView(in view: NSView) -> OverviewView? {
+    (view as? OverviewView) ?? view.subviews.lazy.compactMap(findOverviewView(in:)).first
+  }
+
+  private func accessibilityMinY(in view: OverviewView, label: String) -> CGFloat? {
+    view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }
+      .first { $0.accessibilityLabel() == label }?.accessibilityFrame().minY
+  }
 
   /// One loud preflight replaces per-test silent skips.
   func preflight() throws -> MacOSPlatform {
@@ -1845,9 +1889,7 @@ final class DesktopE2ETests: XCTestCase {
 /// executor as the installed daemon. Never wrap a synchronous desktop snapshot.
 @discardableResult
 private func onNavigation<T>(_ body: @NavigationActor () throws -> T) rethrows -> T {
-  try NavigationActor.shared.queue.sync {
-    try NavigationActor.assumeIsolated(body)
-  }
+  try onNavigationActor(body)
 }
 
 /// Hotkey callbacks run on the navigation actor while the test reads on the main actor.

@@ -24,22 +24,11 @@ public final class CheatsheetController {
   }
 
   public func show(on monitorID: MonitorID?) {
-    guard let screen = NSScreen.screens.first(where: {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
-        .uint64Value == monitorID?.rawValue
-    }) ?? NSScreen.main else { return }
+    guard let screen = screenForMonitor(monitorID) ?? NSScreen.main else { return }
     panel?.close()
     panel = nil
     let bounds = screen.visibleFrame
-    let keyboardLayout = currentKeyboardLayout()
-    let displayMod = UserDefaults.standard.object(forKey: displayModDefaultsKey) as? Bool ?? false
-    let groups = grouped.flatMap { $0.layout == keyboardLayout && $0.displayMod == displayMod ? $0.groups : nil }
-      ?? shortcutGroups(config: config, layout: keyboardLayout, displayMod: displayMod)
-    grouped = (keyboardLayout, displayMod, groups)
-    let sizes = measured?.groups == groups ? measured!.sizes : (1...max(1, min(4, groups.count))).map {
-      NSHostingView(rootView: CheatsheetContent(columns: CheatsheetContent.columns(groups, count: $0))).fittingSize
-    }
-    measured = (groups, sizes)
+    let (groups, sizes) = measure()
     let layout = CheatsheetLayout(
       contentSizes: sizes,
       available: CGSize(width: bounds.width - 48, height: bounds.height - 48)
@@ -71,34 +60,50 @@ public final class CheatsheetController {
     }
     idle?.panel.close()
     idle = nil
-    // With a screen, the content rect is relative to that screen's origin.
-    let panel = CheatsheetPanel(
-      contentRect: frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false, screen: screen
+    let panel = ChromeHUDPanel(
+      contentRect: frame,
+      title: "Defi keyboard shortcuts",
+      accessibilityLabel: "Defi keyboard shortcuts"
     )
-    panel.title = "Defi keyboard shortcuts"
-    panel.setAccessibilityLabel(panel.title)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.hidesOnDeactivate = false
-    panel.isReleasedWhenClosed = false
-    panel.isExcludedFromWindowsMenu = true
-    panel.animationBehavior = .none
-    panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     self.panel = panel
-    let hosting = NSHostingView(rootView: CheatsheetView(
-      columns: CheatsheetContent.columns(groups, count: layout.columns), layout: layout))
-    hosting.sizingOptions = []
-    panel.contentView = hosting
-    hosting.wantsLayer = true
+    // Building the SwiftUI panel is the opening's main cost; the probe names it.
+    let hosting = MotionSignpost.cause("chrome") {
+      let hosting = NSHostingView(rootView: CheatsheetView(
+        columns: CheatsheetContent.columns(groups, count: layout.columns), layout: layout))
+      hosting.sizingOptions = []
+      panel.contentView = hosting
+      hosting.wantsLayer = true
+      return hosting
+    }
     if animates {
       panel.displayIfNeeded()
       Self.fade(hosting, from: 0, to: 1, duration: 0.15, timing: .easeOut)
     }
     panel.orderFrontRegardless()
+  }
+
+  /// Groups and measures the shortcuts ahead of a show, while a held modifier waits for the sheet.
+  public func prepare() {
+    // Once: every modifier press of a navigation starts a hold, and the show checks the layout again.
+    guard measured == nil else { return }
+    _ = measure()
+  }
+
+  private func measure() -> (groups: [ShortcutGroup], sizes: [CGSize]) {
+    let keyboardLayout = currentKeyboardLayout()
+    let displayMod = UserDefaults.standard.object(forKey: displayModDefaultsKey) as? Bool ?? false
+    let groups = grouped.flatMap { $0.layout == keyboardLayout && $0.displayMod == displayMod ? $0.groups : nil }
+      ?? shortcutGroups(config: config, layout: keyboardLayout, displayMod: displayMod)
+    grouped = (keyboardLayout, displayMod, groups)
+    if let measured, measured.groups == groups { return measured }
+    // One hosting view measures every column count.
+    let measuring = NSHostingView(rootView: CheatsheetContent(columns: [groups]))
+    let sizes = (1...max(1, min(4, groups.count))).map { count in
+      measuring.rootView = CheatsheetContent(columns: CheatsheetContent.columns(groups, count: count))
+      return measuring.fittingSize
+    }
+    measured = (groups, sizes)
+    return (groups, sizes)
   }
 
   /// The render server runs the fade: AppKit's window-alpha animation stepped from the main
@@ -111,13 +116,16 @@ public final class CheatsheetController {
     fade.toValue = opacity
     fade.duration = duration
     fade.timingFunction = CAMediaTimingFunction(name: timing)
-    fade.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    fade.preferredFrameRateRange = displayFrameRateRange(view.window?.screen)
     if lead > 0 {
       fade.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
       fade.fillMode = .backwards
     }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     layer.opacity = opacity
     layer.add(fade, forKey: "fade")
+    CATransaction.commit()
     MotionSignpost.span("cheatsheet", duration, after: lead)
   }
 
@@ -158,11 +166,6 @@ public final class CheatsheetController {
   private var animates: Bool {
     config.animation.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
-}
-
-private final class CheatsheetPanel: NSPanel {
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
 }
 
 struct ShortcutGroup: Equatable {
@@ -229,6 +232,7 @@ private let shortcutLabels: [(command: String, label: String)] = [
   ("maximize-column", "Maximize column"), ("set-column-width", "Set width"),
   ("expand-column-to-available-width", "Fill free width"),
   ("pin-column left", "Pin column left"), ("pin-column right", "Pin column right"),
+  ("toggle-column-tabbed-display", "Tabs or stack"),
   ("set-window-height", "Window height"), ("switch-preset-window-height", "Next window height"),
   ("reset-window-height", "Even window heights"),
   ("toggle-floating", "Float or tile window"),
