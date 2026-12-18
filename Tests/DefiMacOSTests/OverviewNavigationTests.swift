@@ -99,8 +99,8 @@ struct OverviewNavigationTests {
       })), layout: LayoutSettings())
     defer { controller.close() }
     controller.swipeFocusesHoveredWindow = swipe.enabled
-    controller.hoveredWindow = {
-      swipe.hovered.map { .window(windowID: WindowID(rawValue: $0), monitorID: monitor, workspaceID: workspace.id) }
+    if let hovered = swipe.hovered {
+      controller.hover(.window(windowID: WindowID(rawValue: hovered), monitorID: monitor, workspaceID: workspace.id))
     }
     controller.handleSwipe(.began(opening: false))
     controller.handleSwipe(.changed(progress: 0.6))
@@ -108,6 +108,15 @@ struct OverviewNavigationTests {
     #expect(focuses == swipe.focuses.map(WindowID.init(rawValue:)))
     #expect(controller.isOpen == (!swipe.commit || !swipe.focuses.isEmpty),
       "A chosen window keeps the Overview open until its focus commits")
+  }
+
+  @Test func pointerSelectsTheCardItMovesOnto() {
+    let (controller, ids, focused) = filterFixture()
+    defer { controller.close() }
+    controller.hover(.window(windowID: ids[2], monitorID: MonitorID(rawValue: .max), workspaceID: WorkspaceID(rawValue: "b")))
+    #expect(focused().isEmpty, "Pointing only moves the selection")
+    controller.handleKey(.select)
+    #expect(focused() == [ids[2]])
   }
 
   private func filterFixture() -> (OverviewController, [WindowID], () -> [WindowID]) {

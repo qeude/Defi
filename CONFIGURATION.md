@@ -896,7 +896,7 @@ overview_gesture_focuses_hovered = false
 | `haptics` | `true` | boolean | Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit. |
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. Needs Mission Control's swipe elsewhere; see [Overview gesture](#overview-gesture). |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
-| `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed focuses the window under the pointer, as in Mission Control. |
+| `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed focuses the selected window, which follows the pointer, as in Mission Control. |
 
 Pointer-driven focus never moves the pointer, and CLI commands and native app
 focus changes never do either, so the two options can run together without
@@ -982,10 +982,11 @@ nothing.
 Once the Overview has changed since it opened, for example after scrolling,
 or with animations off, closing waits for the fingers to lift.
 
-With `overview_gesture_focuses_hovered`, a swipe down that starts with the
-pointer over a window focuses that window, as a click on it would. Over the
-window that already has focus, or over no window, the swipe closes as usual.
-A swipe that focuses another window waits for the fingers to lift.
+With `overview_gesture_focuses_hovered`, a swipe down focuses the selected
+window, as Return would. The selection follows the pointer onto a card, so
+pointing at a window and swiping down focuses it. With the window that already
+has focus selected, the swipe closes as usual. A swipe that focuses another
+window waits for the fingers to lift.
 
 macOS opens Mission Control with a three- or four-finger swipe up by default,
 and Defi leaves a swipe macOS uses to it. To give it to Defi, set the Mission
@@ -1137,6 +1138,9 @@ Dragging a tiled card onto the outer quarter of a column creates a new column
 beside it; its middle half adds the card to the stack, at the height of the
 pointer. The Overview shows the result at once, and real windows only move to
 the final layout.
+
+Moving the pointer onto a card selects it, as in Mission Control, without
+moving the view.
 
 Command-W or `close-window` closes the selected card's window. The selection
 moves to its neighbor once the window is gone; if the app asks to save first,

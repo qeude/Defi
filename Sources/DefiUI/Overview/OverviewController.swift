@@ -112,8 +112,6 @@ public final class OverviewController: NSObject {
   public var freeScroll = OverviewConfig().freeScroll
   /// `[input].overview_gesture_focuses_hovered`; set before opening or updating.
   public var swipeFocusesHoveredWindow = InputConfig().overviewGestureFocusesHovered
-  /// The window card under the pointer.
-  lazy var hoveredWindow: @MainActor () -> OverviewSelection? = { [weak self] in self?.windowUnderPointer() }
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
   private var viewportAnimations: [MonitorID: OverviewViewportAnimation] = [:]
   private var projectionAnimations: [MonitorID: OverviewProjectionAnimation] = [:]
@@ -725,10 +723,10 @@ public final class OverviewController: NSObject {
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
       swipe = OverviewSwipeState(opening: opening)
       guard !opening, isOpen, !selectionCommitPending else { return }
-      // Over the focused window the swipe closes as usual; another one waits for the fingers to lift.
-      if swipeFocusesHoveredWindow, let hovered = hoveredWindow(), let snapshot,
-        hovered.windowID != initialSelection(in: snapshot)?.windowID {
-        swipe?.choice = hovered
+      // On the focused window the swipe closes as usual; another selection waits for the fingers to lift.
+      if swipeFocusesHoveredWindow, let selection, let snapshot,
+        selection.windowID != initialSelection(in: snapshot)?.windowID {
+        swipe?.choice = selection
         return
       }
       guard canZoomBack else { return }
@@ -1940,15 +1938,24 @@ extension OverviewController: OverviewViewDelegate {
     chooseSelection()
   }
 
-  private func windowUnderPointer() -> OverviewSelection? {
-    let mouse = NSEvent.mouseLocation
-    guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return nil }
-    let point = panel.view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil)
+  func overviewView(_ view: OverviewView, movedPointerTo point: NSPoint) {
     guard case .window(let windowID, let monitorID, let workspaceID)? =
-      projections[panel.monitorID]?.hitTest(OverviewPoint(x: point.x, y: point.y)),
+      projections[view.monitorID]?.hitTest(OverviewPoint(x: point.x, y: point.y)),
       snapshot?.windows[windowID] != nil
-    else { return nil }
-    return .window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID)
+    else { return }
+    hover(.window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID))
+  }
+
+  /// The pointer moved onto a card: like a key press, it moves the selection, without scrolling.
+  func hover(_ choice: OverviewSelection) {
+    guard isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
+    if selection?.location.monitorID != choice.location.monitorID {
+      activateMonitorHandler(choice.location.monitorID)
+    }
+    selection = choice
+    selectionsByWorkspace[choice.location.workspaceID] = choice
+    hasDeferredSelection = true
+    updatePanels()
   }
 
   func overviewView(_ view: OverviewView, beganDragging windowID: WindowID, at screenPoint: NSPoint) {
