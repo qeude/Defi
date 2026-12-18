@@ -112,6 +112,8 @@ public final class OverviewController: NSObject {
   public var freeScroll = OverviewConfig().freeScroll
   /// `[input].overview_gesture_focuses_hovered`; set before opening or updating.
   public var swipeFocusesHoveredWindow = InputConfig().overviewGestureFocusesHovered
+  // Hovering another display makes it active, so the active monitor no longer names the focused window.
+  private var openingFocusWindowID: WindowID?
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
   private var viewportAnimations: [MonitorID: OverviewViewportAnimation] = [:]
   private var projectionAnimations: [MonitorID: OverviewProjectionAnimation] = [:]
@@ -411,6 +413,7 @@ public final class OverviewController: NSObject {
     desktopRequests = 0
     previewPermissionState = windowPreviewsEnabled ? .notDetermined : .disabled
     selection = initialSelection(in: snapshot)
+    openingFocusWindowID = selection?.windowID
     selectionsByWorkspace.removeAll(keepingCapacity: true)
     if let selection { selectionsByWorkspace[selection.location.workspaceID] = selection }
     hasDeferredSelection = false
@@ -724,8 +727,7 @@ public final class OverviewController: NSObject {
       swipe = OverviewSwipeState(opening: opening)
       guard !opening, isOpen, !selectionCommitPending else { return }
       // On the focused window the swipe closes as usual; another selection waits for the fingers to lift.
-      if swipeFocusesHoveredWindow, let selection, let snapshot,
-        selection.windowID != initialSelection(in: snapshot)?.windowID {
+      if swipeFocusesHoveredWindow, let selection, selection.windowID != openingFocusWindowID {
         swipe?.choice = selection
         return
       }
