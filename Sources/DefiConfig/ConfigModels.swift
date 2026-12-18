@@ -439,7 +439,7 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
   public init(
     enabled: Bool = true, workspaceStyle: WorkspaceLabelStyle = .name,
     indicator: MenuBarIndicator = .dot, inactiveStyle: MenuBarInactiveStyle = .filled,
-    equalWidth: Bool = true, show: MenuBarDisplays = .all, columns: Bool = false,
+    equalWidth: Bool = true, show: MenuBarDisplays = .current, columns: Bool = false,
     columnsWidth: Double = 60
   ) {
     self.enabled = enabled

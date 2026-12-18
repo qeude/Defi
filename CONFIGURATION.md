@@ -656,7 +656,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `focus-floating first\|last` | Focus the first or last floating window. | unset |
 | `activate-floating` | Select the floating layer and bring its selected window forward. | `mod-shift-v` |
 | `activate-window` | Bring the selected window forward. On a [native fullscreen](#native-macos-fullscreen) placeholder, switch to its Space; inside that Space, return to the placeholder. | `mod-return` |
-| `focus-monitor left\|right\|up\|down` | Focus the nearest monitor in that direction. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
+| `focus-monitor left\|right\|up\|down\|next\|previous` | Focus the nearest monitor in that direction, or the next or previous monitor of the desk, wrapping. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
 | `focus-column-or-monitor left\|right` | Like `focus-column`, but past the first or last column, focus the next monitor. | unset |
 
 **Workspaces**
@@ -668,7 +668,7 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `workspace <name>` or `focus-workspace-name <name>` | Focus a named workspace, on any monitor. | `mod-1` … `mod-9` for named ones |
 | `focus-workspace-previous` | Go back to the workspace this monitor showed before. | unset |
 | `reorder-workspace up\|down` | Move the active workspace up or down its monitor's stack. | `mod-shift-i` / `mod-shift-u`, `mod-shift-pageup` / `mod-shift-pagedown` |
-| `move-workspace-to-monitor left\|right\|up\|down` | Move the active workspace to another monitor and remember it there. | unset |
+| `move-workspace-to-monitor left\|right\|up\|down\|next\|previous` | Move the active workspace to another monitor and remember it there. | unset |
 
 **Move columns and windows**
 
@@ -685,9 +685,9 @@ declared in `[workspaces].names`; rules cannot target dynamic positions.
 | `move-window-or-to-workspace up\|down` | Like `move-window`, but past the top or bottom of the stack, move the window to the adjacent workspace and follow it. | unset |
 | `send-window-to-workspace up\|down\|<name>` | Move only the focused window, without following it. | unset |
 | `send-window-to-workspace-position <n>` | Same, by position. | unset |
-| `move-column-to-monitor left\|right\|up\|down` | Move the focused column to the nearest monitor. | `mod-shift-cmd-<arrow>`, `mod-shift-cmd-h/j/k/l` |
+| `move-column-to-monitor left\|right\|up\|down\|next\|previous` | Move the focused column to the nearest monitor, or the next or previous one. | `mod-shift-cmd-<arrow>`, `mod-shift-cmd-h/j/k/l` |
 | `move-column-or-to-monitor left\|right` | Like `move-column`, but past the first or last column, move it to the next monitor. | unset |
-| `move-window-to-monitor left\|right\|up\|down` | Move only the focused window to the nearest monitor. | unset |
+| `move-window-to-monitor left\|right\|up\|down\|next\|previous` | Move only the focused window to the nearest monitor, or the next or previous one. | unset |
 
 When a workspace is named `up` or `down`, use `move-column-to-workspace-name
 <name>` or `move-window-to-workspace-name <name>`.
@@ -1254,11 +1254,17 @@ border surfaces use `NSWindowSharingNone`.
 
 ## `[menu_bar]`
 
-Defi's menu bar item shows every workspace of every display, in the order of
-the desk. A display with no windows and no focus is left out, because its lone
-mark would read like a workspace of the display before it. Click a workspace
-to switch to it. Click anywhere else, right-click, or Control-click to open the
-menu.
+Defi's menu bar item shows the workspaces of the focused display. Click a
+workspace to switch to it. Click anywhere else, right-click, or Control-click
+to open the menu.
+
+macOS shows this one item in the menu bar of every display, so the menu bar of
+a display without focus also shows the focused display's workspaces. With
+`show = "all"`, the item shows every display's workspaces in the order of the
+desk, and a display with no windows and no focus is left out, because its lone
+mark would read like a workspace of the display before it. A click then
+switches the display the mark belongs to, whichever menu bar you click: on the
+right display, a mark from the left part of the item switches the left display.
 
 ```toml
 [menu_bar]
@@ -1267,7 +1273,7 @@ workspace_style = "name"
 indicator = "dot"
 inactive_style = "filled"
 equal_width = true
-show = "all"
+show = "current"
 columns = false
 columns_width = 60
 ```
@@ -1279,14 +1285,14 @@ columns_width = 60
 | `indicator` | `"dot"` | `"dot"`, `"pill"`, `"box"`, `"circle"` | The shape of each workspace. `"dot"` shows the active workspace as a labelled capsule and the others as dots. `"box"` is a rounded rectangle. `"circle"` shows the workspace number, or its icon. |
 | `inactive_style` | `"filled"` | `"filled"`, `"outlined"` | Inactive workspaces as dimmed shapes with their label cut out, or as outlines. |
 | `equal_width` | `true` | boolean | Gives every `"box"` or `"pill"` the width of the widest one. |
-| `show` | `"all"` | `"all"`, `"current"`, `"active"` | `"current"` shows only the workspaces of the focused display, `"active"` only its active workspace. |
+| `show` | `"current"` | `"current"`, `"all"`, `"active"` | `"current"` shows the workspaces of the focused display, `"all"` those of every display, `"active"` only the focused display's active workspace. |
 | `columns` | `false` | boolean | Adds a second item that maps the columns of the focused display's active workspace. See below. |
 | `columns_width` | `60` | 30 to 300 points | The widest the columns item gets before its bars narrow. |
 
 The active workspace is filled. An empty workspace is fainter than one with
-windows, and an empty dot is a ring. Displays without focus appear dimmer. The
-item follows the menu bar's own color, so it is white on a dark menu bar and
-black on a light one.
+windows, and an empty dot is a ring. With `show = "all"`, displays without
+focus appear dimmer. The item follows the menu bar's own color, so it is white
+on a dark menu bar and black on a light one.
 
 With `columns = true`, a second item draws one bar per column, as wide as the
 column, and frames the part of the strip the screen shows, cutting through a column that is half off screen. The focused column is solid, the

@@ -282,7 +282,7 @@ struct ConfigTests {
       indicator = "pill"
       inactive_style = "outlined"
       equal_width = false
-      show = "current"
+      show = "all"
       columns = true
       columns_width = 90
 
@@ -349,9 +349,9 @@ struct ConfigTests {
       "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6),
     ])
     #expect(!config.menuBar.enabled)
-    #expect(config.menuBar.indicator == .pill && config.menuBar.show == .current)
+    #expect(config.menuBar.indicator == .pill && config.menuBar.show == .all)
     #expect(config.menuBar.inactiveStyle == .outlined && !config.menuBar.equalWidth && Config().menuBar.equalWidth)
-    #expect(Config().menuBar.indicator == .dot && Config().menuBar.show == .all)
+    #expect(Config().menuBar.indicator == .dot && Config().menuBar.show == .current)
     #expect(config.menuBar.columns && !Config().menuBar.columns)
     #expect(config.menuBar.columnsWidth == 90 && Config().menuBar.columnsWidth == 60)
     #expect(config.keys["mod-d"] == "diagnostic-mark")
