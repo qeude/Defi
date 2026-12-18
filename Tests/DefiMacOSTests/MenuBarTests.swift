@@ -64,7 +64,7 @@ struct MenuBarTests {
       workspaces: [MenuWorkspace(id: "dev", label: "dev", icon: "terminal", position: 1),
         MenuWorkspace(id: "web", label: "web", icon: "not.a.real.defi.symbol", position: 2),
         MenuWorkspace(id: "3", label: "3", position: 3, isEmpty: true)])
-    state.update(monitors: [left, right])
+    state.update(monitors: [left, right], config: MenuBarConfig(show: .all))
     #expect(state.activeLabel == "web")
     #expect(state.workspaces.map(\.id) == ["dev", "web", "3"])
 

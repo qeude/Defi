@@ -1243,11 +1243,17 @@ border surfaces use `NSWindowSharingNone`.
 
 ## `[menu_bar]`
 
-Defi's menu bar item shows every workspace of every display, in the order of
-the desk. A display with no windows and no focus is left out, because its lone
-mark would read like a workspace of the display before it. Click a workspace
-to switch to it. Click anywhere else, right-click, or Control-click to open the
-menu.
+Defi's menu bar item shows the workspaces of the focused display. Click a
+workspace to switch to it. Click anywhere else, right-click, or Control-click
+to open the menu.
+
+macOS shows this one item in the menu bar of every display, so the menu bar of
+a display without focus also shows the focused display's workspaces. With
+`show = "all"`, the item shows every display's workspaces in the order of the
+desk, and a display with no windows and no focus is left out, because its lone
+mark would read like a workspace of the display before it. A click then
+switches the display the mark belongs to, whichever menu bar you click: on the
+right display, a mark from the left part of the item switches the left display.
 
 ```toml
 [menu_bar]
@@ -1256,7 +1262,7 @@ workspace_style = "name"
 indicator = "dot"
 inactive_style = "filled"
 equal_width = true
-show = "all"
+show = "current"
 columns = false
 columns_width = 60
 ```
@@ -1268,14 +1274,14 @@ columns_width = 60
 | `indicator` | `"dot"` | `"dot"`, `"pill"`, `"box"`, `"circle"` | The shape of each workspace. `"dot"` shows the active workspace as a labelled capsule and the others as dots. `"box"` is a rounded rectangle. `"circle"` shows the workspace number, or its icon. |
 | `inactive_style` | `"filled"` | `"filled"`, `"outlined"` | Inactive workspaces as dimmed shapes with their label cut out, or as outlines. |
 | `equal_width` | `true` | boolean | Gives every `"box"` or `"pill"` the width of the widest one. |
-| `show` | `"all"` | `"all"`, `"current"`, `"active"` | `"current"` shows only the workspaces of the focused display, `"active"` only its active workspace. |
+| `show` | `"current"` | `"current"`, `"all"`, `"active"` | `"current"` shows the workspaces of the focused display, `"all"` those of every display, `"active"` only the focused display's active workspace. |
 | `columns` | `false` | boolean | Adds a second item that maps the columns of the focused display's active workspace. See below. |
 | `columns_width` | `60` | 30 to 300 points | The widest the columns item gets before its bars narrow. |
 
 The active workspace is filled. An empty workspace is fainter than one with
-windows, and an empty dot is a ring. Displays without focus appear dimmer. The
-item follows the menu bar's own color, so it is white on a dark menu bar and
-black on a light one.
+windows, and an empty dot is a ring. With `show = "all"`, displays without
+focus appear dimmer. The item follows the menu bar's own color, so it is white
+on a dark menu bar and black on a light one.
 
 With `columns = true`, a second item draws one bar per column, as wide as the
 column, and frames the part of the strip the screen shows, cutting through a column that is half off screen. The focused column is solid, the
