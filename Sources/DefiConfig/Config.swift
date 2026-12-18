@@ -254,11 +254,14 @@ public struct Config: Equatable, Sendable {
         throw ConfigError.invalidValue("workspaces.monitors.\(name)")
       }
     }
-    for (name, monitorID) in workspaces.monitorIDs {
+    for (name, monitorIDs) in workspaces.monitorIDs {
       guard workspaces.names.contains(name) else {
         throw ConfigError.unknownWorkspace(name)
       }
-      guard !monitorID.isEmpty else {
+      guard !monitorIDs.isEmpty,
+        monitorIDs.allSatisfy({ !$0.isEmpty }),
+        Set(monitorIDs).count == monitorIDs.count
+      else {
         throw ConfigError.invalidValue("workspaces.monitor_ids.\(name)")
       }
       guard workspaces.monitors[name] == nil else {

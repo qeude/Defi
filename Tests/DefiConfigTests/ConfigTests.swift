@@ -92,7 +92,21 @@ struct ConfigTests {
       """.utf8))
     #expect(config.keys["mod-left"] == nil)
     #expect(config.keys["mod-right"] == "focus-column right")
-    #expect(config.workspaces.monitorIDs == ["dev": "display-uuid"])
+    #expect(config.workspaces.monitorIDs == ["dev": ["display-uuid"]])
+  }
+
+  @Test
+  func namedWorkspaceDisplayPriorityListsDecodeNextToSingleIDs() throws {
+    let config = try Config.decode(Data("""
+      [workspaces]
+      names = ["dev", "chat", "home"]
+      monitor_ids = { dev = "display-uuid", chat = ["desk-a-small", "desk-b-small", "built-in"], home = ["only"] }
+      """.utf8))
+    #expect(config.workspaces.monitorIDs == [
+      "dev": ["display-uuid"],
+      "chat": ["desk-a-small", "desk-b-small", "built-in"],
+      "home": ["only"],
+    ])
   }
 
   @Test
@@ -184,6 +198,11 @@ struct ConfigTests {
     ("\(rule) = inf", .invalidValue("rules.initial_column_width")),
     ("\(rule) = -inf", .invalidValue("rules.initial_column_width")),
     ("[workspaces]\nnames = [\"__defi_dynamic_1\"]", .invalidWorkspaces),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [\"\"] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { dev = [\"a\", \"a\"] }", .invalidValue("workspaces.monitor_ids.dev")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitor_ids = { missing = [\"a\"] }", .unknownWorkspace("missing")),
+    ("[workspaces]\nnames = [\"dev\"]\nmonitors = { dev = 1 }\nmonitor_ids = { dev = [\"a\"] }", .invalidValue("workspaces.monitor_ids.dev")),
     ("[workspaces]\nnames = [\"dev\"]\n[[rules]]\napp_id = \"app\"\nworkspace = \"missing\"", .unknownWorkspace("missing")),
     ("[[rules]]\napp_id = \"a\"\ntitle_regex = \"(unclosed\"", .invalidValue("rules.title_regex")),
     ("[[rules]]\napp_id = \"a\"\nmonitor = 2", .invalidValue("rules.monitor takes a display name")),
