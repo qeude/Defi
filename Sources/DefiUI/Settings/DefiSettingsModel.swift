@@ -664,7 +664,7 @@ public final class DefiSettingsModel {
     displays.contains { $0.id == identifier }
   }
 
-  /// The listed display the workspace resolves to now: the first connected one.
+  /// The first connected listed display; a manual move may place the workspace elsewhere for the session.
   public func workspaceActiveDisplayID(_ name: String) -> String? {
     workspaceMonitorIDs(name).first(where: isDisplayConnected)
   }

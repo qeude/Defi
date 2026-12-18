@@ -389,7 +389,7 @@ struct WorkspaceDisplayPriorityEditor: View {
     let active = model.workspaceActiveDisplayID(name) == identifier
     let subtitle: String
     if active {
-      subtitle = "In use"
+      subtitle = "Preferred now"
     } else if connected {
       subtitle = "Connected · fallback"
     } else {
