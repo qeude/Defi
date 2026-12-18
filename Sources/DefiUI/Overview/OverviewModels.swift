@@ -355,12 +355,15 @@ extension OverviewHit {
 }
 
 extension OverviewDropTarget {
-  var location: (monitorID: MonitorID, workspaceID: WorkspaceID) {
+  /// A new workspace has no ID until the runtime creates it.
+  var location: (monitorID: MonitorID, workspaceID: WorkspaceID?) {
     switch self {
     case .newColumn(let monitorID, let workspaceID, _),
       .stack(let monitorID, let workspaceID, _, _),
       .floating(let monitorID, let workspaceID, _):
       (monitorID, workspaceID)
+    case .newWorkspace(let monitorID, _):
+      (monitorID, nil)
     }
   }
 }
@@ -423,3 +426,4 @@ struct OverviewAppSearchMetadata: Equatable {
     return values.filter { seen.insert($0.lowercased()).inserted }
   }
 }
+

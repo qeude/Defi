@@ -1145,6 +1145,11 @@ the final layout.
 Moving the pointer onto a card selects it, as in Mission Control, without
 moving the view.
 
+Dropping a card in the gap between two strips, or above the first, puts its
+window on a new workspace at that place, as in Niri; a bar marks the gap while
+the card is over it. Below the last strip, the window goes to the empty trailing
+workspace. A floating window keeps its place on the screen.
+
 Command-W or `close-window` closes the selected card's window. The selection
 moves to its neighbor once the window is gone; if the app asks to save first,
 the card stays selected.

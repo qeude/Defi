@@ -143,10 +143,29 @@ public func interpolateOverviewProjection(
   let overlayWindowID = sourceWorkspaceID != targetWorkspaceID
     ? foregroundWindowID
     : nil
+  // A workspace the source lacks opens from the gap between its neighbors there.
+  func opening(_ index: Int) -> OverviewWorkspaceProjection? {
+    let target = to.workspaces[index]
+    let above = index > 0 ? sourceWorkspaces[to.workspaces[index - 1].workspaceID] : nil
+    let below = index + 1 < to.workspaces.count ? sourceWorkspaces[to.workspaces[index + 1].workspaceID] : nil
+    let y: Double
+    switch (above, below) {
+    case let (above?, below?): y = (above.frame.y + above.frame.height + below.frame.y) / 2
+    case let (above?, nil): y = above.frame.y + above.frame.height
+    case let (nil, below?): y = below.frame.y
+    case (nil, nil): return nil
+    }
+    return OverviewWorkspaceProjection(
+      workspaceID: target.workspaceID, label: target.label,
+      frame: Rect(x: target.frame.x, y: y, width: target.frame.width, height: 0),
+      visibleFrame: Rect(x: target.visibleFrame.x, y: y, width: target.visibleFrame.width, height: 0),
+      windows: [], hiddenTiledWindowCountBefore: 0, hiddenTiledWindowCountAfter: 0)
+  }
   return OverviewProjection(
     monitorID: to.monitorID,
-    workspaces: to.workspaces.map { targetWorkspace in
-      guard let sourceWorkspace = sourceWorkspaces[targetWorkspace.workspaceID]
+    workspaces: to.workspaces.indices.map { index in
+      let targetWorkspace = to.workspaces[index]
+      guard let sourceWorkspace = sourceWorkspaces[targetWorkspace.workspaceID] ?? opening(index)
       else { return targetWorkspace }
       var windows = targetWorkspace.windows.map { targetWindow in
         guard let sourceWindow = sourceWindows[targetWindow.windowID]
@@ -249,6 +268,27 @@ public struct OverviewProjection: Equatable, Sendable {
     }
     return nil
   }
+
+  /// This projection with `card` at `frame`, so an interpolation from it starts the card there.
+  /// A card the projection lacks joins its first workspace, which interpolation reads but never draws.
+  public func placing(_ card: OverviewWindowProjection, at frame: Rect) -> OverviewProjection {
+    let placed = OverviewWindowProjection(
+      windowID: card.windowID, frame: frame, layer: card.layer,
+      isNativeFullscreen: card.isNativeFullscreen, canDrag: card.canDrag, tabs: card.tabs)
+    let found = workspaces.contains { $0.windows.contains { $0.windowID == card.windowID } }
+    return OverviewProjection(
+      monitorID: monitorID,
+      workspaces: workspaces.enumerated().map { index, workspace in
+        var windows = workspace.windows.map { $0.windowID == card.windowID ? placed : $0 }
+        if !found, index == 0 { windows.append(placed) }
+        return OverviewWorkspaceProjection(
+          workspaceID: workspace.workspaceID, label: workspace.label, frame: workspace.frame,
+          visibleFrame: workspace.visibleFrame, windows: windows,
+          hiddenTiledWindowCountBefore: workspace.hiddenTiledWindowCountBefore,
+          hiddenTiledWindowCountAfter: workspace.hiddenTiledWindowCountAfter)
+      },
+      overlayWindowID: overlayWindowID)
+  }
 }
 
 public struct OverviewWorkspaceProjection: Equatable, Sendable {
@@ -332,6 +372,8 @@ public enum OverviewDropTarget: Equatable, Sendable {
     workspaceID: WorkspaceID,
     relativeFrame: Rect
   )
+  /// A new ordinary workspace at this index of the monitor's stack.
+  case newWorkspace(monitorID: MonitorID, index: Int)
 }
 
 public func projectOverview(
@@ -344,7 +386,8 @@ public func projectOverview(
   zoom: Double = overviewDefaultZoom,
   workspaceGap: Double = overviewDefaultWorkspaceGap,
   includeOffscreenContent: Bool = false,
-  shownTab: WindowID? = nil
+  shownTab: WindowID? = nil,
+  draggedWindow: WindowID? = nil
 ) -> OverviewProjection {
   let settings = monitorLayouts?[monitorID] ?? layout
   guard let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
@@ -390,6 +433,11 @@ public func projectOverview(
     // The Overview's selection shows in its tabbed column, so the selected card is on screen.
     if let shownTab, let column = workspace.columns.firstIndex(where: { $0.isTabbed && $0.windows.contains(shownTab) }) {
       workspace.columns[column].focusedWindow = workspace.columns[column].windows.firstIndex(of: shownTab)!
+    }
+    // A dragged tab has left its column, as in Niri: the column shows the tab it keeps without it.
+    if let draggedWindow,
+      workspace.columns.contains(where: { $0.isTabbed && $0.windows.count > 1 && $0.windows.contains(draggedWindow) }) {
+      _ = removeWindow(draggedWindow, from: &workspace, settings: settings)
     }
     workspace.scrollOffset = viewport.horizontalOffsets[workspace.id]
       ?? originalWorkspace.scrollOffset
@@ -511,8 +559,10 @@ public func overviewDropTarget(
 ) -> OverviewDropTarget? {
   guard let workspaceProjection = projection.workspaces.last(where: {
     $0.frame.contains(point)
-  }),
-    let monitor = snapshot.monitors.first(where: {
+  }) else {
+    return overviewNewWorkspaceTarget(at: point, projection: projection, snapshot: snapshot)
+  }
+  guard let monitor = snapshot.monitors.first(where: {
       $0.id == projection.monitorID
     }),
     let workspace = monitor.workspaces.first(where: {
@@ -591,6 +641,28 @@ public func overviewDropTarget(
     }
   }
   return newColumn(workspace.columns.count)
+}
+
+/// Outside every strip, as in Niri's `insert_position`: the space above a strip inserts a
+/// workspace before it, and the space below the last strip inserts past the trailing one.
+private func overviewNewWorkspaceTarget(
+  at point: OverviewPoint,
+  projection: OverviewProjection,
+  snapshot: OverviewSnapshot
+) -> OverviewDropTarget? {
+  guard let monitor = snapshot.monitors.first(where: { $0.id == projection.monitorID }) else { return nil }
+  let strips = projection.workspaces.compactMap { projected in
+    monitor.workspaces.firstIndex { $0.id == projected.workspaceID }.map { (index: $0, frame: projected.frame) }
+  }
+  guard let first = strips.first, point.x >= first.frame.x, point.x <= first.frame.x + first.frame.width
+  else { return nil }
+  // A strip culled from the projection lies beyond the view, so no visible gap borders it.
+  if let next = strips.first(where: { point.y < $0.frame.y }) {
+    guard next.index > first.index || next.index == 0 else { return nil }
+    return .newWorkspace(monitorID: monitor.id, index: next.index)
+  }
+  guard strips.last?.index == monitor.workspaces.count - 1 else { return nil }
+  return .newWorkspace(monitorID: monitor.id, index: monitor.workspaces.count)
 }
 
 private func transform(

@@ -58,6 +58,8 @@ public final class OverviewController: NSObject {
   private let waitsForNativeSelectionCommit: Bool
   private let scheduleAfter: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void
   private var drag: OverviewDrag?
+  /// A dropped card waits where it was let go until the daemon answers the drop.
+  private var releasedDrag: OverviewDrag?
   private var edgeScroll: (monitorID: MonitorID, direction: Double, lastTime: CFTimeInterval)?
   public private(set) var sessionGeneration: UInt64 = 0
   private var windowPreviewsEnabled = false
@@ -507,7 +509,8 @@ public final class OverviewController: NSObject {
     animation: AnimationConfig = OverviewStyle.standard.animation,
     zoom: Double = OverviewStyle.standard.zoom,
     windowCornerRadius: Double = OverviewStyle.standard.cornerRadius,
-    windowPreviewsEnabled: Bool? = nil
+    windowPreviewsEnabled: Bool? = nil,
+    droppedWindowID: WindowID? = nil
   ) {
     guard isOpen else { return }
     let previousSnapshot = self.snapshot
@@ -657,11 +660,24 @@ public final class OverviewController: NSObject {
       self.selection = initialSelection(in: snapshot)
       drag = nil
     }
+    // The daemon answered the drop: the card flies from where it was let go, landed or refused.
+    let landed = releasedDrag?.windowID == droppedWindowID ? releasedDrag : nil
+    if landed != nil { releasedDrag = nil }
     for (monitorID, viewport) in viewportTargets { animateViewport(on: monitorID, to: viewport) }
     for (monitorID, panel) in panels {
-      guard let source = previousProjections[monitorID] else { continue }
+      guard var source = previousProjections[monitorID] else { continue }
       let next = projection(for: panel, snapshot: snapshot)
-      let resizesOrReorders = overviewProjectionResizesExistingCards(from: source, to: next)
+      var landing = false
+      if let landed, landed.targetMonitorID == monitorID,
+        let card = next.workspaces.lazy.flatMap(\.windows).first(where: { $0.windowID == landed.windowID })
+      {
+        let point = panel.localPoint(fromScreen: landed.screenPoint)
+        source = source.placing(card, at: Rect(
+          x: point.x - landed.cardSize.width / 2, y: point.y - landed.cardSize.height / 2,
+          width: landed.cardSize.width, height: landed.cardSize.height))
+        landing = true
+      }
+      let resizesOrReorders = landing || overviewProjectionResizesExistingCards(from: source, to: next)
         || overviewProjectionReordersExistingCards(from: source, to: next)
       if resizesOrReorders {
         // Size and position changes use one projection timeline.
@@ -811,6 +827,7 @@ public final class OverviewController: NSObject {
     sessionGeneration &+= 1
     edgeScroll = nil
     drag = nil
+    releasedDrag = nil
     alignSelectionOnNextUpdate = false
     previewTask?.cancel()
     previewTask = nil
@@ -1392,7 +1409,7 @@ public final class OverviewController: NSObject {
       panel.setFilterDimmed(panel.view.filter.dimmedWindowIDs, animated: panel.view.animatesSelection && !reduceMotion)
       panel.view.update(
         snapshot: snapshot, projection: projection, selection: selection,
-        drag: drag?.presentation(on: monitorID, panel: panel), borderStyle: borderStyle,
+        drag: (drag ?? releasedDrag)?.presentation(on: monitorID, panel: panel), borderStyle: borderStyle,
         windowCornerRadius: windowCornerRadius, previews: previews,
         blurredPreviews: blurredPreviews.compactMapValues(\.image), previewOpacities: previewOpacities
       )
@@ -1414,7 +1431,8 @@ public final class OverviewController: NSObject {
       bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
       viewport: viewports[panel.monitorID] ?? OverviewViewport(), layout: layout,
       monitorLayouts: monitorLayouts, zoom: overviewZoom,
-      includeOffscreenContent: includeOffscreenContent, shownTab: selection?.windowID
+      includeOffscreenContent: includeOffscreenContent, shownTab: selection?.windowID,
+      draggedWindow: (drag ?? releasedDrag)?.windowID
     )
   }
 
@@ -1967,6 +1985,11 @@ extension OverviewController: OverviewViewDelegate {
         .first(where: { $0.windowID == windowID && $0.canDrag })
     else { return }
     cancelAnimations(on: view.monitorID)
+    for panel in panels.values {
+      let released = panel.releaseSurfaceScene()
+      surfaceWindowIDs.subtract(released)
+      attemptedPreviewWindowIDs.subtract(released)
+    }
     drag = OverviewDrag(
       windowID: windowID, appID: window.appID, sourceMonitorID: location.monitorID,
       sourceWorkspaceID: location.workspaceID, screenPoint: screenPoint,
@@ -1982,11 +2005,14 @@ extension OverviewController: OverviewViewDelegate {
   }
 
   func overviewView(_ view: OverviewView, endedDraggingAt screenPoint: NSPoint) {
-    guard isOpen, !selectionCommitPending, let drag else { return }
+    guard isOpen, !selectionCommitPending, var drag else { return }
     edgeScroll = nil
     self.drag = nil
+    let target = drag.target
+    drag.target = nil
+    releasedDrag = target == nil ? nil : drag
     updatePanels()
-    guard let target = drag.target else { return }
+    guard let target else { return }
     commitOverviewDrop(windowID: drag.windowID, appID: drag.appID,
       sourceMonitorID: drag.sourceMonitorID, sourceWorkspaceID: drag.sourceWorkspaceID, target: target)
   }
@@ -2163,7 +2189,8 @@ extension OverviewController: OverviewViewDelegate {
   ) {
     guard isOpen, !selectionCommitPending else { return }
     let location = target.location
-    selection = .window(windowID: windowID, monitorID: location.monitorID, workspaceID: location.workspaceID)
+    // A new workspace's selection comes from the focused window on the next update.
+    selection = location.workspaceID.map { .window(windowID: windowID, monitorID: location.monitorID, workspaceID: $0) }
     alignSelectionOnNextUpdate = true
     activateMonitorHandler(location.monitorID)
     dropHandler(windowID, appID, sourceMonitorID, sourceWorkspaceID, target)
