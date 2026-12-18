@@ -131,11 +131,14 @@ outer_right_gap = 64
 
 The display a column is on decides: a window opens at that display's width, and
 `cycle-width` and `maximize-column` use its presets and default. A column or
-workspace moved to another display keeps its width until you change it there.
+workspace moved to another display keeps its size relative to each display's
+default width: with defaults of 0.3 and 0.5, a 0.3 column arrives at 0.5 and
+returns at 0.3. A width that would pass the full display stops there, and a
+maximized column stays maximized.
 Outer gap overrides apply to that display's strip, scrolling, pinned columns,
 and edge calculations, and reflow that display when reloaded. A display with no
-table, or one that is disconnected, uses `[layout]`. Column width overrides
-apply to new columns only. Inner gaps and other `[layout]` keys stay global.
+table, or one that is disconnected, uses `[layout]`. Reloading a width
+override leaves existing columns as they are. Inner gaps and other `[layout]` keys stay global.
 
 ### Focused column centering
 
