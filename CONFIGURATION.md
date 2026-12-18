@@ -1249,6 +1249,12 @@ mark would read like a workspace of the display before it. Click a workspace
 to switch to it. Click anywhere else, right-click, or Control-click to open the
 menu.
 
+macOS shows this one item in the menu bar of every display, so each menu bar
+shows the workspaces of all displays. A click switches the workspace on the
+display the mark belongs to, whichever menu bar you click: on the right
+display, a mark from the left part of the item switches the left display. Set
+`show = "current"` to keep only the workspaces of the focused display.
+
 ```toml
 [menu_bar]
 enabled = true
