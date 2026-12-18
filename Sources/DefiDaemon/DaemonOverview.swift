@@ -155,6 +155,7 @@ extension Daemon {
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
       controller.freeScroll = config.overview.freeScroll
+      controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if request.isOpen {
         if controller.isOpen {
           controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
@@ -187,6 +188,7 @@ extension Daemon {
       overviewController = controller
       controller.showsSearchBar = config.overview.searchBar
       controller.freeScroll = config.overview.freeScroll
+      controller.swipeFocusesHoveredWindow = config.input.overviewGestureFocusesHovered
       if controller.isOpen {
         controller.update(snapshot: snapshot, layout: layout, monitorLayouts: monitorLayouts,
           borders: config.decorations.borders, animation: config.animation,

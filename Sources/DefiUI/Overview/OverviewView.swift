@@ -794,6 +794,17 @@ final class OverviewView: NSView {
     return color
   }
 
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if trackingAreas.isEmpty {
+      addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    delegate?.overviewView(self, movedPointerTo: convert(event.locationInWindow, from: nil))
+  }
+
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     mouseDownPoint = point

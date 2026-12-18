@@ -7,6 +7,7 @@ import DefiMacOS
 @MainActor
 protocol OverviewViewDelegate: AnyObject {
   func overviewView(_ view: OverviewView, clickedAt point: NSPoint)
+  func overviewView(_ view: OverviewView, movedPointerTo point: NSPoint)
   func overviewView(_ view: OverviewView, beganDragging windowID: WindowID, at: NSPoint)
   func overviewView(_ view: OverviewView, draggedTo: NSPoint)
   func overviewView(_ view: OverviewView, endedDraggingAt: NSPoint)

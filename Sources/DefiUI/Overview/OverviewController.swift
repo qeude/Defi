@@ -110,6 +110,10 @@ public final class OverviewController: NSObject {
   }
   /// `[overview].free_scroll`; set before opening or updating.
   public var freeScroll = OverviewConfig().freeScroll
+  /// `[input].overview_gesture_focuses_hovered`; set before opening or updating.
+  public var swipeFocusesHoveredWindow = InputConfig().overviewGestureFocusesHovered
+  // Hovering another display makes it active, so the active monitor no longer names the focused window.
+  private var openingFocusWindowID: WindowID?
   private var windowCornerRadius = OverviewStyle.standard.cornerRadius
   private var viewportAnimations: [MonitorID: OverviewViewportAnimation] = [:]
   private var projectionAnimations: [MonitorID: OverviewProjectionAnimation] = [:]
@@ -138,6 +142,8 @@ public final class OverviewController: NSObject {
     var progress = 0.0
     /// The zoom follows the fingers; otherwise the release only decides.
     var interactive = false
+    /// The window a committed closing swipe chooses, as a click would.
+    var choice: OverviewSelection?
   }
   private var swipe: OverviewSwipeState?
   private var skipsOpeningUntil: CFTimeInterval = 0
@@ -407,6 +413,7 @@ public final class OverviewController: NSObject {
     desktopRequests = 0
     previewPermissionState = windowPreviewsEnabled ? .notDetermined : .disabled
     selection = initialSelection(in: snapshot)
+    openingFocusWindowID = selection?.windowID
     selectionsByWorkspace.removeAll(keepingCapacity: true)
     if let selection { selectionsByWorkspace[selection.location.workspaceID] = selection }
     hasDeferredSelection = false
@@ -718,7 +725,13 @@ public final class OverviewController: NSObject {
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }
       swipe = OverviewSwipeState(opening: opening)
-      guard !opening, isOpen, !selectionCommitPending, canZoomBack else { return }
+      guard !opening, isOpen, !selectionCommitPending else { return }
+      // On the focused window the swipe closes as usual; another selection waits for the fingers to lift.
+      if swipeFocusesHoveredWindow, let selection, selection.windowID != openingFocusWindowID {
+        swipe?.choice = selection
+        return
+      }
+      guard canZoomBack else { return }
       swipe?.interactive = panels.values.map { $0.beginSurfaceClosing() }.allSatisfy { $0 }
     case .changed(let progress):
       guard swipe != nil else { return }
@@ -753,7 +766,11 @@ public final class OverviewController: NSObject {
         }
         close(duration: remaining, spring: spring)
       case (false, true):
-        close(duration: swipe.interactive ? remaining : 0.22, spring: spring)
+        if let choice = swipe.choice, let windowID = choice.windowID, snapshot?.windows[windowID] != nil {
+          choose(choice, on: choice.location.monitorID)
+        } else {
+          close(duration: swipe.interactive ? remaining : 0.22, spring: spring)
+        }
       case (false, false):
         for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining, spring: spring) }
       }
@@ -1905,18 +1922,42 @@ extension OverviewController: OverviewViewDelegate {
     guard isOpen, !selectionCommitPending, let projection = projections[view.monitorID],
       let hit = projection.hitTest(OverviewPoint(x: point.x, y: point.y)), let snapshot
     else { return }
-    activateMonitorHandler(view.monitorID)
     switch hit {
     case .window(let windowID, let monitorID, let workspaceID):
       guard snapshot.windows[windowID] != nil else { return }
       // A tab icon on the card chooses that tab.
       let tab = view.tabWindowID(at: point, onCardOf: windowID).flatMap { snapshot.windows[$0] == nil ? nil : $0 }
-      selection = .window(windowID: tab ?? windowID, monitorID: monitorID, workspaceID: workspaceID)
+      choose(.window(windowID: tab ?? windowID, monitorID: monitorID, workspaceID: workspaceID), on: view.monitorID)
     case .workspace(let monitorID, let workspaceID):
-      selection = .workspace(monitorID: monitorID, workspaceID: workspaceID)
+      choose(.workspace(monitorID: monitorID, workspaceID: workspaceID), on: view.monitorID)
     }
-    if let selection { selectionsByWorkspace[selection.location.workspaceID] = selection }
+  }
+
+  private func choose(_ choice: OverviewSelection, on monitorID: MonitorID) {
+    activateMonitorHandler(monitorID)
+    selection = choice
+    selectionsByWorkspace[choice.location.workspaceID] = choice
     chooseSelection()
+  }
+
+  func overviewView(_ view: OverviewView, movedPointerTo point: NSPoint) {
+    guard case .window(let windowID, let monitorID, let workspaceID)? =
+      projections[view.monitorID]?.hitTest(OverviewPoint(x: point.x, y: point.y)),
+      snapshot?.windows[windowID] != nil
+    else { return }
+    hover(.window(windowID: windowID, monitorID: monitorID, workspaceID: workspaceID))
+  }
+
+  /// The pointer moved onto a card: like a key press, it moves the selection, without scrolling.
+  func hover(_ choice: OverviewSelection) {
+    guard isOpen, !selectionCommitPending, drag == nil, swipe == nil, choice != selection else { return }
+    if selection?.location.monitorID != choice.location.monitorID {
+      activateMonitorHandler(choice.location.monitorID)
+    }
+    selection = choice
+    selectionsByWorkspace[choice.location.workspaceID] = choice
+    hasDeferredSelection = true
+    updatePanels()
   }
 
   func overviewView(_ view: OverviewView, beganDragging windowID: WindowID, at screenPoint: NSPoint) {

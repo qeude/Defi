@@ -28,6 +28,8 @@ public struct InputConfig: Codable, Equatable, Sendable {
   public var overviewGesture: Bool
   /// Three or four.
   public var overviewGestureFingers: Int
+  /// Swiping down focuses the window under the pointer, as in Mission Control.
+  public var overviewGestureFocusesHovered: Bool
 
   public init(
     focusFollowsMouse: Bool = false,
@@ -41,7 +43,8 @@ public struct InputConfig: Codable, Equatable, Sendable {
     scrollGestureSnap: Bool = true,
     haptics: Bool = true,
     overviewGesture: Bool = false,
-    overviewGestureFingers: Int = 4
+    overviewGestureFingers: Int = 4,
+    overviewGestureFocusesHovered: Bool = false
   ) {
     self.focusFollowsMouse = focusFollowsMouse
     self.focusFollowsMouseMaxScrollAmount = focusFollowsMouseMaxScrollAmount
@@ -55,6 +58,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     self.haptics = haptics
     self.overviewGesture = overviewGesture
     self.overviewGestureFingers = overviewGestureFingers
+    self.overviewGestureFocusesHovered = overviewGestureFocusesHovered
   }
 
   /// Swipes that move the strip keep their vertical axis for the workspaces.
@@ -75,6 +79,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     case haptics
     case overviewGesture = "overview_gesture"
     case overviewGestureFingers = "overview_gesture_fingers"
+    case overviewGestureFocusesHovered = "overview_gesture_focuses_hovered"
   }
 
   public init(from decoder: Decoder) throws {
@@ -92,6 +97,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     haptics = try values.decode(.haptics, default: d.haptics)
     overviewGesture = try values.decode(.overviewGesture, default: d.overviewGesture)
     overviewGestureFingers = try values.decode(.overviewGestureFingers, default: d.overviewGestureFingers)
+    overviewGestureFocusesHovered = try values.decode(.overviewGestureFocusesHovered, default: d.overviewGestureFocusesHovered)
   }
 }
 
