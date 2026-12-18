@@ -172,6 +172,48 @@ struct OverviewRuntimeTests {
   }
 
   @Test
+  func `Drop between strips inserts a workspace, past the last reuses the trailing one`() throws {
+    var state = makeState()
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8))]
+    state.monitors[0].workspaces[0].floatingWindows = [wid(2)]
+    state.monitors[0].workspaces[1].columns = [Column(window: wid(3), width: .fraction(0.5))]
+    state.windows = [
+      wid(1): window(wid(1), monitorID: firstMonitor),
+      wid(2): testWindow(2, title: "window", frame: Rect(x: 100, y: 80, width: 300, height: 200),
+        monitorID: firstMonitor, floating: true),
+      wid(3): window(wid(3), monitorID: firstMonitor),
+    ]
+    #expect(state.monitors[0].workspaces.map(\.kind) == [.named, .named, .trailing])
+
+    let tiled = try applyOverviewDrop(
+      intent(for: wid(1)), target: .newWorkspace(monitorID: firstMonitor, index: 1),
+      viewports: [firstMonitor: vp1], state: &state)
+    var workspaces = state.monitors[0].workspaces
+    #expect(workspaces.map(\.kind) == [.named, .ordinary, .named, .trailing])
+    #expect(workspaces[1].id == tiled.workspaceID && workspaces[1].columns.map(\.windows) == [[wid(1)]])
+    #expect(state.monitors[0].activeWorkspace == tiled.workspaceID && tiled.focusedWindowID == wid(1))
+
+    let floating = try applyOverviewDrop(
+      intent(for: wid(2)), target: .newWorkspace(monitorID: firstMonitor, index: 9),
+      viewports: [firstMonitor: vp1], state: &state)
+    workspaces = state.monitors[0].workspaces
+    #expect(workspaces.map(\.kind) == [.named, .ordinary, .named, .ordinary, .trailing])
+    #expect(workspaces[3].id == floating.workspaceID && workspaces[3].floatingWindows == [wid(2)])
+    #expect(floating.floatingFrameUpdates[wid(2)] == Rect(x: 100, y: 80, width: 300, height: 200))
+
+    // On another display it keeps its size, at the same relative place.
+    let moved = try applyOverviewDrop(
+      OverviewWindowIntent(windowID: wid(2), expectedAppID: "app", sourceMonitorID: firstMonitor,
+        sourceWorkspaceID: floating.workspaceID),
+      target: .newWorkspace(monitorID: secondMonitor, index: 0),
+      viewports: [firstMonitor: vp1, secondMonitor: vp2], floatingFrames: [wid(2): Rect(x: 100, y: 80, width: 300, height: 200)],
+      state: &state)
+    let frame = try #require(moved.floatingFrameUpdates[wid(2)])
+    #expect(abs(frame.x - 1_200) < 0.001 && abs(frame.y - 120) < 0.001)
+    #expect(abs(frame.width - 300) < 0.001 && abs(frame.height - 200) < 0.001)
+  }
+
+  @Test
   func `Rejects stale and fullscreen drops without mutation`() {
     var state = makeState()
     state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.8))]
@@ -190,6 +232,12 @@ struct OverviewRuntimeTests {
       try applyOverviewDrop(
         OverviewWindowIntent(windowID: wid(1), expectedAppID: "app", sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace),
         target: dest, viewports: [:], state: &stale)
+    }
+    #expect(stale == staleBefore)
+    #expect(throws: OverviewRuntimeError.staleSource(wid(1))) {
+      try applyOverviewDrop(
+        OverviewWindowIntent(windowID: wid(1), expectedAppID: "app", sourceMonitorID: firstMonitor, sourceWorkspaceID: secondWorkspace),
+        target: .newWorkspace(monitorID: firstMonitor, index: 0), viewports: [:], state: &stale)
     }
     #expect(stale == staleBefore)
   }

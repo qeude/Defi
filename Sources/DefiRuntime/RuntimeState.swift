@@ -662,6 +662,19 @@ public struct RuntimeState: Equatable, Sendable {
     )
   }
 
+  /// Inserts an ordinary workspace at `index`. At or past the trailing workspace, reuses it
+  /// instead, so the monitor never holds two empty workspaces.
+  public mutating func insertOrdinaryWorkspace(at index: Int, on monitorIndex: Int) -> WorkspaceID {
+    let workspaces = monitors[monitorIndex].workspaces
+    if let trailing = workspaces.firstIndex(where: { $0.kind == .trailing }), index >= trailing {
+      return workspaces[trailing].id
+    }
+    let workspace = makeOrdinaryWorkspace(
+      kind: .ordinary, affinity: monitors[monitorIndex].id, affinityPosition: index)
+    monitors[monitorIndex].workspaces.insert(workspace, at: min(max(index, 0), workspaces.count))
+    return workspace.id
+  }
+
   private mutating func insertBeforeTrailing(_ workspace: Workspace, in monitorIndex: Int) {
     let index =
       monitors[monitorIndex].workspaces.firstIndex(where: {

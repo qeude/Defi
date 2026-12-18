@@ -497,26 +497,37 @@ final class OverviewPanel {
     var ids = invalidatedSurfaceWindowIDs
     invalidatedSurfaceWindowIDs = []
     if let surfaceScene, surfaceScene.projection != projection {
-      ids.formUnion(surfaceScene.nativeFrames.keys)
-      let sceneLayer = surfaceScene.layer
-      // Without the scene, the closing zoom falls back to the Overview's pictures.
-      if !openingTransitionInProgress { openingTransitionChanged?("dropped(projection-changed)") }
-      cancelSurfaceTransition(reason: "projection-changed")
-      // The cards gain their titles below: the zoom's pictures dissolve instead of popping.
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 1
-      fade.duration = 0.1
-      fade.preferredFrameRateRange = overviewAnimationFrameRate
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      rootView.layer?.addSublayer(sceneLayer)
-      sceneLayer.opacity = 0
-      sceneLayer.add(fade, forKey: "overview-scene-fade")
-      CATransaction.commit()
-      Task {
-        try? await Task.sleep(for: .seconds(fade.duration))
-        sceneLayer.removeFromSuperlayer()
-      }
+      ids.formUnion(dropSurfaceScene(surfaceScene, reason: "projection-changed"))
+    }
+    return ids
+  }
+
+  /// Hands the scene's windows back to the cards, which a dragged card must pass over.
+  func releaseSurfaceScene() -> Set<WindowID> {
+    guard !surfaceHeld, let surfaceScene else { return [] }
+    return dropSurfaceScene(surfaceScene, reason: "drag")
+  }
+
+  private func dropSurfaceScene(_ surfaceScene: OverviewSurfaceScene, reason: String) -> Set<WindowID> {
+    let ids = Set(surfaceScene.nativeFrames.keys)
+    let sceneLayer = surfaceScene.layer
+    // Without the scene, the closing zoom falls back to the Overview's pictures.
+    if !openingTransitionInProgress { openingTransitionChanged?("dropped(\(reason))") }
+    cancelSurfaceTransition(reason: reason)
+    // The cards gain their titles below: the zoom's pictures dissolve instead of popping.
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1
+    fade.duration = 0.1
+    fade.preferredFrameRateRange = overviewAnimationFrameRate
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    rootView.layer?.addSublayer(sceneLayer)
+    sceneLayer.opacity = 0
+    sceneLayer.add(fade, forKey: "overview-scene-fade")
+    CATransaction.commit()
+    Task {
+      try? await Task.sleep(for: .seconds(fade.duration))
+      sceneLayer.removeFromSuperlayer()
     }
     return ids
   }

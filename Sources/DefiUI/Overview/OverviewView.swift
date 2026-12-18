@@ -97,8 +97,10 @@ final class OverviewView: NSView {
   private var workspaceLayers: [WorkspaceID: OverviewWorkspaceLayers] = [:]
   private var cardLayers: [WindowID: OverviewCardLayers] = [:]
   private var borderLayers: [WindowID: CALayer] = [:]
+  private var ringStates: [WindowID: OverviewRingState] = [:]
   private let overlayLayer = CALayer()
   private let dragLayer = CALayer()
+  private let dragPreview = CALayer()
   private let dragBorder = CALayer()
   private let dragTitle = CATextLayer()
   private let dropBand = CALayer()
@@ -116,6 +118,8 @@ final class OverviewView: NSView {
     dragLayer.backgroundColor = NSColor(calibratedWhite: 0.18, alpha: 0.94).cgColor
     dragBorder.borderWidth = 3
     dragTitle.isWrapped = true
+    dragPreview.masksToBounds = true
+    dragLayer.addSublayer(dragPreview)
     dragLayer.addSublayer(dragBorder)
     dragLayer.addSublayer(dragTitle)
     dropBand.cornerRadius = 10
@@ -208,7 +212,9 @@ final class OverviewView: NSView {
     blurredPreviews: [WindowID: CGImage] = [:],
     previewOpacities: [WindowID: Double]
   ) -> Bool {
-    let visibleWindowIDs = Set(projection.workspaces.flatMap(\.windows).map(\.windowID))
+    var visibleWindowIDs = Set(projection.workspaces.flatMap(\.windows).map(\.windowID))
+    // A card dragged in from another display brings its picture along.
+    if let drag, drag.localPoint != nil { visibleWindowIDs.insert(drag.windowID) }
     let visiblePreviews = previews.filter { visibleWindowIDs.contains($0.key) }
     let visibleBlurs = blurredPreviews.filter { visiblePreviews[$0.key] != nil }
     let visibleOpacities = previewOpacities.filter { visiblePreviews[$0.key] != nil }
@@ -315,12 +321,13 @@ final class OverviewView: NSView {
     for (id, border) in borderLayers where !liveWindows.contains(id) {
       border.removeFromSuperlayer()
       borderLayers[id] = nil
+      ringStates[id] = nil
     }
     setSublayers(overlayLayer, overlay)
     setFrame(overlayLayer, bounds)
     renderDraggedCard(snapshot: snapshot, colors: colors)
     renderDropTarget(projection: projection, colors: colors)
-    setSublayers(canvas, groups + [overlayLayer, dragLayer, dropBand, dropLine])
+    setSublayers(canvas, groups + [overlayLayer, dropBand, dropLine, dragLayer])
   }
 
   /// Lays out one workspace and returns the overlay card's layers, which stack above
@@ -499,14 +506,19 @@ final class OverviewView: NSView {
 
   private func renderBorder(_ card: OverviewWindowProjection, scale: Double, layer: CALayer, origin: CGPoint) {
     let selected = selection?.windowID == card.windowID && selection?.location.monitorID == monitorID
-    // The ring moves between cards at a key press: it dissolves over the card's motion.
-    if let wasSelected = layer.value(forKey: "selected") as? Bool, wasSelected != selected,
-      animatesSelection, !AccessibilityDisplayOptions.shared.reduceMotion {
+    let frame = cgRect(card.frame)
+    let previous = ringStates.updateValue(OverviewRingState(selected: selected, frame: frame), forKey: card.windowID)
+    // A dissolve shows the ring where it stood when it began: once the card moves, that ring
+    // would trail behind it. Core Animation files every transition under this key.
+    let moved = previous.map { $0.frame != frame } ?? false
+    if moved { layer.removeAnimation(forKey: kCATransition) }
+    // The ring moves between cards at a key press: it dissolves in place.
+    if let previous, previous.selected != selected,
+      animatesSelection, !moved, !AccessibilityDisplayOptions.shared.reduceMotion {
       let transition = CATransition()
       transition.type = .fade
       addOverviewAnimation(transition, to: layer, key: "selection", duration: overviewSelectionFadeDuration)
     }
-    layer.setValue(selected, forKey: "selected")
     setFilterOpacity(layer, dimmed: filter.dimmedWindowIDs.contains(card.windowID))
     guard let border = overviewWindowBorderAppearance(
       isSelected: selected, isFloating: card.layer == .floating, style: borderStyle, scale: scale
@@ -573,7 +585,10 @@ final class OverviewView: NSView {
 
   private func renderDraggedCard(snapshot: OverviewSnapshot, colors: OverviewLayerColors) {
     guard let drag, let point = drag.localPoint, let window = snapshot.windows[drag.windowID] else {
+      guard !dragLayer.isHidden else { return }
       dragLayer.isHidden = true
+      dragTitle.string = nil
+      dragPreview.contents = nil
       return
     }
     let frame = CGRect(
@@ -582,10 +597,16 @@ final class OverviewView: NSView {
     )
     setFrame(dragLayer, frame)
     dragLayer.cornerRadius = windowCornerRadius
-    setFrame(dragBorder, CGRect(origin: .zero, size: frame.size).insetBy(dx: -1.5, dy: -1.5))
+    let bounds = CGRect(origin: .zero, size: frame.size)
+    setFrame(dragBorder, bounds.insetBy(dx: -1.5, dy: -1.5))
     dragBorder.cornerRadius = windowCornerRadius + 1.5
     dragBorder.borderColor = colors.accent
-    setFrame(dragTitle, CGRect(origin: .zero, size: frame.size).insetBy(dx: 12, dy: 10))
+    let preview = previews[drag.windowID]
+    show(dragPreview, preview?.contents, in: bounds,
+      contentsRect: preview.map { overviewAspectFillContentsRect(for: $0.size, in: frame.size) } ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+    dragPreview.cornerRadius = windowCornerRadius
+    dragTitle.isHidden = preview != nil
+    setFrame(dragTitle, bounds.insetBy(dx: 12, dy: 10))
     let title = window.title.isEmpty ? window.appID : window.title
     if (dragTitle.string as? NSAttributedString)?.string != title {
       dragTitle.string = NSAttributedString(string: title, attributes: [
@@ -633,6 +654,26 @@ final class OverviewView: NSView {
         : last.frame.y + last.frame.height
       setFrame(dropLine, CGRect(x: first.frame.x + 8, y: y - 2,
         width: first.frame.width - 16, height: 4))
+      dropLine.isHidden = false
+    case .newWorkspace(_, let index):
+      // Niri's insertion hint: a bar across three quarters of the strip, centered in the gap.
+      guard let workspaceIDs = snapshot?.monitors.first(where: { $0.id == projection.monitorID })?
+        .workspaces.map(\.id) else { return }
+      func strip(_ index: Int) -> Rect? {
+        guard workspaceIDs.indices.contains(index) else { return nil }
+        return projection.workspaces.first { $0.workspaceID == workspaceIDs[index] }?.frame
+      }
+      let above = strip(index - 1).map { $0.y + $0.height }
+      let below = strip(index)?.y
+      guard let reference = strip(index) ?? strip(index - 1) else { return }
+      let gap = above.flatMap { above in below.map { $0 - above } } ?? overviewDefaultWorkspaceGap
+      let top = above ?? reference.y - gap
+      let width = reference.width * 0.75
+      setFrame(dropBand, CGRect(x: reference.x + (reference.width - width) / 2, y: top + gap * 0.1,
+        width: width, height: gap * 0.8))
+      setFrame(dropLine, CGRect(x: reference.x + (reference.width - width) / 2 + 8, y: top + gap / 2 - 1.5,
+        width: width - 16, height: 3))
+      dropBand.isHidden = false
       dropLine.isHidden = false
     case .floating, nil:
       break
@@ -804,6 +845,9 @@ final class OverviewView: NSView {
   override func mouseMoved(with event: NSEvent) {
     delegate?.overviewView(self, movedPointerTo: convert(event.locationInWindow, from: nil))
   }
+
+  // A drop focuses the dropped window's app, so the next press reaches an inactive panel.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -1081,4 +1125,11 @@ extension OverviewView: NSViewToolTipOwner {
   func tabWindowID(at point: NSPoint, onCardOf cardWindowID: WindowID) -> WindowID? {
     tabToolTips.first { $0.cardWindowID == cardWindowID && $0.rect.contains(point) }?.windowID
   }
+}
+
+/// What a card's ring showed at the last render. Kept here, not in the layer's key-value store:
+/// a running daemon reads a layer's "selected" key back as false.
+private struct OverviewRingState {
+  let selected: Bool
+  let frame: CGRect
 }

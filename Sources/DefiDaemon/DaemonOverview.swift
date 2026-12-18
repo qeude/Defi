@@ -178,7 +178,7 @@ extension Daemon {
     }
   }
 
-  private func presentOverview() {
+  private func presentOverview(droppedWindowID: WindowID? = nil) {
     guard platform.simulatedBackend == nil else { return }
     let snapshot = makeOverviewSnapshot(), config = config, layout = state.layout
     let monitorLayouts = Dictionary(
@@ -194,7 +194,7 @@ extension Daemon {
           borders: config.decorations.borders, animation: config.animation,
           zoom: config.overview.zoom,
           windowCornerRadius: config.overview.windowCornerRadius,
-          windowPreviewsEnabled: config.overview.windowPreviews)
+          windowPreviewsEnabled: config.overview.windowPreviews, droppedWindowID: droppedWindowID)
       } else {
         controller.prepare(windowPreviewsEnabled: config.overview.windowPreviews,
           snapshot: snapshot, layout: layout, zoom: config.overview.zoom)
@@ -645,11 +645,13 @@ extension Daemon {
       )
       persistTopology()
       updateMenuBar()
-      updateOverviewIfOpen()
+      presentOverview(droppedWindowID: windowID)
+      refreshRecentWindowsIfOpen()
       needsDesktopSync = true
     } catch {
       platform.recordPerformanceTrace("overview-drop-rejected error=\(error)")
-      updateOverviewIfOpen()
+      presentOverview(droppedWindowID: windowID)
+      refreshRecentWindowsIfOpen()
     }
   }
 }

@@ -127,6 +127,32 @@ public func applyOverviewDrop(
   floatingFrames: [WindowID: Rect] = [:],
   state: inout RuntimeState
 ) throws -> OverviewDropResult {
+  if case .newWorkspace(let monitorID, let index) = target {
+    guard let monitorIndex = state.monitors.firstIndex(where: { $0.id == monitorID })
+    else { throw OverviewRuntimeError.unknownMonitor(monitorID) }
+    guard index >= 0 else { throw OverviewRuntimeError.invalidDropTarget }
+    var next = state
+    let workspaceID = next.insertOrdinaryWorkspace(at: index, on: monitorIndex)
+    let resolved: OverviewDropTarget
+    if state.monitors.contains(where: { $0.workspaces.contains { $0.floatingWindows.contains(intent.windowID) } }) {
+      // A floating window keeps its size and its relative place on the screen.
+      guard let viewport = viewports[intent.sourceMonitorID], let target = viewports[monitorID],
+        let frame = floatingFrames[intent.windowID] ?? state.windows[intent.windowID]?.frame,
+        viewport.width > 0, viewport.height > 0, target.width > 0, target.height > 0
+      else { throw OverviewRuntimeError.invalidDropTarget }
+      let width = min(frame.width / target.width, 1), height = min(frame.height / target.height, 1)
+      resolved = .floating(monitorID: monitorID, workspaceID: workspaceID, relativeFrame: Rect(
+        x: min((frame.x - viewport.x) / viewport.width, 1 - width),
+        y: min((frame.y - viewport.y) / viewport.height, 1 - height),
+        width: width, height: height))
+    } else {
+      resolved = .newColumn(monitorID: monitorID, workspaceID: workspaceID, columnIndex: 0)
+    }
+    let result = try applyOverviewDrop(
+      intent, target: resolved, viewports: viewports, floatingFrames: floatingFrames, state: &next)
+    state = next
+    return result
+  }
   let sourceLocation = try validateOverviewWindow(intent, state: state)
   guard state.windows[intent.windowID]?.transientOwnerID == nil else {
     throw OverviewRuntimeError.transientWindow(intent.windowID)
@@ -290,6 +316,8 @@ public func applyOverviewDrop(
       .floatingWindows.append(intent.windowID)
     floatingFrameUpdates[intent.windowID] = frame
     next.windows[intent.windowID]?.frame = frame
+  case .newWorkspace:
+    throw OverviewRuntimeError.invalidDropTarget
   }
 
   var auxiliaryColumnInsertionIndex = next.monitors[targetMonitorIndex]
@@ -389,6 +417,8 @@ private func validatedDestination(
     .floating(let monitor, let workspace, _):
     monitorID = monitor
     workspaceID = workspace
+  case .newWorkspace:
+    throw OverviewRuntimeError.invalidDropTarget
   }
   guard let monitor = state.monitors.first(where: { $0.id == monitorID })
   else { throw OverviewRuntimeError.unknownMonitor(monitorID) }

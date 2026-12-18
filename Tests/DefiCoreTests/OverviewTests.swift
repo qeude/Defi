@@ -125,12 +125,13 @@ struct OverviewTests {
     layout: LayoutSettings = LayoutSettings(),
     zoom: Double = 0.5,
     includeOffscreenContent: Bool = false,
-    shownTab: WindowID? = nil
+    shownTab: WindowID? = nil,
+    draggedWindow: WindowID? = nil
   ) -> OverviewProjection {
     projectOverview(
       snapshot: snapshot, monitorID: monitorID, bounds: bounds ?? monitorFrame,
       viewport: viewport, layout: layout, zoom: zoom,
-      includeOffscreenContent: includeOffscreenContent, shownTab: shownTab
+      includeOffscreenContent: includeOffscreenContent, shownTab: shownTab, draggedWindow: draggedWindow
     )
   }
 
@@ -476,6 +477,28 @@ struct OverviewTests {
   }
 
   @Test
+  func `A new workspace opens from its gap and the dropped card flies from the pointer`() {
+    let (above, inserted, below) = (WorkspaceID(rawValue: "1"), WorkspaceID(rawValue: "new"), WorkspaceID(rawValue: "2"))
+    let windowID = WindowID(rawValue: 1)
+    func strip(_ id: WorkspaceID, y: Double, windows: [OverviewWindowProjection] = []) -> OverviewWorkspaceProjection {
+      OverviewWorkspaceProjection(workspaceID: id, frame: Rect(x: 0, y: y, width: 100, height: 80), windows: windows)
+    }
+    let card = OverviewWindowProjection(
+      windowID: windowID, frame: Rect(x: 10, y: 110, width: 50, height: 60),
+      layer: .tiled(columnIndex: 0, windowIndex: 0), isNativeFullscreen: false, canDrag: true)
+    let source = OverviewProjection(monitorID: monitorID, workspaces: [strip(above, y: 0), strip(below, y: 100)])
+      .placing(card, at: Rect(x: 30, y: 85, width: 50, height: 60))
+    let target = OverviewProjection(
+      monitorID: monitorID, workspaces: [strip(above, y: -50), strip(inserted, y: 50, windows: [card]), strip(below, y: 150)])
+
+    let start = interpolateOverviewProjection(from: source, to: target, progress: 0, foregroundWindowID: windowID)
+    #expect(start.workspaces[1].frame == Rect(x: 0, y: 90, width: 100, height: 0))
+    #expect(start.workspaces[1].windows[0].frame == Rect(x: 30, y: 85, width: 50, height: 60))
+    #expect(interpolateOverviewProjection(from: source, to: target, progress: 1, foregroundWindowID: windowID)
+      .workspaces.map(\.frame) == target.workspaces.map(\.frame))
+  }
+
+  @Test
   func `A tabbed column shows its selected tab, and a drop on it adds a tab`() {
     let ids = (1...3).map { WindowID(rawValue: $0) }
     let workspace = Workspace(id: WorkspaceID(rawValue: "1"), columns: [
@@ -497,6 +520,10 @@ struct OverviewTests {
       == .stack(monitorID: monitorID, workspaceID: workspace.id, columnIndex: 0, windowIndex: 2))
     let selected = project(snapshot, shownTab: ids[0])
     #expect(selected.workspaces[0].windows.map(\.windowID) == [ids[0], ids[2]])
+    // The dragged tab has left: its column shows the remaining tab.
+    let dragging = project(snapshot, shownTab: ids[1], draggedWindow: ids[1])
+    #expect(dragging.workspaces[0].windows.map(\.windowID) == [ids[0], ids[2]])
+    #expect(dragging.workspaces[0].windows.map(\.tabs) == [[ids[0]], []])
   }
 
   @Test
@@ -524,6 +551,29 @@ struct OverviewTests {
     for (point, expected) in cases {
       #expect(overviewDropTarget(at: point, sourceWindowID: first, projection: projection, snapshot: snapshot) == expected)
     }
+  }
+
+  @Test
+  func `Space outside the strips inserts a workspace where Niri does`() {
+    let windowID = WindowID(rawValue: 1)
+    let workspaces = (0..<3).map { Workspace(id: WorkspaceID(rawValue: "\($0)")) }
+    let window = Window(id: windowID, appID: "app", title: "window", frame: monitorFrame)
+    func target(_ y: ([Rect]) -> Double, active: Int) -> OverviewDropTarget? {
+      let snapshot = makeSnapshot(workspaces: workspaces, active: workspaces[active].id, windows: [windowID: window])
+      let projection = project(snapshot, includeOffscreenContent: true)
+      let frames = projection.workspaces.map(\.frame)
+      return overviewDropTarget(at: OverviewPoint(x: 10, y: y(frames)), sourceWindowID: windowID,
+        projection: projection, snapshot: snapshot)
+    }
+    #expect(target({ $0[0].y - 1 }, active: 0) == .newWorkspace(monitorID: monitorID, index: 0))
+    #expect(target({ $0[1].y - 1 }, active: 1) == .newWorkspace(monitorID: monitorID, index: 1))
+    #expect(target({ $0[2].y + $0[2].height + 1 }, active: 2) == .newWorkspace(monitorID: monitorID, index: 3))
+    let many = (0..<5).map { Workspace(id: WorkspaceID(rawValue: "\($0)")) }
+    let culled = makeSnapshot(workspaces: many, active: many[4].id, windows: [windowID: window])
+    let culledProjection = project(culled)
+    #expect(culledProjection.workspaces.first?.workspaceID != many[0].id)
+    #expect(overviewDropTarget(at: OverviewPoint(x: 10, y: culledProjection.workspaces[0].frame.y - 1),
+      sourceWindowID: windowID, projection: culledProjection, snapshot: culled) == nil)
   }
 }
 
