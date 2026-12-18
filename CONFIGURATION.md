@@ -163,7 +163,10 @@ apply to new columns only. Inner gaps and other `[layout]` keys stay global.
   column. A second column ends it and the mode's normal rule takes over.
 - `center-column` centers the focused column once, in any mode, and keeps it
   centered while the selection stays in that column, through width changes and
-  focus moves inside a stack. Selecting another column drops it. Pressing it
+  focus moves inside a stack. Selecting another column ends the centering, but
+  under `"never"` and `"on-overflow"` the strip stays put while the selected
+  column is fully in view, as Niri does; selecting a column outside the screen
+  hands back to the mode's normal rule. Pressing it
   again changes nothing. It does nothing on an empty workspace or for a window in
   native fullscreen, and it leaves a floating selection in the floating layer.
 - `center-visible-columns` scrolls once so the columns fully in view, taken
@@ -703,7 +706,7 @@ that window alone.
 | `set-window-height <N%\|+N%\|-N%\|points>` | Set the focused stacked window to `N%` of the column height, change its share by `N` percentage points, or make it `points` tall. The rest of the stack absorbs the difference and keeps its relative heights. | unset |
 | `switch-preset-window-height` | Give the focused stacked window the next height in `preset_window_heights`, wrapping. | unset |
 | `reset-window-height` | Split the focused stack evenly again. | unset |
-| `center-column` | Center the focused column until you select another one. | `mod-c` |
+| `center-column` | Center the focused column until you select another one; the strip stays put while the next selection is fully in view. | `mod-c` |
 | `center-visible-columns` | Center the columns fully in view as one group, while the selected column stays in view. | unset |
 | `pin-column left\|right` | Pin the focused column to that edge of the screen on every workspace, or return it to the strip when it is already pinned there. See [Pinned columns](#pinned-columns). | `mod-p` / `mod-shift-p` |
 | `toggle-column-tabbed-display` | Show the focused column's windows as tabs, or stack them again. See [Tabbed columns](#tabbed-columns). | `mod-w` |

@@ -10,11 +10,12 @@ struct CenterColumnTests {
   private var vp: [MonitorID: Rect] { [monitorID: viewport] }
 
   private func makeState(
-    columns: Int = 4, focusedColumn: Int = 0, centerFocusedColumn: CenterFocusedColumn = .never
+    columns: Int = 4, focusedColumn: Int = 0, width: Double = 0.5,
+    centerFocusedColumn: CenterFocusedColumn = .never
   ) -> RuntimeState {
     var state = makeSingleMonitorState(
       monitorID, config: Config(layout: LayoutConfig(centerFocusedColumn: centerFocusedColumn, gaps: 0)))
-    state.monitors[0].workspaces[0].columns = (0..<columns).map { Column(window: wid(UInt64($0 + 1)), width: .fraction(0.5)) }
+    state.monitors[0].workspaces[0].columns = (0..<columns).map { Column(window: wid(UInt64($0 + 1)), width: .fraction(width)) }
     state.monitors[0].workspaces[0].focusedColumn = focusedColumn
     synchronizeScrollOffsets(state: &state, viewports: vp)
     return state
@@ -42,6 +43,22 @@ struct CenterColumnTests {
     try centered(.centerColumn, in: &inner)
     synchronizeScrollOffsets(state: &inner, viewports: vp)
     #expect(inner.monitors[0].workspaces[0].targetScrollOffset == 1.25)
+
+    for mode in [CenterFocusedColumn.never, .onOverflow] {
+      var narrow = makeState(columns: 3, focusedColumn: 1, width: 0.2, centerFocusedColumn: mode)
+      try centered(.centerColumn, in: &narrow)
+      let held = narrow.monitors[0].workspaces[0].targetScrollOffset
+      #expect(abs(held + 0.2) < 1e-9)
+      for direction in [Direction.left, .right, .right] {
+        try centered(.focusColumn(direction), in: &narrow)
+        #expect(abs(narrow.monitors[0].workspaces[0].targetScrollOffset - held) < 1e-9)
+      }
+    }
+
+    var always = makeState(columns: 3, focusedColumn: 1, width: 0.2, centerFocusedColumn: .always)
+    try centered(.centerColumn, in: &always)
+    try centered(.focusColumn(.left), in: &always)
+    #expect(abs(always.monitors[0].workspaces[0].targetScrollOffset + 0.4) < 1e-9)
   }
 
   @Test

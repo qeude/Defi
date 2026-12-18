@@ -100,8 +100,11 @@ public func focusedColumnScrollTarget(
   let free =
     recordedFocus.map { $0.free == true && selectedColumn?.windows.contains($0.windowID) == true }
     ?? false
-  let held = recordedFocus.flatMap { recorded in
-    recorded.heldOffset.flatMap { held in
+  // A centered column hands its offset on: the next selection keeps it while fully in view.
+  let held = pinned ? nil : recordedFocus.flatMap { recorded in
+    (recorded.heldOffset
+      ?? (recorded.pinned == true && settings.centerFocusedColumn != .always
+        ? workspace.targetScrollOffset : nil)).flatMap { held in
       if selectedColumn?.windows.contains(recorded.windowID) == true {
         // Width changes may move the strip only as far as keeps the column in view.
         return min(max(held, focusedRight - 1), focusedLeft)
