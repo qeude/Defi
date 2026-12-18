@@ -6,6 +6,13 @@ public func spatialMonitor(
   frames: [MonitorID: Rect]
 ) -> MonitorID? {
   guard let source = frames[sourceID] else { return nil }
+  if direction == .next || direction == .previous {
+    // Desk order by left edge, then top edge; the ends wrap around.
+    let order = frames.sorted { ($0.value.x, $0.value.y, $0.key.rawValue) < ($1.value.x, $1.value.y, $1.key.rawValue) }
+      .map(\.key)
+    guard order.count > 1, let index = order.firstIndex(of: sourceID) else { return nil }
+    return order[(index + (direction == .next ? 1 : order.count - 1)) % order.count]
+  }
   let sourceCenter = (x: source.x + source.width / 2, y: source.y + source.height / 2)
   return frames.compactMap { monitorID, frame -> (MonitorID, Double)? in
     guard monitorID != sourceID else { return nil }
