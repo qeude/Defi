@@ -176,6 +176,53 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func workspaceDisplayPriorityEditsRoundTripThroughTOML() throws {
+    let toml = """
+      [workspaces]
+      names = ["chat", "dev", "tools"]
+      monitors = { tools = 2 }
+      monitor_ids = { dev = "display-single" }
+      """
+    try withConfig(toml) { url, model in
+      model.addWorkspaceDisplay("chat", identifier: "display-a")
+      model.addWorkspaceDisplay("chat", identifier: "display-b")
+      model.addWorkspaceDisplay("chat", identifier: "display-c")
+      model.addWorkspaceDisplay("chat", identifier: "display-b")
+      #expect(model.workspaceMonitorIDs("chat") == ["display-a", "display-b", "display-c"])
+      model.moveWorkspaceDisplays("chat", fromOffsets: [0], toOffset: 3)
+      #expect(model.workspaceMonitorIDs("chat") == ["display-b", "display-c", "display-a"])
+      model.moveWorkspaceDisplays("chat", fromOffsets: [2], toOffset: 0)
+      model.moveWorkspaceDisplays("chat", fromOffsets: [2], toOffset: 1)
+      #expect(model.workspaceMonitorIDs("chat") == ["display-a", "display-c", "display-b"])
+      model.removeWorkspaceDisplay("chat", identifier: "display-a")
+      #expect(model.workspaceMonitorIDs("chat") == ["display-c", "display-b"])
+      model.addWorkspaceDisplay("chat", identifier: "display-a")
+      #expect(model.workspaceMonitorIDs("chat") == ["display-c", "display-b", "display-a"])
+      #expect(model.message == nil)
+
+      let written = try String(contentsOf: url, encoding: .utf8)
+      #expect(written.contains("monitor_ids = { \"chat\" = [\"display-c\", \"display-b\", \"display-a\"], \"dev\" = \"display-single\" }"))
+      #expect(DefiSettingsModel(configURL: url).config.workspaces.monitorIDs == model.config.workspaces.monitorIDs)
+
+      model.addWorkspaceDisplay("tools", identifier: "display-x")
+      #expect(model.config.workspaces.monitors["tools"] == nil)
+      #expect(model.workspaceMonitorIDs("tools") == ["display-x"])
+
+      model.setWorkspaceMonitorPosition("dev", position: 3)
+      #expect(model.config.workspaces.monitors["dev"] == 3)
+      #expect(model.config.workspaces.monitorIDs["dev"] == nil)
+      model.setWorkspaceMonitorPosition("dev", position: nil)
+      #expect(model.config.workspaces.monitors["dev"] == nil)
+
+      model.renameWorkspace("chat", to: "talk")
+      #expect(model.workspaceMonitorIDs("talk") == ["display-c", "display-b", "display-a"])
+      model.removeWorkspace("talk", clearingRuleAssignments: true)
+      #expect(model.config.workspaces.monitorIDs["talk"] == nil)
+      #expect(model.message == nil)
+    }
+  }
+
+  @Test
   func shortcutActionCatalogContainsValidUnassignedActionsAndNamedWorkspaces() throws {
     let commands = SettingsShortcutActions.availableCommands(workspaces: ["dev", "web"])
     for expected in [

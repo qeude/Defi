@@ -15,7 +15,7 @@ public struct DisconnectedMonitor: Equatable, Codable, Sendable {
 public struct WorkspaceTopology: Equatable, Codable, Sendable {
   // Optional so snapshots written before stable display identities remain readable.
   public var monitorStableIDs: [MonitorID: String]?
-  public var workspaceMonitorIDs: [WorkspaceID: String]?
+  public var workspaceMonitorIDs: [WorkspaceID: [String]]?
   public var workspaceMonitorPositions: [WorkspaceID: Int]?
   public var monitors: [Monitor]
   public var windows: [WindowID: Window]
@@ -38,6 +38,65 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
 
+  enum CodingKeys: String, CodingKey {
+    case monitorStableIDs
+    case workspaceMonitorIDs
+    case workspaceMonitorPositions
+    case monitors
+    case windows
+    case nextOrdinaryWorkspaceNumber
+    case disconnectedMonitors
+    case nativeFullscreenWindowIDs
+    case nativeFullscreenFloatingWindowIDs
+    case nativeFullscreenTiledPlacements
+    case pendingNativeFullscreenWidthResetWindowIDs
+    case suspendedTiledPlacements
+    case lastFloatingFrames
+    case recentWindowIDs
+    case latestWindowID
+    case floatingWindowFrames
+    case scratchpadWindowIDs
+    case keyedNativeFullscreenWindowID
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    monitorStableIDs = try values.decodeIfPresent(
+      [MonitorID: String].self, forKey: .monitorStableIDs)
+    workspaceMonitorIDs = try values.decodeIfPresent(
+      [WorkspaceID: StringOrStringList].self, forKey: .workspaceMonitorIDs
+    )?.mapValues(\.values)
+    workspaceMonitorPositions = try values.decodeIfPresent(
+      [WorkspaceID: Int].self, forKey: .workspaceMonitorPositions)
+    monitors = try values.decode([Monitor].self, forKey: .monitors)
+    windows = try values.decode([WindowID: Window].self, forKey: .windows)
+    nextOrdinaryWorkspaceNumber = try values.decode(
+      UInt64.self, forKey: .nextOrdinaryWorkspaceNumber)
+    disconnectedMonitors = try values.decode(
+      [MonitorID: DisconnectedMonitor].self, forKey: .disconnectedMonitors)
+    nativeFullscreenWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .nativeFullscreenWindowIDs)
+    nativeFullscreenFloatingWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .nativeFullscreenFloatingWindowIDs)
+    nativeFullscreenTiledPlacements = try values.decode(
+      [WindowID: SuspendedTiledPlacement].self, forKey: .nativeFullscreenTiledPlacements)
+    pendingNativeFullscreenWidthResetWindowIDs = try values.decode(
+      Set<WindowID>.self, forKey: .pendingNativeFullscreenWidthResetWindowIDs)
+    suspendedTiledPlacements = try values.decode(
+      [WindowID: SuspendedTiledPlacement].self, forKey: .suspendedTiledPlacements)
+    lastFloatingFrames = try values.decodeIfPresent(
+      [WindowID: Rect].self, forKey: .lastFloatingFrames)
+    recentWindowIDs = try values.decodeIfPresent(
+      [WindowID].self, forKey: .recentWindowIDs)
+    latestWindowID = try values.decodeIfPresent(WindowID.self, forKey: .latestWindowID)
+    floatingWindowFrames = try values.decodeIfPresent(
+      [WindowID: Rect].self, forKey: .floatingWindowFrames)
+    scratchpadWindowIDs = try values.decodeIfPresent(
+      [WindowID].self, forKey: .scratchpadWindowIDs)
+    keyedNativeFullscreenWindowID = try values.decodeIfPresent(
+      WindowID.self, forKey: .keyedNativeFullscreenWindowID)
+  }
+
   public init(state: RuntimeState) {
     monitorStableIDs = state.monitorStableIDs
     workspaceMonitorIDs = state.workspaceMonitorIDs
@@ -59,6 +118,20 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   }
 }
 
+private struct StringOrStringList: Decodable {
+  var values: [String]
+
+  init(from decoder: Decoder) throws {
+    if let single = try? decoder.singleValueContainer(),
+      let value = try? single.decode(String.self)
+    {
+      values = [value]
+    } else {
+      values = try [String](from: decoder)
+    }
+  }
+}
+
 public struct RuntimeState: Equatable, Sendable {
   public var monitors: [Monitor]
   public var windows: [WindowID: Window]
@@ -72,7 +145,7 @@ public struct RuntimeState: Equatable, Sendable {
   public var workspaceNames: [WorkspaceID]
   public var defaultWorkspace: WorkspaceID?
   public var workspaceMonitorPositions: [WorkspaceID: Int]
-  public var workspaceMonitorIDs: [WorkspaceID: String]
+  public var workspaceMonitorIDs: [WorkspaceID: [String]]
   public var monitorStableIDs: [MonitorID: String]
   public var nextOrdinaryWorkspaceNumber: UInt64
   public var disconnectedMonitors: [MonitorID: DisconnectedMonitor]
@@ -122,9 +195,8 @@ public struct RuntimeState: Equatable, Sendable {
   }
 
   private func configuredAffinity(for workspaceID: WorkspaceID, primaryMonitorID: MonitorID) -> MonitorID? {
-    if let stableID = workspaceMonitorIDs[workspaceID] {
-      return monitorStableIDs.first(where: { $0.value == stableID })?.key
-    }
+    // Listed workspaces stay pending so every topology change reevaluates their display priority.
+    if workspaceMonitorIDs[workspaceID] != nil { return nil }
     return (workspaceMonitorPositions[workspaceID] ?? 1) == 1 ? primaryMonitorID : nil
   }
 
@@ -208,7 +280,7 @@ public struct RuntimeState: Equatable, Sendable {
   }
 
   private mutating func clearChangedWorkspaceAffinities(
-    previousIDs: [WorkspaceID: String], nextIDs: [WorkspaceID: String],
+    previousIDs: [WorkspaceID: [String]], nextIDs: [WorkspaceID: [String]],
     previousPositions: [WorkspaceID: Int], nextPositions: [WorkspaceID: Int]
   ) {
     for monitorIndex in monitors.indices {
@@ -260,7 +332,8 @@ public struct RuntimeState: Equatable, Sendable {
       }
     }
     restoreAffinedWorkspaces(to: monitorID, previousViewports: previousViewports, nextViewports: nextViewports)
-    redistributeConfiguredNamedWorkspaces()
+    redistributeConfiguredNamedWorkspaces(
+      previousViewports: previousViewports, nextViewports: nextViewports)
     let disconnected = disconnectedMonitors.removeValue(forKey: monitorID)
       ?? returningIDs.first(where: { disconnectedMonitors[$0] != nil }).flatMap { disconnectedMonitors.removeValue(forKey: $0) }
     if let disconnected,
@@ -397,7 +470,8 @@ public struct RuntimeState: Equatable, Sendable {
       (monitorIDs.firstIndex(of: $0.id) ?? .max)
         < (monitorIDs.firstIndex(of: $1.id) ?? .max)
     }
-    redistributeConfiguredNamedWorkspaces()
+    redistributeConfiguredNamedWorkspaces(
+      previousViewports: previousViewports, nextViewports: nextViewports)
     if let previousActiveWorkspace,
       monitors[0].workspaces.contains(where: { $0.id == previousActiveWorkspace })
     {
@@ -637,7 +711,10 @@ public struct RuntimeState: Equatable, Sendable {
     }
   }
 
-  private mutating func redistributeConfiguredNamedWorkspaces() {
+  private mutating func redistributeConfiguredNamedWorkspaces(
+    previousViewports: [MonitorID: Rect] = [:],
+    nextViewports: [MonitorID: Rect] = [:]
+  ) {
     for workspaceID in workspaceNames {
       guard let location = workspaceLocation(for: workspaceID) else { continue }
       let workspace = monitors[location.monitorIndex].workspaces[location.workspaceIndex]
@@ -648,10 +725,8 @@ public struct RuntimeState: Equatable, Sendable {
           continue
         }
         targetIndex = connected
-      } else if let stableID = workspaceMonitorIDs[workspaceID] {
-        guard let connected = monitors.firstIndex(where: {
-          monitorStableIDs[$0.id] == stableID
-        }) else { continue }
+      } else if workspaceMonitorIDs[workspaceID] != nil {
+        guard let connected = firstConnectedMonitor(for: workspaceID) else { continue }
         targetIndex = connected
       } else {
         let targetPosition = workspaceMonitorPositions[workspaceID] ?? 1
@@ -660,17 +735,51 @@ public struct RuntimeState: Equatable, Sendable {
       }
       if location.monitorIndex != targetIndex {
         let wasActive = monitors[location.monitorIndex].activeWorkspace == workspaceID
-        let workspace = monitors[location.monitorIndex].workspaces.remove(
+        let sourceMonitorID = monitors[location.monitorIndex].id
+        let targetMonitorID = monitors[targetIndex].id
+        let scale = monitorScale(
+          from: sourceMonitorID, to: targetMonitorID,
+          previousViewports: previousViewports, nextViewports: nextViewports)
+        var workspace = monitors[location.monitorIndex].workspaces.remove(
           at: location.workspaceIndex
         )
+        if let scale { scalePixelWidths(in: &workspace, by: scale) }
         insertBeforeTrailing(workspace, in: targetIndex)
+        for windowID in workspace.columns.flatMap(\.windows) + workspace.floatingWindows {
+          windows[windowID]?.monitorID = targetMonitorID
+        }
+        migrateSuspendedPlacements(
+          from: sourceMonitorID, to: targetMonitorID, workspaceID: workspaceID,
+          columnOffset: 0, scale: scale)
         if wasActive { monitors[targetIndex].activeWorkspace = workspaceID }
       }
-      if let final = workspaceLocation(for: workspaceID) {
+      if let final = workspaceLocation(for: workspaceID),
+        workspace.affinity != nil || workspaceMonitorIDs[workspaceID] == nil
+      {
         monitors[final.monitorIndex].workspaces[final.workspaceIndex].affinity =
           monitors[targetIndex].id
       }
     }
+  }
+
+  private func monitorScale(
+    from sourceID: MonitorID, to targetID: MonitorID,
+    previousViewports: [MonitorID: Rect], nextViewports: [MonitorID: Rect]
+  ) -> Double? {
+    let sourceWidth = nextViewports[sourceID]?.width ?? previousViewports[sourceID]?.width
+    let targetWidth = nextViewports[targetID]?.width ?? previousViewports[targetID]?.width
+    guard let sourceWidth, let targetWidth else { return nil }
+    return targetWidth / max(sourceWidth, 1)
+  }
+
+  private func firstConnectedMonitor(for workspaceID: WorkspaceID) -> Int? {
+    guard let identifiers = workspaceMonitorIDs[workspaceID] else { return nil }
+    for identifier in identifiers {
+      if let index = monitors.firstIndex(where: { monitorStableIDs[$0.id] == identifier }) {
+        return index
+      }
+    }
+    return nil
   }
 
   private mutating func reconcileConfiguredWorkspaces() {

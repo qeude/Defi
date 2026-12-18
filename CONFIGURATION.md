@@ -271,8 +271,8 @@ icons = { dev = "terminal", web = "globe" }
 | --- | --- | --- | --- |
 | `names` | `[]` | unique strings | Named workspaces, usable by rules and shortcuts. They stay even when empty. |
 | `default` | first of `names` | a name from `names` | Workspace shown at startup on its monitor. |
-| `monitors` | `{}` | name → 1-based display index | Puts a named workspace on a display by position. Others use the primary display. |
-| `monitor_ids` | `{}` | name → display UUID | Same, by display identity. Settings writes it when you pick a screen there. |
+| `monitors` | `{}` | name → 1-based display index | Puts a named workspace on a display by position. Others use the primary display. Cannot be combined with `monitor_ids` for the same workspace. |
+| `monitor_ids` | `{}` | name → display UUID, or ordered list of UUIDs | Same, by display identity. A list tries its displays in order. Settings writes it when you pick screens there. |
 | `icons` | `{}` | name → SF Symbol name | Icon shown in the menu bar, see [`[menu_bar]`](#menu_bar), and reported as `icon` by `list-workspaces --json` and the event stream. |
 | `show_name_on_switch` | `false` | boolean | Shows the workspace's name, or its number, briefly in the middle of the display that switched. Not while the Overview is open. |
 
@@ -305,9 +305,21 @@ workspace.
 
 Settings shows each screen's localized name and stores its ColorSync display
 UUID in `monitor_ids`, so reordering screens does not move the workspace.
-Existing `monitors` entries keep using their display position; choosing a screen
-in Settings converts that workspace to a UUID affinity. An unavailable display
-stays pending.
+`monitor_ids` accepts one UUID or an ordered list of UUIDs. With a list, the
+workspace goes to the first listed display that is connected, moves when a
+higher-priority display connects, and stays where it is while none of its
+displays is connected. Moving the workspace to another display by hand
+overrides the list for the session, and an unlisted display never claims it.
+
+```toml
+[workspaces]
+names = ["dev", "chat"]
+monitor_ids = { chat = ["desk-a-small-uuid", "desk-b-small-uuid", "built-in-uuid"] }
+```
+
+Existing `monitors` entries keep using their display position; choosing a
+screen in Settings converts that workspace to a UUID affinity. An unavailable
+display stays pending.
 
 If a display disconnects, its workspaces move to a fallback display and return
 when the same display reconnects. Moving a workspace to another monitor

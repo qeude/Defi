@@ -44,7 +44,7 @@ struct DynamicWorkspaceTests {
 
   @Test
   func configuredDisplayAffinitySurvivesDisplayIDChanges() {
-    var state = RuntimeState(config: Config(workspaces: WorkspacesConfig(names: ["remote"], monitorIDs: ["remote": "display-b"])))
+    var state = RuntimeState(config: Config(workspaces: WorkspacesConfig(names: ["remote"], monitorIDs: ["remote": ["display-b"]])))
     let replacement = mid(3), remote = WorkspaceID(rawValue: "remote")
     state.retainMonitors([primary, secondary], stableIDs: [primary: "display-a", secondary: "display-b"])
     #expect(state.monitors.first { $0.id == secondary }?.workspaces.contains { $0.id == remote } == true)
@@ -55,7 +55,7 @@ struct DynamicWorkspaceTests {
 
   @Test
   func explicitMonitorMoveOverridesConfiguredDisplayUntilConfigurationChanges() throws {
-    var config = Config(workspaces: WorkspacesConfig(names: ["dev"], monitorIDs: ["dev": "display-a"]))
+    var config = Config(workspaces: WorkspacesConfig(names: ["dev"], monitorIDs: ["dev": ["display-a"]]))
     var state = RuntimeState(config: config)
     let ids = [primary: "display-a", secondary: "display-b"]
     state.retainMonitors([primary, secondary], stableIDs: ids)
@@ -71,7 +71,7 @@ struct DynamicWorkspaceTests {
 
     let saved = try JSONDecoder().decode(WorkspaceTopology.self, from: JSONEncoder().encode(state.topology))
     let third = mid(3)
-    var changed = config; changed.workspaces.monitorIDs["dev"] = "display-c"
+    var changed = config; changed.workspaces.monitorIDs["dev"] = ["display-c"]
     var restored = RuntimeState(config: changed, topology: saved)
     restored.retainMonitors([primary], stableIDs: [primary: "display-a"])
     restored.retainMonitors([primary, secondary, third], stableIDs: ids.merging([third: "display-c"]) { _, next in next })
@@ -233,6 +233,147 @@ struct DynamicWorkspaceTests {
     state.retainMonitors([primary, mid(3)])
     let loc = try #require(state.workspaceLocation(for: chat))
     #expect(loc.monitorIndex == 0 && state.monitors[loc.monitorIndex].workspaces[loc.workspaceIndex].affinity == secondary)
+  }
+
+  @Test
+  func `Named workspace follows display priority as displays connect and disconnect`() throws {
+    let chat = WorkspaceID(rawValue: "chat")
+    let config = Config(workspaces: WorkspacesConfig(
+      names: ["dev", "chat"],
+      monitorIDs: ["chat": ["small-a", "small-b", "builtin"]]
+    ))
+    let laptop = mid(1), deskA = mid(2), deskB = mid(3)
+    var state = RuntimeState(config: config)
+    state.retainMonitors([laptop], stableIDs: [laptop: "builtin"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+
+    state.retainMonitors([laptop, deskB], stableIDs: [laptop: "builtin", deskB: "small-b"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 1)
+
+    state.retainMonitors(
+      [laptop, deskB, deskA],
+      stableIDs: [laptop: "builtin", deskB: "small-b", deskA: "small-a"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 2)
+
+    state.retainMonitors([laptop, deskB], stableIDs: [laptop: "builtin", deskB: "small-b"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 1)
+
+    let data = try JSONEncoder().encode(state.topology)
+    var restored = RuntimeState(
+      config: config,
+      topology: try JSONDecoder().decode(WorkspaceTopology.self, from: data))
+    restored.retainMonitors([laptop, deskB], stableIDs: [laptop: "builtin", deskB: "small-b"])
+    #expect(restored.workspaceLocation(for: chat)?.monitorIndex == 1)
+  }
+
+  @Test
+  func `Unlisted displays never claim a priority workspace and no match keeps its place`() throws {
+    let chat = WorkspaceID(rawValue: "chat")
+    let config = Config(workspaces: WorkspacesConfig(
+      names: ["dev", "chat"], monitorIDs: ["chat": ["small-a", "small-b"]]))
+    let laptop = mid(1), deskA = mid(2), unlisted = mid(3)
+    var state = RuntimeState(config: config)
+    state.retainMonitors([laptop], stableIDs: [laptop: "builtin"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+    let initial = try #require(state.workspaceLocation(for: chat))
+    #expect(state.monitors[0].workspaces[initial.workspaceIndex].affinity == nil)
+
+    state.retainMonitors([laptop, unlisted], stableIDs: [laptop: "builtin", unlisted: "other"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+
+    state.retainMonitors(
+      [laptop, unlisted, deskA],
+      stableIDs: [laptop: "builtin", unlisted: "other", deskA: "small-a"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 2)
+
+    state.retainMonitors([laptop, unlisted], stableIDs: [laptop: "builtin", unlisted: "other"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+  }
+
+  @Test
+  func `Explicit move overrides display priority list until configuration changes`() throws {
+    let chat = WorkspaceID(rawValue: "chat")
+    var config = Config(workspaces: WorkspacesConfig(
+      names: ["dev", "chat"],
+      monitorIDs: ["chat": ["small-a", "small-b", "builtin"]]
+    ))
+    let laptop = mid(1), deskA = mid(2), deskB = mid(3)
+    let stableIDs = [laptop: "builtin", deskA: "small-a", deskB: "small-b"]
+    var state = RuntimeState(config: config)
+    state.retainMonitors([laptop, deskA], stableIDs: [laptop: "builtin", deskA: "small-a"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 1)
+    state.monitors[1].activeWorkspace = chat
+    let frames = [
+      laptop: Rect(x: 0, y: 0, width: 1_000, height: 700),
+      deskA: Rect(x: 1_000, y: 0, width: 1_000, height: 700),
+    ]
+    try reduce(
+      .moveWorkspaceToMonitor(.left), on: deskA, state: &state,
+      monitorFrames: frames, viewports: frames)
+
+    state.retainMonitors([laptop, deskA, deskB], stableIDs: stableIDs)
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+
+    state = RuntimeState(config: config, topology: state.topology)
+    state.retainMonitors([laptop, deskA, deskB], stableIDs: stableIDs)
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 0)
+
+    config.workspaces.monitorIDs["chat"] = ["small-b", "builtin"]
+    state.applyConfiguration(config)
+    let target = try #require(state.monitors.firstIndex { $0.id == deskB })
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == target)
+  }
+
+  @Test
+  func `Priority moves scale columns and move windows to the target display`() throws {
+    let chat = WorkspaceID(rawValue: "chat")
+    let config = Config(workspaces: WorkspacesConfig(
+      names: ["dev", "chat"], monitorIDs: ["chat": ["small-a", "small-b"]]))
+    let laptop = mid(1), deskA = mid(2), deskB = mid(3)
+    let pVP = Rect(x: 0, y: 0, width: 1_000, height: 700)
+    let aVP = Rect(x: 1_000, y: 0, width: 2_000, height: 1_000)
+    let bVP = Rect(x: 1_000, y: 0, width: 1_500, height: 800)
+    var state = RuntimeState(config: config)
+    state.retainMonitors(
+      [laptop], nextViewports: [laptop: pVP], stableIDs: [laptop: "builtin"])
+    state.retainMonitors(
+      [laptop, deskA, deskB],
+      previousViewports: [laptop: pVP],
+      nextViewports: [laptop: pVP, deskA: aVP, deskB: bVP],
+      stableIDs: [laptop: "builtin", deskA: "small-a", deskB: "small-b"])
+    #expect(state.workspaceLocation(for: chat)?.monitorIndex == 1)
+    let chatIndex = try #require(state.monitors[1].workspaces.firstIndex { $0.id == chat })
+    state.monitors[1].workspaces[chatIndex].columns = [
+      Column(window: wid(10), width: .pixels(420)),
+      Column(window: wid(11), width: .pixels(620)),
+    ]
+    for id: UInt64 in [10, 11] { state.windows[wid(id)] = testWindow(id, monitorID: deskA) }
+
+    state.retainMonitors(
+      [laptop, deskB],
+      previousViewports: [laptop: pVP, deskA: aVP, deskB: bVP],
+      nextViewports: [laptop: pVP, deskB: bVP],
+      stableIDs: [laptop: "builtin", deskB: "small-b"])
+    let moved = try #require(state.workspaceLocation(for: chat))
+    #expect(state.monitors[moved.monitorIndex].id == deskB)
+    let columns = state.monitors[moved.monitorIndex].workspaces[moved.workspaceIndex].columns
+    #expect(columns.map(\.width) == [.pixels(315), .pixels(465)])
+    #expect(state.windows[wid(10)]?.monitorID == deskB && state.windows[wid(11)]?.monitorID == deskB)
+  }
+
+  @Test
+  func `Legacy topology display IDs decode as single-entry priority lists`() throws {
+    let chat = WorkspaceID(rawValue: "chat")
+    let config = Config(workspaces: WorkspacesConfig(
+      names: ["dev", "chat"], monitorIDs: ["chat": ["display-c"]]))
+    var state = makeSingleMonitorState(primary, config: config)
+    state.retainMonitors([primary], stableIDs: [primary: "display-c"])
+    let data = try JSONEncoder().encode(state.topology)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object["workspaceMonitorIDs"] = ["chat", "display-c"]
+    let legacy = try JSONDecoder().decode(
+      WorkspaceTopology.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(legacy.workspaceMonitorIDs?[chat] == ["display-c"])
   }
 
   @Test

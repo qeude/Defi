@@ -117,27 +117,7 @@ struct WorkspaceSettingsView: View {
       WorkspaceIconPicker(name: name, model: model)
       WorkspaceNameEditor(name: name, model: model)
         .frame(maxWidth: .infinity, alignment: .leading)
-      Picker(
-        "Display",
-        selection: Binding(
-          get: { model.workspaceMonitorSelection(name) },
-          set: { model.setWorkspaceMonitor(name, identifier: $0) }
-        )
-      ) {
-        Text("Automatic").tag("")
-        ForEach(model.displays) { display in Text(display.label).tag(display.id) }
-        ForEach(1...max(8, model.displays.count), id: \.self) { position in
-          Text("Display position \(position)").tag("legacy-position:\(position)")
-        }
-        if let offline = model.disconnectedMonitorOption(for: name) {
-          Text(offline.label).tag(offline.id)
-        }
-        let legacy = model.workspaceMonitorSelection(name)
-        if let position = model.workspaceMonitorPosition(name), position > max(8, model.displays.count) {
-          Text("Display position \(position)").tag(legacy)
-        }
-      }
-      .labelsHidden()
+      WorkspaceDisplaysButton(name: name, model: model)
       if model.workspaceMonitorPosition(name) != nil {
         WorkspacePositionField(name: name, model: model)
       }
@@ -295,6 +275,203 @@ struct WorkspaceNameEditor: View {
     model.dismissMessage()
     model.renameWorkspace(name, to: draft)
     if model.message == nil { isEditing = false }
+  }
+}
+
+@MainActor
+struct WorkspaceDisplaysButton: View {
+  let name: String
+  let model: DefiSettingsModel
+  @State private var isPresented = false
+
+  private var fallbackCount: Int { max(model.workspaceMonitorIDs(name).count - 1, 0) }
+
+  var body: some View {
+    let summary = model.workspaceDisplaySummary(name)
+    Button {
+      isPresented = true
+    } label: {
+      HStack(spacing: 4) {
+        Text(summary).lineLimit(1)
+        if fallbackCount > 0 {
+          Text("+\(fallbackCount)").foregroundStyle(.secondary).monospacedDigit()
+        }
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .buttonStyle(.bordered)
+    .help(model.workspaceMonitorIDs(name).map(model.workspaceDisplayLabel).joined(separator: ", then "))
+    .accessibilityLabel("Display for \(name)")
+    .accessibilityValue(fallbackCount > 0 ? "\(summary), \(fallbackCount) fallback displays" : summary)
+    .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+      WorkspaceDisplayPriorityEditor(name: name, model: model)
+    }
+  }
+}
+
+@MainActor
+struct WorkspaceDisplayPriorityEditor: View {
+  let name: String
+  let model: DefiSettingsModel
+  @State private var selection: String?
+
+  private static let positionTag = "position"
+  private var identifiers: [String] { model.workspaceMonitorIDs(name) }
+  private var position: Int? { model.workspaceMonitorPosition(name) }
+  private var addableDisplays: [SettingsDisplayOption] {
+    model.displays.filter { !identifiers.contains($0.id) }
+  }
+
+  private var caption: String {
+    if position != nil { return "Display positions change when displays are rearranged. Add a display instead to follow it." }
+    if identifiers.isEmpty { return "With no display listed, the workspace opens on the primary display." }
+    return "The workspace goes to the first connected display in this list. Drag to reorder."
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Displays for “\(name)”").font(.headline)
+      Text(caption)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      VStack(spacing: 0) {
+        List(selection: $selection) {
+          if let position {
+            row(
+              index: nil, symbol: "number", title: "Display position \(position)",
+              subtitle: "Matches whichever display has this position", highlighted: true
+            )
+            .tag(Self.positionTag)
+          }
+          ForEach(Array(identifiers.enumerated()), id: \.element) { index, identifier in
+            displayRow(index: index, identifier: identifier).tag(identifier)
+          }
+          .onMove { model.moveWorkspaceDisplays(name, fromOffsets: $0, toOffset: $1) }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .onDeleteCommand(perform: removeSelection)
+        .overlay {
+          if identifiers.isEmpty, position == nil {
+            Text("Automatic").foregroundStyle(.secondary)
+          }
+        }
+        Divider()
+        HStack(spacing: 0) {
+          addMenu
+          Divider().frame(height: 14)
+          Button(action: removeSelection) {
+            Image(systemName: "minus").frame(width: 24, height: 20)
+          }
+          .buttonStyle(.borderless)
+          .disabled(selection == nil)
+          .accessibilityLabel("Remove display")
+          .help("Remove the selected display")
+          Spacer()
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 24)
+      }
+      .frame(height: 160)
+      .background(.background)
+      .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator))
+    }
+    .padding(16)
+    .frame(width: 360)
+  }
+
+  private func displayRow(index: Int, identifier: String) -> some View {
+    let connected = model.isDisplayConnected(identifier)
+    let active = model.workspaceActiveDisplayID(name) == identifier
+    let subtitle: String
+    if active {
+      subtitle = "In use"
+    } else if connected {
+      subtitle = "Connected · fallback"
+    } else {
+      subtitle = "Not connected · \(identifier.prefix(8).uppercased())"
+    }
+    return row(
+      index: index, symbol: "display",
+      title: connected ? model.workspaceDisplayLabel(identifier) : "Disconnected display",
+      subtitle: subtitle, highlighted: active
+    )
+    .accessibilityAction(named: "Move earlier") {
+      model.moveWorkspaceDisplays(name, fromOffsets: [index], toOffset: index - 1)
+    }
+    .accessibilityAction(named: "Move later") {
+      model.moveWorkspaceDisplays(name, fromOffsets: [index], toOffset: index + 2)
+    }
+  }
+
+  private func row(index: Int?, symbol: String, title: String, subtitle: String, highlighted: Bool)
+    -> some View
+  {
+    HStack(spacing: 8) {
+      Image(systemName: "line.3.horizontal")
+        .foregroundStyle(.tertiary)
+        .opacity(index == nil ? 0 : 1)
+        .help("Drag to reorder")
+        .accessibilityHidden(true)
+      Text(index.map { "\($0 + 1)" } ?? "")
+        .font(.callout)
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .frame(width: 12, alignment: .trailing)
+      Image(systemName: symbol)
+        .foregroundStyle(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .frame(width: 20)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(title).lineLimit(1).truncationMode(.middle)
+        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }
+    .padding(.vertical, 2)
+    .accessibilityElement(children: .combine)
+  }
+
+  private var addMenu: some View {
+    Menu {
+      if addableDisplays.isEmpty {
+        Text("Every connected display is listed")
+      }
+      ForEach(addableDisplays) { display in
+        Button(display.label) {
+          model.addWorkspaceDisplay(name, identifier: display.id)
+          selection = display.id
+        }
+      }
+      Divider()
+      Menu("Display Position") {
+        ForEach(1...max(8, model.displays.count), id: \.self) { position in
+          Button("Position \(position)") {
+            model.setWorkspaceMonitorPosition(name, position: position)
+            selection = Self.positionTag
+          }
+        }
+      }
+    } label: {
+      Image(systemName: "plus").frame(width: 24, height: 20)
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .accessibilityLabel("Add display")
+    .help("Add a display")
+  }
+
+  private func removeSelection() {
+    guard let selection else { return }
+    if selection == Self.positionTag {
+      model.setWorkspaceMonitorPosition(name, position: nil)
+    } else {
+      model.removeWorkspaceDisplay(name, identifier: selection)
+    }
+    self.selection = nil
   }
 }
 

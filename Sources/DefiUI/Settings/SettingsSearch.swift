@@ -187,7 +187,7 @@ enum SettingsWorkspaceField: CaseIterable, Sendable {
     switch self {
     case .name: "workspaces.names rename"
     case .icon: "workspaces.icons SF Symbol"
-    case .display: "workspaces.monitor_ids workspaces.monitors monitor affinity"
+    case .display: "workspaces.monitor_ids workspaces.monitors monitor affinity priority fallback"
     case .displayNumber: "workspaces.monitors display position"
     }
   }

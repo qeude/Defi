@@ -476,7 +476,8 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
   public var names: [String]
   public var defaultName: String?
   public var monitors: [String: Int]
-  public var monitorIDs: [String: String]
+  /// Ordered display UUIDs per workspace; the first connected one hosts it.
+  public var monitorIDs: [String: [String]]
   public var showNameOnSwitch: Bool
 
   public init(
@@ -484,7 +485,7 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
     icons: [String: String] = [:],
     defaultName: String? = nil,
     monitors: [String: Int] = [:],
-    monitorIDs: [String: String] = [:],
+    monitorIDs: [String: [String]] = [:],
     showNameOnSwitch: Bool = false
   ) {
     self.showNameOnSwitch = showNameOnSwitch
@@ -511,8 +512,32 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
     names = try values.decode(.names, default: d.names)
     defaultName = try values.decode(.defaultName, default: names.first)
     monitors = try values.decode(.monitors, default: d.monitors)
-    monitorIDs = try values.decode(.monitorIDs, default: d.monitorIDs)
+    if values.contains(.monitorIDs) {
+      monitorIDs = try values.decode([String: StringOrStringList].self, forKey: .monitorIDs)
+        .mapValues(\.values)
+    } else {
+      monitorIDs = d.monitorIDs
+    }
     showNameOnSwitch = try values.decode(.showNameOnSwitch, default: d.showNameOnSwitch)
+  }
+}
+
+private struct StringOrStringList: Decodable {
+  var values: [String]
+
+  init(from decoder: Decoder) throws {
+    if let single = try? decoder.singleValueContainer(),
+      let value = try? single.decode(String.self)
+    {
+      values = [value]
+      return
+    }
+    var values: [String] = []
+    var container = try decoder.unkeyedContainer()
+    while !container.isAtEnd {
+      values.append(try container.decode(String.self))
+    }
+    self.values = values
   }
 }
 

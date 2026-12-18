@@ -556,7 +556,7 @@ public final class DefiSettingsModel {
     var operations: [SettingsTOMLOperation] = [
       .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
       .set(table: "workspaces", key: "names", value: tomlStrings(names)),
-      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlStringMap(ids)),
+      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlMonitorIDMap(ids)),
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
     ]
     if config.workspaces.defaultName == oldName {
@@ -582,24 +582,60 @@ public final class DefiSettingsModel {
     set(table: "workspaces", key: "names", value: tomlStrings(names))
   }
 
-  public func setWorkspaceMonitor(_ name: String, identifier: String) {
+  public func workspaceMonitorIDs(_ name: String) -> [String] {
+    config.workspaces.monitorIDs[name] ?? []
+  }
+
+  public func addWorkspaceDisplay(_ name: String, identifier: String) {
+    guard !identifier.isEmpty else { return }
     var monitorIDs = config.workspaces.monitorIDs
+    var identifiers = monitorIDs[name] ?? []
+    guard !identifiers.contains(identifier) else { return }
     var positions = config.workspaces.monitors
-    if identifier.isEmpty {
-      monitorIDs.removeValue(forKey: name)
-      positions.removeValue(forKey: name)
-    } else if identifier.hasPrefix("legacy-position:"),
-      let position = Int(identifier.dropFirst("legacy-position:".count)), position > 0
-    {
-      positions[name] = position
+    positions.removeValue(forKey: name)
+    identifiers.append(identifier)
+    monitorIDs[name] = identifiers
+    save([
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
+      .set(
+        table: "workspaces", key: "monitors",
+        value: positions.isEmpty ? nil : tomlIntMap(positions)),
+    ])
+  }
+
+  public func removeWorkspaceDisplay(_ name: String, identifier: String) {
+    var monitorIDs = config.workspaces.monitorIDs
+    guard var identifiers = monitorIDs[name],
+      let index = identifiers.firstIndex(of: identifier)
+    else { return }
+    identifiers.remove(at: index)
+    if identifiers.isEmpty {
       monitorIDs.removeValue(forKey: name)
     } else {
-      monitorIDs[name] = identifier
-      positions.removeValue(forKey: name)
+      monitorIDs[name] = identifiers
     }
     save([
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
+    ])
+  }
+
+  public func moveWorkspaceDisplays(_ name: String, fromOffsets source: IndexSet, toOffset destination: Int) {
+    var monitorIDs = config.workspaces.monitorIDs
+    guard let current = monitorIDs[name] else { return }
+    let moved = source.filter(current.indices.contains).map { current[$0] }
+    var identifiers = current.filter { !moved.contains($0) }
+    let insertion = destination - source.filter { $0 < destination }.count
+    identifiers.insert(contentsOf: moved, at: min(max(insertion, 0), identifiers.count))
+    guard identifiers != current else { return }
+    monitorIDs[name] = identifiers
+    save([
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
     ])
   }
 
@@ -614,30 +650,33 @@ public final class DefiSettingsModel {
     }
     save([
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
+      .set(
+        table: "workspaces", key: "monitor_ids",
+        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
     ])
-  }
-
-  public func workspaceMonitorSelection(_ name: String) -> String {
-    if let identifier = config.workspaces.monitorIDs[name] { return identifier }
-    if let position = config.workspaces.monitors[name] { return "legacy-position:\(position)" }
-    return ""
   }
 
   public func workspaceMonitorPosition(_ name: String) -> Int? {
     config.workspaces.monitors[name]
   }
 
-  public func disconnectedMonitorOption(for name: String) -> SettingsDisplayOption? {
-    let selection = workspaceMonitorSelection(name)
-    guard !selection.isEmpty, !selection.hasPrefix("legacy-position:"),
-      !displays.contains(where: { $0.id == selection })
-    else { return nil }
-    return SettingsDisplayOption(
-      id: selection,
-      label: "Disconnected display · \(selection.prefix(8))…",
-      position: 0
-    )
+  public func isDisplayConnected(_ identifier: String) -> Bool {
+    displays.contains { $0.id == identifier }
+  }
+
+  /// The listed display the workspace resolves to now: the first connected one.
+  public func workspaceActiveDisplayID(_ name: String) -> String? {
+    workspaceMonitorIDs(name).first(where: isDisplayConnected)
+  }
+
+  public func workspaceDisplayLabel(_ identifier: String) -> String {
+    displays.first(where: { $0.id == identifier })?.label ?? "Disconnected display"
+  }
+
+  public func workspaceDisplaySummary(_ name: String) -> String {
+    if let position = workspaceMonitorPosition(name) { return "Display position \(position)" }
+    if workspaceMonitorIDs(name).isEmpty { return "Automatic" }
+    return workspaceActiveDisplayID(name).map(workspaceDisplayLabel) ?? "Not connected"
   }
 
   public func addWorkspace(_ rawName: String) {
@@ -671,7 +710,7 @@ public final class DefiSettingsModel {
       .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
       .set(table: "workspaces", key: "names", value: tomlStrings(names)),
       .set(table: "workspaces", key: "default", value: nextDefault.map(tomlString)),
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlStringMap(monitorIDs)),
+      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
       .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
     ]
     for (index, rule) in config.rules.enumerated().reversed() where rule.workspace == name {
@@ -975,6 +1014,15 @@ func tomlStrings(_ values: [String]) -> String {
 
 func tomlStringMap(_ values: [String: String]) -> String {
   "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(tomlString(values[$0]!))" }.joined(separator: ", ")) }"
+}
+
+func tomlMonitorIDMap(_ values: [String: [String]]) -> String {
+  let entries = values.keys.sorted().map { key -> String in
+    let identifiers = values[key]!
+    let rendered = identifiers.count == 1 ? tomlString(identifiers[0]) : tomlStrings(identifiers)
+    return "\(tomlString(key)) = \(rendered)"
+  }
+  return "{ \(entries.joined(separator: ", ")) }"
 }
 
 func tomlIntMap(_ values: [String: Int]) -> String {

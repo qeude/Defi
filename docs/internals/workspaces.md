@@ -23,9 +23,13 @@ when empty. Renaming at runtime is not supported.
 Each workspace has a monitor affinity distinct from its current owner. Display
 loss temporarily migrates affected workspaces, and a confident reconnection
 returns them; explicit monitor moves update affinity, while ambiguous matches
-leave workspaces on the fallback monitor. Defi preserves the full workspace
-topology across daemon restarts within one macOS session, then rebuilds named
-workspaces from configuration for a new session.
+leave workspaces on the fallback monitor. A named workspace with configured
+`monitor_ids` keeps its affinity pending until moved by hand: every topology
+change places it on the first connected listed display, and an explicit move
+sets affinity so that it overrides the list until that configuration changes.
+Defi preserves the full workspace topology across daemon restarts within one
+macOS session, then rebuilds named workspaces from configuration for a new
+session.
 
 ## Navigation
 
