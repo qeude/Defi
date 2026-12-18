@@ -58,6 +58,8 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
       }
     )
     let hosting = NSHostingView(rootView: root)
+    // The hidden title bar reserves no space above the content.
+    hosting.safeAreaRegions = []
     let size = hosting.fittingSize
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size),
