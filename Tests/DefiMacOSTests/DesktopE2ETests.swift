@@ -1469,6 +1469,54 @@ final class DesktopE2ETests: XCTestCase {
     }
   }
 
+  func testTwoDisplayParksBesideADisplayCenteredUnderAWiderOne() throws {
+    let platform = try preflight()
+    try requireTwoDisplays()
+    let initialFrames = DisplayArrangementController.currentFrames()
+    let primary = MonitorID(rawValue: UInt64(CGMainDisplayID()))
+    defer {
+      XCTAssertEqual(DisplayArrangementController.apply(initialFrames), .success)
+      XCTAssertTrue(pumpRunLoop(until: { DisplayArrangementController.currentFrames() == initialFrames }, timeout: 2))
+    }
+    let main = try XCTUnwrap(initialFrames[primary])
+    let (otherID, other) = try XCTUnwrap(initialFrames.first { $0.key != primary })
+    guard main.width != other.width else {
+      try notRun(lane: "two-display", reason: "requires two displays of different widths")
+    }
+    // The main display stays at the origin; the narrower display sits centered under the wider one.
+    var desk = [primary: Rect(x: 0, y: 0, width: main.width, height: main.height)]
+    desk[otherID] = main.width > other.width
+      ? Rect(x: (main.width - other.width) / 2, y: main.height, width: other.width, height: other.height)
+      : Rect(x: (main.width - other.width) / 2, y: -other.height, width: other.width, height: other.height)
+    XCTAssertEqual(DisplayArrangementController.apply(desk), .success)
+    XCTAssertTrue(pumpRunLoop(until: { DisplayArrangementController.currentFrames() == desk && self.displaysSettled() }, timeout: 2))
+    onNavigation { platform.invalidateFrameStateForDisplayChange() }
+    let fixtures = try openFixtures(platform)
+    defer { closeFixtures(fixtures) }
+    let id = fixtures.tiledWindowID
+    let element = try XCTUnwrap(platform.elements[id])
+    let monitors = platform.discoverMonitors()
+    let lower = try XCTUnwrap(monitors.max { $0.physicalFrame.y < $1.physicalFrame.y })
+    let upper = try XCTUnwrap(monitors.first { $0.id != lower.id })
+    let shown = Rect(x: lower.frame.x + 1, y: lower.frame.y,
+      width: min(lower.frame.width / 2, 600), height: min(lower.frame.height, 400))
+    onNavigation { platform.apply([FrameAssignment(windowID: id, frame: shown)], source: "test-centered-display") }
+    XCTAssertTrue(settleFrames(platform))
+    let target = parkedFrame(shown, display: lower.physicalFrame, visibleFrame: lower.frame,
+      otherDisplays: [upper.physicalFrame])
+    XCTAssertEqual(target.x, lower.physicalFrame.x - shown.width + parkedSliverWidth,
+      "The near side edge lies under the wider display's width but below its rows, so it stays free")
+    onNavigation { platform.apply([FrameAssignment(windowID: id, frame: target)], hiddenWindowIDs: [id]) }
+    XCTAssertTrue(settleFrames(platform))
+    var actual: Rect?
+    XCTAssertTrue(pumpRunLoop(until: {
+      actual = platform.frame(of: element)
+      return actual.map { abs($0.x - target.x) <= 2 && holdsParkedY($0.y, target.y) } == true
+    }, timeout: 1), "macOS must leave the window beside the lower display: target=\(target) actual=\(String(describing: actual))")
+    let overlap = cgRect(try XCTUnwrap(actual)).intersection(cgRect(upper.physicalFrame))
+    XCTAssertTrue(overlap.isNull || overlap.isEmpty, "Parking leaked into the upper display: \(overlap)")
+  }
+
   func testTwoDisplayStaircaseKeepsPartialColumnsAndRoutesPointer() throws {
     let platform = try preflight()
     try requireTwoDisplays()
