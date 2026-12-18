@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   validate:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -52,7 +52,7 @@ jobs:
 
   release:
     needs: validate
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     environment: release
     permissions:
