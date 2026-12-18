@@ -1,3 +1,4 @@
+import Foundation
 import DefiConfig
 import DefiCore
 import DefiModel
@@ -154,15 +155,34 @@ struct MonitorLayoutOverrideTests {
   }
 
   @Test
-  func `A restart keeps column widths and restores the override once displays report`() {
+  func `A restart keeps column widths and each display's override`() throws {
     let config = config()
     var state = state(config)
     open(1, on: wideID, config: config, state: &state)
-    var restarted = RuntimeState(config: config, topology: state.topology)
-    #expect(restarted.layout(on: wideID).defaultColumnWidth == 0.80)
-    restarted.retainMonitors([laptopID, wideID], names: [wideID: "DELL U3818DW"])
-    #expect(width(of: 1, in: restarted) == .fraction(0.4))
+    let saved = try JSONDecoder().decode(WorkspaceTopology.self, from: JSONEncoder().encode(state.topology))
+    var restarted = RuntimeState(config: config, topology: saved)
     #expect(restarted.layout(on: wideID) == state.layout(on: wideID))
+    // The wide display was unplugged while the daemon was stopped.
+    restarted.retainMonitors([laptopID])
+    #expect(width(of: 1, in: restarted) == .fraction(0.8))
+    restarted.retainMonitors([laptopID, wideID])
+    #expect(width(of: 1, in: restarted) == .fraction(0.4))
+  }
+
+  @Test
+  func `A narrow point width comes back at its own width`() throws {
+    let config = config()
+    var state = state(config)
+    open(1, on: wideID, config: config, state: &state)
+    let location = try #require(state.location(containing: WindowID(rawValue: 1)))
+    let monitorIndex = try #require(state.monitors.firstIndex { $0.id == location.monitorID })
+    let workspaceIndex = try #require(
+      state.monitors[monitorIndex].workspaces.firstIndex { $0.id == location.workspaceID })
+    state.monitors[monitorIndex].workspaces[workspaceIndex].columns[0].width = .pixels(180)
+    try reduce(.moveColumnToMonitor(.left), on: wideID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .pixels(120))
+    try reduce(.moveColumnToMonitor(.right), on: laptopID, state: &state, monitorFrames: frames, viewports: frames)
+    #expect(width(of: 1, in: state) == .pixels(180))
   }
 
   @Test

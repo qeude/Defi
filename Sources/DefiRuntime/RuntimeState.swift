@@ -15,6 +15,7 @@ public struct DisconnectedMonitor: Equatable, Codable, Sendable {
 public struct WorkspaceTopology: Equatable, Codable, Sendable {
   // Optional so snapshots written before stable display identities remain readable.
   public var monitorStableIDs: [MonitorID: String]?
+  public var monitorNames: [MonitorID: String]?
   public var workspaceMonitorIDs: [WorkspaceID: [String]]?
   public var workspaceMonitorPositions: [WorkspaceID: Int]?
   public var monitors: [Monitor]
@@ -40,6 +41,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case monitorStableIDs
+    case monitorNames
     case workspaceMonitorIDs
     case workspaceMonitorPositions
     case monitors
@@ -63,6 +65,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     monitorStableIDs = try values.decodeIfPresent(
       [MonitorID: String].self, forKey: .monitorStableIDs)
+    monitorNames = try values.decodeIfPresent([MonitorID: String].self, forKey: .monitorNames)
     workspaceMonitorIDs = try values.decodeIfPresent(
       [WorkspaceID: StringOrStringList].self, forKey: .workspaceMonitorIDs
     )?.mapValues(\.values)
@@ -99,6 +102,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
 
   public init(state: RuntimeState) {
     monitorStableIDs = state.monitorStableIDs
+    monitorNames = state.monitorNames
     workspaceMonitorIDs = state.workspaceMonitorIDs
     workspaceMonitorPositions = state.workspaceMonitorPositions
     monitors = state.monitors
@@ -204,6 +208,7 @@ public struct RuntimeState: Equatable, Sendable {
     self.init(config: config)
     guard let topology else { return }
     monitorStableIDs = topology.monitorStableIDs ?? [:]
+    monitorNames = topology.monitorNames ?? [:]
     monitors = topology.monitors
     windows = topology.windows
     nextOrdinaryWorkspaceNumber = topology.nextOrdinaryWorkspaceNumber
@@ -1062,20 +1067,33 @@ struct DisplayWidthScale {
   var defaultWidth: Double
 
   func apply(to column: inout Column) {
-    if let viewport { scalePixelWidths(in: &column, by: viewport) }
-    guard defaultWidth.isFinite, defaultWidth > 0, abs(defaultWidth - 1) >= 0.001 else { return }
-    // A maximized column stays maximized and scales the width it returns to.
     if var previous = column.preMaximizedWidth {
-      scaleToDefaultWidth(&previous, by: defaultWidth)
+      scale(&previous)
       column.preMaximizedWidth = previous
-    } else {
-      scaleToDefaultWidth(&column.width, by: defaultWidth)
+      // A maximized column stays maximized and scales the width it returns to.
+      if case .fraction = column.width { return }
     }
+    scale(&column.width)
   }
 
   func apply(to workspace: inout Workspace) {
     for columnIndex in workspace.columns.indices {
       apply(to: &workspace.columns[columnIndex])
+    }
+  }
+
+  private func scale(_ width: inout ColumnWidth) {
+    let ratio = defaultWidth.isFinite && defaultWidth > 0 ? defaultWidth : 1
+    switch width {
+    case .fraction(let fraction):
+      guard abs(ratio - 1) >= 0.001 else { return }
+      // Rounded so a round trip lands back on the presets `cycle-width` matches exactly.
+      width = .fraction(min((fraction * ratio * 1e6).rounded() / 1e6, 1))
+    case .pixels(let pixels):
+      // Both factors before the floor, so a narrow column comes back at its own width.
+      let factor = ratio * (viewport.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1)
+      guard abs(factor - 1) >= 0.001 else { return }
+      width = .pixels(max(pixels * factor, minimumPixelColumnWidth))
     }
   }
 }
@@ -1087,16 +1105,6 @@ extension RuntimeState {
     DisplayWidthScale(
       viewport: sourceViewport.flatMap { source in targetViewport.map { $0.width / max(source.width, 1) } },
       defaultWidth: layout(on: target).defaultColumnWidth / layout(on: source).defaultColumnWidth)
-  }
-}
-
-private func scaleToDefaultWidth(_ width: inout ColumnWidth, by ratio: Double) {
-  switch width {
-  case .fraction(let fraction):
-    // Rounded so a round trip lands back on the presets `cycle-width` matches exactly.
-    width = .fraction(min((fraction * ratio * 1e6).rounded() / 1e6, 1))
-  case .pixels(let pixels):
-    width = .pixels(max(pixels * ratio, minimumPixelColumnWidth))
   }
 }
 
