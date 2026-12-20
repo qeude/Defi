@@ -188,6 +188,14 @@ func nativeFullscreenReturnTarget(
   return candidates.min { $0.rawValue < $1.rawValue }
 }
 
+/// Focusing a window leaves a fullscreen Space; after a switch to a workspace with none to focus,
+/// the display showing one must leave it by itself.
+func leavesNativeFullscreenSpace(
+  on monitorID: MonitorID, focusesWindow: Bool, shownWindowIDs: Set<WindowID>, state: RuntimeState
+) -> Bool {
+  !focusesWindow && shownWindowIDs.contains { state.monitorID(containing: $0) == monitorID }
+}
+
 /// Focusing a given window switches workspaces only when the window's workspace is inactive;
 /// otherwise it scrolls like any focus command.
 func commandActivatesWorkspace(_ command: Command, state: RuntimeState) -> Bool {
@@ -802,6 +810,12 @@ extension Daemon {
       }
       invalidateSubmittedWorkspaceFocus()
       focus.queueWorkspace(workspaceFocusRequest)
+      if switchesWorkspace, let resultMonitorID {
+        platform.leaveNativeFullscreenSpace(on: resultMonitorID, leave: leavesNativeFullscreenSpace(
+          on: resultMonitorID, focusesWindow: workspaceFocusRequest != nil,
+          shownWindowIDs: platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs),
+          state: state))
+      }
       if switchesWorkspace || !dispatchedAnimation {
         let focusWindowIDAfterCommit = workspaceFocusRequest?.requestedWindowID
         let focusCompletionAfterCommit: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?

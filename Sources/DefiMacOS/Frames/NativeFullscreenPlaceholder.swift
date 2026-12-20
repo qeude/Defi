@@ -112,6 +112,37 @@ final class NativeFullscreenPlaceholderManager {
   }
   private var retryScheduled = false
 
+  /// Leaves the fullscreen Space on this display for its desktop when nothing there takes focus,
+  /// such as an empty workspace. Defi activates first, or the switch reactivates the desktop's last app.
+  func leaveFullscreenSpace(on monitorID: MonitorID) {
+    let request = cancelLeavingFullscreenSpace(on: monitorID)
+    leaveFullscreenSpace(on: monitorID, request: request, requestedAt: ProcessInfo.processInfo.systemUptime)
+  }
+
+  /// A newer workspace switch on the display overrides a leave still waiting for Defi to activate.
+  @discardableResult
+  func cancelLeavingFullscreenSpace(on monitorID: MonitorID) -> Int {
+    leaveRequests[monitorID, default: 0] &+= 1
+    return leaveRequests[monitorID]!
+  }
+  private var leaveRequests: [MonitorID: Int] = [:]
+
+  private func leaveFullscreenSpace(on monitorID: MonitorID, request: Int, requestedAt: TimeInterval) {
+    guard request == leaveRequests[monitorID], let anchor = anchors[monitorID],
+      ProcessInfo.processInfo.systemUptime - requestedAt < 2,
+      !monitorsShowingFullscreenSpace(fullscreenWindows).isDisjoint(with: [monitorID])
+    else { return }
+    guard NSApplication.shared.isActive else {
+      AXUIElementSetAttributeValue(
+        AXUIElementCreateApplication(getpid()), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        MainActor.assumeIsolated { self?.leaveFullscreenSpace(on: monitorID, request: request, requestedAt: requestedAt) }
+      }
+      return
+    }
+    anchor.makeKeyAndOrderFront(nil)
+  }
+
   /// Monitors that may be showing a fullscreen Space now. Mid-switch, the desktop anchor still
   /// reads as on the active Space while the fullscreen window is already on screen, and the
   /// reverse on the way back: either one means a panel ordered now could land there.
