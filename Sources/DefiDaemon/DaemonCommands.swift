@@ -190,13 +190,10 @@ func nativeFullscreenReturnTarget(
 
 /// Focusing a window leaves a fullscreen Space; after a switch to a workspace with none to focus,
 /// the display showing one must leave it by itself.
-func nativeFullscreenSpaceToLeave(
-  on monitorID: MonitorID?, focusesWindow: Bool, shownWindowIDs: Set<WindowID>, state: RuntimeState
-) -> MonitorID? {
-  guard !focusesWindow, let monitorID,
-    shownWindowIDs.contains(where: { state.monitorID(containing: $0) == monitorID })
-  else { return nil }
-  return monitorID
+func leavesNativeFullscreenSpace(
+  on monitorID: MonitorID, focusesWindow: Bool, shownWindowIDs: Set<WindowID>, state: RuntimeState
+) -> Bool {
+  !focusesWindow && shownWindowIDs.contains { state.monitorID(containing: $0) == monitorID }
 }
 
 /// Focusing a given window switches workspaces only when the window's workspace is inactive;
@@ -813,8 +810,8 @@ extension Daemon {
       }
       invalidateSubmittedWorkspaceFocus()
       focus.queueWorkspace(workspaceFocusRequest)
-      if switchesWorkspace {
-        platform.leaveNativeFullscreenSpace(on: nativeFullscreenSpaceToLeave(
+      if switchesWorkspace, let resultMonitorID {
+        platform.leaveNativeFullscreenSpace(on: resultMonitorID, leave: leavesNativeFullscreenSpace(
           on: resultMonitorID, focusesWindow: workspaceFocusRequest != nil,
           shownWindowIDs: platform.activeNativeFullscreenWindowIDs.subtracting(platform.returnedNativeFullscreenWindowIDs),
           state: state))

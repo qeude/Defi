@@ -67,14 +67,13 @@ struct DaemonCommandPolicyTests {
       Monitor(id: side, workspaces: [Workspace(id: WorkspaceID(rawValue: "side"), columns: [])],
         activeWorkspace: WorkspaceID(rawValue: "side")),
     ]
-    func leave(_ monitorID: MonitorID?, focusesWindow: Bool = false, shown: Set<WindowID> = [fullscreen]) -> MonitorID? {
-      nativeFullscreenSpaceToLeave(on: monitorID, focusesWindow: focusesWindow, shownWindowIDs: shown, state: state)
+    func leaves(_ monitorID: MonitorID, focusesWindow: Bool = false, shown: Set<WindowID> = [fullscreen]) -> Bool {
+      leavesNativeFullscreenSpace(on: monitorID, focusesWindow: focusesWindow, shownWindowIDs: shown, state: state)
     }
-    #expect(leave(main) == main)
-    #expect(leave(main, focusesWindow: true) == nil, "Focusing a window already leaves the Space")
-    #expect(leave(main, shown: []) == nil, "The desktop already shows")
-    #expect(leave(side) == nil, "Another display's fullscreen Space stays")
-    #expect(leave(nil) == nil)
+    #expect(leaves(main))
+    #expect(!leaves(main, focusesWindow: true), "Focusing a window already leaves the Space")
+    #expect(!leaves(main, shown: []), "The desktop already shows")
+    #expect(!leaves(side), "Another display's fullscreen Space stays")
   }
 
   @Test func onlyACenteringChangeUsesTheScrollAnimation() {

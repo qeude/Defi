@@ -115,16 +115,20 @@ final class NativeFullscreenPlaceholderManager {
   /// Leaves the fullscreen Space on this display for its desktop when nothing there takes focus,
   /// such as an empty workspace. Defi activates first, or the switch reactivates the desktop's last app.
   func leaveFullscreenSpace(on monitorID: MonitorID) {
-    leaveRequest &+= 1
-    leaveFullscreenSpace(on: monitorID, request: leaveRequest, requestedAt: ProcessInfo.processInfo.systemUptime)
+    let request = cancelLeavingFullscreenSpace(on: monitorID)
+    leaveFullscreenSpace(on: monitorID, request: request, requestedAt: ProcessInfo.processInfo.systemUptime)
   }
 
-  /// A newer workspace switch overrides a leave still waiting for Defi to activate.
-  func cancelLeavingFullscreenSpace() { leaveRequest &+= 1 }
-  private var leaveRequest = 0
+  /// A newer workspace switch on the display overrides a leave still waiting for Defi to activate.
+  @discardableResult
+  func cancelLeavingFullscreenSpace(on monitorID: MonitorID) -> Int {
+    leaveRequests[monitorID, default: 0] &+= 1
+    return leaveRequests[monitorID]!
+  }
+  private var leaveRequests: [MonitorID: Int] = [:]
 
   private func leaveFullscreenSpace(on monitorID: MonitorID, request: Int, requestedAt: TimeInterval) {
-    guard request == leaveRequest, let anchor = anchors[monitorID],
+    guard request == leaveRequests[monitorID], let anchor = anchors[monitorID],
       ProcessInfo.processInfo.systemUptime - requestedAt < 2,
       !monitorsShowingFullscreenSpace(fullscreenWindows).isDisjoint(with: [monitorID])
     else { return }
