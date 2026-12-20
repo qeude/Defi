@@ -647,6 +647,11 @@ final class RibbonProxyPresenter {
       card.contents = picture.contents
       card.contentsGravity = .resize
       card.frame = frame
+      if picture.needsCornerClip {
+        card.cornerRadius = cornerRadii[id] ?? defaultWindowCornerRadius
+        card.cornerCurve = .continuous
+        card.masksToBounds = true
+      }
       card.zPosition = -10
       card.opacity = 0
       card.transform = CATransform3DMakeScale(0.92, 0.92, 1)

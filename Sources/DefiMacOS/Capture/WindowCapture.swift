@@ -1072,15 +1072,18 @@ final package class WindowCaptureCache {
       }
     }
     // Unmanaged windows may overlap managed ones, so each gets its own call.
-    if let capture = windowCaptureService.direct {
+    if windowCaptureService.canCaptureDirect {
       for still in pendingStills {
         if let picture = store.picture(still.id), !afterLanding || now - picture.capturedAt < 2,
           ribbonProxyPictureMatches(captured: picture.size, native: still.frame) { continue }
         guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: still.id.rawValue) else { continue }
-        let picture = await Task.detached(priority: .utility) {
-          windowPicture(capture([id]), native: still.frame)
+        let result = await Task.detached(priority: .utility) {
+          windowCaptureService.capture(number: id, id: still.id, processID: still.processID,
+            fallbackFrame: still.frame)
         }.value
+        if case .preserved = result { continue }
+        let picture: WindowPicture? = if case .image(let captured) = result { windowPicture(captured) } else { nil }
         ribbonProxyLogger.notice("capture-still id=\(still.id.rawValue) ok=\(picture != nil) expected=\(Int(still.frame.width))x\(Int(still.frame.height))")
         if let picture {
           store.setPicture(picture, for: still, enforcingBudget: false)
