@@ -145,6 +145,7 @@ private final class PerformanceFixtureDelegate: NSObject, NSApplicationDelegate,
     let rows = windows.sorted { $0.key < $1.key }.map { id, window -> [String: Any] in
       let frame = window.frame
       return ["id": id, "windowNumber": window.windowNumber, "key": window.isKeyWindow, "visible": window.tabGroup.map { $0.selectedWindow === window } ?? window.isVisible,
+              "onActiveSpace": window.isOnActiveSpace,
               "frame": [frame.minX, top - frame.maxY, frame.width, frame.height]]
     }
     var value: [String: Any] = ["seq": seq, "pid": getpid(), "at": ProcessInfo.processInfo.systemUptime,

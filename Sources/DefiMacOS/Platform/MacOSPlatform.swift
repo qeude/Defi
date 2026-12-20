@@ -601,9 +601,13 @@ public final class MacOSPlatform {
   public private(set) var nativeFullscreenWindowIDs = Set<WindowID>()
   /// Selecting a fullscreen window stays in the strip; only the next focus of this window switches to its Space.
   public var nativeFullscreenActivationWindowID: WindowID?
-  public private(set) var activeNativeFullscreenWindowIDs = Set<WindowID>()
+  public private(set) var activeNativeFullscreenWindowIDs = Set<WindowID>() { didSet { publishNativeFullscreenSpaceShown() } }
   /// Full-screen windows already back on the desktop Space, before the snapshots report it.
-  public internal(set) var returnedNativeFullscreenWindowIDs = Set<WindowID>()
+  public internal(set) var returnedNativeFullscreenWindowIDs = Set<WindowID>() { didSet { publishNativeFullscreenSpaceShown() } }
+  private func publishNativeFullscreenSpaceShown() {
+    let shown = !activeNativeFullscreenWindowIDs.isSubset(of: returnedNativeFullscreenWindowIDs)
+    nativeFullscreenSpaceShown.withLock { if $0 != shown { $0 = shown } }
+  }
   var nativeFullscreenReturnProbe = (inFlight: false, again: false)
   @MainActor var windowBorderStacking = WindowBorderStacking.inactive(for: nil)
   @MainActor var borderStackingRefreshState = WindowBorderStackingRefreshState()

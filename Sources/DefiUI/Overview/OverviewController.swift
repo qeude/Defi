@@ -1857,8 +1857,9 @@ public final class OverviewController: NSObject {
       syncFilterInputFocusState()
       return
     }
-    if activateApplication && !NSApplication.shared.isActive {
+    if activateApplication && !NSApplication.shared.isActive, !nativeFullscreenSpaceShown.withLock({ $0 }) {
       // macOS routes HID keys and NSTextInputContext (IME) only to the active app's key window.
+      // Over a fullscreen Space, activating would switch to the desktop: the event tap types instead.
       NSApplication.shared.activate()
       AXUIElementSetAttributeValue(
         AXUIElementCreateApplication(getpid()), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
