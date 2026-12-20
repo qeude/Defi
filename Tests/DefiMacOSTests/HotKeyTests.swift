@@ -40,10 +40,11 @@ private func makeInputMonitor(
   overviewTextInputFocused: @escaping @Sendable () -> Bool = { false },
   keyboardCaptured: @escaping @Sendable () -> Bool = { false },
   secureInputEnabled: @escaping @Sendable () -> Bool = { false },
+  pointer: PointerMotionTracker = PointerMotionTracker(),
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
-    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: pointer,
     displayPointerRouter: router, tracksPointerWindowTransitions: tracksPointer,
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
@@ -237,10 +238,11 @@ struct OverviewHotKeyTests {
   func secureInputHandsBoundKeysFromTheTapToCarbon(secure: Bool) throws {
     let key = try Key(accelerator: "ctrl-alt-right", aliases: [:]), invocations = HotKeyInvocationRecorder()
     let sheet = Mutex<[CheatsheetInput]>([]), actions = Mutex<[OverviewKeyAction]>([]), tracker = UserInputTracker()
+    let pointer = PointerMotionTracker()
     let context = makeInputMonitor(bindings: [key: "focus-column right"], tracker: tracker,
       deliverCheatsheet: { input in sheet.withLock { $0.append(input) } },
       deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } },
-      secureInputEnabled: { secure }, registered: true)
+      secureInputEnabled: { secure }, pointer: pointer, registered: true)
     // Carbon reports every registered press; exactly one path runs it.
     _ = context.handle(type: .keyDown, event: try keyEvent(key.code, flags: [.maskControl, .maskAlternate], timestamp: 1))
     context.handleCarbonHotKey(key)
@@ -257,6 +259,13 @@ struct OverviewHotKeyTests {
     context.handleCarbonHotKey(key)
     #expect(actions.withLock { $0 }.count == (secure ? 1 : 0) && context.capturedKeyCount == (secure ? 3 : 1))
     #expect((tracker.latestEventTimestamp > before) == secure)
+    // An open switcher takes the arrow, after pointer motion newer than any key.
+    context.setOverviewModeEnabled(false)
+    context.setRecentWindowsOpen(true)
+    pointer.record(timestamp: 9)
+    context.handleCarbonHotKey(key)
+    #expect(invocations.commands.last == (secure ? "recent-windows next" : "focus-column right"))
+    #expect(invocations.timestamps.last == (secure ? TimeInterval(9).nextUp : 1))
   }
 
   @Test

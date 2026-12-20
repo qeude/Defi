@@ -768,12 +768,19 @@ final class InputMonitor: @unchecked Sendable {
   func handleCarbonHotKey(_ key: Key) {
     guard secureInputEnabled() else { return }
     // Newer than any input the tap recorded, on its clock, as a press seen there would be.
-    let timestamp = userInputTracker.latestEventTimestamp.nextUp
-    let (overviewModeEnabled, bindings, closeWindowKeyCode) = lock.withLock {
-      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close)
+    let timestamp = max(userInputTracker.latestEventTimestamp, pointerMotionTracker.latestTimestamp).nextUp
+    let (overviewModeEnabled, bindings, closeWindowKeyCode, recentWindowsOpen) = lock.withLock {
+      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close, self.recentWindowsOpen)
+    }
+    let typing = key.modifierBits & CGEventFlags.maskCommand.rawValue == 0
+    // As the tap's intercept path steps an open switcher with the arrows, ahead of their bindings.
+    if recentWindowsOpen, key.code == 123 || key.code == 124 {
+      capturedModifierReleaseState.reset()
+      userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
+      deliver(HotKeyInvocation(command: "recent-windows \(key.code == 123 ? "previous" : "next")", timestamp: timestamp))
+      return
     }
     deliverCheatsheet(.keyDown(modifiersHeld: true))
-    let typing = key.modifierBits & CGEventFlags.maskCommand.rawValue == 0
     // As the tap's intercept path does for an Overview key.
     if overviewModeEnabled,
       let action = overviewKeyAction(keyCode: key.code, modifierBits: key.modifierBits,
