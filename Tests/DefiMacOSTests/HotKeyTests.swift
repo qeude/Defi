@@ -19,6 +19,10 @@ private final class HotKeyInvocationRecorder: Sendable {
   var commands: [String] {
     invocations.withLock { $0.map(\.command) }
   }
+
+  var timestamps: [TimeInterval] {
+    invocations.withLock { $0.map(\.timestamp) }
+  }
 }
 
 private func makeInputMonitor(
@@ -35,15 +39,19 @@ private func makeInputMonitor(
   textInputFocused: @escaping @Sendable () -> Bool = { false },
   overviewTextInputFocused: @escaping @Sendable () -> Bool = { false },
   keyboardCaptured: @escaping @Sendable () -> Bool = { false },
+  secureInputEnabled: @escaping @Sendable () -> Bool = { false },
+  pointer: PointerMotionTracker = PointerMotionTracker(),
+  uptime: @escaping @Sendable () -> TimeInterval = { 0 },
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
-    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: pointer,
     displayPointerRouter: router, tracksPointerWindowTransitions: tracksPointer,
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
     tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
-    overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured)
+    overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured,
+    secureInputEnabled: secureInputEnabled, uptime: uptime)
   if registered { monitor.setHotKeysRegistered(true) }
   return monitor
 }
@@ -225,6 +233,48 @@ struct OverviewHotKeyTests {
     #expect(forwarded?.takeUnretainedValue() === event)
     #expect(invocations.commands == (silent ? [] : ["focus-column left"]) && context.capturedKeyCount == (silent ? 0 : 1))
     #expect(tracker.snapshot.latestCapturedCommandTimestamp == (silent ? 0 : 7))
+  }
+
+  @Test(arguments: [false, true])
+  func secureInputHandsBoundKeysFromTheTapToCarbon(secure: Bool) throws {
+    let key = try Key(accelerator: "ctrl-alt-right", aliases: [:]), invocations = HotKeyInvocationRecorder()
+    let sheet = Mutex<[CheatsheetInput]>([]), actions = Mutex<[OverviewKeyAction]>([]), tracker = UserInputTracker()
+    let pointer = PointerMotionTracker()
+    let now = Mutex<TimeInterval>(0)
+    let context = makeInputMonitor(bindings: [key: "focus-column right"], tracker: tracker,
+      deliverCheatsheet: { input in sheet.withLock { $0.append(input) } },
+      deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } },
+      secureInputEnabled: { secure }, pointer: pointer,
+      uptime: { now.withLock { $0 } }, registered: true)
+    // Carbon reports every registered press; exactly one path runs it.
+    _ = context.handle(type: .keyDown, event: try keyEvent(key.code, flags: [.maskControl, .maskAlternate], timestamp: 1))
+    context.handleCarbonHotKey(key)
+    tracker.record(timestamp: 5, press: true)
+    context.handleCarbonHotKey(key)
+    // A press reads newer than any input the tap recorded, a click between presses included.
+    #expect(invocations.timestamps == (secure ? [TimeInterval(1).nextUp, TimeInterval(5).nextUp] : [1]))
+    #expect(Set(invocations.commands) == ["focus-column right"] && context.capturedKeyCount == (secure ? 2 : 1))
+    // The held-modifier sheet learns of the press either way, so it closes as without Secure Input.
+    #expect(sheet.withLock { $0 }.filter { $0 == .keyDown(modifiersHeld: true) }.count == (secure ? 3 : 1))
+    // An open Overview takes the press as its own action.
+    context.setOverviewModeEnabled(true)
+    let before = tracker.latestEventTimestamp
+    context.handleCarbonHotKey(key)
+    #expect(actions.withLock { $0 }.count == (secure ? 1 : 0) && context.capturedKeyCount == (secure ? 3 : 1))
+    #expect((tracker.latestEventTimestamp > before) == secure)
+    // An open switcher takes the arrow, after pointer motion newer than any key.
+    context.setOverviewModeEnabled(false)
+    context.setRecentWindowsOpen(true)
+    pointer.record(timestamp: 9)
+    context.handleCarbonHotKey(key)
+    #expect(invocations.commands.last == (secure ? "recent-windows next" : "focus-column right"))
+    #expect(invocations.timestamps.last == (secure ? TimeInterval(9).nextUp : 1))
+    // A shortcut supersedes an app activation seen before it, though no key outdates it.
+    context.setRecentWindowsOpen(false)
+    now.withLock { $0 = 12 }
+    tracker.recordApplicationActivation(processID: 42, at: 12)
+    context.handleCarbonHotKey(key)
+    #expect((tracker.pendingApplicationActivation(frontmostProcessID: 42, at: 12.5) == nil) == secure)
   }
 
   @Test

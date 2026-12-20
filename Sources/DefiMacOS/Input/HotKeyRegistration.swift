@@ -17,7 +17,8 @@ extension Key {
 }
 
 /// Carbon owns shortcut reservation. The passive monitor delivers commands on
-/// its own run loop, including while the application's event loop is busy.
+/// its own run loop, including while the application's event loop is busy;
+/// Carbon presses deliver only under Secure Event Input, which blinds the tap.
 /// All Carbon calls and references remain on the main thread.
 final class HotKeyRegistration: @unchecked Sendable {
   private let monitor: InputMonitor
@@ -25,6 +26,8 @@ final class HotKeyRegistration: @unchecked Sendable {
   private let changed: @Sendable (HotKeyError?, [String]) -> Void
   private let cancelled = Mutex(false)
   @MainActor private var references: [EventHotKeyRef] = []
+  /// Registered chords by their Carbon hot key ID; read by the C event handler on the main thread.
+  @MainActor private var registeredKeys: [UInt32: Key] = [:]
   @MainActor private var eventHandler: EventHandlerRef?
   @MainActor private var observer: CFRunLoopObserver?
   @MainActor private var suspended: Bool?
@@ -53,10 +56,17 @@ final class HotKeyRegistration: @unchecked Sendable {
           EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
           EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
         ]
-        // Acknowledge Carbon notifications without delivering a second command.
         let status = InstallEventHandler(
-          GetApplicationEventTarget(), { _, _, _ in noErr },
-          types.count, &types, nil, &eventHandler
+          GetApplicationEventTarget(), { _, event, userData in
+            guard let event, let userData, GetEventKind(event) == UInt32(kEventHotKeyPressed) else { return noErr }
+            var id = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+              nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else { return noErr }
+            let registration = Unmanaged<HotKeyRegistration>.fromOpaque(userData).takeUnretainedValue()
+            MainActor.assumeIsolated { registration.pressed(id.id) }
+            return noErr
+          },
+          types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &eventHandler
         )
         guard status == noErr else {
           changed(.registrationFailed(keyCode: nil, status: status), [])
@@ -130,6 +140,7 @@ final class HotKeyRegistration: @unchecked Sendable {
       )
       if status == noErr, let reference {
         references.append(reference)
+        registeredKeys[UInt32(index + 1)] = key
       } else {
         failed.append((key, status))
       }
@@ -165,6 +176,11 @@ final class HotKeyRegistration: @unchecked Sendable {
       if status != noErr { NSLog("Defi: UnregisterEventHotKey failed: %d", status) }
     }
     references.removeAll()
+    registeredKeys.removeAll()
+  }
+
+  @MainActor private func pressed(_ id: UInt32) {
+    if let key = registeredKeys[id] { monitor.carbonHotKeyPressed(key) }
   }
 
   func stop() {
