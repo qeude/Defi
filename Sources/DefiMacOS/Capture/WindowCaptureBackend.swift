@@ -69,9 +69,6 @@ let windowCaptureComposite: (@Sendable (CGWindowID, CGRect) -> CGImage?)? = wind
   boundedCompositeCapture(deadline: windowCaptureDeadline, $0)
 }
 
-let windowCaptureCompositeSpawned: (@Sendable (CGWindowID, CGRect) -> CGImage?)? =
-  windowCaptureCompositeRaw.map { boundedCompositeCapture(deadline: 0.035, $0) }
-
 private func boundedCompositeCapture(
   deadline: TimeInterval,
   _ capture: @escaping @Sendable (CGWindowID, CGRect) -> CGImage?

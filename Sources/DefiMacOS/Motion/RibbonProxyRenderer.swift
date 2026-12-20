@@ -818,7 +818,7 @@ final class RibbonProxyPresenter {
                 to: CGSize(width: window.to.width, height: window.to.height), scale: scale)
               if ready {
                 let result = windowCaptureService.capture(number: number, id: window.id,
-                  processID: window.processID, fallbackFrame: frame, allowProbe: true)
+                  processID: window.processID, fallbackFrame: frame)
                 switch result {
                 case .image(let captured):
                   let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
@@ -2058,7 +2058,7 @@ func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
     guard let frame = ribbonProxyNativeFrames([id])[id],
       let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale else { return }
     let result = windowCaptureService.capture(number: number, id: id, processID: window.processID,
-      fallbackFrame: frame, allowProbe: true)
+      fallbackFrame: frame)
     guard case .image(let captured) = result else { return }
     let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
     WindowCaptureStore.shared.setPicture(

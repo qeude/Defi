@@ -61,8 +61,7 @@ struct WindowCaptureService: Sendable {
     number: CGWindowID,
     id: WindowID,
     processID: Int32,
-    fallbackFrame: Rect,
-    allowProbe: Bool
+    fallbackFrame: Rect
   ) -> WindowCaptureResult {
     let previous = store.picture(id).flatMap { $0.processID == processID ? $0 : nil }
     if previous?.backdropRequired == true {
@@ -84,10 +83,13 @@ struct WindowCaptureService: Sendable {
       if !ribbonProxyImageHasOpaqueInterior(direct.image) {
         return .image(direct.withBackdropRequired(false))
       }
-      if allowProbe, let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame),
-        composite.image.width == direct.image.width, composite.image.height == direct.image.height
+      if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame),
+        composite.image.width == direct.image.width, composite.image.height == direct.image.height,
+        let again = directImage(number: number, id: id, fallbackFrame: fallbackFrame)
       {
-        let required = ribbonProxyImageNeedsBackdrop(direct.image, composite.image)
+        // Content that changed between the two direct captures would read as a backdrop.
+        let required = !ribbonProxyImageNeedsBackdrop(direct.image, again.image)
+          && ribbonProxyImageNeedsBackdrop(direct.image, composite.image)
         return .image((required ? composite : direct).withBackdropRequired(required))
       }
       return .image(direct)
@@ -135,9 +137,11 @@ let windowCaptureService = WindowCaptureService(
   isFullyOnScreen: windowCaptureFrameFullyOnScreen,
   store: .shared)
 
+// Runs on the navigation actor: no composite, whose retries would hold key intake; a
+// window that needs its backdrop keeps its previous picture.
 let spawnedWindowCaptureService = WindowCaptureService(
   direct: windowCaptureDirectSpawned,
-  composite: windowCaptureCompositeSpawned,
+  composite: nil,
   nativeFrame: { ribbonProxyNativeFrames([$0])[$0] },
   isFullyOnScreen: windowCaptureFrameFullyOnScreen,
   store: .shared)

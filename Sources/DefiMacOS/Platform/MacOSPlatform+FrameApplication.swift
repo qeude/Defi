@@ -969,7 +969,7 @@ extension MacOSPlatform {
       guard let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }
       let result = spawnedWindowCaptureService.capture(number: number, id: window.id,
-        processID: window.processID, fallbackFrame: window.frame, allowProbe: false)
+        processID: window.processID, fallbackFrame: window.frame)
       switch result {
       case .image(let shot):
         let capturedScale = RibbonProxyStore.shared.screen(containing: shot.frame)?.scale ?? scale

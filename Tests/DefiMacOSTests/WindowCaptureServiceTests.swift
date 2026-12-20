@@ -46,7 +46,7 @@ struct WindowCaptureServiceTests {
       store: store)
 
     guard case .image(let first) = service.capture(number: 7, id: id, processID: 42,
-      fallbackFrame: frame, allowProbe: true)
+      fallbackFrame: frame)
     else {
       Issue.record("Expected a captured image")
       return
@@ -59,25 +59,47 @@ struct WindowCaptureServiceTests {
       id: id, appID: "com.example.glass", processID: 42, frame: frame, distance: 0))
 
     guard case .image(let second) = service.capture(number: 7, id: id, processID: 42,
-      fallbackFrame: frame, allowProbe: true)
+      fallbackFrame: frame)
     else {
       Issue.record("Expected a second captured image")
       return
     }
     #expect(second.mode == .composited)
     #expect(second.backdropRequired == true)
-    #expect(calls.withLock { $0 } == (direct: 1, composite: 2))
+    #expect(calls.withLock { $0 } == (direct: 2, composite: 2))
 
     let beforeFailure = calls.withLock { $0 }
     compositeFails.withLock { $0 = true }
     guard case .preserved = service.capture(number: 7, id: id, processID: 42,
-      fallbackFrame: frame, allowProbe: true)
+      fallbackFrame: frame)
     else {
       Issue.record("Expected the existing composited picture to be preserved")
       return
     }
     #expect(calls.withLock { $0 } == (direct: beforeFailure.direct, composite: beforeFailure.composite + 2))
   }
+
+  @Test func contentThatChangesDuringTheProbeIsNotABackdrop() throws {
+    let frames = [try makeImage(red: 0.2, green: 0.2, blue: 0.2), try makeImage(red: 0.9, green: 0.9, blue: 0.9)]
+    let frame = Rect(x: 0, y: 0, width: 100, height: 50)
+    let directCalls = Mutex(0)
+    let service = WindowCaptureService(
+      direct: { _ in directCalls.withLock { count in defer { count += 1 }; return [frames[count % 2]] } },
+      composite: { _, _ in frames[1] },
+      nativeFrame: { _ in frame },
+      isFullyOnScreen: { _ in true },
+      store: WindowCaptureStore())
+
+    guard case .image(let shot) = service.capture(number: 7, id: WindowID(rawValue: 7),
+      processID: 42, fallbackFrame: frame)
+    else {
+      Issue.record("Expected a captured image")
+      return
+    }
+    #expect(shot.mode == .windowServer)
+    #expect(shot.backdropRequired == false)
+  }
+
 }
 
 private func makeImage(red: CGFloat, green: CGFloat, blue: CGFloat) throws -> CGImage {

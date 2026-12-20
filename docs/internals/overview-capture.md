@@ -21,8 +21,12 @@ Glass, Defi uses the onscreen composite below that window instead and keeps
 that choice on the cached picture. The compositor crop is read from the live
 WindowServer frame before and after capture because Accessibility applies
 position and size separately during a resize; a capture whose window moved is
-discarded and retried. ScreenCaptureKit remains the fallback and lights the
-menu bar recording indicator.
+discarded and retried. The composite comes from `CGWindowListCreateImage`,
+which newer SDKs mark unavailable, so it is resolved at runtime; without it a
+translucent window keeps its own capture. Its retries never run on the
+navigation actor, where a window that needs its backdrop keeps its previous
+picture. ScreenCaptureKit remains the fallback and lights the menu bar
+recording indicator.
 
 The last valid images may stay in a bounded memory-only cache while fresh
 captures are pending. There are explicit pixel-buffer budgets, no persistent

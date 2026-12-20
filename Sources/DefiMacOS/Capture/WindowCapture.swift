@@ -1032,7 +1032,7 @@ final package class WindowCaptureCache {
           guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
           group.addTask(priority: .userInitiated) {
             let result = windowCaptureService.capture(number: id, id: request.id,
-              processID: request.processID, fallbackFrame: request.frame, allowProbe: true)
+              processID: request.processID, fallbackFrame: request.frame)
             guard case .image(let captured) = result else { return (request, nil) }
             return (request, windowPicture(captured))
           }
@@ -1051,7 +1051,7 @@ final package class WindowCaptureCache {
         let started = CACurrentMediaTime()
         let outcome = await Task.detached(priority: .utility) { () -> (WindowPicture?, Bool) in
           let result = windowCaptureService.capture(number: id, id: request.id,
-            processID: request.processID, fallbackFrame: request.frame, allowProbe: true)
+            processID: request.processID, fallbackFrame: request.frame)
           switch result {
           case .image(let captured):
             return (windowPicture(captured), false)
