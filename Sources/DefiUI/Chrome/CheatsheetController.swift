@@ -187,7 +187,7 @@ struct ShiftedShortcut: Hashable {
 }
 
 /// Shared with Settings, which groups its shortcut list the same way.
-func shortcutSectionTitle(for category: CommandCategory?) -> String {
+func shortcutSectionTitle(for category: CommandCategory?) -> LocalizedStringResource {
   switch category {
   case .column: "Columns"
   case .window: "Windows in a column"
@@ -199,62 +199,94 @@ func shortcutSectionTitle(for category: CommandCategory?) -> String {
   }
 }
 
-private let shortcutSections = CommandCategory.allCases.map(shortcutSectionTitle)
+private let shortcutSections = CommandCategory.allCases.map { String(localized: shortcutSectionTitle(for: $0)) }
 
 // Order defines row order inside a section. Entries without an argument label the
 // whole command family, which also names merged rows such as 1–9 or arrows.
-private let shortcutLabels: [(command: String, label: String)] = [
-  ("focus-column left", "Column left"), ("focus-column right", "Column right"),
-  ("focus-column first", "First column"), ("focus-column last", "Last column"),
-  ("center-column", "Center column"),
-  ("center-visible-columns", "Center visible columns"),
-  ("focus-window up", "Window up"), ("focus-window down", "Window down"),
-  ("consume-or-expel-window left", "Join or leave stack left"),
-  ("consume-or-expel-window right", "Join or leave stack right"),
-  ("unjoin-windows", "Unjoin"),
-  ("join-window left", "Join left column"), ("join-window right", "Join right column"),
-  ("swap-window left", "Swap window left"), ("swap-window right", "Swap window right"),
-  ("focus-workspace up", "Workspace up"), ("focus-workspace down", "Workspace down"),
-  ("focus-window-or-workspace up", "Window or workspace up"),
-  ("focus-window-or-workspace down", "Window or workspace down"),
-  ("move-window-or-to-workspace up", "Move window or to workspace up"),
-  ("move-window-or-to-workspace down", "Move window or to workspace down"),
-  ("focus-workspace-previous", "Previous workspace"),
-  ("focus-window-previous", "Previous window"),
-  ("recent-windows next", "Recent windows"), ("recent-windows previous", "Recent windows, backward"),
-  ("focus-workspace-name", "Workspace"), ("workspace", "Workspace"),
-  ("focus-workspace-position", "Workspace"), ("toggle-overview", "Overview"),
-  ("focus-column-or-monitor left", "Column or monitor left"),
-  ("focus-column-or-monitor right", "Column or monitor right"),
-  ("reorder-workspace up", "Reorder workspace up"), ("reorder-workspace down", "Reorder workspace down"),
-  ("focus-monitor", "Focus monitor"), ("move-workspace-to-monitor", "Move workspace to monitor"),
-  ("cycle-width previous", "Narrower"), ("cycle-width next", "Wider"),
-  ("maximize-column", "Maximize column"), ("set-column-width", "Set width"),
-  ("expand-column-to-available-width", "Fill free width"),
-  ("pin-column left", "Pin column left"), ("pin-column right", "Pin column right"),
-  ("toggle-column-tabbed-display", "Tabs or stack"),
-  ("set-window-height", "Window height"), ("switch-preset-window-height", "Next window height"),
-  ("reset-window-height", "Even window heights"),
-  ("toggle-floating", "Float or tile window"),
-  ("toggle-scratchpad", "Show or hide scratchpad"),
-  ("toggle-scratchpad-window", "Add to or take out of scratchpad"),
-  ("close-window", "Close window"),
-  ("focus-floating previous", "Previous floating"), ("focus-floating next", "Next floating"),
-  ("toggle-cheatsheet", "Shortcuts"), ("open-settings", "Settings"),
-  ("spawn-sh", "Run"),
-  ("move-column left", "Move column left"), ("move-column right", "Move column right"),
-  ("move-column first", "Move column to first"), ("move-column last", "Move column to last"),
-  ("move-window up", "Move window up"), ("move-window down", "Move window down"),
-  ("move-column-to-workspace up", "Move column to workspace up"),
-  ("move-column-to-workspace down", "Move column to workspace down"),
-  ("move-column-to-workspace", "Move column to workspace"),
-  ("move-column-to-workspace-name", "Move column to workspace"),
-  ("move-column-to-workspace-position", "Move column to workspace"),
-  ("move-column-or-to-monitor left", "Move column or to monitor left"),
-  ("move-column-or-to-monitor right", "Move column or to monitor right"),
-  ("move-column-to-monitor", "Move column to monitor"), ("activate-floating", "Show floating layer"),
-  ("activate-window", "Activate window"),
+let shortcutLabels: [(command: String, label: String)] = [
+  ("focus-column left", String(localized: "Column left")),
+  ("focus-column right", String(localized: "Column right")),
+  ("focus-column first", String(localized: "First column")),
+  ("focus-column last", String(localized: "Last column")),
+  ("center-column", String(localized: "Center column")),
+  ("center-visible-columns", String(localized: "Center visible columns")),
+  ("focus-window up", String(localized: "Window up")),
+  ("focus-window down", String(localized: "Window down")),
+  ("consume-or-expel-window left", String(localized: "Join or leave stack left")),
+  ("consume-or-expel-window right", String(localized: "Join or leave stack right")),
+  ("unjoin-windows", String(localized: "Unjoin")),
+  ("join-window left", String(localized: "Join left column")),
+  ("join-window right", String(localized: "Join right column")),
+  ("swap-window left", String(localized: "Swap window left")),
+  ("swap-window right", String(localized: "Swap window right")),
+  ("focus-workspace up", String(localized: "Workspace up")),
+  ("focus-workspace down", String(localized: "Workspace down")),
+  ("focus-window-or-workspace up", String(localized: "Window or workspace up")),
+  ("focus-window-or-workspace down", String(localized: "Window or workspace down")),
+  ("move-window-or-to-workspace up", String(localized: "Move window or to workspace up")),
+  ("move-window-or-to-workspace down", String(localized: "Move window or to workspace down")),
+  ("focus-workspace-previous", String(localized: "Previous workspace")),
+  ("focus-window-previous", String(localized: "Previous window")),
+  ("recent-windows next", String(localized: "Recent windows")),
+  ("recent-windows previous", String(localized: "Recent windows, backward")),
+  ("focus-workspace-name", String(localized: "Workspace")), ("workspace", String(localized: "Workspace")),
+  ("focus-workspace-position", String(localized: "Workspace")),
+  ("toggle-overview", String(localized: "Overview")),
+  ("focus-column-or-monitor left", String(localized: "Column or monitor left")),
+  ("focus-column-or-monitor right", String(localized: "Column or monitor right")),
+  ("reorder-workspace up", String(localized: "Reorder workspace up")),
+  ("reorder-workspace down", String(localized: "Reorder workspace down")),
+  ("focus-monitor", String(localized: "Focus monitor")),
+  ("move-workspace-to-monitor", String(localized: "Move workspace to monitor")),
+  ("cycle-width previous", String(localized: "Narrower")), ("cycle-width next", String(localized: "Wider")),
+  ("maximize-column", String(localized: "Maximize column")),
+  ("set-column-width", String(localized: "Set width")),
+  ("expand-column-to-available-width", String(localized: "Fill free width")),
+  ("pin-column left", String(localized: "Pin column left")),
+  ("pin-column right", String(localized: "Pin column right")),
+  ("toggle-column-tabbed-display", String(localized: "Tabs or stack")),
+  ("set-window-height", String(localized: "Window height")),
+  ("switch-preset-window-height", String(localized: "Next window height")),
+  ("reset-window-height", String(localized: "Even window heights")),
+  ("toggle-floating", String(localized: "Float or tile window")),
+  ("toggle-scratchpad", String(localized: "Show or hide scratchpad")),
+  ("toggle-scratchpad-window", String(localized: "Add to or take out of scratchpad")),
+  ("close-window", String(localized: "Close window")),
+  ("focus-floating previous", String(localized: "Previous floating")),
+  ("focus-floating next", String(localized: "Next floating")),
+  ("toggle-cheatsheet", String(localized: "Shortcuts")), ("open-settings", String(localized: "Settings")),
+  ("spawn-sh", String(localized: "Run")),
+  ("move-column left", String(localized: "Move column left")),
+  ("move-column right", String(localized: "Move column right")),
+  ("move-column first", String(localized: "Move column to first")),
+  ("move-column last", String(localized: "Move column to last")),
+  ("move-window up", String(localized: "Move window up")),
+  ("move-window down", String(localized: "Move window down")),
+  ("move-column-to-workspace up", String(localized: "Move column to workspace up")),
+  ("move-column-to-workspace down", String(localized: "Move column to workspace down")),
+  ("move-column-to-workspace", String(localized: "Move column to workspace")),
+  ("move-column-to-workspace-name", String(localized: "Move column to workspace")),
+  ("move-column-to-workspace-position", String(localized: "Move column to workspace")),
+  ("move-column-or-to-monitor left", String(localized: "Move column or to monitor left")),
+  ("move-column-or-to-monitor right", String(localized: "Move column or to monitor right")),
+  ("move-column-to-monitor", String(localized: "Move column to monitor")),
+  ("send-column-to-workspace", String(localized: "Send column to workspace")),
+  ("send-column-to-workspace-name", String(localized: "Send column to workspace")),
+  ("move-window-to-workspace", String(localized: "Move window to workspace")),
+  ("move-window-to-workspace-name", String(localized: "Move window to workspace")),
+  ("move-window-to-workspace-position", String(localized: "Move window to workspace")),
+  ("send-window-to-workspace", String(localized: "Send window to workspace")),
+  ("send-window-to-workspace-name", String(localized: "Send window to workspace")),
+  ("send-window-to-workspace-position", String(localized: "Send window to workspace")),
+  ("move-window-to-monitor", String(localized: "Move window to monitor")),
+  ("activate-floating", String(localized: "Show floating layer")),
+  ("activate-window", String(localized: "Activate window")),
 ]
+
+/// The cheatsheet label of a command, such as "Column left" for `focus-column left`.
+func shortcutActionTitle(_ command: String) -> String {
+  ShortcutBinding(modifiers: [], key: "", command: command).label
+}
 
 private struct ShortcutBinding {
   let modifiers: Set<String>
@@ -266,14 +298,16 @@ private struct ShortcutBinding {
     let words = command.split(maxSplits: 1, whereSeparator: \.isWhitespace)
     return words.count > 1 ? String(words[1]) : nil
   }
-  var section: String { shortcutSectionTitle(for: commandSpec(named: verb)?.category) }
+  var section: String { String(localized: shortcutSectionTitle(for: commandSpec(named: verb)?.category)) }
   var rank: Int {
     shortcutLabels.firstIndex { $0.command == command }
       ?? shortcutLabels.firstIndex { $0.command == verb } ?? shortcutLabels.count
   }
   var label: String {
     if let exact = shortcutLabels.first(where: { $0.command == command }) { return exact.label }
-    return familyLabel + (argument.map { " " + $0 } ?? "")
+    guard let argument else { return familyLabel }
+    return String(
+      localized: "\(familyLabel) \(argument)", comment: "A shortcut action and its argument or keys, such as Workspace 3")
   }
   var familyLabel: String {
     if let family = shortcutLabels.first(where: { $0.command == verb }) { return family.label }
@@ -354,11 +388,15 @@ func shortcutGroups(
       }
       let mergedEntries = ownKey.filter { merged.contains($0.binding.key) }
       if let mergedKey, let first = mergedEntries.first {
-        let suffix = digits.count > 1 ? " " + mergedKey : ""
+        func action(_ family: String) -> String {
+          guard digits.count > 1 else { return family }
+          return String(
+            localized: "\(family) \(mergedKey)", comment: "A shortcut action and its argument or keys, such as Workspace 3")
+        }
         rows.append((first.binding.rank, mergedKey, ShortcutRow(
-          modifiers: prefix, key: mergedKey, action: first.binding.familyLabel + suffix,
+          modifiers: prefix, key: mergedKey, action: action(first.binding.familyLabel),
           shifted: first.shifted.map {
-            ShiftedShortcut(modifiers: label($0.modifiers), action: $0.familyLabel + suffix)
+            ShiftedShortcut(modifiers: label($0.modifiers), action: action($0.familyLabel))
           })))
         let mergedChords = Set(mergedEntries.map { $0.binding.chord($0.binding.modifiers) })
         remaining.removeAll { mergedChords.contains($0.binding.chord($0.binding.modifiers)) }
@@ -401,12 +439,12 @@ func shortcutKeyLabel(
   }
   switch resolved.inactivity(for: normalized) {
   case .held(let holder):
-    return "Held by " + shortcutKeyLabel(
-      holder, aliases: aliases, displayMod: displayMod, resolved: resolved)
+    let holder = shortcutKeyLabel(holder, aliases: aliases, displayMod: displayMod, resolved: resolved)
+    return String(localized: "Held by \(holder)")
   case .heldByAnotherApp:
-    return "Held by another app"
+    return String(localized: "Held by another app")
   default:
-    return "Not on this layout"
+    return String(localized: "Not on this layout")
   }
 }
 

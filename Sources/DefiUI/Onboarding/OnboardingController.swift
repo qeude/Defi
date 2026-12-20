@@ -67,7 +67,7 @@ public final class OnboardingController: NSObject, NSWindowDelegate {
       backing: .buffered,
       defer: false
     )
-    window.title = "Welcome to Defi"
+    window.title = String(localized: "Welcome to Defi")
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.isOpaque = false

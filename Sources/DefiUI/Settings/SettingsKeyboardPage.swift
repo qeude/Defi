@@ -44,7 +44,7 @@ struct KeyboardSettingsView: View {
         search.set(.query(""))
       }
     }
-    .settingsSubpage(item: $shortcutSheet, title: { _ in "New Shortcut" }) { _ in
+    .settingsSubpage(item: $shortcutSheet, title: { _ in Text("New Shortcut") }) { _ in
       SettingsShortcutEditor(model: model)
     }
   }
@@ -182,7 +182,7 @@ struct SettingsShortcutSlots: Equatable {
     }
   }
 
-  subscript(command: String) -> [Slot] { byCommand[command] ?? [Slot(row: nil, label: "Record Shortcut…")] }
+  subscript(command: String) -> [Slot] { byCommand[command] ?? [Slot(row: nil, label: String(localized: "Record Shortcut…"))] }
 }
 
 /// Every action in its group's card, built once: a search only hides it, and typing never rebuilds it.
@@ -212,7 +212,7 @@ struct SettingsShortcutListForm: View, Equatable {
         ModKeyRow(model: model)
           .settingsSearchTarget(.modKey)
         Toggle(
-          "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.config.modifierAliases).dropLast())) as ✧",
+          String(localized: "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.config.modifierAliases).dropLast())) as ✧"),
           isOn: $displayMod
         )
           .settingsSearchTarget(.modSymbol)
@@ -228,7 +228,7 @@ struct SettingsShortcutListForm: View, Equatable {
           .settingsSearchTarget(.customShortcut)
       }
       .id(SettingsSearchAnchor.keyboardShortcuts)
-      ForEach(SettingsShortcutGroup.groups(commands), id: \.title) { group in
+      ForEach(SettingsShortcutGroup.groups(commands), id: \.symbol) { group in
         Section(group.title, symbol: group.symbol, color: group.color) {
           ForEach(group.commands, id: \.self) { command in
             SettingsShortcutActionRow(command: command, slots: slots[command], live: false, model: model)
@@ -360,11 +360,11 @@ struct SettingsShortcutEditor: View {
       Section("Shortcut") {
         SettingsShortcutField(
           label: accelerator.isEmpty
-            ? "Record Shortcut…"
+            ? String(localized: "Record Shortcut…")
             : shortcutKeyLabel(accelerator, aliases: model.config.modifierAliases,
               displayMod: displayMod,
               resolved: model.shortcutResolution),
-          command: "New shortcut",
+          command: String(localized: "New shortcut"),
           unset: accelerator.isEmpty,
           onRecord: { accelerator = $0 }
         )
@@ -452,7 +452,7 @@ struct SettingsShortcutEditor: View {
 
 /// Modifiers in macOS display order: config name, symbol, and spoken name.
 let modifierOrder: [(name: String, symbol: String, title: String)] = [
-  ("ctrl", "⌃", "Control"), ("alt", "⌥", "Option"), ("shift", "⇧", "Shift"), ("cmd", "⌘", "Command"),
+  ("ctrl", "⌃", String(localized: "Control")), ("alt", "⌥", String(localized: "Option")), ("shift", "⇧", String(localized: "Shift")), ("cmd", "⌘", String(localized: "Command")),
 ]
 
 @MainActor

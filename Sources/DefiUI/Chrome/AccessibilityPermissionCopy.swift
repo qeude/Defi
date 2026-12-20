@@ -1,9 +1,13 @@
+import Foundation
 import DefiMacOS
 
 enum AccessibilityPermissionCopy {
-  static var displayName: String { AccessibilityPermission.displayName }
+  static var displayName: LocalizedStringResource {
+    AccessibilityPermission.requiresManualGrant
+      ? "System & App Protection Override" : "Accessibility"
+  }
 
-  static func onboardingDetail(for state: AccessibilityPermissionState) -> String {
+  static func onboardingDetail(for state: AccessibilityPermissionState) -> LocalizedStringResource {
     switch state {
     case .granted:
       "Moves, focuses, and arranges windows. Picks up automatically with no restart needed."
@@ -18,7 +22,7 @@ enum AccessibilityPermissionCopy {
     }
   }
 
-  static func settingsNote(for state: AccessibilityPermissionState) -> String? {
+  static func settingsNote(for state: AccessibilityPermissionState) -> LocalizedStringResource? {
     guard AccessibilityPermission.requiresManualGrant, state != .granted else { return nil }
     return switch state {
     case .denied:
@@ -30,7 +34,7 @@ enum AccessibilityPermissionCopy {
     }
   }
 
-  static func menuActionTitle(for state: AccessibilityPermissionState) -> String? {
+  static func menuActionTitle(for state: AccessibilityPermissionState) -> LocalizedStringResource? {
     switch state {
     case .granted:
       nil

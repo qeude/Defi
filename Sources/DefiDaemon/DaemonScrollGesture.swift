@@ -161,7 +161,7 @@ extension Daemon {
   ) -> FullscreenSwipeTarget? {
     guard workspaces.indices.contains(workspaceIndex) else { return nil }
     let workspace = workspaces[workspaceIndex]
-    let label = workspace.name ?? "Workspace \(workspaceIndex + 1)"
+    let label = workspace.name ?? String(localized: "Workspace \(workspaceIndex + 1)")
     return FullscreenSwipeTarget(direction: direction, label: label, isWorkspace: true)
   }
 

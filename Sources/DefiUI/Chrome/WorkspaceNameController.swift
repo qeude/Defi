@@ -109,7 +109,7 @@ final class ChromeHUDPanel: NSPanel {
     contentRect: CGRect = .zero,
     styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel],
     title: String,
-    accessibilityLabel: String? = nil,
+    accessibilityLabel: LocalizedStringResource? = nil,
     transparent: Bool = true,
     hasShadow: Bool = false,
     ignoresMouseEvents: Bool = false,
@@ -118,7 +118,7 @@ final class ChromeHUDPanel: NSPanel {
     self.allowsKey = allowsKey
     super.init(contentRect: contentRect, styleMask: styleMask, backing: .buffered, defer: false)
     self.title = title
-    if let accessibilityLabel { setAccessibilityLabel(accessibilityLabel) }
+    if let accessibilityLabel { setAccessibilityLabel(String(localized: accessibilityLabel)) }
     if transparent {
       isOpaque = false
       backgroundColor = .clear

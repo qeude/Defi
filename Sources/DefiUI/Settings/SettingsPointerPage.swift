@@ -132,7 +132,7 @@ struct ScrollGestureSettings: View {
           }
         }
       )) {
-        SettingsInfoLabel(SettingsOption.scrollGestureModifier.title, caption(fingers: fingers, modifier: modifier, system: system))
+        SettingsInfoLabel(SettingsOption.scrollGestureModifier.title, verbatim: caption(fingers: fingers, modifier: modifier, system: system))
       }
         .settingsSearchTarget(.scrollGestureModifier)
         .disabled(!input.scrollGestures || fingers == 2)
@@ -147,26 +147,34 @@ struct ScrollGestureSettings: View {
   }
 
   private func caption(fingers: Int, modifier: String, system: (horizontal: Bool, vertical: Bool)) -> String {
-    let hand = (fingers == 2 ? "Two" : fingers == 3 ? "Three" : "Four") + " fingers"
-      + (modifier == "none" ? "" : " with \(modifier) held")
+    let count = fingers == 2 ? String(localized: "Two fingers")
+      : fingers == 3 ? String(localized: "Three fingers") : String(localized: "Four fingers")
+    let hand = modifier == "none" ? count : String(localized: "\(count) with \(modifier) held")
     // Only the directions macOS leaves to Defi.
-    let axes = [system.horizontal ? nil : "left or right for columns",
-      system.vertical ? nil : "up or down for workspaces"].compactMap { $0 }
-    let wheel = modifier == "none" ? "" : " The mouse wheel works too."
-    return axes.isEmpty ? wheel.trimmingCharacters(in: .whitespaces)
-      : "\(hand): \(axes.joined(separator: ", ")).\(wheel)"
+    let axes = [system.horizontal ? nil : String(localized: "left or right for columns"),
+      system.vertical ? nil : String(localized: "up or down for workspaces")].compactMap { $0 }
+    let wheel = modifier == "none" ? "" : String(localized: "The mouse wheel works too.")
+    guard !axes.isEmpty else { return wheel }
+    let directions = String(localized: "\(hand): \(axes.joined(separator: ", ")).")
+    return wheel.isEmpty ? directions : "\(directions) \(wheel)"
   }
 
   private func conflict(fingers: Int, system: (horizontal: Bool, vertical: Bool)) -> String? {
-    let direction: String
+    let three = fingers == 3
+    let swipes: String
     switch (system.horizontal, system.vertical) {
-    case (true, true): direction = ""
-    case (false, true): direction = " up or down"
-    case (true, false): direction = " left or right"
+    case (true, true):
+      swipes = three ? String(localized: "macOS already uses three-finger swipes.")
+        : String(localized: "macOS already uses four-finger swipes.")
+    case (false, true):
+      swipes = three ? String(localized: "macOS already uses three-finger swipes up or down.")
+        : String(localized: "macOS already uses four-finger swipes up or down.")
+    case (true, false):
+      swipes = three ? String(localized: "macOS already uses three-finger swipes left or right.")
+        : String(localized: "macOS already uses four-finger swipes left or right.")
     case (false, false): return nil
     }
-    let count = fingers == 3 ? "three" : "four"
-    return "macOS already uses \(count)-finger swipes\(direction). Change them in More Gestures to use them here."
+    return "\(swipes) \(String(localized: "Change them in More Gestures to use them here."))"
   }
 }
 
@@ -176,10 +184,9 @@ struct WindowTilingConflict: View {
 
   var body: some View {
     Group {
-      if let places = places {
+      if let message {
         HStack(alignment: .firstTextBaseline) {
-          Label("macOS also tiles a window you drag to \(places), then Defi puts it back. "
-            + "Turn off its tiling in Desktop & Dock to drag there smoothly.", systemImage: "exclamationmark.triangle")
+          Label(message, systemImage: "exclamationmark.triangle")
             .font(.caption)
           Spacer()
           Button("Desktop & Dock…") { openDesktopAndDockSettings() }
@@ -192,11 +199,14 @@ struct WindowTilingConflict: View {
     }
   }
 
-  private var places: String? {
+  private var message: String? {
     switch (tiling.sides, tiling.top) {
-    case (true, true): "a screen edge or the menu bar"
-    case (true, false): "a screen's side edge"
-    case (false, true): "the menu bar"
+    case (true, true):
+      String(localized: "macOS also tiles a window you drag to a screen edge or the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly.")
+    case (true, false):
+      String(localized: "macOS also tiles a window you drag to a screen's side edge, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly.")
+    case (false, true):
+      String(localized: "macOS also tiles a window you drag to the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly.")
     case (false, false): nil
     }
   }
@@ -246,14 +256,16 @@ struct OverviewGestureSettings: View {
 
   @ViewBuilder
   private func caption(_ input: InputConfig) -> some View {
-    let count = input.overviewGestureFingers == 3 ? "Three" : "Four"
+    let three = input.overviewGestureFingers == 3
     if input.overviewSwipesMoveStrip {
-      Label("\(count)-finger swipes move the strip. Choose another number of fingers for one of them.",
+      Label(three ? "Three-finger swipes move the strip. Choose another number of fingers for one of them."
+        : "Four-finger swipes move the strip. Choose another number of fingers for one of them.",
         systemImage: "exclamationmark.triangle")
         .font(.caption)
     } else if systemTrackpadSwipes(fingers: input.overviewGestureFingers).vertical {
       HStack(alignment: .firstTextBaseline) {
-        Label("macOS already uses \(count.lowercased())-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key.",
+        Label(three ? "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key."
+          : "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key.",
           systemImage: "exclamationmark.triangle")
           .font(.caption)
         Spacer()
@@ -264,20 +276,21 @@ struct OverviewGestureSettings: View {
 }
 
 struct GestureFingersMenu: View {
-  let title: String
-  let choices: [(fingers: Int, title: String)]
+  let title: LocalizedStringResource
+  let choices: [(fingers: Int, title: LocalizedStringResource)]
   let selection: Int
   let reservedFingers: Int?
-  let reservation: String
+  let reservation: LocalizedStringResource
   let select: (Int) -> Void
 
   var body: some View {
-    let selectedTitle = choices.first { $0.fingers == selection }?.title ?? ""
-    LabeledContent(title) {
+    let selectedTitle = choices.first { $0.fingers == selection }.map { String(localized: $0.title) } ?? ""
+    LabeledContent {
       // A macOS menu-style Picker ignores disabled modifiers on individual choices.
       Menu {
         ForEach(choices, id: \.fingers) { choice in
-          let label = choice.fingers == reservedFingers ? "\(choice.title) · \(reservation)" : choice.title
+          let name = String(localized: choice.title)
+          let label = choice.fingers == reservedFingers ? "\(name) · \(String(localized: reservation))" : name
           Button {
             select(choice.fingers)
           } label: {
@@ -292,8 +305,10 @@ struct GestureFingersMenu: View {
       } label: {
         Text(selectedTitle)
       }
-      .accessibilityLabel(title)
+      .accessibilityLabel(Text(title))
       .accessibilityValue(selectedTitle)
+    } label: {
+      Text(title)
     }
   }
 }

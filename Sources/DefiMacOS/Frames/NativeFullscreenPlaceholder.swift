@@ -25,7 +25,7 @@ public struct NativeFullscreenPlaceholder: Equatable, Sendable {
   }
 }
 
-let nativeFullscreenPlaceholderHint = "Press Return to open"
+let nativeFullscreenPlaceholderHint = String(localized: "Press Return to open")
 
 @MainActor
 final class NativeFullscreenPlaceholderManager {
@@ -715,7 +715,7 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
     .paragraphStyle: paragraph,
   ])
   let statusColor = NSColor.white.withAlphaComponent(0.68)
-  let statusText = NSAttributedString(string: "Full Screen", attributes: [
+  let statusText = NSAttributedString(string: String(localized: "Full Screen"), attributes: [
     .font: NSFont.systemFont(ofSize: 12), .foregroundColor: statusColor, .paragraphStyle: paragraph,
   ])
   let keyText = NSAttributedString(string: "↩  Open", attributes: [

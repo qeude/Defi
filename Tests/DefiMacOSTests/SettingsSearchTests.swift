@@ -61,7 +61,7 @@ struct SettingsSearchTests {
     let results = SettingsSearchCatalog.results(matching: query, config: config, shortcuts: rows)
     let result = try #require(results.first)
     #expect(result.destination == .shortcut("focus-column left"))
-    #expect(result.title == "Focus Column Left")
+    #expect(result.title == "Column left")
     #expect(result.detail == "⌃⌥⌘←")
     #expect(result.destination.anchor == .keyboardShortcuts)
   }

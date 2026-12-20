@@ -70,6 +70,9 @@ jobs:
           DEFI_TEST_CEILING: 60
         run: script/unit_tests.sh
 
+      - name: String catalog
+        run: script/strings.sh --check
+
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.25.x'

@@ -120,7 +120,7 @@ private struct DefiSettingsPane: View {
       .toolbar(removing: .sidebarToggle)
     } detail: {
       SettingsPageView(request: selection, model: model)
-        .navigationTitle(selection.destination.page.rawValue)
+        .navigationTitle(selection.destination.page.title)
     }
     // System Settings floats the traffic lights over a sidebar that runs to the
     // window's top edge, with no title bar of its own.
@@ -190,7 +190,7 @@ private struct DefiSettingsPane: View {
   private func sidebarRows(_ pages: [SettingsPage]) -> some View {
     ForEach(pages) { page in
       Label {
-        Text(page.rawValue)
+        Text(page.title)
       } icon: {
         SettingsPageIcon(page: page, size: 24)
       }
@@ -254,9 +254,9 @@ extension SettingsPage {
   /// Sidebar sections in page order; the first has no title.
   static let sidebarGroups: [(title: String?, pages: [SettingsPage])] = [
     (nil, [.general, .layout]),
-    ("Input", [.keyboard, .input]),
-    ("Interface", [.appearance, .menuBar]),
-    ("Windows", [.workspaces, .appRules]),
+    (String(localized: "Input"), [.keyboard, .input]),
+    (String(localized: "Interface"), [.appearance, .menuBar]),
+    (String(localized: "Windows"), [.workspaces, .appRules]),
     ("Defi", [.about]),
   ]
 }
@@ -352,19 +352,19 @@ private struct SettingsPageView: View {
       }
       .buttonStyle(.plain)
       .allowsHitTesting(navigator.title != nil)
-      .help(navigator.title == nil ? "" : "Back to \(page.rawValue)")
-      .accessibilityLabel(navigator.title == nil ? page.rawValue : "Back to \(page.rawValue)")
+      .help(navigator.title == nil ? "" : String(localized: "Back to \(page.title)"))
+      .accessibilityLabel(navigator.title == nil ? page.title : String(localized: "Back to \(page.title)"))
       if let title = navigator.title {
         Image(systemName: "chevron.forward")
           .font(.headline)
           .foregroundStyle(.tertiary)
           .accessibilityHidden(true)
-        Text(title)
+        title
           .font(.title2.bold())
           .lineLimit(1)
           .accessibilityAddTraits(.isHeader)
       } else {
-        Text(page.rawValue)
+        Text(page.title)
           .font(.title2.bold())
           .accessibilityAddTraits(.isHeader)
       }

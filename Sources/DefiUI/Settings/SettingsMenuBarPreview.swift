@@ -19,7 +19,7 @@ struct SettingsMenuBarPreview: View {
     VStack(spacing: 0) {
       HStack(spacing: 14) {
         Image(systemName: "applelogo").font(.system(size: 14, weight: .semibold))
-        Text("Finder").fontWeight(.bold)
+        Text(verbatim: "Finder").fontWeight(.bold)
         Text("File")
         Text("Edit")
         Text("View")
@@ -39,7 +39,7 @@ struct SettingsMenuBarPreview: View {
         }
         Image(systemName: "wifi")
         Image(systemName: "battery.75percent")
-        Text("Thu 9:41")
+        Text(verbatim: "Thu 9:41")
       }
       .font(.system(size: 13))
       .foregroundStyle(.white)

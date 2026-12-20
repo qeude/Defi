@@ -112,7 +112,7 @@ public final class DefiSettingsModel {
       config = try lastWrittenData.map(Config.decode) ?? Config()
     } catch {
       config = DefiSettingsRuntimeStatus.shared.lastValidConfig ?? Config()
-      message = "The configuration file is invalid. Defi keeps its last valid settings. \(error)"
+      message = String(localized: "The configuration file is invalid. Defi keeps its last valid settings. \(String(describing: error))")
     }
     refreshRuleRows()
     shortcutRows = makeShortcutRows()
@@ -209,9 +209,9 @@ public final class DefiSettingsModel {
     launchAtLoginEnabled = status.launchAtLogin == .enabled
     launchAtLoginNotice = switch status.launchAtLogin {
     case .enabled, .notRegistered: nil
-    case .requiresApproval: "Approval required in System Settings"
-    case .notFound: "Unavailable for this app build"
-    @unknown default: "Unavailable"
+    case .requiresApproval: String(localized: "Approval required in System Settings")
+    case .notFound: String(localized: "Unavailable for this app build")
+    @unknown default: String(localized: "Unavailable")
     }
   }
 
@@ -291,7 +291,7 @@ public final class DefiSettingsModel {
       guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
         let stableID = stableDisplayIdentifier(CGDirectDisplayID(number.uint32Value))
       else { return nil }
-      return SettingsDisplayOption(id: stableID, label: "Display \(index + 1) · \(screen.localizedName)", position: index + 1)
+      return SettingsDisplayOption(id: stableID, label: String(localized: "Display \(index + 1) · \(screen.localizedName)"), position: index + 1)
     }
   }
 
@@ -441,9 +441,9 @@ public final class DefiSettingsModel {
 
   public func ruleName(_ rule: Rule, index: Int) -> String {
     if let appID = rule.appID, !appID.isEmpty { return appID }
-    if let title = rule.title, !title.isEmpty { return "Title: \(title)" }
-    if let role = rule.role, !role.isEmpty { return "Role: \(role)" }
-    return "Rule \(index + 1)"
+    if let title = rule.title, !title.isEmpty { return String(localized: "Title: \(title)") }
+    if let role = rule.role, !role.isEmpty { return String(localized: "Role: \(role)") }
+    return String(localized: "Rule \(index + 1)")
   }
 
   public func rulesReferencingWorkspace(_ name: String) -> [String] {
@@ -465,7 +465,7 @@ public final class DefiSettingsModel {
     } else if let current = config.rules.firstIndex(of: original) {
       index = current
     } else {
-      message = "This application rule changed or was removed in the configuration file."
+      message = String(localized: "This application rule changed or was removed in the configuration file.")
       return
     }
     save(ruleOperations(rule, at: index))
@@ -520,7 +520,7 @@ public final class DefiSettingsModel {
 
   public func setWorkspaceIcon(_ name: String, symbol: String?) {
     if let symbol, NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil {
-      message = "Choose a valid SF Symbol available on this Mac."
+      message = String(localized: "Choose a valid SF Symbol available on this Mac.")
       return
     }
     var icons = config.workspaces.icons
@@ -532,11 +532,11 @@ public final class DefiSettingsModel {
     let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty, name != oldName else { return nil }
     guard !config.workspaces.names.contains(name) else {
-      message = "A workspace named ‘\(name)’ already exists."
+      message = String(localized: "A workspace named ‘\(name)’ already exists.")
       return nil
     }
     guard name.allSatisfy({ !$0.isWhitespace }), !name.hasPrefix(WorkspaceID.dynamicPrefix) else {
-      message = "Workspace names cannot contain spaces or use Defi’s reserved prefix."
+      message = String(localized: "Workspace names cannot contain spaces or use Defi’s reserved prefix.")
       return nil
     }
     return name
@@ -670,13 +670,13 @@ public final class DefiSettingsModel {
   }
 
   public func workspaceDisplayLabel(_ identifier: String) -> String {
-    displays.first(where: { $0.id == identifier })?.label ?? "Disconnected display"
+    displays.first(where: { $0.id == identifier })?.label ?? String(localized: "Disconnected display")
   }
 
   public func workspaceDisplaySummary(_ name: String) -> String {
-    if let position = workspaceMonitorPosition(name) { return "Display position \(position)" }
-    if workspaceMonitorIDs(name).isEmpty { return "Automatic" }
-    return workspaceActiveDisplayID(name).map(workspaceDisplayLabel) ?? "Not connected"
+    if let position = workspaceMonitorPosition(name) { return String(localized: "Display position \(position)") }
+    if workspaceMonitorIDs(name).isEmpty { return String(localized: "Automatic") }
+    return workspaceActiveDisplayID(name).map(workspaceDisplayLabel) ?? String(localized: "Not connected")
   }
 
   public func addWorkspace(_ rawName: String) {
@@ -687,14 +687,14 @@ public final class DefiSettingsModel {
   public func removeWorkspace(_ name: String, clearingRuleAssignments: Bool = false) {
     let references = rulesReferencingWorkspace(name)
     guard references.isEmpty || clearingRuleAssignments else {
-      message = "Deleting ‘\(name)’ will remove its workspace assignment from: \(references.joined(separator: ", "))."
+      message = String(localized: "Deleting ‘\(name)’ will remove its workspace assignment from: \(references.joined(separator: ", ")).")
       return
     }
     let shortcutReferences = config.keyOverrides.filter {
       commandByRenamingWorkspace($0.value, from: name, to: "") != nil
     }.map(\.key)
     guard shortcutReferences.isEmpty else {
-      message = "These shortcuts still refer to ‘\(name)’: \(shortcutReferences.joined(separator: ", ")). Change them before deleting the workspace."
+      message = String(localized: "These shortcuts still refer to ‘\(name)’: \(shortcutReferences.joined(separator: ", ")). Change them before deleting the workspace.")
       return
     }
     let names = config.workspaces.names.filter { $0 != name }
@@ -734,11 +734,11 @@ public final class DefiSettingsModel {
     let accelerator = normalizedAccelerator(rawAccelerator.lowercased(), aliases: config.modifierAliases)
       ?? rawAccelerator.lowercased()
     let command = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !command.isEmpty else { message = "Choose a command for this shortcut."; return }
+    guard !command.isEmpty else { message = String(localized: "Choose a command for this shortcut."); return }
     if let conflict = config.keys.first(where: {
       sameAccelerator($0.key, accelerator) && $0.key != row?.accelerator
     })?.value ?? chordConflict(accelerator, excluding: row?.accelerator) {
-      message = "This shortcut is already used by ‘\(conflict)’. Choose another combination."
+      message = String(localized: "This shortcut is already used by ‘\(conflict)’. Choose another combination.")
       return
     }
     var disabled = config.disabledKeys
@@ -792,7 +792,7 @@ public final class DefiSettingsModel {
         try SMAppService.mainApp.unregister()
       }
     } catch {
-      message = "Could not change Launch at Login: \(error)"
+      message = String(localized: "Could not change Launch at Login: \(String(describing: error))")
     }
     refreshSystemStatus()
   }
@@ -808,7 +808,7 @@ public final class DefiSettingsModel {
       }
       NSWorkspace.shared.open(configURL)
     } catch {
-      message = "Could not open the configuration file: \(error)"
+      message = String(localized: "Could not open the configuration file: \(String(describing: error))")
     }
   }
 
@@ -818,10 +818,10 @@ public final class DefiSettingsModel {
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       if !NSWorkspace.shared.open(directory) {
-        message = "Could not open the logs folder in Finder."
+        message = String(localized: "Could not open the logs folder in Finder.")
       }
     } catch {
-      message = "Could not open the logs folder: \(error)"
+      message = String(localized: "Could not open the logs folder: \(String(describing: error))")
     }
   }
 
@@ -852,11 +852,11 @@ public final class DefiSettingsModel {
     guard rule.appID?.isEmpty == false || rule.title?.isEmpty == false
       || rule.titleRegex?.isEmpty == false || rule.role?.isEmpty == false
     else {
-      message = "Choose an application or add a title or role condition."
+      message = String(localized: "Choose an application or add a title or role condition.")
       return false
     }
     guard hasActions(rule) else {
-      message = "Choose at least one action for this application rule."
+      message = String(localized: "Choose at least one action for this application rule.")
       return false
     }
     return true
@@ -938,12 +938,12 @@ public final class DefiSettingsModel {
       guard baseData == lastWrittenData else {
         refreshExternalChanges()
         message =
-          "The configuration changed outside Settings. Review the updated values and try again."
+          String(localized: "The configuration changed outside Settings. Review the updated values and try again.")
         return
       }
       let currentData = baseData ?? Data()
       guard let source = String(data: currentData, encoding: .utf8) else {
-        message = "The configuration file is not valid UTF-8 and was left unchanged."
+        message = String(localized: "The configuration file is not valid UTF-8 and was left unchanged.")
         return
       }
       var document = LosslessTOMLDocument(source)
@@ -959,7 +959,7 @@ public final class DefiSettingsModel {
       let latestData = try? Data(contentsOf: configURL)
       guard latestData == baseData else {
         refreshExternalChanges()
-        message = "The configuration changed outside Settings. Review the updated values and try again."
+        message = String(localized: "The configuration changed outside Settings. Review the updated values and try again.")
         return
       }
       try FileManager.default.createDirectory(
@@ -971,7 +971,7 @@ public final class DefiSettingsModel {
       message = nil
       return
     } catch {
-      message = "Settings could not be saved: \(error)"
+      message = String(localized: "Settings could not be saved: \(String(describing: error))")
     }
   }
 
@@ -988,7 +988,7 @@ public final class DefiSettingsModel {
       message = nil
     } catch {
       message =
-        "The configuration file changed and is invalid. Defi keeps the last valid settings. \(error)"
+        String(localized: "The configuration file changed and is invalid. Defi keeps the last valid settings. \(String(describing: error))")
     }
   }
 }

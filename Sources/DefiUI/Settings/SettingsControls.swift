@@ -5,12 +5,12 @@ import SwiftUI
 import DefiMacOS
 
 struct SettingsNumberRow: View {
-  let title: String
+  let title: LocalizedStringResource
   let value: Double
   let range: ClosedRange<Double>
   let step: Double
   let unit: String
-  var info: String?
+  var info: LocalizedStringResource?
   let onChange: (Double) -> Void
 
   private var valueBinding: Binding<Double> {
@@ -39,7 +39,7 @@ func boolBinding(_ model: DefiSettingsModel, table: String, key: String, value: 
 
 @MainActor
 func settingsToggle(
-  _ model: DefiSettingsModel, title: String, table: String, key: String, value: Bool
+  _ model: DefiSettingsModel, title: LocalizedStringResource, table: String, key: String, value: Bool
 ) -> some View {
   Toggle(title, isOn: boolBinding(model, table: table, key: key, value: value))
 }
@@ -148,27 +148,33 @@ struct SettingsAdvancedButton: View {
 }
 
 struct SettingsInfoLabel: View {
-  let title: String
-  let text: String
-  let note: String?
+  let title: LocalizedStringResource?
+  let text: Text
+  let note: LocalizedStringResource?
   @State private var isPresented = false
 
-  init(_ title: String, _ text: String, note: String? = nil) {
+  init(_ title: LocalizedStringResource?, _ text: LocalizedStringResource, note: LocalizedStringResource? = nil) {
     self.title = title
-    self.text = text
+    self.text = Text(text)
     self.note = note
+  }
+
+  init(_ title: LocalizedStringResource?, verbatim text: String) {
+    self.title = title
+    self.text = Text(verbatim: text)
+    self.note = nil
   }
 
   var body: some View {
     HStack(spacing: 4) {
-      if !title.isEmpty { Text(title) }
+      if let title { Text(title) }
       Button { isPresented = true } label: { Image(systemName: "info.circle") }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
-        .accessibilityLabel(title.isEmpty ? "More information" : "About \(title)")
+        .accessibilityLabel(title.map { Text("About \(Text($0))") } ?? Text("More information"))
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
           VStack(alignment: .leading, spacing: 8) {
-            Text(text)
+            text
             if let note { Text(note).foregroundStyle(.secondary) }
           }
           .fixedSize(horizontal: false, vertical: true)

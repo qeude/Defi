@@ -1,0 +1,2113 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "" : {
+
+    },
+    ", then " : {
+
+    },
+    "%@ (Disabled)" : {
+
+    },
+    "%@ (not connected)" : {
+
+    },
+    "%@ %@" : {
+      "comment" : "A shortcut action and its argument or keys, such as Workspace 3",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "%@ are running" : {
+
+    },
+    "%@ gap" : {
+
+    },
+    "%@ is running" : {
+
+    },
+    "%@ lets Defi arrange windows. Screen Recording is optional for smooth 120fps motion and Overview previews." : {
+
+    },
+    "%@ with %@ held" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ with %2$@ held"
+          }
+        }
+      }
+    },
+    "%@, %lld fallback displays" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$lld fallback displays"
+          }
+        }
+      }
+    },
+    "%@: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@."
+          }
+        }
+      }
+    },
+    "%lld" : {
+
+    },
+    "%lld matches" : {
+
+    },
+    "%lld open" : {
+
+    },
+    "%lld percent" : {
+
+    },
+    "%lld uninstalled" : {
+
+    },
+    "%lld%%" : {
+
+    },
+    "+ swipe" : {
+
+    },
+    "1 match" : {
+
+    },
+    "1 never overshoots. Lower values arrive sooner and overshoot slightly." : {
+
+    },
+    "120fps Strip" : {
+
+    },
+    "A couple of quick tips, then make Defi yours." : {
+
+    },
+    "A native macOS window manager with scrolling columns." : {
+
+    },
+    "A workspace named ‘%@’ already exists." : {
+
+    },
+    "About" : {
+
+    },
+    "About %@" : {
+
+    },
+    "About Defi" : {
+
+    },
+    "Accessibility" : {
+
+    },
+    "Accessibility role" : {
+
+    },
+    "Accessibility subrole" : {
+
+    },
+    "Action" : {
+
+    },
+    "Actions" : {
+
+    },
+    "Activate window" : {
+
+    },
+    "Active workspace" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add a display" : {
+
+    },
+    "Add App Rule" : {
+
+    },
+    "Add Custom Shortcut" : {
+
+    },
+    "Add display" : {
+
+    },
+    "Add height preset" : {
+
+    },
+    "Add preset" : {
+
+    },
+    "Add to or take out of scratchpad" : {
+
+    },
+    "Add width preset" : {
+
+    },
+    "Add workspace" : {
+
+    },
+    "Add Workspace" : {
+
+    },
+    "Adds this width to the sizes Cycle Width steps through." : {
+
+    },
+    "Advanced" : {
+
+    },
+    "Advanced conditions" : {
+
+    },
+    "All core moves unlocked." : {
+
+    },
+    "All displays" : {
+
+    },
+    "Allow Defi to Control All Apps…" : {
+
+    },
+    "Always center" : {
+
+    },
+    "Animation" : {
+
+    },
+    "Animations and previews" : {
+
+    },
+    "Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches." : {
+
+    },
+    "Any application" : {
+
+    },
+    "any matching window" : {
+
+    },
+    "App Rules" : {
+
+    },
+    "Appearance" : {
+
+    },
+    "Application" : {
+
+    },
+    "Application rules" : {
+
+    },
+    "Applies only while the screen has no pinned column." : {
+
+    },
+    "Approval required in System Settings" : {
+
+    },
+    "Argument" : {
+
+    },
+    "Ask for support after major updates" : {
+
+    },
+    "Automatic" : {
+
+    },
+    "Automatic suits most apps: app windows tile, while dialogs, progress, and fixed-size windows float." : {
+
+    },
+    "Automatically check for updates" : {
+
+    },
+    "Back" : {
+
+    },
+    "Back to %@" : {
+
+    },
+    "Border placement" : {
+
+    },
+    "Border width" : {
+
+    },
+    "Bottom" : {
+
+    },
+    "Bottom edge" : {
+
+    },
+    "Boxes" : {
+
+    },
+    "Bugs and feature requests" : {
+
+    },
+    "Bundle identifier or suffix" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Center a lone column" : {
+
+    },
+    "Center column" : {
+
+    },
+    "Center on overflow" : {
+
+    },
+    "Center visible columns" : {
+
+    },
+    "Change them in More Gestures to use them here." : {
+
+    },
+    "Check for Updates" : {
+
+    },
+    "Check for Updates…" : {
+
+    },
+    "Checking…" : {
+
+    },
+    "Choose a command for this shortcut." : {
+
+    },
+    "Choose a valid SF Symbol available on this Mac." : {
+
+    },
+    "Choose an application or add a title or role condition." : {
+
+    },
+    "Choose Application" : {
+
+    },
+    "Choose Application…" : {
+
+    },
+    "Choose Apps limits Defi to selected apps. Open System Settings, remove Defi with −, add it again with +, and pick Override System Protections." : {
+
+    },
+    "Choose at least one action for this application rule." : {
+
+    },
+    "Choose icon for %@" : {
+
+    },
+    "Circles" : {
+
+    },
+    "Clear" : {
+
+    },
+    "Click to record a shortcut. Escape cancels." : {
+
+    },
+    "Close" : {
+
+    },
+    "Close window" : {
+
+    },
+    "Column left" : {
+
+    },
+    "Column or monitor left" : {
+
+    },
+    "Column or monitor right" : {
+
+    },
+    "Column right" : {
+
+    },
+    "Columns" : {
+
+    },
+    "Columns width" : {
+
+    },
+    "command" : {
+
+    },
+    "Command" : {
+
+    },
+    "Configuration" : {
+
+    },
+    "Configuration guide" : {
+
+    },
+    "Configuration Guide…" : {
+
+    },
+    "Conflicting Window Manager" : {
+
+    },
+    "Connected · fallback" : {
+
+    },
+    "Continue" : {
+
+    },
+    "control" : {
+
+    },
+    "Control" : {
+
+    },
+    "Corner radius" : {
+
+    },
+    "Could not change Launch at Login: %@" : {
+
+    },
+    "Could not open a terminal. Run defi triage from one instead." : {
+
+    },
+    "Could not open the configuration file: %@" : {
+
+    },
+    "Could not open the logs folder in Finder." : {
+
+    },
+    "Could not open the logs folder: %@" : {
+
+    },
+    "Could not start triage: %@" : {
+
+    },
+    "Couldn’t Save Rule" : {
+
+    },
+    "Custom application" : {
+
+    },
+    "Custom application rule" : {
+
+    },
+    "Custom bundle identifier" : {
+
+    },
+    "Custom command…" : {
+
+    },
+    "Customize widths and outer gaps on this display" : {
+
+    },
+    "Customize your shortcuts, Mod key, borders, and trackpad preferences." : {
+
+    },
+    "Cycle column width" : {
+
+    },
+    "Cycle width" : {
+
+    },
+    "Cycle Width steps through these on %@." : {
+
+    },
+    "Cycle Width switches between these sizes in list order." : {
+
+    },
+    "Damping ratio" : {
+
+    },
+    "Default" : {
+
+    },
+    "Default column width" : {
+
+    },
+    "Default focuses a window opened from the app you are using. Keep current focus opens it in the background without scrolling." : {
+
+    },
+    "Default workspace" : {
+
+    },
+    "Defi %@ Is Available" : {
+
+    },
+    "Defi %@ is available." : {
+
+    },
+    "Defi can currently control only selected apps. Open System & App Protection Override, remove Defi with −, add it again with +, and click Override System Protections." : {
+
+    },
+    "Defi columns" : {
+
+    },
+    "Defi Could Not Start" : {
+
+    },
+    "Defi Hotkeys Are Disabled" : {
+
+    },
+    "Defi is free and built in my spare time. A coffee keeps it going." : {
+
+    },
+    "Defi is free and open source, built in my spare time. If you enjoy it, a star or a sponsorship is a nice way to say thanks." : {
+
+    },
+    "Defi Is Up to Date" : {
+
+    },
+    "Defi is up to date." : {
+
+    },
+    "Defi keyboard shortcuts" : {
+
+    },
+    "Defi Overview" : {
+
+    },
+    "Defi restarts by itself and keeps your workspaces." : {
+
+    },
+    "Defi Settings" : {
+
+    },
+    "Defi Update" : {
+
+    },
+    "Defi Update Failed" : {
+
+    },
+    "Defi workspace %@" : {
+
+    },
+    "Delete named workspace" : {
+
+    },
+    "Delete Workspace" : {
+
+    },
+    "Delete workspace ‘%@’?" : {
+
+    },
+    "Deleting ‘%@’ will remove its workspace assignment from: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deleting ‘%1$@’ will remove its workspace assignment from: %2$@."
+          }
+        }
+      }
+    },
+    "Demo: %lld fingers swipe the strip" : {
+
+    },
+    "Demo: %lld fingers swipe up for the Overview" : {
+
+    },
+    "Desktop & Dock…" : {
+
+    },
+    "Development build" : {
+
+    },
+    "Diagnostics" : {
+
+    },
+    "Dim unfocused windows" : {
+
+    },
+    "Disabled" : {
+
+    },
+    "Disconnected display" : {
+
+    },
+    "display %@" : {
+
+    },
+    "Display %lld · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Display %1$lld · %2$@"
+          }
+        }
+      }
+    },
+    "Display for %@" : {
+
+    },
+    "Display number" : {
+
+    },
+    "Display Position" : {
+
+    },
+    "Display position %lld" : {
+
+    },
+    "Display position must be a positive whole number." : {
+
+    },
+    "Display positions change when displays are rearranged. Add a display instead to follow it." : {
+
+    },
+    "Displays" : {
+
+    },
+    "Displays for “%@”" : {
+
+    },
+    "Documentation" : {
+
+    },
+    "Don't show after updates" : {
+
+    },
+    "Done" : {
+
+    },
+    "Dots" : {
+
+    },
+    "Double-click to rename" : {
+
+    },
+    "down" : {
+
+    },
+    "Down" : {
+
+    },
+    "Drag to reorder" : {
+
+    },
+    "e.g. airplane" : {
+
+    },
+    "e.g. design" : {
+
+    },
+    "Each edge uses the same value as all displays until you turn it on for %@." : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit…" : {
+
+    },
+    "Enable animations" : {
+
+    },
+    "Enter a 1-based workspace position." : {
+
+    },
+    "Enter the argument accepted by this action." : {
+
+    },
+    "Equal workspace widths" : {
+
+    },
+    "Even window heights" : {
+
+    },
+    "Every built-in shortcut and each mod- shortcut you write uses these modifiers." : {
+
+    },
+    "Every connected display is listed" : {
+
+    },
+    "Every display's menu bar shows this same item. With All displays, a click switches the display the workspace belongs to." : {
+
+    },
+    "File" : {
+
+    },
+    "Fill free width" : {
+
+    },
+    "Filled" : {
+
+    },
+    "Filter" : {
+
+    },
+    "Filter cleared" : {
+
+    },
+    "Fingers" : {
+
+    },
+    "First column" : {
+
+    },
+    "First declared workspace" : {
+
+    },
+    "Fix…" : {
+
+    },
+    "Float or tile window" : {
+
+    },
+    "Floating" : {
+
+    },
+    "Floating border color" : {
+
+    },
+    "Focus column" : {
+
+    },
+    "Focus follows pointer" : {
+
+    },
+    "Focus monitor" : {
+
+    },
+    "Focus the window" : {
+
+    },
+    "Focused border color" : {
+
+    },
+    "Focused column" : {
+
+    },
+    "Focused display" : {
+
+    },
+    "follow focus" : {
+
+    },
+    "Follow focus" : {
+
+    },
+    "Force floating" : {
+
+    },
+    "Force only for a window Defi gets wrong. Force tiled also tiles the app’s dialogs; add a title to target one window." : {
+
+    },
+    "Force tiled" : {
+
+    },
+    "Four" : {
+
+    },
+    "Four fingers" : {
+
+    },
+    "Four-finger swipes move the strip. Choose another number of fingers for one of them." : {
+
+    },
+    "Full Screen" : {
+
+    },
+    "Fullscreen swipe target" : {
+
+    },
+    "Gap" : {
+
+    },
+    "Gap between windows" : {
+
+    },
+    "gaps %@" : {
+
+    },
+    "General" : {
+
+    },
+    "Get Started" : {
+
+    },
+    "GitHub" : {
+
+    },
+    "GitHub returned an unexpected response." : {
+
+    },
+    "Give a display its own column widths and outer gaps. Other displays use the values above." : {
+
+    },
+    "Glide between columns" : {
+
+    },
+    "Grant Accessibility Permission…" : {
+
+    },
+    "Grant…" : {
+
+    },
+    "Granted" : {
+
+    },
+    "Guide" : {
+
+    },
+    "Haptic feedback" : {
+
+    },
+    "Height" : {
+
+    },
+    "Height presets" : {
+
+    },
+    "Height presets: %@" : {
+
+    },
+    "Held by %@" : {
+
+    },
+    "Held by another app" : {
+
+    },
+    "Held by another app: %@" : {
+
+    },
+    "Hide advanced settings" : {
+
+    },
+    "Hold %@ briefly to see every shortcut anytime." : {
+
+    },
+    "Hold %@ while swiping, or set the modifier to None in Mouse & Trackpad." : {
+
+    },
+    "Hold to open the cheatsheet" : {
+
+    },
+    "How far the strip may scroll to focus a window under the pointer, as a share of the screen width. 0 % focuses only windows already fully in view." : {
+
+    },
+    "How long the pointer must rest on a window before it takes focus. 0 ms focuses at once." : {
+
+    },
+    "Hyper" : {
+
+    },
+    "Icon and name" : {
+
+    },
+    "Icon only" : {
+
+    },
+    "Inactive workspaces" : {
+
+    },
+    "Include borders in screenshots" : {
+
+    },
+    "Include this width in Cycle Width" : {
+
+    },
+    "include width in cycle" : {
+
+    },
+    "Initial width" : {
+
+    },
+    "initial width %@" : {
+
+    },
+    "Input" : {
+
+    },
+    "Input · Keyboard shortcuts" : {
+
+    },
+    "Inside window" : {
+
+    },
+    "Installed applications" : {
+
+    },
+    "Interface" : {
+
+    },
+    "intrinsic size" : {
+
+    },
+    "Join left column" : {
+
+    },
+    "Join or leave stack left" : {
+
+    },
+    "Join or leave stack right" : {
+
+    },
+    "Join right column" : {
+
+    },
+    "Keep current focus" : {
+
+    },
+    "Keep playing with the strip above, or continue when you're ready." : {
+
+    },
+    "Keeps the window’s column at this edge of the screen, on every workspace, while the other columns scroll beside it." : {
+
+    },
+    "Keeps the window’s own size inside its column instead of filling it." : {
+
+    },
+    "Keyboard" : {
+
+    },
+    "Keyboard & Trackpad" : {
+
+    },
+    "Keyboard shortcuts" : {
+
+    },
+    "Keyboard shortcuts suspended" : {
+
+    },
+    "Keyboard shortcuts unavailable: %@" : {
+
+    },
+    "Last column" : {
+
+    },
+    "Later" : {
+
+    },
+    "Latest releases" : {
+
+    },
+    "Launch Defi at login" : {
+
+    },
+    "Layout" : {
+
+    },
+    "Leave display unchanged" : {
+
+    },
+    "Leave workspace unchanged" : {
+
+    },
+    "left" : {
+
+    },
+    "Left" : {
+
+    },
+    "Left edge" : {
+
+    },
+    "left or right for columns" : {
+
+    },
+    "Left-click any workspace pill to switch. Right-click for workspaces, Settings (⌘,), or Quit." : {
+
+    },
+    "Like Mission Control: point at a window in the Overview, then swipe down to focus it." : {
+
+    },
+    "Limited" : {
+
+    },
+    "Link left and right edges" : {
+
+    },
+    "Link top and bottom edges" : {
+
+    },
+    "Linked" : {
+
+    },
+    "Links" : {
+
+    },
+    "Logs" : {
+
+    },
+    "macOS 27.3+ needs you to add Defi by hand. Click Grant…, then in System Settings click +, choose Choose App…, pick Defi, choose Override System Protections, and confirm the warnings." : {
+
+    },
+    "macOS 27.3+ no longer shows a grant prompt. Open System & App Protection Override, click +, choose Choose App…, pick Defi, click Override System Protections, confirm every warning, then enter your Mac password." : {
+
+    },
+    "macOS already uses four-finger swipes left or right." : {
+
+    },
+    "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key." : {
+
+    },
+    "macOS already uses four-finger swipes up or down." : {
+
+    },
+    "macOS already uses four-finger swipes." : {
+
+    },
+    "macOS already uses three-finger swipes left or right." : {
+
+    },
+    "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key." : {
+
+    },
+    "macOS already uses three-finger swipes up or down." : {
+
+    },
+    "macOS already uses three-finger swipes." : {
+
+    },
+    "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag there smoothly. Defi will not show this again; Settings › Input keeps a reminder while it is on." : {
+
+    },
+    "macOS also tiles a window you drag to a screen edge or the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
+
+    },
+    "macOS also tiles a window you drag to a screen's side edge, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
+
+    },
+    "macOS also tiles a window you drag to the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
+
+    },
+    "macOS Tiled This Window Too" : {
+
+    },
+    "Make it yours" : {
+
+    },
+    "Margins at each screen edge, the gap between windows, and the areas kept free at the top and bottom of the screen." : {
+
+    },
+    "Match the app alone when you can: titles change with the system language and some appear late." : {
+
+    },
+    "Matches the app’s bundle identifier, or its end, in any case. For example, “com.apple.Notes” or “Notes”." : {
+
+    },
+    "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed." : {
+
+    },
+    "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs." : {
+
+    },
+    "Matches whichever display has this position" : {
+
+    },
+    "Matches windows whose title contains this text, in any case. For example, “picture-in-picture” for a browser’s floating video." : {
+
+    },
+    "Matches windows whose title matches this regular expression, in any case. For example, “^note-[0-9]+$”." : {
+
+    },
+    "Maximize column" : {
+
+    },
+    "Maximum pointer-focus scroll" : {
+
+    },
+    "Menu Bar" : {
+
+    },
+    "Mod key" : {
+
+    },
+    "Modifier key" : {
+
+    },
+    "Monitors" : {
+
+    },
+    "More Gestures…" : {
+
+    },
+    "More information" : {
+
+    },
+    "Mouse & Trackpad" : {
+
+    },
+    "Move column left" : {
+
+    },
+    "Move column or to monitor left" : {
+
+    },
+    "Move column or to monitor right" : {
+
+    },
+    "Move column right" : {
+
+    },
+    "Move column to first" : {
+
+    },
+    "Move column to last" : {
+
+    },
+    "Move column to monitor" : {
+
+    },
+    "Move column to workspace" : {
+
+    },
+    "Move column to workspace down" : {
+
+    },
+    "Move column to workspace up" : {
+
+    },
+    "Move earlier" : {
+
+    },
+    "Move later" : {
+
+    },
+    "Move pointer to keyboard focus" : {
+
+    },
+    "Move rule earlier" : {
+
+    },
+    "Move rule later" : {
+
+    },
+    "Move the strip with swipes" : {
+
+    },
+    "Move to display" : {
+
+    },
+    "Move to workspace" : {
+
+    },
+    "Move window down" : {
+
+    },
+    "Move window or to workspace down" : {
+
+    },
+    "Move window or to workspace up" : {
+
+    },
+    "Move window to monitor" : {
+
+    },
+    "Move window to workspace" : {
+
+    },
+    "Move window up" : {
+
+    },
+    "Move workspace earlier" : {
+
+    },
+    "Move workspace later" : {
+
+    },
+    "Move workspace to monitor" : {
+
+    },
+    "Moves and focuses windows" : {
+
+    },
+    "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside." : {
+
+    },
+    "Moves, focuses, and arranges windows. Picks up automatically with no restart needed." : {
+
+    },
+    "Moving the pointer onto a window focuses it, without a click." : {
+
+    },
+    "Name only" : {
+
+    },
+    "Named workspaces" : {
+
+    },
+    "Narrower" : {
+
+    },
+    "New columns" : {
+
+    },
+    "New Rule" : {
+
+    },
+    "New shortcut" : {
+
+    },
+    "New Shortcut" : {
+
+    },
+    "New windows on %@ open at this width." : {
+
+    },
+    "Next floating" : {
+
+    },
+    "Next window height" : {
+
+    },
+    "No application rules are configured." : {
+
+    },
+    "No custom icon" : {
+
+    },
+    "No display identity is available. Display affinity remains unchanged." : {
+
+    },
+    "No matches" : {
+
+    },
+    "No matching actions." : {
+
+    },
+    "No matching rules." : {
+
+    },
+    "No matching settings" : {
+
+    },
+    "No named workspaces are configured." : {
+
+    },
+    "None" : {
+
+    },
+    "Not assigned" : {
+
+    },
+    "Not connected" : {
+
+    },
+    "Not connected · %@" : {
+
+    },
+    "Not linked" : {
+
+    },
+    "Not Now" : {
+
+    },
+    "Not on this layout" : {
+
+    },
+    "Number" : {
+
+    },
+    "Off" : {
+
+    },
+    "OK" : {
+
+    },
+    "Onboarding walkthrough" : {
+
+    },
+    "One-based display position; this can change when displays are rearranged." : {
+
+    },
+    "Only while holding the modifier" : {
+
+    },
+    "Open" : {
+
+    },
+    "Open Configuration File" : {
+
+    },
+    "Open Configuration File…" : {
+
+    },
+    "Open Desktop & Dock" : {
+
+    },
+    "open focused" : {
+
+    },
+    "Open Logs Folder…" : {
+
+    },
+    "Open Release Page" : {
+
+    },
+    "Open Settings…" : {
+
+    },
+    "open unfocused" : {
+
+    },
+    "Open windows" : {
+
+    },
+    "Opens new matching windows on this display’s active workspace." : {
+
+    },
+    "Opens new matching windows on this named workspace." : {
+
+    },
+    "Opens the window’s column at this width instead of the default." : {
+
+    },
+    "option" : {
+
+    },
+    "Option" : {
+
+    },
+    "Optional" : {
+
+    },
+    "Other" : {
+
+    },
+    "Outer gaps" : {
+
+    },
+    "Outlined" : {
+
+    },
+    "Outside window" : {
+
+    },
+    "overview" : {
+
+    },
+    "Overview" : {
+
+    },
+    "Overview swipe" : {
+
+    },
+    "Per-display layout" : {
+
+    },
+    "Permissions" : {
+
+    },
+    "Pills" : {
+
+    },
+    "Pin column" : {
+
+    },
+    "Pin column left" : {
+
+    },
+    "Pin column right" : {
+
+    },
+    "pin to the left" : {
+
+    },
+    "Pin to the left" : {
+
+    },
+    "pin to the right" : {
+
+    },
+    "Pin to the right" : {
+
+    },
+    "Pinch to zoom the Overview" : {
+
+    },
+    "Pointer" : {
+
+    },
+    "Pointer-focus delay" : {
+
+    },
+    "Position" : {
+
+    },
+    "Position %lld" : {
+
+    },
+    "Preferred now" : {
+
+    },
+    "Preset %lld" : {
+
+    },
+    "Preset %lld height" : {
+
+    },
+    "Preset %lld width" : {
+
+    },
+    "Preset %lld, %lld percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Preset %1$lld, %2$lld percent"
+          }
+        }
+      }
+    },
+    "Presets" : {
+
+    },
+    "presets %@" : {
+
+    },
+    "Press each shortcut on your keyboard to control the strip above." : {
+
+    },
+    "Press O while holding %@ to see all workspaces." : {
+
+    },
+    "Press R while holding %@ to expand or shrink a column." : {
+
+    },
+    "Press Return to open" : {
+
+    },
+    "Press shortcut…" : {
+
+    },
+    "Preview of new columns and how the strip follows focus" : {
+
+    },
+    "Preview of the menu bar" : {
+
+    },
+    "Preview of window borders" : {
+
+    },
+    "Previous floating" : {
+
+    },
+    "Previous window" : {
+
+    },
+    "Previous workspace" : {
+
+    },
+    "Quit" : {
+
+    },
+    "Quit %@" : {
+
+    },
+    "Quit %@ (Conflicts with Defi)" : {
+
+    },
+    "Quit Defi" : {
+
+    },
+    "Recent windows" : {
+
+    },
+    "Recent windows, backward" : {
+
+    },
+    "Record shortcut for %@" : {
+
+    },
+    "Record Shortcut…" : {
+
+    },
+    "Recording" : {
+
+    },
+    "Release Notes" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove application rule" : {
+
+    },
+    "Remove display" : {
+
+    },
+    "Remove Preset" : {
+
+    },
+    "Remove rules for uninstalled apps?" : {
+
+    },
+    "Remove shortcut for %@" : {
+
+    },
+    "Remove the rule for an uninstalled app?" : {
+
+    },
+    "Remove the rules of apps that are no longer installed" : {
+
+    },
+    "Remove the selected display" : {
+
+    },
+    "Rename workspace" : {
+
+    },
+    "Rename…" : {
+
+    },
+    "Reorder workspace down" : {
+
+    },
+    "Reorder workspace up" : {
+
+    },
+    "Report an Issue" : {
+
+    },
+    "Required" : {
+
+    },
+    "Reserved bottom area" : {
+
+    },
+    "Reserved top area" : {
+
+    },
+    "Reset" : {
+
+    },
+    "Reset to Default" : {
+
+    },
+    "resize" : {
+
+    },
+    "Reveal as needed" : {
+
+    },
+    "right" : {
+
+    },
+    "Right" : {
+
+    },
+    "Right edge" : {
+
+    },
+    "Right-click the menu bar for Settings" : {
+
+    },
+    "role %@" : {
+
+    },
+    "Role: %@" : {
+
+    },
+    "Rule %lld" : {
+
+    },
+    "Rules apply only to new windows when an app opens them. Saving a rule does not change existing windows. Matching rules combine in list order: the last workspace or display, window placement, opening focus, or initial width wins, while enabled behavior flags accumulate." : {
+
+    },
+    "Run" : {
+
+    },
+    "Same as all displays" : {
+
+    },
+    "same presets" : {
+
+    },
+    "same width" : {
+
+    },
+    "Save" : {
+
+    },
+    "Save Rule" : {
+
+    },
+    "Saved" : {
+
+    },
+    "Scale" : {
+
+    },
+    "Screen Recording" : {
+
+    },
+    "Scroll the Overview freely" : {
+
+    },
+    "Scroll with the strip" : {
+
+    },
+    "Search applications" : {
+
+    },
+    "Search rules" : {
+
+    },
+    "Search settings" : {
+
+    },
+    "Search shortcuts" : {
+
+    },
+    "Send column to workspace" : {
+
+    },
+    "Send window to workspace" : {
+
+    },
+    "Separate floating border color" : {
+
+    },
+    "Set initial column width" : {
+
+    },
+    "Set Up System & App Protection Override…" : {
+
+    },
+    "Set width" : {
+
+    },
+    "Settings" : {
+
+    },
+    "Settings could not be saved: %@" : {
+
+    },
+    "Settings page" : {
+
+    },
+    "Settings…" : {
+
+    },
+    "SF Symbol name" : {
+
+    },
+    "shift" : {
+
+    },
+    "Shift" : {
+
+    },
+    "Shortcut" : {
+
+    },
+    "Shortcuts" : {
+
+    },
+    "Show advanced settings" : {
+
+    },
+    "Show as tabs" : {
+
+    },
+    "Show cheatsheet when holding the main modifier" : {
+
+    },
+    "Show Defi in the menu bar" : {
+
+    },
+    "Show floating layer" : {
+
+    },
+    "Show focused window border" : {
+
+    },
+    "Show mod (%@) as ✧" : {
+
+    },
+    "Show mod as ✧" : {
+
+    },
+    "Show optional window previews" : {
+
+    },
+    "Show or hide scratchpad" : {
+
+    },
+    "Show search bar" : {
+
+    },
+    "Show the columns of the active workspace" : {
+
+    },
+    "Show the workspace name when switching" : {
+
+    },
+    "Show unfocused window borders" : {
+
+    },
+    "Size" : {
+
+    },
+    "Skip" : {
+
+    },
+    "Skip for Now" : {
+
+    },
+    "Skip tutorial" : {
+
+    },
+    "Snap to columns" : {
+
+    },
+    "Space for a bottom bar" : {
+
+    },
+    "Space for a top bar" : {
+
+    },
+    "Space kept free at the bottom of the screen, for a bar or dock" : {
+
+    },
+    "Space kept free below the menu bar, for a status bar such as SketchyBar" : {
+
+    },
+    "Spacing" : {
+
+    },
+    "Sponsor…" : {
+
+    },
+    "Spring stiffness" : {
+
+    },
+    "Spring stiffness of every motion. Higher is faster." : {
+
+    },
+    "Stack windows" : {
+
+    },
+    "Star on GitHub…" : {
+
+    },
+    "Start Triage" : {
+
+    },
+    "Start Using Defi" : {
+
+    },
+    "Startup" : {
+
+    },
+    "Startup workspace" : {
+
+    },
+    "Step %lld" : {
+
+    },
+    "subrole %@" : {
+
+    },
+    "Support" : {
+
+    },
+    "Support Defi" : {
+
+    },
+    "Support Defi…" : {
+
+    },
+    "Swap window left" : {
+
+    },
+    "Swap window right" : {
+
+    },
+    "Swipe down focuses the window under the pointer" : {
+
+    },
+    "Swipe speed" : {
+
+    },
+    "Switch Preset Window Height gives a stacked window these shares of its column in list order." : {
+
+    },
+    "Switch workspace" : {
+
+    },
+    "Switch workspaces" : {
+
+    },
+    "Switches to that workspace when the new window takes focus." : {
+
+    },
+    "Switching" : {
+
+    },
+    "System & App Protection Override" : {
+
+    },
+    "Tabs or stack" : {
+
+    },
+    "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit." : {
+
+    },
+    "The configuration changed outside Settings. Review the updated values and try again." : {
+
+    },
+    "The configuration file changed and is invalid. Defi keeps the last valid settings. %@" : {
+
+    },
+    "The configuration file is invalid. Defi keeps its last valid settings. %@" : {
+
+    },
+    "The configuration file is not valid UTF-8 and was left unchanged." : {
+
+    },
+    "The downloaded app has version %@." : {
+
+    },
+    "The downloaded app is not signed by Defi's release certificate." : {
+
+    },
+    "The downloaded archive could not be read." : {
+
+    },
+    "The mouse wheel works too." : {
+
+    },
+    "The Overview swipe is off" : {
+
+    },
+    "The Overview uses this gesture. Choose a different number of fingers to enable scrolling." : {
+
+    },
+    "The strip lands on the nearest column." : {
+
+    },
+    "The strip stops where you let go. The column in the middle gets focus." : {
+
+    },
+    "The workspace goes to the first connected display in this list. Drag to reorder." : {
+
+    },
+    "These shortcuts still refer to ‘%@’: %@. Change them before deleting the workspace." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "These shortcuts still refer to ‘%1$@’: %2$@. Change them before deleting the workspace."
+          }
+        }
+      }
+    },
+    "This application rule changed or was removed in the configuration file." : {
+
+    },
+    "This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule." : {
+
+    },
+    "This shortcut is already used by ‘%@’. Choose another combination." : {
+
+    },
+    "Three" : {
+
+    },
+    "Three fingers" : {
+
+    },
+    "Three-finger swipes move the strip. Choose another number of fingers for one of them." : {
+
+    },
+    "Title contains" : {
+
+    },
+    "title contains ‘%@’" : {
+
+    },
+    "title matches ‘%@’" : {
+
+    },
+    "Title matches pattern" : {
+
+    },
+    "Title: %@" : {
+
+    },
+    "Toggle Overview" : {
+
+    },
+    "Top" : {
+
+    },
+    "Top edge" : {
+
+    },
+    "Trackpad" : {
+
+    },
+    "Trackpad gestures use %@ by default" : {
+
+    },
+    "Try another term or clear Search." : {
+
+    },
+    "Try Defi right here" : {
+
+    },
+    "Two" : {
+
+    },
+    "Two fingers" : {
+
+    },
+    "Two quick permissions" : {
+
+    },
+    "Type keys…" : {
+
+    },
+    "Type to filter" : {
+
+    },
+    "Type to filter windows" : {
+
+    },
+    "Unavailable" : {
+
+    },
+    "Unavailable for this app build" : {
+
+    },
+    "Unfocused border color" : {
+
+    },
+    "Unfocused windows" : {
+
+    },
+    "Unjoin" : {
+
+    },
+    "unknown" : {
+
+    },
+    "up" : {
+
+    },
+    "Up" : {
+
+    },
+    "up or down for workspaces" : {
+
+    },
+    "Update" : {
+
+    },
+    "Update to Defi %@" : {
+
+    },
+    "Updating Defi to %@…" : {
+
+    },
+    "Updating…" : {
+
+    },
+    "Use ⌃, ⌥ or ⌘ + key" : {
+
+    },
+    "Use a custom bundle identifier…" : {
+
+    },
+    "Use any command documented in the configuration guide." : {
+
+    },
+    "Use Control–Option" : {
+
+    },
+    "Use Control, Option, or Command with a supported key." : {
+
+    },
+    "Use intrinsic window size" : {
+
+    },
+    "Use Left or Right arrow while holding %@." : {
+
+    },
+    "Use Symbol" : {
+
+    },
+    "Use Up or Down arrow while holding %@ to move between workspaces." : {
+
+    },
+    "used by scrolling" : {
+
+    },
+    "used by the Overview" : {
+
+    },
+    "Used only for 120fps window animations and Overview previews. macOS calls this \"Screen & System Audio Recording\", but Defi never records audio." : {
+
+    },
+    "Version %@" : {
+
+    },
+    "Version %@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Version %1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "View" : {
+
+    },
+    "Website" : {
+
+    },
+    "Welcome Guide" : {
+
+    },
+    "Welcome to Defi" : {
+
+    },
+    "When the window opens" : {
+
+    },
+    "While the display is disconnected, windows open where they would without this rule." : {
+
+    },
+    "Wider" : {
+
+    },
+    "Width" : {
+
+    },
+    "Width presets" : {
+
+    },
+    "Width presets: %@" : {
+
+    },
+    "Window" : {
+
+    },
+    "Window borders" : {
+
+    },
+    "Window conditions" : {
+
+    },
+    "Window down" : {
+
+    },
+    "Window height" : {
+
+    },
+    "Window or workspace down" : {
+
+    },
+    "Window or workspace up" : {
+
+    },
+    "Window up" : {
+
+    },
+    "Windows" : {
+
+    },
+    "Windows in a column" : {
+
+    },
+    "With no display listed, the workspace opens on the primary display." : {
+
+    },
+    "Workspace" : {
+
+    },
+    "workspace %@" : {
+
+    },
+    "Workspace %@" : {
+
+    },
+    "Workspace %@, does not match the filter" : {
+
+    },
+    "Workspace %lld" : {
+
+    },
+    "Workspace assignments will be removed from these rules. Their other actions will be kept: %@." : {
+
+    },
+    "Workspace display" : {
+
+    },
+    "Workspace down" : {
+
+    },
+    "Workspace icon" : {
+
+    },
+    "Workspace indicator" : {
+
+    },
+    "Workspace labels" : {
+
+    },
+    "Workspace name" : {
+
+    },
+    "Workspace names cannot contain spaces or use Defi’s reserved prefix." : {
+
+    },
+    "Workspace target" : {
+
+    },
+    "Workspace up" : {
+
+    },
+    "Workspaces" : {
+
+    },
+    "Workspaces · Named workspaces" : {
+
+    },
+    "X" : {
+
+    },
+    "You have the latest version of Defi." : {
+
+    },
+    "You're ready to roll" : {
+
+    },
+    "You've got the basics" : {
+
+    },
+    "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything." : {
+
+    },
+    "Your windows glide side by side on a continuous scrolling strip, so every app keeps its space." : {
+
+    },
+    "Zoom out to Overview" : {
+
+    }
+  },
+  "version" : "1.0"
+}

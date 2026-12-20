@@ -5,7 +5,7 @@ import DefiMacOS
 /// The subpage open on the current settings page, which the page title shows as a breadcrumb.
 @MainActor @Observable
 final class SettingsSubpageNavigator {
-  fileprivate(set) var title: String?
+  fileprivate(set) var title: Text?
   fileprivate var close: (() -> Void)?
 
   func pop() {
@@ -31,7 +31,7 @@ extension EnvironmentValues {
 extension View {
   /// Slides `destination` over the page while `item` is set, and keeps the page alive underneath.
   func settingsSubpage<Item: Identifiable, Destination: View>(
-    item: Binding<Item?>, title: @escaping (Item) -> String,
+    item: Binding<Item?>, title: @escaping (Item) -> Text,
     @ViewBuilder destination: @escaping (Item) -> Destination
   ) -> some View {
     modifier(SettingsSubpageModifier(item: item, title: title, destination: destination))
@@ -42,7 +42,7 @@ let settingsSubpageAnimation = Animation.smooth(duration: 0.3)
 
 private struct SettingsSubpageModifier<Item: Identifiable, Destination: View>: ViewModifier {
   @Binding var item: Item?
-  let title: (Item) -> String
+  let title: (Item) -> Text
   let destination: (Item) -> Destination
   @Environment(SettingsSubpageNavigator.self) private var navigator
   @State private var slide = SubpageSlide()
@@ -181,7 +181,7 @@ extension ButtonStyle where Self == SettingsNavigationButtonStyle {
 
 /// The row that adds an item to a list: tinted, so it reads as the list's action.
 struct SettingsAddLabel: View {
-  let title: String
+  let title: LocalizedStringResource
   var iconWidth: CGFloat?
 
   var body: some View {

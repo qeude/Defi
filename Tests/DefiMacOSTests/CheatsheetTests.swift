@@ -230,3 +230,11 @@ struct CheatsheetLayoutTests {
     #expect(tiny.panelSize == CGSize(width: 600, height: 400))
   }
 }
+
+@Test func everyConfigurableCommandHasATranslatableLabel() {
+  // Without an entry in the label table, Settings and the cheatsheet show the raw command name in every language.
+  let missing = commandSpecs.filter(\.isConfigurable).map(\.name).filter { name in
+    !shortcutLabels.contains { $0.command == name || $0.command.hasPrefix(name + " ") }
+  }
+  #expect(missing.isEmpty, "Add cheatsheet labels for: \(missing)")
+}

@@ -245,6 +245,19 @@ Use a focused branch with a conventional prefix such as `feat/`, `fix/`,
 `docs/`, or `refactor/`. Describe the user-visible change, the tests you ran,
 and known limitations. Keep changes small and reversible.
 
+## Translations
+
+Defi's own text lives in `Support/Localizable.xcstrings`, keyed by the English
+source. To translate, open the catalog in Xcode, add the language, and fill in
+its strings; the app build compiles the catalog into `Defi.app`. Translations
+come from native speakers, not machine translation.
+
+Text shown to people goes through SwiftUI string literals or
+`String(localized:)`; use `Text(verbatim:)` for text that must stay as is. After
+changing such text, run `script/dev.sh strings` and commit the catalog; CI fails
+when it is out of date. Command names, configuration keys, logs, and CLI output
+stay in English.
+
 ## Removed configuration keys
 
 When a change renames or replaces a configuration key, Defi refuses a file that

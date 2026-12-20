@@ -33,22 +33,22 @@ struct AboutSettingsView: View {
         }
         .buttonStyle(.plain)
         AboutSettingsLink(
-          title: "Website", symbol: "globe", detail: "getdefi.app",
+          title: "Website", symbol: "globe", detail: Text(verbatim: "getdefi.app"),
           url: "https://getdefi.app/")
         AboutSettingsLink(
-          title: "Documentation", symbol: "book", detail: "Configuration guide",
+          title: "Documentation", symbol: "book", detail: Text("Configuration guide"),
           url: "https://github.com/qeude/Defi/blob/main/CONFIGURATION.md")
         AboutSettingsLink(
-          title: "Release Notes", symbol: "shippingbox", detail: "Latest releases",
+          title: "Release Notes", symbol: "shippingbox", detail: Text("Latest releases"),
           url: "https://github.com/qeude/Defi/releases")
         AboutSettingsLink(
           title: "GitHub", logo: .github,
-          detail: "qeude/Defi", url: "https://github.com/qeude/Defi")
+          detail: Text(verbatim: "qeude/Defi"), url: "https://github.com/qeude/Defi")
         AboutSettingsLink(
-          title: "Report an Issue", symbol: "ladybug", detail: "Bugs and feature requests",
+          title: "Report an Issue", symbol: "ladybug", detail: Text("Bugs and feature requests"),
           url: "https://github.com/qeude/Defi/issues")
         AboutSettingsLink(
-          title: "X", logo: .x, detail: "@q_eude", url: "https://x.com/q_eude")
+          title: "X", logo: .x, detail: Text(verbatim: "@q_eude"), url: "https://x.com/q_eude")
       }
       Section {
         HStack(spacing: 12) {
@@ -85,11 +85,11 @@ private struct AboutUpdateControl: View {
 
   private var statusText: String {
     switch updater.status {
-    case .checking: "Checking…"
-    case .upToDate: "Defi is up to date."
-    case .installing: "Updating…"
+    case .checking: String(localized: "Checking…")
+    case .upToDate: String(localized: "Defi is up to date.")
+    case .installing: String(localized: "Updating…")
     case let .failed(message): message
-    case .idle: updater.availableVersion.map { "Defi \($0) is available." } ?? ""
+    case .idle: updater.availableVersion.map { String(localized: "Defi \($0) is available.") } ?? ""
     }
   }
 
@@ -118,12 +118,12 @@ let defiSponsorsURL = URL(string: "https://github.com/sponsors/qeude")!
 private struct AboutSettingsHeader: View {
   private var version: String {
     guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
-      return "Development build"
+      return String(localized: "Development build")
     }
     if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-      return "Version \(version) (\(build))"
+      return String(localized: "Version \(version) (\(build))")
     }
-    return "Version \(version)"
+    return String(localized: "Version \(version)")
   }
 
   var body: some View {
@@ -133,7 +133,7 @@ private struct AboutSettingsHeader: View {
         .scaledToFit()
         .frame(width: 96, height: 96)
         .accessibilityHidden(true)
-      Text("Defi")
+      Text(verbatim: "Defi")
         .font(.largeTitle.bold())
       Text(version)
         .font(.callout)
@@ -161,7 +161,7 @@ private struct AboutSettingsLink: View {
   let title: LocalizedStringKey
   var symbol = ""
   var logo: NSImage?
-  let detail: LocalizedStringKey
+  let detail: Text
   let url: String
 
   var body: some View {
@@ -178,7 +178,7 @@ private struct AboutSettingsLink: View {
           .frame(width: 20)
           Text(title)
           Spacer(minLength: 12)
-          Text(detail)
+          detail
             .foregroundStyle(.secondary)
           Image(systemName: "arrow.up.right")
             .font(.caption)

@@ -8,7 +8,7 @@ final class OverviewFilterField: NSView {
   static let height: CGFloat = 36
   private static let textFont = NSFont.systemFont(ofSize: 15, weight: .medium)
   private let icon = NSImageView()
-  private let label = NSTextField(labelWithString: "Type to filter")
+  private let label = NSTextField(labelWithString: String(localized: "Type to filter"))
   private let count = NSTextField(labelWithString: "")
   private let content = NSView()
   private var glass: NSView?
@@ -54,8 +54,8 @@ final class OverviewFilterField: NSView {
     for view in [icon, label, count] { content.addSubview(view) }
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
-    setAccessibilityLabel("Filter")
-    setAccessibilityHelp("Type to filter windows")
+    setAccessibilityLabel(String(localized: "Filter"))
+    setAccessibilityHelp(String(localized: "Type to filter windows"))
     update(query: "", matchCount: 0)
   }
 
@@ -164,7 +164,7 @@ final class OverviewFilterField: NSView {
 
   private func refreshDisplay() {
     if committedQuery.isEmpty && markedText.length == 0 {
-      label.stringValue = "Type to filter"
+      label.stringValue = String(localized: "Type to filter")
       label.textColor = .secondaryLabelColor
       icon.contentTintColor = .tertiaryLabelColor
       count.stringValue = ""
@@ -188,7 +188,7 @@ final class OverviewFilterField: NSView {
       }
       label.attributedStringValue = rendered
       icon.contentTintColor = .secondaryLabelColor
-      count.stringValue = committedQuery.isEmpty ? "" : matchCount == 0 ? "No matches" : "\(matchCount)"
+      count.stringValue = committedQuery.isEmpty ? "" : matchCount == 0 ? String(localized: "No matches") : "\(matchCount)"
       setAccessibilityValue(displayedText)
     }
     needsLayout = true

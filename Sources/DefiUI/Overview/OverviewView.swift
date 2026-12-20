@@ -125,7 +125,7 @@ final class OverviewView: NSView {
     dropBand.cornerRadius = 10
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
-    setAccessibilityLabel("Defi Overview")
+    setAccessibilityLabel(String(localized: "Defi Overview"))
     bandShade.zPosition = 999
     addSubview(filterField)
     filterField.onMarkedTextChanged = { [weak self] _ in
@@ -493,7 +493,7 @@ final class OverviewView: NSView {
     } else {
       layers.title.isHidden = true
     }
-    if card.isNativeFullscreen, let fullScreen = labelImage("Full Screen", size: nil, attributes: [
+    if card.isNativeFullscreen, let fullScreen = labelImage(String(localized: "Full Screen"), size: nil, attributes: [
       .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
       .foregroundColor: NSColor.white.withAlphaComponent(0.58),
     ]) {
@@ -696,7 +696,7 @@ final class OverviewView: NSView {
       workspaceElement.setAccessibilityParent(self)
       workspaceElement.setAccessibilityRole(.group)
       workspaceElement.setAccessibilityEnabled(true)
-      workspaceElement.setAccessibilityLabel("Workspace \(workspace.label)")
+      workspaceElement.setAccessibilityLabel(String(localized: "Workspace \(workspace.label)"))
       workspaceElement.setAccessibilityFrame(
         window.convertToScreen(convert(cgRect(workspace.frame), to: nil))
       )
@@ -720,7 +720,8 @@ final class OverviewView: NSView {
           managedWindow.title.isEmpty ? managedWindow.appID : managedWindow.title
         )
         element.setAccessibilityHelp(filter.dimmedWindowIDs.contains(card.windowID)
-          ? "Workspace \(workspace.label), does not match the filter" : "Workspace \(workspace.label)")
+          ? String(localized: "Workspace \(workspace.label), does not match the filter")
+          : String(localized: "Workspace \(workspace.label)"))
         element.setAccessibilitySelected(selection?.windowID == card.windowID)
         element.setAccessibilityFrame(
           window.convertToScreen(convert(visibleFrame, to: nil))

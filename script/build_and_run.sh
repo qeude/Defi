@@ -62,6 +62,10 @@ cp "$BIN_DIR/defi" "$CLI_BINARY"
 cp "$INFO_PLIST_SOURCE" "$APP_CONTENTS/Info.plist"
 cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
+# The English keys are the source text, so only translations compile to files; en.lproj keeps
+# English the match for users whose first language Defi does not ship.
+mkdir -p "$APP_RESOURCES/en.lproj"
+/usr/bin/xcrun xcstringstool compile "$ROOT_DIR/Support/Localizable.xcstrings" --output-directory "$APP_RESOURCES"
 
 MINIMUM_SYSTEM_VERSION="$(/usr/bin/plutil -extract LSMinimumSystemVersion raw -o - "$INFO_PLIST_SOURCE")"
 /usr/bin/xcrun actool "$ICON_SOURCE" \

@@ -127,7 +127,7 @@ struct SupportPromptToggle: View {
 
 @MainActor
 struct TriageButton: View {
-  @State private var failure: String?
+  @State private var failure: LocalizedStringResource?
 
   private var cliURL: URL? {
     Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "defi")
@@ -152,7 +152,7 @@ struct TriageButton: View {
         } label: {
           Label("Start Triage", systemImage: "sparkle.magnifyingglass")
         }
-        SettingsInfoLabel("", failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
+        SettingsInfoLabel(nil, failure ?? "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything.")
         if let failure {
           Text(failure).font(.caption).foregroundStyle(.red).lineLimit(2)
         }
@@ -163,11 +163,11 @@ struct TriageButton: View {
 
 /// One permission at a glance: what it is for, and a check or a way to grant it.
 struct PermissionTile: View {
-  let title: String
+  let title: LocalizedStringResource
   let symbol: String
-  let purpose: String
+  let purpose: LocalizedStringResource
   let granted: Bool
-  var buttonTitle: String = "Grant…"
+  var buttonTitle: LocalizedStringResource = "Grant…"
   let grant: () -> Void
 
   var body: some View {

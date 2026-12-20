@@ -42,9 +42,9 @@ struct SettingsPointerDemoView: View {
 
   private var accessibilityText: String {
     switch demo {
-    case .swipe: "Demo: \(input.scrollGestureFingers) fingers swipe the strip"
-    case .overview: input.overviewGesture ? "Demo: \(input.overviewGestureFingers) fingers swipe up for the Overview"
-      : "The Overview swipe is off"
+    case .swipe: String(localized: "Demo: \(input.scrollGestureFingers) fingers swipe the strip")
+    case .overview: input.overviewGesture ? String(localized: "Demo: \(input.overviewGestureFingers) fingers swipe up for the Overview")
+      : String(localized: "The Overview swipe is off")
     }
   }
 

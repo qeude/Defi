@@ -152,7 +152,7 @@ private struct KeyCap: View {
       .frame(minWidth: 26, minHeight: 26)
       .background(.quaternary, in: .rect(cornerRadius: 6))
       .fixedSize()
-      .accessibilityLabel(label.replacingOccurrences(of: "✧", with: "Hyper "))
+      .accessibilityLabel(label.replacingOccurrences(of: "✧", with: String(localized: "Hyper") + " "))
   }
 }
 

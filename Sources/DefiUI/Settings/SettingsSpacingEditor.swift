@@ -89,15 +89,15 @@ struct SpacingEditor: View {
     Binding(get: { model[keyPath: keyPath] }, set: { model[keyPath: keyPath] = $0 })
   }
 
-  private func linkButton(_ choice: Binding<Bool?>, edges: [ScreenEdge], help: String) -> some View {
+  private func linkButton(_ choice: Binding<Bool?>, edges: [ScreenEdge], help: LocalizedStringResource) -> some View {
     let binding = linkBinding(choice, edges: edges)
     return Button { binding.wrappedValue.toggle() } label: {
       Image(systemName: "link")
         .foregroundStyle(binding.wrappedValue ? Color.accentColor : Color.secondary.opacity(0.5))
     }
     .buttonStyle(.plain)
-    .help(help)
-    .accessibilityLabel(help)
+    .help(Text(help))
+    .accessibilityLabel(Text(help))
     .accessibilityValue(binding.wrappedValue ? "Linked" : "Not linked")
   }
 
@@ -153,11 +153,11 @@ struct SpacingEditor: View {
     switch zone {
     case .between:
       value = layout.gaps
-      label = "Gap between windows"
+      label = String(localized: "Gap between windows")
     case .reserved(let top):
       value = top ? layout.reservedTop : layout.reservedBottom
-      label = top ? "Space kept free below the menu bar, for a status bar such as SketchyBar"
-        : "Space kept free at the bottom of the screen, for a bar or dock"
+      label = top ? String(localized: "Space kept free below the menu bar, for a status bar such as SketchyBar")
+        : String(localized: "Space kept free at the bottom of the screen, for a bar or dock")
     case .edge(let edge):
       value = edge.value(in: layout)
       label = edge.title
@@ -432,12 +432,19 @@ private func hatch(_ rect: CGRect, in context: GraphicsContext) {
 extension ScreenEdge {
   var name: String {
     switch self {
-    case .top: "Top"
-    case .right: "Right"
-    case .bottom: "Bottom"
-    case .left: "Left"
+    case .top: String(localized: "Top")
+    case .right: String(localized: "Right")
+    case .bottom: String(localized: "Bottom")
+    case .left: String(localized: "Left")
     }
   }
 
-  var title: String { "\(name) edge" }
+  var title: String {
+    switch self {
+    case .top: String(localized: "Top edge")
+    case .right: String(localized: "Right edge")
+    case .bottom: String(localized: "Bottom edge")
+    case .left: String(localized: "Left edge")
+    }
+  }
 }

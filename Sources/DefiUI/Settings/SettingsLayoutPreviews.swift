@@ -164,8 +164,12 @@ struct SettingsPresetsPreview: View {
     .animation(.smooth(duration: 0.2), value: held)
     .settingsStage(height: 170)
     .accessibilityElement()
-    .accessibilityLabel("\(kind.name.capitalized) presets: "
-      + values.map { "\(Int(($0 * 100).rounded())) percent" }.joined(separator: ", "))
+    .accessibilityLabel(kind == .width
+      ? String(localized: "Width presets: \(percentList)") : String(localized: "Height presets: \(percentList)"))
+  }
+
+  private var percentList: String {
+    values.map { String(localized: "\(Int(($0 * 100).rounded())) percent") }.joined(separator: ", ")
   }
 
   /// The strip's left edge, in screen widths, once focus moves from a half-width column onto one of
@@ -309,13 +313,13 @@ private struct PresetEditor: View {
       Text("Preset \(index + 1)").font(.headline)
       HStack {
         Slider(value: Binding(get: { value }, set: { update($0) }), in: 5...kind.maximum, step: 5)
-          .accessibilityLabel("Preset \(index + 1) \(kind.name)")
-        TextField(kind.name.capitalized, value: Binding(get: { value }, set: { update($0) }),
+          .accessibilityLabel(kind == .width ? "Preset \(index + 1) width" : "Preset \(index + 1) height")
+        TextField(kind == .width ? "Width" : "Height", value: Binding(get: { value }, set: { update($0) }),
           format: .number.precision(.fractionLength(0...2)))
           .labelsHidden()
           .multilineTextAlignment(.trailing)
           .frame(width: 56)
-        Text("%").foregroundStyle(.secondary)
+        Text(verbatim: "%").foregroundStyle(.secondary)
       }
       Button(role: .destructive) {
         guard !removed, values.indices.contains(index) else { return }

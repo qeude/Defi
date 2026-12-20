@@ -53,10 +53,10 @@ enum AppUpdateError: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .unexpectedResponse: "GitHub returned an unexpected response."
-    case .archiveUnreadable: "The downloaded archive could not be read."
-    case .invalidSignature: "The downloaded app is not signed by Defi's release certificate."
-    case let .unexpectedVersion(version): "The downloaded app has version \(version ?? "unknown")."
+    case .unexpectedResponse: String(localized: "GitHub returned an unexpected response.")
+    case .archiveUnreadable: String(localized: "The downloaded archive could not be read.")
+    case .invalidSignature: String(localized: "The downloaded app is not signed by Defi's release certificate.")
+    case let .unexpectedVersion(version): String(localized: "The downloaded app has version \(version ?? String(localized: "unknown")).")
     }
   }
 }
@@ -243,7 +243,7 @@ public final class AppUpdater {
 /// Top-right of the main screen, or centered on it like an alert for a glass panel, above other
 /// windows, and never takes focus by appearing: a keystroke in progress must not press a button.
 @MainActor
-func presentFloatingPanel(title: String, glass: Bool = false, content: some View) -> NSPanel? {
+func presentFloatingPanel(title: LocalizedStringResource, glass: Bool = false, content: some View) -> NSPanel? {
   guard let screen = NSScreen.main else { return nil }
   let hosting = FirstClickHostingView(rootView: content)
   // The hidden title bar reserves no space above the content.
@@ -257,7 +257,7 @@ func presentFloatingPanel(title: String, glass: Bool = false, content: some View
   let panel = ChromeHUDPanel(
     contentRect: frame,
     styleMask: glass ? [.borderless, .nonactivatingPanel] : [.titled, .fullSizeContentView, .nonactivatingPanel],
-    title: title,
+    title: String(localized: title),
     transparent: glass,
     allowsKey: true
   )
@@ -315,7 +315,7 @@ private final class AppUpdateFirstClickButton: NSButton {
 }
 
 private struct AppUpdateButton: NSViewRepresentable {
-  let title: String
+  let title: LocalizedStringResource
   var isPrimary = false
   let action: () -> Void
 
@@ -328,14 +328,14 @@ private struct AppUpdateButton: NSViewRepresentable {
 
   func makeNSView(context: Context) -> NSButton {
     let button = AppUpdateFirstClickButton(
-      title: title, target: context.coordinator, action: #selector(Coordinator.press))
+      title: String(localized: title), target: context.coordinator, action: #selector(Coordinator.press))
     button.bezelStyle = .push
     if isPrimary { button.bezelColor = .controlAccentColor }
     return button
   }
 
   func updateNSView(_ button: NSButton, context: Context) {
-    button.title = title
+    button.title = String(localized: title)
     context.coordinator.action = action
   }
 }
@@ -345,7 +345,7 @@ struct AppUpdatePanelContent: View {
 
   private var version: String { updater.availableVersion ?? "" }
 
-  private var title: String {
+  private var title: LocalizedStringResource {
     switch updater.status {
     case .installing: "Updating Defi to \(version)…"
     case .failed: "Defi Update Failed"
@@ -356,8 +356,8 @@ struct AppUpdatePanelContent: View {
 
   private var detail: String {
     if case let .failed(message) = updater.status { return message }
-    if updater.status == .upToDate { return "You have the latest version of Defi." }
-    return "Defi restarts by itself and keeps your workspaces."
+    if updater.status == .upToDate { return String(localized: "You have the latest version of Defi.") }
+    return String(localized: "Defi restarts by itself and keeps your workspaces.")
   }
 
   var body: some View {
