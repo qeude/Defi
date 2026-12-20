@@ -724,6 +724,44 @@ struct RibbonProxyTests {
     #expect(sublayers["border"]?.isHidden == false)
   }
 
+  @Test func transparentPictureEdgeDoesNotBecomeOpaqueBlack() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(alpha: CGFloat) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+      }
+      return try #require(context.makeImage())
+    }
+    #expect(ribbonProxyEdgeColor(try makeImage(alpha: 0)) == nil)
+    let translucent = try #require(ribbonProxyEdgeColor(try makeImage(alpha: 0.5)))
+    #expect(translucent.alpha > 0.1 && translucent.alpha < 0.99)
+  }
+
+  @Test @NavigationActor func transparentManagedWindowKeepsTransparencyInsteadOfBlackEdgeFill() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 0))
+    context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+    let picture = WindowPicture(contents: try #require(context.makeImage()),
+      size: CGSize(width: 119, height: 119), capturedAt: 0)
+    let frame = Rect(x: 0, y: 0, width: 120, height: 120)
+    let managed = RibbonProxyWindow(id: WindowID(rawValue: 88), appID: "com.mitchellh.ghostty", processID: 44,
+      from: frame, to: frame)
+    let layer = RibbonProxyPresenter(display: 0).makeLayer()
+    _ = RibbonProxyPresenter(display: 0).style(layer, for: managed, selected: true, dimFrom: 0, leaves: false,
+      picture: picture)
+    let content = layer.sublayers?.first { $0.name == "content" }
+    let shadow = layer.sublayers?.first { $0.name == "shadow" }
+    #expect(content?.backgroundColor == nil)
+    #expect(shadow?.isHidden == true)
+  }
+
   @Test func opaqueInteriorDistinguishesNormalWindowsFromTransparentOverlays() throws {
     let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     func makeImage(
