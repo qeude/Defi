@@ -416,6 +416,7 @@ final class InputMonitor: @unchecked Sendable {
   private let overviewTextInputFocused: @Sendable () -> Bool
   private let keyboardCaptured: @Sendable () -> Bool
   private let secureInputEnabled: @Sendable () -> Bool
+  private let uptime: @Sendable () -> TimeInterval
 
   init(
     bindings: [Key: String],
@@ -440,10 +441,12 @@ final class InputMonitor: @unchecked Sendable {
     textInputFocused: @escaping @Sendable () -> Bool = { settingsTextInputFocused.withLock { $0 } },
     overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
     keyboardCaptured: @escaping @Sendable () -> Bool = { false },
-    secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() }
+    secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
+    uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) {
     self.bindings = bindings
     self.secureInputEnabled = secureInputEnabled
+    self.uptime = uptime
     self.textInputFocused = textInputFocused
     self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
@@ -767,8 +770,8 @@ final class InputMonitor: @unchecked Sendable {
   /// Tap thread. Secure Event Input withholds key-downs from event taps, never Carbon hot keys or flag changes.
   func handleCarbonHotKey(_ key: Key) {
     guard secureInputEnabled() else { return }
-    // Newer than any input the tap recorded, on its clock, as a press seen there would be.
-    let timestamp = max(userInputTracker.latestEventTimestamp, pointerMotionTracker.latestTimestamp).nextUp
+    // Newer than any input or app activation already recorded, as a press seen by the tap would be.
+    let timestamp = max(userInputTracker.latestEventTimestamp, pointerMotionTracker.latestTimestamp, uptime()).nextUp
     let (overviewModeEnabled, bindings, closeWindowKeyCode, recentWindowsOpen) = lock.withLock {
       (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close, self.recentWindowsOpen)
     }

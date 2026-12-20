@@ -41,6 +41,7 @@ private func makeInputMonitor(
   keyboardCaptured: @escaping @Sendable () -> Bool = { false },
   secureInputEnabled: @escaping @Sendable () -> Bool = { false },
   pointer: PointerMotionTracker = PointerMotionTracker(),
+  uptime: @escaping @Sendable () -> TimeInterval = { 0 },
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
@@ -50,7 +51,7 @@ private func makeInputMonitor(
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
     tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
     overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured,
-    secureInputEnabled: secureInputEnabled)
+    secureInputEnabled: secureInputEnabled, uptime: uptime)
   if registered { monitor.setHotKeysRegistered(true) }
   return monitor
 }
@@ -239,10 +240,12 @@ struct OverviewHotKeyTests {
     let key = try Key(accelerator: "ctrl-alt-right", aliases: [:]), invocations = HotKeyInvocationRecorder()
     let sheet = Mutex<[CheatsheetInput]>([]), actions = Mutex<[OverviewKeyAction]>([]), tracker = UserInputTracker()
     let pointer = PointerMotionTracker()
+    let now = Mutex<TimeInterval>(0)
     let context = makeInputMonitor(bindings: [key: "focus-column right"], tracker: tracker,
       deliverCheatsheet: { input in sheet.withLock { $0.append(input) } },
       deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } },
-      secureInputEnabled: { secure }, pointer: pointer, registered: true)
+      secureInputEnabled: { secure }, pointer: pointer,
+      uptime: { now.withLock { $0 } }, registered: true)
     // Carbon reports every registered press; exactly one path runs it.
     _ = context.handle(type: .keyDown, event: try keyEvent(key.code, flags: [.maskControl, .maskAlternate], timestamp: 1))
     context.handleCarbonHotKey(key)
@@ -266,6 +269,12 @@ struct OverviewHotKeyTests {
     context.handleCarbonHotKey(key)
     #expect(invocations.commands.last == (secure ? "recent-windows next" : "focus-column right"))
     #expect(invocations.timestamps.last == (secure ? TimeInterval(9).nextUp : 1))
+    // A shortcut supersedes an app activation seen before it, though no key outdates it.
+    context.setRecentWindowsOpen(false)
+    now.withLock { $0 = 12 }
+    tracker.recordApplicationActivation(processID: 42, at: 12)
+    context.handleCarbonHotKey(key)
+    #expect((tracker.pendingApplicationActivation(frontmostProcessID: 42, at: 12.5) == nil) == secure)
   }
 
   @Test
