@@ -1,4 +1,5 @@
 import ApplicationServices
+import Carbon.HIToolbox
 import DefiConfig
 import DefiModel
 import Darwin
@@ -411,9 +412,12 @@ final class InputMonitor: @unchecked Sendable {
   /// Modifiers the latest key or flags event announced. A Hyper key remapped in software
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
+  /// The latest key or flags event; tap thread only. A Carbon press under Secure Event Input takes its clock.
+  private var latestKeyTimestamp: TimeInterval = 0
   private let textInputFocused: @Sendable () -> Bool
   private let overviewTextInputFocused: @Sendable () -> Bool
   private let keyboardCaptured: @Sendable () -> Bool
+  private let secureInputEnabled: @Sendable () -> Bool
 
   init(
     bindings: [Key: String],
@@ -437,9 +441,11 @@ final class InputMonitor: @unchecked Sendable {
     closeIntent: @escaping @Sendable (TimeInterval, pid_t?) -> Void = { _, _ in },
     textInputFocused: @escaping @Sendable () -> Bool = { settingsTextInputFocused.withLock { $0 } },
     overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
-    keyboardCaptured: @escaping @Sendable () -> Bool = { false }
+    keyboardCaptured: @escaping @Sendable () -> Bool = { false },
+    secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() }
   ) {
     self.bindings = bindings
+    self.secureInputEnabled = secureInputEnabled
     self.textInputFocused = textInputFocused
     self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
@@ -664,6 +670,7 @@ final class InputMonitor: @unchecked Sendable {
     if isKeyDown || type == .flagsChanged {
       let bits = hotKeyModifierBits(event.flags)
       lock.withLock { announcedModifierBits = bits }
+      latestKeyTimestamp = timestamp
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
         recentWindowsHoldBits = nil
@@ -745,6 +752,45 @@ final class InputMonitor: @unchecked Sendable {
     {
       return Unmanaged.passUnretained(event)
     }
+    // Under Secure Event Input the Carbon hot key delivers instead, since the tap may never see the key.
+    guard !secureInputEnabled() else { return Unmanaged.passUnretained(event) }
+    dispatch(command, key: key, timestamp: timestamp,
+      sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
+        .flatMap { $0 == 0 ? nil : $0 })
+    return Unmanaged.passUnretained(event)
+  }
+
+  /// Main thread: Carbon reports every registered chord, which the tap thread runs only under Secure Event Input.
+  func carbonHotKeyPressed(_ key: Key) {
+    guard let runLoop = lock.withLock({ self.runLoop }) else { return }
+    CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { self.handleCarbonHotKey(key) }
+    CFRunLoopWakeUp(runLoop)
+  }
+
+  /// Tap thread. Secure Event Input withholds key-downs from event taps, never Carbon hot keys or flag changes.
+  func handleCarbonHotKey(_ key: Key) {
+    guard secureInputEnabled() else { return }
+    // The chord's modifiers still reach the tap, in the clock of its other timestamps;
+    // each press must read newer than the last while the modifiers stay held.
+    latestKeyTimestamp = latestKeyTimestamp.nextUp
+    let timestamp = latestKeyTimestamp
+    let (overviewModeEnabled, bindings, closeWindowKeyCode) = lock.withLock {
+      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close)
+    }
+    deliverCheatsheet(.keyDown(modifiersHeld: true))
+    if overviewModeEnabled,
+      overviewKeyAction(keyCode: key.code, modifierBits: key.modifierBits,
+                        configuredCommand: bindings[key], closeWindowKeyCode: closeWindowKeyCode) != nil {
+      return
+    }
+    guard hasRegisteredHotKeys, let command = bindings[key], !keyboardCaptured() else { return }
+    dispatch(command, key: key, timestamp: timestamp, sourceProcessID: nil)
+    // As the tap records a key-down once its shortcut is resolved.
+    userInputTracker.record(timestamp: timestamp,
+      typing: key.modifierBits & CGEventFlags.maskCommand.rawValue == 0, press: true)
+  }
+
+  private func dispatch(_ command: String, key: Key, timestamp: TimeInterval, sourceProcessID: Int32?) {
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
     if recentWindowsHoldBits == nil, case .recentWindows(let action) = try? parseCommand(command),
@@ -752,13 +798,7 @@ final class InputMonitor: @unchecked Sendable {
       recentWindowsHoldBits = recentWindowsHoldModifiers(key.modifierBits)
     }
     userInputTracker.recordCapturedCommand(at: timestamp)
-    deliver(HotKeyInvocation(
-      command: command,
-      timestamp: timestamp,
-      sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
-        .flatMap { $0 == 0 ? nil : $0 }
-    ))
-    return Unmanaged.passUnretained(event)
+    deliver(HotKeyInvocation(command: command, timestamp: timestamp, sourceProcessID: sourceProcessID))
   }
 
   private func recordGeneralUserInput(

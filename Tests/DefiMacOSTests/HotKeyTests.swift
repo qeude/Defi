@@ -19,6 +19,10 @@ private final class HotKeyInvocationRecorder: Sendable {
   var commands: [String] {
     invocations.withLock { $0.map(\.command) }
   }
+
+  var timestamps: [TimeInterval] {
+    invocations.withLock { $0.map(\.timestamp) }
+  }
 }
 
 private func makeInputMonitor(
@@ -35,6 +39,7 @@ private func makeInputMonitor(
   textInputFocused: @escaping @Sendable () -> Bool = { false },
   overviewTextInputFocused: @escaping @Sendable () -> Bool = { false },
   keyboardCaptured: @escaping @Sendable () -> Bool = { false },
+  secureInputEnabled: @escaping @Sendable () -> Bool = { false },
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
@@ -43,7 +48,8 @@ private func makeInputMonitor(
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
     tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
-    overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured)
+    overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured,
+    secureInputEnabled: secureInputEnabled)
   if registered { monitor.setHotKeysRegistered(true) }
   return monitor
 }
@@ -225,6 +231,24 @@ struct OverviewHotKeyTests {
     #expect(forwarded?.takeUnretainedValue() === event)
     #expect(invocations.commands == (silent ? [] : ["focus-column left"]) && context.capturedKeyCount == (silent ? 0 : 1))
     #expect(tracker.snapshot.latestCapturedCommandTimestamp == (silent ? 0 : 7))
+  }
+
+  @Test(arguments: [false, true])
+  func secureInputHandsBoundKeysFromTheTapToCarbon(secure: Bool) throws {
+    let key = try Key(accelerator: "ctrl-alt-right", aliases: [:]), invocations = HotKeyInvocationRecorder()
+    let sheet = Mutex<[CheatsheetInput]>([])
+    let context = makeInputMonitor(bindings: [key: "focus-column right"],
+      deliverCheatsheet: { input in sheet.withLock { $0.append(input) } },
+      deliver: { invocations.append($0) }, secureInputEnabled: { secure }, registered: true)
+    // Carbon reports every registered press; exactly one path runs it.
+    _ = context.handle(type: .keyDown, event: try keyEvent(key.code, flags: [.maskControl, .maskAlternate], timestamp: 1))
+    context.handleCarbonHotKey(key)
+    context.handleCarbonHotKey(key)
+    // Presses with the modifiers held read newer each time, on the tap's clock.
+    #expect(invocations.timestamps == (secure ? [TimeInterval(1).nextUp, TimeInterval(1).nextUp.nextUp] : [1]))
+    #expect(Set(invocations.commands) == ["focus-column right"] && context.capturedKeyCount == (secure ? 2 : 1))
+    // The held-modifier sheet learns of the press either way, so it closes as without Secure Input.
+    #expect(sheet.withLock { $0 }.filter { $0 == .keyDown(modifiersHeld: true) }.count == (secure ? 3 : 1))
   }
 
   @Test
