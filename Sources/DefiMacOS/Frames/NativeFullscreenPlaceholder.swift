@@ -592,8 +592,8 @@ private final class NativeFullscreenPlaceholderView: NSView {
     setAccessibilityRole(.group)
     setAccessibilityLabel(
       title.isEmpty
-        ? "\(appName), macOS Full Screen"
-        : "\(appName), \(title), macOS Full Screen"
+        ? String(localized: "\(appName), macOS Full Screen")
+        : String(localized: "\(appName), \(title), macOS Full Screen")
     )
   }
 
@@ -718,7 +718,7 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
   let statusText = NSAttributedString(string: String(localized: "Full Screen"), attributes: [
     .font: NSFont.systemFont(ofSize: 12), .foregroundColor: statusColor, .paragraphStyle: paragraph,
   ])
-  let keyText = NSAttributedString(string: "↩  Open", attributes: [
+  let keyText = NSAttributedString(string: String(localized: "↩  Open"), attributes: [
     .font: NSFont.systemFont(ofSize: 12, weight: .medium),
     .foregroundColor: NSColor.white.withAlphaComponent(0.92), .paragraphStyle: paragraph,
   ])

@@ -46,6 +46,16 @@
         }
       }
     },
+    "%@, %@, macOS Full Screen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@, macOS Full Screen"
+          }
+        }
+      }
+    },
     "%@, %lld fallback displays" : {
       "localizations" : {
         "en" : {
@@ -55,6 +65,9 @@
           }
         }
       }
+    },
+    "%@, macOS Full Screen" : {
+
     },
     "%@: %@." : {
       "localizations" : {
@@ -82,6 +95,9 @@
 
     },
     "%lld%%" : {
+
+    },
+    "↩  Open" : {
 
     },
     "+ swipe" : {
@@ -665,6 +681,12 @@
     "First declared workspace" : {
 
     },
+    "First floating" : {
+
+    },
+    "First window in stack" : {
+
+    },
     "Fix…" : {
 
     },
@@ -684,6 +706,24 @@
 
     },
     "Focus monitor" : {
+
+    },
+    "Focus monitor down" : {
+
+    },
+    "Focus monitor left" : {
+
+    },
+    "Focus monitor next" : {
+
+    },
+    "Focus monitor previous" : {
+
+    },
+    "Focus monitor right" : {
+
+    },
+    "Focus monitor up" : {
 
     },
     "Focus the window" : {
@@ -893,6 +933,12 @@
     "Last column" : {
 
     },
+    "Last floating" : {
+
+    },
+    "Last window in stack" : {
+
+    },
     "Later" : {
 
     },
@@ -1067,6 +1113,24 @@
     "Move column to monitor" : {
 
     },
+    "Move column to monitor down" : {
+
+    },
+    "Move column to monitor left" : {
+
+    },
+    "Move column to monitor next" : {
+
+    },
+    "Move column to monitor previous" : {
+
+    },
+    "Move column to monitor right" : {
+
+    },
+    "Move column to monitor up" : {
+
+    },
     "Move column to workspace" : {
 
     },
@@ -1112,6 +1176,24 @@
     "Move window to monitor" : {
 
     },
+    "Move window to monitor down" : {
+
+    },
+    "Move window to monitor left" : {
+
+    },
+    "Move window to monitor next" : {
+
+    },
+    "Move window to monitor previous" : {
+
+    },
+    "Move window to monitor right" : {
+
+    },
+    "Move window to monitor up" : {
+
+    },
     "Move window to workspace" : {
 
     },
@@ -1125,6 +1207,24 @@
 
     },
     "Move workspace to monitor" : {
+
+    },
+    "Move workspace to monitor down" : {
+
+    },
+    "Move workspace to monitor left" : {
+
+    },
+    "Move workspace to monitor next" : {
+
+    },
+    "Move workspace to monitor previous" : {
+
+    },
+    "Move workspace to monitor right" : {
+
+    },
+    "Move workspace to monitor up" : {
 
     },
     "Moves and focuses windows" : {
@@ -1167,6 +1267,9 @@
 
     },
     "Next window height" : {
+
+    },
+    "Next window in stack" : {
 
     },
     "No application rules are configured." : {
@@ -1402,6 +1505,9 @@
 
     },
     "Previous window" : {
+
+    },
+    "Previous window in stack" : {
 
     },
     "Previous workspace" : {

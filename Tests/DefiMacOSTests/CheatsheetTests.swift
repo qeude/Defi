@@ -233,8 +233,11 @@ struct CheatsheetLayoutTests {
 
 @Test func everyConfigurableCommandHasATranslatableLabel() {
   // Without an entry in the label table, Settings and the cheatsheet show the raw command name in every language.
-  let missing = commandSpecs.filter(\.isConfigurable).map(\.name).filter { name in
-    !shortcutLabels.contains { $0.command == name || $0.command.hasPrefix(name + " ") }
+  // A keyword is English text, so each keyword command needs its own entry; data arguments join the family label.
+  let commands = commandSpecs.filter(\.isConfigurable).flatMap { spec -> [String] in
+    guard case .keywords(let keywords) = spec.argument else { return [spec.name] }
+    return keywords.map { "\(spec.name) \($0)" }
   }
+  let missing = commands.filter { command in !shortcutLabels.contains { $0.command == command } }
   #expect(missing.isEmpty, "Add cheatsheet labels for: \(missing)")
 }
