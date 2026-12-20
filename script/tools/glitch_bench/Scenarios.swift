@@ -342,11 +342,21 @@ func fullscreen(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws
     _ = try cmdTabKeyReturn(bench, ["key", String(try must(try bench.daemons().first, "IndexError")), "36"])
     nap(2.5)
     try bench.judge("fs-return", start, window, pids)
-    // Workspaces and the Overview while it is fullscreen.
+    // The Overview opens over the fullscreen Space instead of switching to the desktop behind it.
+    func onFullscreenSpace() throws -> Bool {
+      try fixture.windows().first { $0["windowNumber"].int == window }?["onActiveSpace"].truthy == true
+    }
+    for _ in 0..<8 {
+      let shown = try onFullscreenSpace()
+      try bench.act("fs-overview-open", ["toggle-overview"], settle: false, pause: 1.0)
+      let kept = try !shown || onFullscreenSpace()
+      bench.check("overview_space_switch", kept,
+        ["action": "fs-overview-open", "shownBefore": JSON(shown)])
+      try bench.act("fs-overview-close", ["toggle-overview"], pause: 0.5)
+    }
+    // Workspaces while it is fullscreen.
     try bench.act("fs-workspace", ["workspace", bench.otherWorkspace], direction: "vertical", pause: 0.3)
     try bench.act("fs-workspace", ["workspace", bench.homeWorkspace], direction: "vertical", pause: 0.3)
-    try bench.act("fs-overview-open", ["toggle-overview"], settle: false, pause: 1.0)
-    try bench.act("fs-overview-close", ["toggle-overview"], pause: 0.3)
     // Command-Tab's path: the app activates itself.
     start = now()
     bench.logEvent("fs-activate", ["window": JSON(window)])

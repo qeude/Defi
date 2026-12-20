@@ -6,6 +6,8 @@ import Synchronization
 
 package let settingsTextInputFocused = Mutex(false)
 package let overviewTextInputFocused = Mutex(false)
+/// A display shows a native fullscreen Space, where activating Defi would switch to the desktop.
+package let nativeFullscreenSpaceShown = Mutex(false)
 
 func hotKeyTargetIsCurrentApplication(
   _ targetPID: pid_t?, currentPID: pid_t, recordingShortcut: Bool = false
