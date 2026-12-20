@@ -412,8 +412,6 @@ final class InputMonitor: @unchecked Sendable {
   /// Modifiers the latest key or flags event announced. A Hyper key remapped in software
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
-  /// The latest key or flags event; tap thread only. A Carbon press under Secure Event Input takes its clock.
-  private var latestKeyTimestamp: TimeInterval = 0
   private let textInputFocused: @Sendable () -> Bool
   private let overviewTextInputFocused: @Sendable () -> Bool
   private let keyboardCaptured: @Sendable () -> Bool
@@ -670,7 +668,6 @@ final class InputMonitor: @unchecked Sendable {
     if isKeyDown || type == .flagsChanged {
       let bits = hotKeyModifierBits(event.flags)
       lock.withLock { announcedModifierBits = bits }
-      latestKeyTimestamp = timestamp
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
         recentWindowsHoldBits = nil
@@ -770,24 +767,29 @@ final class InputMonitor: @unchecked Sendable {
   /// Tap thread. Secure Event Input withholds key-downs from event taps, never Carbon hot keys or flag changes.
   func handleCarbonHotKey(_ key: Key) {
     guard secureInputEnabled() else { return }
-    // The chord's modifiers still reach the tap, in the clock of its other timestamps;
-    // each press must read newer than the last while the modifiers stay held.
-    latestKeyTimestamp = latestKeyTimestamp.nextUp
-    let timestamp = latestKeyTimestamp
+    // Newer than any input the tap recorded, on its clock, as a press seen there would be.
+    let timestamp = userInputTracker.latestEventTimestamp.nextUp
     let (overviewModeEnabled, bindings, closeWindowKeyCode) = lock.withLock {
       (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close)
     }
     deliverCheatsheet(.keyDown(modifiersHeld: true))
+    let typing = key.modifierBits & CGEventFlags.maskCommand.rawValue == 0
+    // As the tap's intercept path does for an Overview key.
     if overviewModeEnabled,
-      overviewKeyAction(keyCode: key.code, modifierBits: key.modifierBits,
-                        configuredCommand: bindings[key], closeWindowKeyCode: closeWindowKeyCode) != nil {
+      let action = overviewKeyAction(keyCode: key.code, modifierBits: key.modifierBits,
+                                     configuredCommand: bindings[key], closeWindowKeyCode: closeWindowKeyCode) {
+      capturedModifierReleaseState.reset()
+      userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
+      userInputTracker.recordCapturedCommand(at: timestamp)
+      lock.withLock { captured += 1 }
+      capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
+      deliverOverview(action)
       return
     }
     guard hasRegisteredHotKeys, let command = bindings[key], !keyboardCaptured() else { return }
     dispatch(command, key: key, timestamp: timestamp, sourceProcessID: nil)
     // As the tap records a key-down once its shortcut is resolved.
-    userInputTracker.record(timestamp: timestamp,
-      typing: key.modifierBits & CGEventFlags.maskCommand.rawValue == 0, press: true)
+    userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
   }
 
   private func dispatch(_ command: String, key: Key, timestamp: TimeInterval, sourceProcessID: Int32?) {

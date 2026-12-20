@@ -236,19 +236,27 @@ struct OverviewHotKeyTests {
   @Test(arguments: [false, true])
   func secureInputHandsBoundKeysFromTheTapToCarbon(secure: Bool) throws {
     let key = try Key(accelerator: "ctrl-alt-right", aliases: [:]), invocations = HotKeyInvocationRecorder()
-    let sheet = Mutex<[CheatsheetInput]>([])
-    let context = makeInputMonitor(bindings: [key: "focus-column right"],
+    let sheet = Mutex<[CheatsheetInput]>([]), actions = Mutex<[OverviewKeyAction]>([]), tracker = UserInputTracker()
+    let context = makeInputMonitor(bindings: [key: "focus-column right"], tracker: tracker,
       deliverCheatsheet: { input in sheet.withLock { $0.append(input) } },
-      deliver: { invocations.append($0) }, secureInputEnabled: { secure }, registered: true)
+      deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } },
+      secureInputEnabled: { secure }, registered: true)
     // Carbon reports every registered press; exactly one path runs it.
     _ = context.handle(type: .keyDown, event: try keyEvent(key.code, flags: [.maskControl, .maskAlternate], timestamp: 1))
     context.handleCarbonHotKey(key)
+    tracker.record(timestamp: 5, press: true)
     context.handleCarbonHotKey(key)
-    // Presses with the modifiers held read newer each time, on the tap's clock.
-    #expect(invocations.timestamps == (secure ? [TimeInterval(1).nextUp, TimeInterval(1).nextUp.nextUp] : [1]))
+    // A press reads newer than any input the tap recorded, a click between presses included.
+    #expect(invocations.timestamps == (secure ? [TimeInterval(1).nextUp, TimeInterval(5).nextUp] : [1]))
     #expect(Set(invocations.commands) == ["focus-column right"] && context.capturedKeyCount == (secure ? 2 : 1))
     // The held-modifier sheet learns of the press either way, so it closes as without Secure Input.
     #expect(sheet.withLock { $0 }.filter { $0 == .keyDown(modifiersHeld: true) }.count == (secure ? 3 : 1))
+    // An open Overview takes the press as its own action.
+    context.setOverviewModeEnabled(true)
+    let before = tracker.latestEventTimestamp
+    context.handleCarbonHotKey(key)
+    #expect(actions.withLock { $0 }.count == (secure ? 1 : 0) && context.capturedKeyCount == (secure ? 3 : 1))
+    #expect((tracker.latestEventTimestamp > before) == secure)
   }
 
   @Test
