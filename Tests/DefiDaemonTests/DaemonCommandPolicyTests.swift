@@ -56,6 +56,27 @@ struct DaemonCommandPolicyTests {
     #expect(target([first, second]) == nil)
   }
 
+  @Test func aSwitchWithNothingToFocusLeavesTheShownFullscreenSpace() {
+    let fullscreen = WindowID(rawValue: 1)
+    let main = MonitorID(rawValue: 1), side = MonitorID(rawValue: 2)
+    let left = Workspace(id: WorkspaceID(rawValue: "left"), columns: [Column(window: fullscreen, width: .fraction(1))])
+    let empty = Workspace(id: WorkspaceID(rawValue: "empty"), columns: [])
+    var state = RuntimeState(config: Config())
+    state.monitors = [
+      Monitor(id: main, workspaces: [left, empty], activeWorkspace: empty.id),
+      Monitor(id: side, workspaces: [Workspace(id: WorkspaceID(rawValue: "side"), columns: [])],
+        activeWorkspace: WorkspaceID(rawValue: "side")),
+    ]
+    func leave(_ monitorID: MonitorID?, focusesWindow: Bool = false, shown: Set<WindowID> = [fullscreen]) -> MonitorID? {
+      nativeFullscreenSpaceToLeave(on: monitorID, focusesWindow: focusesWindow, shownWindowIDs: shown, state: state)
+    }
+    #expect(leave(main) == main)
+    #expect(leave(main, focusesWindow: true) == nil, "Focusing a window already leaves the Space")
+    #expect(leave(main, shown: []) == nil, "The desktop already shows")
+    #expect(leave(side) == nil, "Another display's fullscreen Space stays")
+    #expect(leave(nil) == nil)
+  }
+
   @Test func onlyACenteringChangeUsesTheScrollAnimation() {
     let base = Config()
     var centerMode = base

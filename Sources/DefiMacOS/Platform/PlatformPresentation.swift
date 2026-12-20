@@ -209,6 +209,14 @@ extension MacOSPlatform {
   public func returnToNativeFullscreenPlaceholder(_ windowID: WindowID) {
     enqueuePresentation { $0.nativeFullscreenPlaceholderManager.focus(windowID, leavingFullscreenSpace: true) }
   }
+  /// Shows this display's desktop instead of its fullscreen Space when the workspace there has no window to
+  /// focus; `nil` cancels a leave still pending from an older switch.
+  public func leaveNativeFullscreenSpace(on monitorID: MonitorID?) {
+    enqueuePresentation {
+      if let monitorID { $0.nativeFullscreenPlaceholderManager.leaveFullscreenSpace(on: monitorID) }
+      else { $0.nativeFullscreenPlaceholderManager.cancelLeavingFullscreenSpace() }
+    }
+  }
   /// Called when Return is pressed on a focused placeholder.
   public func setNativeFullscreenActivationHandler(_ handler: @escaping @MainActor (WindowID?) -> Void) {
     enqueuePresentation { $0.nativeFullscreenPlaceholderManager.activationHandler = handler }
