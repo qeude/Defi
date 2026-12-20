@@ -52,6 +52,17 @@ public func normalizedAccelerator(_ accelerator: String, aliases: [String: Strin
   return (Set(modifiers).sorted() + [key]).joined(separator: "-")
 }
 
+public func normalizedMouseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
+  var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+  guard let button = parts.popLast(), button.hasPrefix("button"),
+    let number = Int(button.dropFirst(6)), (3...32).contains(number), button == "button\(number)"
+  else { return nil }
+  guard !parts.isEmpty else { return button }
+  guard let normalized = normalizedAccelerator((parts + ["a"]).joined(separator: "-"), aliases: aliases)
+  else { return nil }
+  return String(normalized.dropLast()) + button
+}
+
 func mergingKeyBindings(
   _ defaults: [String: String], overrides: [String: String], aliases: [String: String]
 ) -> [String: String] {

@@ -570,6 +570,11 @@ public final class DefiSettingsModel {
         operations.append(.set(table: "keys", key: accelerator, value: tomlString(rewritten)))
       }
     }
+    for (accelerator, command) in config.input.mouseButtons {
+      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
+        operations.append(.set(table: "input.mouse_buttons", key: accelerator, value: tomlString(rewritten)))
+      }
+    }
     save(operations)
   }
 
@@ -690,7 +695,7 @@ public final class DefiSettingsModel {
       message = String(localized: "Deleting ‘\(name)’ will remove its workspace assignment from: \(references.joined(separator: ", ")).")
       return
     }
-    let shortcutReferences = config.keyOverrides.filter {
+    let shortcutReferences = (Array(config.keyOverrides) + Array(config.input.mouseButtons)).filter {
       commandByRenamingWorkspace($0.value, from: name, to: "") != nil
     }.map(\.key)
     guard shortcutReferences.isEmpty else {
@@ -723,6 +728,28 @@ public final class DefiSettingsModel {
       }
     }
     save(operations)
+  }
+
+  public func saveMouseBinding(_ original: String?, accelerator: String, command: String) {
+    guard let normalized = normalizedMouseAccelerator(accelerator, aliases: config.modifierAliases) else {
+      message = String(localized: "Record a middle or additional mouse button.")
+      return
+    }
+    if let conflict = config.input.mouseButtons.first(where: {
+      $0.key != original && normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == normalized
+    })?.value {
+      message = String(localized: "This shortcut is already used by ‘\(conflict)’. Choose another combination.")
+      return
+    }
+    var operations: [SettingsTOMLOperation] = []
+    if let original { operations.append(.set(table: "input.mouse_buttons", key: original, value: nil)) }
+    operations.append(.set(table: "input.mouse_buttons", key: normalized,
+      value: tomlString(command.trimmingCharacters(in: .whitespacesAndNewlines))))
+    save(operations)
+  }
+
+  public func removeMouseBinding(_ accelerator: String) {
+    set(table: "input.mouse_buttons", key: accelerator, value: nil)
   }
 
   public func moveShortcut(_ row: SettingsShortcutRow, to rawAccelerator: String) {

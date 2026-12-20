@@ -13,6 +13,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
   public var focusFollowsMouseMaxScrollAmount: Double?
   public var focusFollowsMouseDelayMS: Int
   public var mouseFollowsFocus: Bool
+  public var mouseButtons: [String: String]
   public var scrollGestures: Bool
   /// Held to scroll the strip; nil uses the `[keys]` modifier, "none" holds nothing.
   public var scrollGestureModifier: String?
@@ -36,6 +37,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     focusFollowsMouseMaxScrollAmount: Double? = 0,
     focusFollowsMouseDelayMS: Int = 50,
     mouseFollowsFocus: Bool = false,
+    mouseButtons: [String: String] = [:],
     scrollGestures: Bool = false,
     scrollGestureModifier: String? = nil,
     scrollGestureFingers: Int = 2,
@@ -50,6 +52,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     self.focusFollowsMouseMaxScrollAmount = focusFollowsMouseMaxScrollAmount
     self.focusFollowsMouseDelayMS = focusFollowsMouseDelayMS
     self.mouseFollowsFocus = mouseFollowsFocus
+    self.mouseButtons = mouseButtons
     self.scrollGestures = scrollGestures
     self.scrollGestureModifier = scrollGestureModifier
     self.scrollGestureFingers = scrollGestureFingers
@@ -71,6 +74,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
       "focus_follows_mouse_max_scroll_amount"
     case focusFollowsMouseDelayMS = "focus_follows_mouse_delay_ms"
     case mouseFollowsFocus = "mouse_follows_focus"
+    case mouseButtons = "mouse_buttons"
     case scrollGestures = "scroll_gestures"
     case scrollGestureModifier = "scroll_gesture_modifier"
     case scrollGestureFingers = "scroll_gesture_fingers"
@@ -89,6 +93,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
     focusFollowsMouseMaxScrollAmount = try values.decode(.focusFollowsMouseMaxScrollAmount, default: d.focusFollowsMouseMaxScrollAmount)
     focusFollowsMouseDelayMS = try values.decode(.focusFollowsMouseDelayMS, default: d.focusFollowsMouseDelayMS)
     mouseFollowsFocus = try values.decode(.mouseFollowsFocus, default: d.mouseFollowsFocus)
+    mouseButtons = try values.decode(.mouseButtons, default: d.mouseButtons)
     scrollGestures = try values.decode(.scrollGestures, default: d.scrollGestures)
     scrollGestureModifier = try values.decodeIfPresent(String.self, forKey: .scrollGestureModifier)
     scrollGestureFingers = try values.decode(.scrollGestureFingers, default: d.scrollGestureFingers)

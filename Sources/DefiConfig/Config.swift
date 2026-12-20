@@ -302,6 +302,21 @@ public struct Config: Equatable, Sendable {
         throw ConfigError.invalidCommand(command)
       }
     }
+    var mouseAccelerators = Set<String>()
+    for (accelerator, command) in input.mouseButtons {
+      guard let normalized = normalizedMouseAccelerator(accelerator, aliases: modifierAliases),
+        mouseAccelerators.insert(normalized).inserted
+      else { throw ConfigError.invalidValue("input.mouse_buttons.\(accelerator)") }
+      if isClientVerb(command) { continue }
+      do {
+        _ = try parseCommand(command)
+        try validateCommandWorkspace(command)
+      } catch let error as ConfigError {
+        throw error
+      } catch {
+        throw ConfigError.invalidCommand(command)
+      }
+    }
     for rule in rules {
       if let width = rule.initialColumnWidth, !(0.05...1).contains(width) {
         throw ConfigError.invalidValue("rules.initial_column_width")

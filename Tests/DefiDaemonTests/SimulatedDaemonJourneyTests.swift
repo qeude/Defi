@@ -33,6 +33,40 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func mouseButtonsNavigateTheActiveMonitorThroughTheHotKeyCommandPath() async throws {
+    let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withDesktop(config: "[input.mouse_buttons]\nbutton4 = \"focus-column left\"\nbutton5 = \"focus-column right\"\n",
+      monitors: displays) { desktop in
+      let a = desktop.openWindow(on: displays[0].id)
+      let b = desktop.openWindow(on: displays[0].id)
+      let other = desktop.openWindow(on: displays[1].id)
+      desktop.daemon.activeMonitorID = displays[0].id
+      try desktop.run("focus-column first")
+      #expect(desktop.selectedWindowID() == a)
+      let bindings = Dictionary(uniqueKeysWithValues: desktop.daemon.config.input.mouseButtons.compactMap { accelerator, command in
+        MouseButtonKey(accelerator: accelerator, aliases: [:]).map { ($0, command) }
+      })
+      let input = InputMonitor(bindings: [:], mouseBindings: bindings,
+        userInputTracker: desktop.daemon.platform.userInputTracker, pointerMotionTracker: PointerMotionTracker(),
+        tracksPointerWindowTransitions: false,
+        deliver: { invocation in NavigationActor.assumeIsolated { desktop.daemon.enqueueHotKey(invocation) } },
+        deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+      for (button, selected) in [(4, b), (3, a)] {
+        let event = try #require(CGEvent(source: nil))
+        event.type = .otherMouseDown
+        event.flags = []
+        event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+        #expect(input.intercept(type: .otherMouseDown, event: event) == nil)
+        #expect(input.intercept(type: .otherMouseUp, event: event) == nil)
+        #expect(desktop.selectedWindowID() == selected)
+        #expect(desktop.selectedWindowID(on: displays[1].id) == other)
+      }
+      #expect(desktop.daemon.processedHotKeyCount == 2)
+    }
+  }
+
+  @Test @NavigationActor
   func `Window drag previews drop targets while held and commits once on release`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\ngaps = 8\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace a")

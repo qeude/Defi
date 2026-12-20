@@ -339,6 +339,8 @@ struct ShortcutSheet: Identifiable {
 struct SettingsShortcutEditor: View {
   @AppStorage(displayModDefaultsKey) private var displayMod = false
   let model: DefiSettingsModel
+  var recordsMouse = false
+  var mouseBinding: String? = nil
   @Environment(\.closeSettingsSubpage) private var dismiss
   @State private var accelerator = ""
   @State private var action = "focus-column"
@@ -358,18 +360,24 @@ struct SettingsShortcutEditor: View {
   var body: some View {
     Form {
       Section("Shortcut") {
-        SettingsShortcutField(
-          label: accelerator.isEmpty
-            ? String(localized: "Record Shortcut…")
-            : shortcutKeyLabel(accelerator, aliases: model.config.modifierAliases,
-              displayMod: displayMod,
-              resolved: model.shortcutResolution),
-          command: String(localized: "New shortcut"),
-          unset: accelerator.isEmpty,
-          onRecord: { accelerator = $0 }
-        )
-        Text("Use Control, Option, or Command with a supported key.")
-          .settingsNote()
+        if recordsMouse {
+          SettingsMouseButtonRecorder(accelerator: $accelerator, aliases: model.config.modifierAliases)
+          Text("Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels.")
+            .settingsNote()
+        } else {
+          SettingsShortcutField(
+            label: accelerator.isEmpty
+              ? String(localized: "Record Shortcut…")
+              : shortcutKeyLabel(accelerator, aliases: model.config.modifierAliases,
+                displayMod: displayMod,
+                resolved: model.shortcutResolution),
+            command: String(localized: "New shortcut"),
+            unset: accelerator.isEmpty,
+            onRecord: { accelerator = $0 }
+          )
+          Text("Use Control, Option, or Command with a supported key.")
+            .settingsNote()
+        }
       }
       Section("Action") {
         Toggle("Custom command…", isOn: $usesCustomCommand)
@@ -421,7 +429,11 @@ struct SettingsShortcutEditor: View {
           let command = usesCustomCommand
             ? customCommand
             : argumentKind == .none ? action : "\(action) \(argument)"
-          model.saveShortcut(nil, accelerator: accelerator, command: command)
+          if recordsMouse {
+            model.saveMouseBinding(mouseBinding, accelerator: accelerator, command: command)
+          } else {
+            model.saveShortcut(nil, accelerator: accelerator, command: command)
+          }
           if model.message == nil { dismiss() }
         }
         .keyboardShortcut(.defaultAction)
@@ -445,6 +457,19 @@ struct SettingsShortcutEditor: View {
         if !(Int(argument).map { $0 > 0 } ?? false) { argument = "1" }
       case .text, .none:
         break
+      }
+    }
+    .onAppear {
+      if let mouseBinding, let command = model.config.input.mouseButtons[mouseBinding] {
+        accelerator = mouseBinding
+        customCommand = command
+        let parts = command.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+        if let name = parts.first, SettingsShortcutActions.isKnown(name) {
+          action = name
+          argument = parts.count > 1 ? parts[1] : ""
+        } else {
+          usesCustomCommand = true
+        }
       }
     }
   }

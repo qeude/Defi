@@ -23,6 +23,7 @@ private final class HotKeyInvocationRecorder: Sendable {
 
 private func makeInputMonitor(
   bindings: [Key: String] = [:],
+  mouseBindings: [MouseButtonKey: String] = [:],
   tracker: UserInputTracker = UserInputTracker(),
   router: DisplayPointerRouter? = nil,
   tracksPointer: Bool = false,
@@ -38,7 +39,7 @@ private func makeInputMonitor(
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
-    bindings: bindings, userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+    bindings: bindings, mouseBindings: mouseBindings, userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
     displayPointerRouter: router, tracksPointerWindowTransitions: tracksPointer,
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
@@ -55,6 +56,88 @@ private func keyEvent(
   event.flags = flags
   if let timestamp { event.timestamp = CGEventTimestamp(timestamp * 1_000_000_000) }
   return event
+}
+
+@Suite(.serialized)
+struct MouseButtonHotKeyTests {
+  private func event(_ button: Int = 3, down: Bool = true, flags: CGEventFlags = []) throws -> CGEvent {
+    let event = try #require(CGEvent(source: nil))
+    event.type = down ? .otherMouseDown : .otherMouseUp
+    event.flags = flags
+    event.timestamp = 42_000_000_000
+    event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: 999)
+    return event
+  }
+
+  @Test
+  func boundPressRunsOnceConsumesItsReleaseAndNeverTargetsThePointerWindow() throws {
+    let invocations = HotKeyInvocationRecorder(), tracker = UserInputTracker()
+    let key = try #require(MouseButtonKey(accelerator: "ctrl-button4", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "focus-column left"], tracker: tracker,
+      deliver: { invocations.append($0) })
+    let press = try event(flags: [.maskControl, .maskAlphaShift])
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    #expect(invocations.commands == ["focus-column left"])
+    #expect(tracker.snapshot.latestCapturedCommandTimestamp == 42)
+    #expect(tracker.snapshot.latestFocusIntent == nil)
+    context.setMouseButtonsEnabled(false)
+    let release = try event(down: false)
+    #expect(context.intercept(type: release.type, event: release) == nil)
+    #expect(context.intercept(type: release.type, event: release) != nil)
+    #expect(context.intercept(type: press.type, event: press) != nil)
+    context.setMouseButtonsEnabled(true)
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    #expect(invocations.commands.count == 2)
+  }
+
+  @Test
+  func unboundModifiersAndButtonsPassThroughAndCaptureSuspendsCommands() throws {
+    let invocations = HotKeyInvocationRecorder(), captured = Mutex(false)
+    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "focus-column left"],
+      deliver: { invocations.append($0) }, keyboardCaptured: { captured.withLock { $0 } })
+    for event in [try event(4), try event(4, down: false), try event(flags: .maskShift)] {
+      #expect(context.intercept(type: event.type, event: event) != nil)
+    }
+    captured.withLock { $0 = true }
+    let press = try event()
+    #expect(context.intercept(type: press.type, event: press) != nil)
+    #expect(invocations.commands.isEmpty)
+  }
+
+  @Test
+  func overviewRoutesSupportedMouseCommandsAndRefusesOthers() throws {
+    let invocations = HotKeyInvocationRecorder(), actions = Mutex<[OverviewKeyAction]>([])
+    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
+    let other = try #require(MouseButtonKey(accelerator: "button5", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "focus-column right", other: "spawn-sh true"],
+      deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } })
+    context.setOverviewModeEnabled(true)
+    for event in [try event(), try event(down: false), try event(4), try event(4, down: false)] {
+      #expect(context.intercept(type: event.type, event: event) == nil)
+    }
+    #expect(actions.withLock { $0 } == [.right])
+    #expect(invocations.commands.isEmpty)
+  }
+
+  @Test
+  func mouseRecorderTakesPriorityAndStillConsumesReleaseAfterRecordingStops() throws {
+    let seen = Mutex<[Int]>([]), invocations = HotKeyInvocationRecorder()
+    MouseButtonCapture.captureHandler.withLock { handler in
+      handler = { button, _ in seen.withLock { $0.append(button) } }
+    }
+    defer { MouseButtonCapture.captureHandler.withLock { $0 = nil } }
+    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "focus-column left"], deliver: { invocations.append($0) })
+    let press = try event(), release = try event(down: false)
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    MouseButtonCapture.captureHandler.withLock { $0 = nil }
+    #expect(context.intercept(type: release.type, event: release) == nil)
+    #expect(seen.withLock { $0 } == [3])
+    #expect(invocations.commands.isEmpty)
+  }
 }
 
 @Suite

@@ -116,12 +116,18 @@ struct DefiSettingsModelTests {
       [keys]
       ctrl-alt-a = "\(relative)"
       ctrl-alt-b = "focus-workspace-name \(name)"
+      [input.mouse_buttons]
+      button4 = "focus-workspace-name \(name)"
       """
     try withConfig(toml) { _, model in
       model.renameWorkspace(name, to: "renamed")
       #expect(model.message == nil)
       #expect(model.config.keyOverrides["ctrl-alt-a"] == relative)
       #expect(model.config.keyOverrides["ctrl-alt-b"] == "focus-workspace-name renamed")
+      #expect(model.config.input.mouseButtons["button4"] == "focus-workspace-name renamed")
+      model.set(table: "keys", key: "ctrl-alt-b", value: nil)
+      model.removeWorkspace("renamed")
+      #expect(model.message != nil && model.config.workspaces.names == ["renamed"])
     }
   }
 
@@ -408,6 +414,38 @@ struct DefiSettingsModelTests {
       #expect(model.message == nil && model.config.keys[original.accelerator] == original.command)
       #expect(model.config.keyOverrides.isEmpty && model.config.disabledKeys.isEmpty)
     }
+  }
+
+  @Test
+  func mouseBindingsSaveEditRejectConflictsAndRemoveWithoutChangingKeyboard() throws {
+    try withConfig("# keep\n[layout]\ngaps = 8\n") { url, model in
+      let keys = model.config.keys
+      model.saveMouseBinding(nil, accelerator: "button4", command: "focus-column left")
+      model.saveMouseBinding(nil, accelerator: "mod-button5", command: "focus-column right")
+      #expect(model.message == nil)
+      #expect(model.config.input.mouseButtons["button4"] == "focus-column left")
+      #expect(model.config.input.mouseButtons["alt-ctrl-button5"] == "focus-column right")
+      let saved = try Data(contentsOf: url)
+      model.saveMouseBinding(nil, accelerator: "ctrl-alt-button5", command: "toggle-overview")
+      #expect(model.message != nil)
+      try #expect(Data(contentsOf: url) == saved)
+      model.saveMouseBinding("button4", accelerator: "shift-button4", command: "toggle-overview")
+      #expect(model.message == nil && model.config.input.mouseButtons["button4"] == nil)
+      model.removeMouseBinding("shift-button4")
+      #expect(model.config.input.mouseButtons.count == 1)
+      model.saveMouseBinding(nil, accelerator: "button6", command: "not-a-command")
+      #expect(model.message != nil && model.config.input.mouseButtons.count == 1)
+      #expect(model.config.keys == keys && model.config.layout.gaps == 8)
+      try #expect(String(contentsOf: url, encoding: .utf8).hasPrefix("# keep\n"))
+      try #expect(Config.load(from: url).input.mouseButtons == model.config.input.mouseButtons)
+    }
+  }
+
+  @Test
+  func mouseRecorderUsesOneBasedButtonsAndOptionalModifiers() {
+    #expect(recordedMouseAccelerator(buttonNumber: 3, modifiers: []) == "button4")
+    #expect(recordedMouseAccelerator(buttonNumber: 4, modifiers: [.control, .option]) == "alt-ctrl-button5")
+    #expect(recordedMouseAccelerator(buttonNumber: 1, modifiers: []) == nil)
   }
 
   @Test

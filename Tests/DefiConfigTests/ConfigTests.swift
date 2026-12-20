@@ -4,6 +4,43 @@ import Foundation
 import Testing
 
 struct ConfigTests {
+  @Test
+  func mouseBindingsDecodeWithoutAddingDefaultsOrChangingKeyboardBindings() throws {
+    #expect(Config().input.mouseButtons.isEmpty)
+    let config = try Config.decode(Data("""
+      [input.mouse_buttons]
+      button4 = "focus-column left"
+      button5 = "focus-column right"
+      mod-button3 = "toggle-overview"
+      """.utf8))
+    #expect(config.input.mouseButtons == ["button4": "focus-column left", "button5": "focus-column right",
+      "mod-button3": "toggle-overview"])
+    #expect(config.keys == Config().keys)
+    #expect(normalizedMouseAccelerator("mod-shift-button3", aliases: config.modifierAliases) == "alt-ctrl-shift-button3")
+    #expect(normalizedMouseAccelerator("option-control-button4", aliases: [:]) == "alt-ctrl-button4")
+    try Config(input: InputConfig(mouseButtons: ["button32": "diagnostic-mark"])).validate()
+  }
+
+  @Test(arguments: ["button1", "button2", "button33", "button0", "button04", "button-4", "button", "alt--button4", "fn-button4"])
+  func invalidMouseBindingsAreRejected(accelerator: String) {
+    #expect(throws: ConfigError.invalidValue("input.mouse_buttons.\(accelerator)")) {
+      try Config(input: InputConfig(mouseButtons: [accelerator: "focus-column left"])).validate()
+    }
+  }
+
+  @Test
+  func mouseBindingsRejectAliasCollisionsInvalidCommandsAndUnknownWorkspaces() {
+    #expect(throws: (any Error).self) {
+      try Config(input: InputConfig(mouseButtons: ["mod-button4": "focus-column left", "ctrl-alt-button4": "focus-column right"])).validate()
+    }
+    #expect(throws: ConfigError.invalidCommand("not-a-command")) {
+      try Config(input: InputConfig(mouseButtons: ["button4": "not-a-command"])).validate()
+    }
+    #expect(throws: ConfigError.unknownWorkspace("missing")) {
+      try Config(input: InputConfig(mouseButtons: ["button4": "workspace missing"])).validate()
+    }
+  }
+
   @Test(arguments: ["a", "alt-fn", "typo-left", "-left", "alt--left", "alt-left-", ""])
   func malformedAcceleratorsAreRejectedWithoutReplacingDefaults(accelerator: String) throws {
     let config = Config(keys: [accelerator: "diagnostic-mark"])

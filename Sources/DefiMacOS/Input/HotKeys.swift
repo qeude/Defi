@@ -35,6 +35,7 @@ public final class HotKeyManager {
     @NavigationActor @Sendable (ScrollGestureAction) -> Void
 
   private let bindings: [Key: (accelerator: String, command: String)]
+  private let mouseBindings: [MouseButtonKey: String]
   private let handler: Handler
   public let tracksPointerMotion: Bool
   private let mouseFollowsFocus: Bool
@@ -139,6 +140,9 @@ public final class HotKeyManager {
     self.pointerMotionTracker = pointerMotionTracker
     self.displayPointerRouter = displayPointerRouter
     var bindings: [Key: (accelerator: String, command: String)] = [:]
+    mouseBindings = Dictionary(uniqueKeysWithValues: config.input.mouseButtons.compactMap { accelerator, command in
+      MouseButtonKey(accelerator: accelerator, aliases: config.modifierAliases).map { ($0, command) }
+    })
     var bindingError: HotKeyError?
     do {
       bindings = try configuredHotKeys(config)
@@ -166,6 +170,7 @@ public final class HotKeyManager {
         | (1 << CGEventType.leftMouseDown.rawValue)
         | (1 << CGEventType.rightMouseDown.rawValue)
         | (1 << CGEventType.otherMouseDown.rawValue)
+        | (1 << CGEventType.otherMouseUp.rawValue)
         | (1 << CGEventType.scrollWheel.rawValue)
     )
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
@@ -196,6 +201,7 @@ public final class HotKeyManager {
     let scrollGestureHandler = self.scrollGestureHandler
     let context = InputMonitor(
       bindings: bindings.mapValues(\.command),
+      mouseBindings: mouseBindings,
       userInputTracker: userInputTracker,
       pointerMotionTracker: pointerMotionTracker,
       displayPointerRouter: displayPointerRouter,
@@ -238,13 +244,13 @@ public final class HotKeyManager {
       keyboardCapturedByAnotherApp()
     }
     // Install interception first so passive observation sees routed pointer events.
+    context.setMouseButtonsEnabled(!shortcutsSuspended)
     // Ordinary shortcuts always pass through the filtering callback unchanged.
     // Scrolling crosses the active tap only when gestures may consume it.
     let scrollIntercepted = scrollGestureHandler != nil || overviewGestureFingers != nil
     let passive: CGEventMask = (1 << CGEventMask(CGEventType.flagsChanged.rawValue))
       | (1 << CGEventMask(CGEventType.leftMouseDown.rawValue))
       | (1 << CGEventMask(CGEventType.rightMouseDown.rawValue))
-      | (1 << CGEventMask(CGEventType.otherMouseDown.rawValue))
       | (1 << CGEventMask(gestureEventType))
       | (scrollIntercepted ? 0 : 1 << CGEventMask(CGEventType.scrollWheel.rawValue))
     let interceptorMask = mask & ~passive & ~pointerMask
@@ -323,6 +329,7 @@ public final class HotKeyManager {
     guard shortcutsSuspended != suspended else { return }
     shortcutsSuspended = suspended
     guard let context else { return }
+    context.setMouseButtonsEnabled(!suspended)
     if suspended {
       registration?.stop()
       registration = nil
@@ -350,6 +357,9 @@ final class InputMonitor: @unchecked Sendable {
   private static let commandTabKeyCode = CGKeyCode(48)
 
   private var bindings: [Key: String]
+  private let mouseBindings: [MouseButtonKey: String]
+  private var mouseButtonsEnabled = true
+  private var capturedMouseButtons = Set<Int>()
   private var closeWindowKeyCodes = CloseWindowKeyCodes()
   private let userInputTracker: UserInputTracker
   private let displayPointerRouter: DisplayPointerRouter?
@@ -417,6 +427,7 @@ final class InputMonitor: @unchecked Sendable {
 
   init(
     bindings: [Key: String],
+    mouseBindings: [MouseButtonKey: String] = [:],
     userInputTracker: UserInputTracker,
     pointerMotionTracker: PointerMotionTracker,
     displayPointerRouter: DisplayPointerRouter? = nil,
@@ -441,6 +452,7 @@ final class InputMonitor: @unchecked Sendable {
   ) {
     self.bindings = bindings
     self.textInputFocused = textInputFocused
+    self.mouseBindings = mouseBindings
     self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
     self.cheatsheetModifierBits = cheatsheetModifierBits
@@ -555,6 +567,10 @@ final class InputMonitor: @unchecked Sendable {
     if dismiss { deliverCheatsheet(.dismiss) }
   }
 
+  func setMouseButtonsEnabled(_ enabled: Bool) {
+    lock.withLock { mouseButtonsEnabled = enabled }
+  }
+
   func waitUntilReady() -> Bool {
     ready.wait(timeout: .now() + 1) == .success && isEnabled
   }
@@ -616,6 +632,7 @@ final class InputMonitor: @unchecked Sendable {
         pointerDeliveryScheduled = false
         lastPointerDeliveryTimestamp = nil
         capturedModifierReleaseState.reset()
+        capturedMouseButtons.removeAll()
         return disabled
       }
       guard !taps.isEmpty else { return Unmanaged.passUnretained(event) }
@@ -812,6 +829,9 @@ final class InputMonitor: @unchecked Sendable {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       return handle(type: type, event: event)
     }
+    if type == .otherMouseDown || type == .otherMouseUp {
+      return interceptMouseButton(type: type, event: event)
+    }
     if eventTracksPhysicalPointerMotion(type) {
       if displayPointerRouter?.route(event) == true {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: 0)
@@ -889,6 +909,43 @@ final class InputMonitor: @unchecked Sendable {
       }
     }
     return Unmanaged.passUnretained(event)
+  }
+
+  private func interceptMouseButton(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+    if type == .otherMouseUp {
+      return lock.withLock { capturedMouseButtons.remove(button) != nil } ? nil : Unmanaged.passUnretained(event)
+    }
+    if lock.withLock({ capturedMouseButtons.contains(button) }) { return nil }
+    guard (2...31).contains(button) else { return Unmanaged.passUnretained(event) }
+    if let record = MouseButtonCapture.captureHandler.withLock({ $0 }) {
+      _ = lock.withLock { capturedMouseButtons.insert(button) }
+      record(button, event.flags.rawValue)
+      return nil
+    }
+    guard lock.withLock({ mouseButtonsEnabled }), !keyboardCaptured(), !ShortcutCapture.capturesKeyboard,
+      let command = mouseBindings[MouseButtonKey(buttonNumber: button, flags: event.flags.rawValue)]
+    else { return Unmanaged.passUnretained(event) }
+    _ = lock.withLock { capturedMouseButtons.insert(button) }
+    let timestamp = Double(event.timestamp) / 1_000_000_000
+    wakeKeepWarmOnInput()
+    userInputTracker.recordCapturedCommand(at: timestamp)
+    userInputTracker.record(timestamp: timestamp, press: true)
+    capturedModifierReleaseState.capture(modifierBits: hotKeyModifierBits(event.flags))
+    lock.withLock { captured += 1 }
+    deliverCheatsheet(.dismiss)
+    if lock.withLock({ overviewModeEnabled }) {
+      if let action = overviewBoundKeyAction(keyCode: .max, modifierBits: 0, configuredCommand: command) {
+        deliverOverview(action)
+      }
+    } else {
+      deliver(HotKeyInvocation(
+        command: command, timestamp: timestamp,
+        sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
+          .flatMap { $0 == 0 ? nil : $0 }
+      ))
+    }
+    return nil
   }
 
   private func swipeTakesScroll(_ event: CGEvent) -> Bool {

@@ -865,8 +865,8 @@ moves shows each step.
 
 ## `[input]`
 
-Focus that follows the pointer, a pointer that follows focus, and trackpad
-swipes.
+Focus that follows the pointer, a pointer that follows focus, mouse button
+bindings, and trackpad swipes.
 
 ```toml
 [input]
@@ -891,6 +891,7 @@ overview_gesture_focuses_hovered = false
 | `focus_follows_mouse_max_scroll_amount` | `0` | `0` to `1` | How far the strip may scroll to do so, as a fraction of the monitor width. `0` focuses only windows already fully in view; `0.1` allows up to 10%. |
 | `focus_follows_mouse_delay_ms` | `50` | `0` to `1000` | How long the pointer must rest first, in milliseconds. `0` focuses at once. |
 | `mouse_follows_focus` | `false` | boolean | Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside. |
+| `mouse_buttons` | `{}` | button-to-command table | Commands bound to middle and additional mouse buttons; see [Mouse button bindings](#mouse-button-bindings). |
 | `scroll_gestures` | `false` | boolean | Moves the strip with trackpad swipes, and with the mouse wheel while the modifier is held. |
 | `scroll_gesture_modifier` | `mod` | modifiers like `mod`, or `"none"` | Modifier held to start a swipe. `"none"` needs three or four fingers and turns the mouse wheel off. |
 | `scroll_gesture_fingers` | `2` | `2`, `3`, `4` | Fingers that swipe the strip. Two-finger swipes are scrolls, so they need the modifier. |
@@ -904,6 +905,42 @@ overview_gesture_focuses_hovered = false
 Pointer-driven focus never moves the pointer, and CLI commands and native app
 focus changes never do either, so the two options can run together without
 feedback loops.
+
+### Mouse button bindings
+
+Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or in
+`[input.mouse_buttons]`. No mouse buttons are bound by default.
+
+```toml
+[input.mouse_buttons]
+button4 = "focus-column left"
+button5 = "focus-column right"
+"mod-button3" = "toggle-overview"
+```
+
+Buttons use one-based numbers: `button3` is the middle button, and `button4`
+through `button32` are additional buttons. Left and right clicks cannot be
+rebound. Use the recorder in Settings to identify the numbers your mouse
+reports; side buttons are not named by their physical position or vendor.
+If mouse software translates a button to a keyboard shortcut, configure it to
+send a mouse button instead, or bind that shortcut under Keyboard.
+
+The optional modifiers are the same as for `[keys]`, including `mod`.
+Modifiers must match exactly; an unmodified binding does not capture a
+modified click. Each press runs one command through the keyboard command
+path, on the active monitor, without focusing the window under the pointer.
+Holding a button does not repeat the command. Bound presses and releases are
+consumed so the application does not also perform its normal action, such as
+browser history navigation. Unbound buttons keep their normal behavior, and
+suspending shortcuts also suspends mouse bindings.
+
+In the Overview, supported commands use the same navigation and layout actions
+as keyboard bindings. Other bound commands are consumed without running until
+the Overview closes. The mouse recorder takes priority over existing bindings;
+Escape, switching away from Settings, or closing its window cancels recording.
+Changes reload live.
+Mouse bindings do not introduce new commands: scrolling the strip without
+changing focus is not provided by `focus-column`.
 
 ### Scroll gestures
 
