@@ -86,7 +86,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 让 Defi 能够排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
+            "value" : "%@让 Defi 能够排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
           }
         }
       }
@@ -670,7 +670,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用程序规则"
+            "value" : "App 规则"
           }
         }
       }
@@ -990,7 +990,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请为此应用程序规则至少选择一个操作。"
+            "value" : "请为此 App 规则至少选择一个操作。"
           }
         }
       }
@@ -1310,7 +1310,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自定应用程序规则"
+            "value" : "自定 App 规则"
           }
         }
       }
@@ -4112,7 +4112,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未配置应用程序规则。"
+            "value" : "未配置 App 规则。"
           }
         }
       }
@@ -5008,7 +5008,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移除应用程序规则"
+            "value" : "移除 App 规则"
           }
         }
       }
@@ -6234,7 +6234,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此应用程序规则已在配置文件中被更改或移除。"
+            "value" : "此 App 规则已在配置文件中被更改或移除。"
           }
         }
       }
