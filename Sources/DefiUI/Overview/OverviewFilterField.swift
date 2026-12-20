@@ -201,11 +201,11 @@ final class OverviewFilterField: NSView {
     shown = show
     guard animated else {
       alphaValue = show ? 1 : 0
-      isHidden = !show
+      setHidden(!show)
       return
     }
     isHidden = false
-    guard let layer else { alphaValue = show ? 1 : 0; isHidden = !show; return }
+    guard let layer else { alphaValue = show ? 1 : 0; setHidden(!show); return }
     // A Core Animation fade, so it runs at the Overview's rate rather than AppKit's default.
     let duration = show ? overviewTransitionDuration : overviewSelectionFadeDuration
     let fade = CABasicAnimation(keyPath: "opacity")
@@ -218,13 +218,20 @@ final class OverviewFilterField: NSView {
     CATransaction.setCompletionBlock { [weak self] in
       MainActor.assumeIsolated {
         guard let self, !self.shown else { return }
-        self.isHidden = true
+        self.setHidden(true)
       }
     }
     alphaValue = show ? 1 : 0
     layer.add(fade, forKey: "shown")
     CATransaction.commit()
     MotionSignpost.span("overview-filter", duration)
+  }
+
+  // AppKit resigns a first responder it hides; the hidden field still takes the keys.
+  private func setHidden(_ hidden: Bool) {
+    let wasFirstResponder = window?.firstResponder === self
+    isHidden = hidden
+    if wasFirstResponder, window?.firstResponder !== self { window?.makeFirstResponder(self) }
   }
 }
 

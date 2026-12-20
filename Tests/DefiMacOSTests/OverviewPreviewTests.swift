@@ -203,6 +203,12 @@ struct OverviewPreviewTests {
     #expect(view.projectionBounds == view.bounds && view.filterField.isHidden)
     view.filter = OverviewFilterPresentation(query: "mail", matchCount: 1)
     #expect(!view.filterField.isHidden, "Without the bar, the field still shows the query")
+    let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: true)
+    window.contentView = view
+    window.makeFirstResponder(view.filterField)
+    view.filter = OverviewFilterPresentation(query: "", matchCount: 0)
+    #expect(view.filterField.isHidden)
+    #expect(window.firstResponder === view.filterField, "Clearing the query keeps keyboard input")
   }
 
   @Test("Without previews or Screen Recording the Overview parks windows; permission is requested once")
