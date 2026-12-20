@@ -76,14 +76,13 @@ struct LayoutSettingsView: View {
     }
     .formStyle(.settingsCards)
     .modifier(SettingsRevealModifier(request: request))
-    .settingsSubpage(item: $editingDisplay, title: \.id) { DisplayLayoutEditor(model: model, name: $0.id) }
+    .settingsSubpage(item: $editingDisplay, title: { Text(verbatim: $0.id) }) { DisplayLayoutEditor(model: model, name: $0.id) }
   }
 }
 
 enum PresetKind {
   case width, height
 
-  var name: String { self == .width ? "width" : "height" }
   /// Matches the validation in DefiConfig: a stacked window never takes the whole column.
   var maximum: Double { self == .width ? 100 : 95 }
 
@@ -100,8 +99,8 @@ enum PresetKind {
 
 @MainActor
 struct PresetsSettings: View {
-  let title: String
-  let footer: String
+  let title: LocalizedStringResource
+  let footer: LocalizedStringResource
   let kind: PresetKind
   let values: [Double]
   let centering: CenterFocusedColumn
@@ -141,7 +140,7 @@ struct AddPresetMenu: View {
     }
     .menuStyle(.borderlessButton)
     .fixedSize()
-    .accessibilityLabel("Add \(kind.name) preset")
+    .accessibilityLabel(kind == .width ? "Add width preset" : "Add height preset")
   }
 }
 
@@ -184,14 +183,17 @@ struct DisplayLayoutsSection: View {
   }
 
   private func summary(_ name: String) -> String {
-    let connection = model.displayNames.contains(name) ? "" : "Not connected · "
-    guard let override = model.monitorLayout(name) else { return connection + "Same as all displays" }
-    let width = override.defaultColumnWidth.map(percentage) ?? "same width"
-    let presets = override.presetColumnWidths.map { "presets \(percentages($0))" } ?? "same presets"
+    let connection = model.displayNames.contains(name) ? [] : [String(localized: "Not connected")]
+    guard let override = model.monitorLayout(name) else {
+      return (connection + [String(localized: "Same as all displays")]).joined(separator: " · ")
+    }
+    let width = override.defaultColumnWidth.map(percentage) ?? String(localized: "same width")
+    let presets = override.presetColumnWidths.map { String(localized: "presets \(percentages($0))") }
+      ?? String(localized: "same presets")
     let gaps = ScreenEdge.allCases.compactMap { edge in
       edge.override(in: override).map { "\(edge.name.lowercased()) \(gapPoints($0))" }
     }
-    return connection + ([width, presets] + (gaps.isEmpty ? [] : ["gaps \(gaps.joined(separator: ", "))"]))
+    return (connection + [width, presets] + (gaps.isEmpty ? [] : [String(localized: "gaps \(gaps.joined(separator: ", "))")]))
       .joined(separator: " · ")
   }
 }

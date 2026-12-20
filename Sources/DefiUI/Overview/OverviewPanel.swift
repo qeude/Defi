@@ -93,7 +93,7 @@ final class OverviewPanel {
     )
     keyPanel.setFrame(screen.frame, display: false)
     keyPanel.title = "Defi Overview"
-    keyPanel.setAccessibilityLabel("Defi Overview")
+    keyPanel.setAccessibilityLabel(String(localized: "Defi Overview"))
     keyPanel.isOpaque = usesCapturedDesktop
     keyPanel.backgroundColor = usesCapturedDesktop ? .black : .clear
     keyPanel.hasShadow = false

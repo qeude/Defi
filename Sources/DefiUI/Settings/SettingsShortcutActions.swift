@@ -56,7 +56,7 @@ enum SettingsShortcutActions {
 
 /// Shortcut actions in the cheatsheet's sections, each a card on the Keyboard page.
 struct SettingsShortcutGroup {
-  let title: String
+  let title: LocalizedStringResource
   let symbol: String
   let color: Color
   let commands: [String]

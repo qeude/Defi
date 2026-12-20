@@ -1,6 +1,7 @@
 import SwiftUI
 import DefiMacOS
 
+// NSHostingMenu shows LocalizedStringKey labels untranslated, so labels arrive as resolved Strings.
 public struct MenuBarContent: View {
   let state: MenuBarState
   let commandHandler: (String) -> Void
@@ -13,20 +14,20 @@ public struct MenuBarContent: View {
   public var body: some View {
     Group {
       if let title = AccessibilityPermissionCopy.menuActionTitle(for: state.accessibilityState) {
-        Button(title) {
+        Button(String(localized: title)) {
           openDefiAccessibilitySettings()
         }
       }
       if !state.conflictingWindowManagers.isEmpty {
         ForEach(state.conflictingWindowManagers) { manager in
-          Button("Quit \(manager.name) (Conflicts with Defi)") {
+          Button(String(localized: "Quit \(manager.name) (Conflicts with Defi)")) {
             state.quitConflictingWindowManager(manager)
           }
         }
         Divider()
       }
       if !state.workspaces.isEmpty {
-        Menu("Workspaces") {
+        Menu(String(localized: "Workspaces")) {
           ForEach(state.workspaces, id: \.id) { workspace in
             Toggle(
               workspace.label,
@@ -38,25 +39,25 @@ public struct MenuBarContent: View {
           }
         }
       }
-      Button("Settings…") { openDefiSettings() }
+      Button(String(localized: "Settings…")) { openDefiSettings() }
       .keyboardShortcut(",", modifiers: .command)
       if let version = AppUpdater.shared.availableVersion {
         Divider()
-        Button("Update to Defi \(version)") {
+        Button(String(localized: "Update to Defi \(version)")) {
           AppUpdater.shared.install()
         }
         .disabled(AppUpdater.shared.status == .installing)
       } else if AppUpdater.shared.isEligible {
         Divider()
-        Button("Check for Updates…") {
+        Button(String(localized: "Check for Updates…")) {
           Task { await AppUpdater.shared.check() }
         }
         .disabled(AppUpdater.shared.status == .checking)
       }
       Divider()
-      Button("Support Defi…") { SupportPrompt.show() }
+      Button(String(localized: "Support Defi…")) { SupportPrompt.show() }
       Divider()
-      Button("Quit Defi") {
+      Button(String(localized: "Quit Defi")) {
         commandHandler("quit")
       }
       .keyboardShortcut("q")

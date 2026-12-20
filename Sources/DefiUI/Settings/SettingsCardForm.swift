@@ -133,12 +133,12 @@ private struct SettingsRowFrame: ViewModifier {
 
 /// A card's title row: a colored icon beside the title, as the first row of the card.
 struct SettingsSectionTitle: View {
-  let title: String
+  let title: LocalizedStringResource
   let symbol: String
   let color: Color
-  var info: String?
+  var info: LocalizedStringResource?
 
-  init(_ title: String, symbol: String, color: Color, info: String? = nil) {
+  init(_ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil) {
     self.title = title
     self.symbol = symbol
     self.color = color
@@ -167,7 +167,7 @@ private struct SettingsTitleLabelStyle: LabelStyle {
 
 extension Section where Parent == SettingsSectionTitle, Content: View, Footer == EmptyView {
   @MainActor init(
-    _ title: String, symbol: String, color: Color, info: String? = nil, @ViewBuilder content: () -> Content
+    _ title: LocalizedStringResource, symbol: String, color: Color, info: LocalizedStringResource? = nil, @ViewBuilder content: () -> Content
   ) {
     self.init(content: content) { SettingsSectionTitle(title, symbol: symbol, color: color, info: info) }
   }

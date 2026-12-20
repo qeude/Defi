@@ -4,7 +4,7 @@ import DefiMacOS
 
 struct SettingsSearchField: NSViewRepresentable {
   @Binding var text: String
-  var prompt = "Search settings"
+  var prompt: LocalizedStringResource = "Search settings"
   var large = false
   var moveToResults: (() -> Void)?
 
@@ -12,8 +12,8 @@ struct SettingsSearchField: NSViewRepresentable {
 
   func makeNSView(context: Context) -> NSSearchField {
     let field = Field()
-    field.placeholderString = prompt
-    field.setAccessibilityLabel(prompt)
+    field.placeholderString = String(localized: prompt)
+    field.setAccessibilityLabel(String(localized: prompt))
     if large {
       field.controlSize = .large
       field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))

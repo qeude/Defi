@@ -124,7 +124,7 @@ struct OnboardingWelcomeStage: View {
 
 private struct StageFeatureTag: View {
   let symbol: String
-  let text: String
+  let text: LocalizedStringResource
 
   var body: some View {
     HStack(spacing: 5) {
@@ -185,7 +185,7 @@ struct OnboardingPermissionsStage: View {
 
           HStack(spacing: 10) {
             PermissionStageBadge(
-              title: AccessibilityPermission.displayName,
+              title: AccessibilityPermissionCopy.displayName,
               symbol: "accessibility",
               granted: accessibilityGranted
             )
@@ -211,7 +211,7 @@ struct OnboardingPermissionsStage: View {
 }
 
 private struct PermissionStageBadge: View {
-  let title: String
+  let title: LocalizedStringResource
   let symbol: String
   let granted: Bool
 
@@ -374,7 +374,7 @@ private struct PlaygroundStripCanvas: View, Animatable {
 private struct MiniCheatsheetPreview: View {
   let modSymbolText: String
 
-  private var rows: [(String, String)] {
+  private var rows: [(String, LocalizedStringResource)] {
     [
       ("← →", "Focus column"),
       ("↑ ↓", "Switch workspace"),
@@ -445,7 +445,7 @@ struct OnboardingNavigationStage: View {
         // Real macOS menu bar strip at the top of the card, using Defi's real menuBarImage renderer.
         HStack(spacing: 12) {
           Image(systemName: "applelogo").font(.system(size: 11.5, weight: .semibold))
-          Text("Finder").fontWeight(.bold)
+          Text(verbatim: "Finder").fontWeight(.bold)
           Text("File")
           Text("Edit")
           Spacer(minLength: 8)
@@ -459,7 +459,7 @@ struct OnboardingNavigationStage: View {
             .overlay(Capsule().strokeBorder(Color(hex: 0x70BEFF).opacity(0.9), lineWidth: 1))
           Image(systemName: "wifi")
           Image(systemName: "battery.75percent")
-          Text("9:41").monospacedDigit()
+          Text(verbatim: "9:41").monospacedDigit()
         }
         .font(.system(size: 11))
         .foregroundStyle(.white.opacity(0.92))

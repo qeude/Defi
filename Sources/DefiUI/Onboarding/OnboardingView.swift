@@ -178,8 +178,8 @@ private struct OnboardingConflictingWMsCard: View {
   private var title: String {
     let names = managers.map(\.name).formatted(.list(type: .and))
     return managers.count == 1
-      ? "\(names) is running"
-      : "\(names) are running"
+      ? String(localized: "\(names) is running")
+      : String(localized: "\(names) are running")
   }
 
   var body: some View {
@@ -215,11 +215,11 @@ private struct OnboardingConflictingWMsCard: View {
 private struct OnboardingPermissionRow: View {
   let symbol: String
   let color: Color
-  let title: String
-  let badge: String
-  let detail: String
+  let title: LocalizedStringResource
+  let badge: LocalizedStringResource
+  let detail: LocalizedStringResource
   let granted: Bool
-  let buttonTitle: String
+  let buttonTitle: LocalizedStringResource
   let action: () -> Void
 
   var body: some View {
@@ -337,12 +337,12 @@ private struct ModKeyStepView: View {
 
   private var subtitleText: String {
     if state.isTutorialComplete {
-      return "All core moves unlocked."
+      return String(localized: "All core moves unlocked.")
     }
-    return "Press each shortcut on your keyboard to control the strip above."
+    return String(localized: "Press each shortcut on your keyboard to control the strip above.")
   }
 
-  private func title(for mission: OnboardingTutorialMission) -> String {
+  private func title(for mission: OnboardingTutorialMission) -> LocalizedStringResource {
     switch mission {
     case .cheatsheet: "Hold to open the cheatsheet"
     case .navigate: "Glide between columns"
@@ -352,7 +352,7 @@ private struct ModKeyStepView: View {
     }
   }
 
-  private func detail(for mission: OnboardingTutorialMission) -> String {
+  private func detail(for mission: OnboardingTutorialMission) -> LocalizedStringResource {
     switch mission {
     case .cheatsheet: "Hold \(state.modSymbolText) briefly to see every shortcut anytime."
     case .navigate: "Use Left or Right arrow while holding \(state.modSymbolText)."
@@ -366,8 +366,8 @@ private struct ModKeyStepView: View {
 private struct GuidedMissionPrompt: View {
   let state: OnboardingState
   let mission: OnboardingTutorialMission
-  let title: String
-  let detail: String
+  let title: LocalizedStringResource
+  let detail: LocalizedStringResource
 
   var body: some View {
     VStack(spacing: 12) {
@@ -432,7 +432,7 @@ private struct GuidedMissionPrompt: View {
 
 private struct BigTutorialKeyCap: View {
   let symbol: String
-  let label: String
+  let label: LocalizedStringResource
   let pressed: Bool
   @Environment(\.colorScheme) private var colorScheme
 
@@ -530,8 +530,8 @@ private struct NavigationStepView: View {
 private struct OnboardingTipRow: View {
   let symbol: String
   let color: Color
-  let title: String
-  let detail: String
+  let title: LocalizedStringResource
+  let detail: LocalizedStringResource
 
   var body: some View {
     HStack(alignment: .center, spacing: 12) {
@@ -612,10 +612,10 @@ private struct OnboardingFooterBar: View {
 
   private var primaryTitle: String {
     switch state.step {
-    case .welcome: "Get Started"
-    case .permissions: state.accessibilityGranted ? "Continue" : "Skip for Now"
-    case .modKey: "Continue"
-    case .navigation: "Start Using Defi"
+    case .welcome: String(localized: "Get Started")
+    case .permissions: state.accessibilityGranted ? String(localized: "Continue") : String(localized: "Skip for Now")
+    case .modKey: String(localized: "Continue")
+    case .navigation: String(localized: "Start Using Defi")
     }
   }
 

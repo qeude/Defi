@@ -25,7 +25,7 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 public struct OnboardingModifierCap: Equatable, Identifiable, Sendable {
   public let token: String
   public let symbol: String
-  public let label: String
+  public let label: LocalizedStringResource
   public let flag: NSEvent.ModifierFlags
 
   public var id: String { token }

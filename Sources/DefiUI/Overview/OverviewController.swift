@@ -1058,10 +1058,10 @@ public final class OverviewController: NSObject {
     }
     if let monitorID = filterMonitorID, let view = panels[monitorID]?.view {
       let announcement = switch (query.isEmpty, filterMatches.count) {
-      case (true, _): "Filter cleared"
-      case (false, 0): "No matches"
-      case (false, 1): "1 match"
-      case (false, let count): "\(count) matches"
+      case (true, _): String(localized: "Filter cleared")
+      case (false, 0): String(localized: "No matches")
+      case (false, 1): String(localized: "1 match")
+      case (false, let count): String(localized: "\(count) matches")
       }
       NSAccessibility.post(element: view, notification: .announcementRequested, userInfo: [
         .announcement: announcement,

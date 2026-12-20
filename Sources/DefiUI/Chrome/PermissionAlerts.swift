@@ -21,12 +21,12 @@ public func presentDefiConfigurationError(_ error: Error) {
 }
 
 @MainActor
-func presentDefiAlert(title: String, message: String) {
+func presentDefiAlert(title: LocalizedStringResource, message: String) {
   let alert = NSAlert()
   alert.alertStyle = .warning
-  alert.messageText = title
+  alert.messageText = String(localized: title)
   alert.informativeText = message
-  alert.addButton(withTitle: "OK")
+  alert.addButton(withTitle: String(localized: "OK"))
   NSApplication.shared.activate(ignoringOtherApps: true)
   alert.runModal()
 }
@@ -68,12 +68,11 @@ public func systemWindowTilingByEdgeDrag() -> (sides: Bool, top: Bool) {
 @MainActor
 public func presentMacOSTilingNotice() {
   let alert = NSAlert()
-  alert.messageText = "macOS Tiled This Window Too"
-  alert.informativeText = "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized "
-    + "this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag "
-    + "there smoothly. Defi will not show this again; Settings › Input keeps a reminder while it is on."
-  alert.addButton(withTitle: "Open Desktop & Dock")
-  alert.addButton(withTitle: "Not Now")
+  alert.messageText = String(localized: "macOS Tiled This Window Too")
+  alert.informativeText = String(
+    localized: "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag there smoothly. Defi will not show this again; Settings › Input keeps a reminder while it is on.")
+  alert.addButton(withTitle: String(localized: "Open Desktop & Dock"))
+  alert.addButton(withTitle: String(localized: "Not Now"))
   NSApplication.shared.activate(ignoringOtherApps: true)
   if alert.runModal() == .alertFirstButtonReturn { openDesktopAndDockSettings() }
 }

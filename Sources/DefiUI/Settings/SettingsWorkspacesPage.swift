@@ -294,7 +294,7 @@ struct WorkspaceDisplaysButton: View {
       HStack(spacing: 4) {
         Text(summary).lineLimit(1)
         if fallbackCount > 0 {
-          Text("+\(fallbackCount)").foregroundStyle(.secondary).monospacedDigit()
+          Text(verbatim: "+\(fallbackCount)").foregroundStyle(.secondary).monospacedDigit()
         }
         Image(systemName: "chevron.up.chevron.down")
           .font(.caption2)
@@ -302,9 +302,9 @@ struct WorkspaceDisplaysButton: View {
       }
     }
     .buttonStyle(.bordered)
-    .help(model.workspaceMonitorIDs(name).map(model.workspaceDisplayLabel).joined(separator: ", then "))
+    .help(model.workspaceMonitorIDs(name).map(model.workspaceDisplayLabel).joined(separator: String(localized: ", then ")))
     .accessibilityLabel("Display for \(name)")
-    .accessibilityValue(fallbackCount > 0 ? "\(summary), \(fallbackCount) fallback displays" : summary)
+    .accessibilityValue(fallbackCount > 0 ? String(localized: "\(summary), \(fallbackCount) fallback displays") : summary)
     .popover(isPresented: $isPresented, arrowEdge: .bottom) {
       WorkspaceDisplayPriorityEditor(name: name, model: model)
     }
@@ -325,9 +325,9 @@ struct WorkspaceDisplayPriorityEditor: View {
   }
 
   private var caption: String {
-    if position != nil { return "Display positions change when displays are rearranged. Add a display instead to follow it." }
-    if identifiers.isEmpty { return "With no display listed, the workspace opens on the primary display." }
-    return "The workspace goes to the first connected display in this list. Drag to reorder."
+    if position != nil { return String(localized: "Display positions change when displays are rearranged. Add a display instead to follow it.") }
+    if identifiers.isEmpty { return String(localized: "With no display listed, the workspace opens on the primary display.") }
+    return String(localized: "The workspace goes to the first connected display in this list. Drag to reorder.")
   }
 
   var body: some View {
@@ -341,7 +341,7 @@ struct WorkspaceDisplayPriorityEditor: View {
         List(selection: $selection) {
           if let position {
             row(
-              index: nil, symbol: "number", title: "Display position \(position)",
+              index: nil, symbol: "number", title: Text("Display position \(position)"),
               subtitle: "Matches whichever display has this position", highlighted: true
             )
             .tag(Self.positionTag)
@@ -387,7 +387,7 @@ struct WorkspaceDisplayPriorityEditor: View {
   private func displayRow(index: Int, identifier: String) -> some View {
     let connected = model.isDisplayConnected(identifier)
     let active = model.workspaceActiveDisplayID(name) == identifier
-    let subtitle: String
+    let subtitle: LocalizedStringResource
     if active {
       subtitle = "Preferred now"
     } else if connected {
@@ -397,7 +397,7 @@ struct WorkspaceDisplayPriorityEditor: View {
     }
     return row(
       index: index, symbol: "display",
-      title: connected ? model.workspaceDisplayLabel(identifier) : "Disconnected display",
+      title: connected ? Text(verbatim: model.workspaceDisplayLabel(identifier)) : Text("Disconnected display"),
       subtitle: subtitle, highlighted: active
     )
     .accessibilityAction(named: "Move earlier") {
@@ -408,7 +408,7 @@ struct WorkspaceDisplayPriorityEditor: View {
     }
   }
 
-  private func row(index: Int?, symbol: String, title: String, subtitle: String, highlighted: Bool)
+  private func row(index: Int?, symbol: String, title: Text, subtitle: LocalizedStringResource, highlighted: Bool)
     -> some View
   {
     HStack(spacing: 8) {
@@ -426,7 +426,7 @@ struct WorkspaceDisplayPriorityEditor: View {
         .foregroundStyle(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
         .frame(width: 20)
       VStack(alignment: .leading, spacing: 1) {
-        Text(title).lineLimit(1).truncationMode(.middle)
+        title.lineLimit(1).truncationMode(.middle)
         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
     }
@@ -506,7 +506,7 @@ struct WorkspacePositionField: View {
 
   private func commit() {
     guard let value = Int(draft.trimmingCharacters(in: .whitespacesAndNewlines)), value > 0 else {
-      model.presentMessage("Display position must be a positive whole number.")
+      model.presentMessage(String(localized: "Display position must be a positive whole number."))
       draft = model.workspaceMonitorPosition(name).map { String($0) } ?? ""
       return
     }

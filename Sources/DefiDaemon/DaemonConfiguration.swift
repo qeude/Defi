@@ -301,9 +301,9 @@ extension Daemon {
       },
       registrationHandler: { [weak self] enabled, error, held in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
-        let message = error.map { "Keyboard shortcuts unavailable: \($0)" }
-          ?? (enabled ? nil : "Keyboard shortcuts suspended")
-          ?? (held.isEmpty ? nil : "Held by another app: \(held.joined(separator: ", "))")
+        let message = error.map { String(localized: "Keyboard shortcuts unavailable: \(String(describing: $0))") }
+          ?? (enabled ? nil : String(localized: "Keyboard shortcuts suspended"))
+          ?? (held.isEmpty ? nil : String(localized: "Held by another app: \(held.joined(separator: ", "))"))
         Task { @MainActor [weak self] in
           guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
           DefiSettingsRuntimeStatus.shared.updateKeyboardStatus(message)
@@ -326,7 +326,7 @@ extension Daemon {
       // Registration finishes asynchronously and reports through registrationHandler; saying
       // "unavailable" before then flashes a false alarm on every reload.
       let keyboardMessage = manager.bindingError.map {
-        "Keyboard shortcuts unavailable: \($0.description)"
+        String(localized: "Keyboard shortcuts unavailable: \($0.description)")
       }
       Task { @MainActor [weak self] in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
@@ -350,7 +350,7 @@ extension Daemon {
       }
     } catch {
       log("input event tap unavailable: \(error)")
-      let keyboardMessage = "Keyboard shortcuts unavailable: \(error)"
+      let keyboardMessage = String(localized: "Keyboard shortcuts unavailable: \(String(describing: error))")
       Task { @MainActor [weak self] in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
         DefiSettingsRuntimeStatus.shared.updateKeyboardStatus(keyboardMessage)

@@ -82,7 +82,7 @@ struct AppRulesSettingsView: View {
       if visible { model.refreshApplications() }
     }
     .settingsSubpage(item: $editor, title: { sheet in
-      sheet.rule.map { model.ruleName($0, index: sheet.index ?? 0) } ?? "New Rule"
+      sheet.rule.map { Text(verbatim: model.ruleName($0, index: sheet.index ?? 0)) } ?? Text("New Rule")
     }) { sheet in
       SettingsRuleEditor(model: model, rule: sheet.rule, index: sheet.index)
     }
@@ -165,21 +165,21 @@ struct AppRulesSettingsView: View {
 
   private func ruleSummary(_ rule: Rule) -> String {
     var conditions: [String] = []
-    if let title = rule.title { conditions.append("title contains ‘\(title)’") }
-    if let pattern = rule.titleRegex { conditions.append("title matches ‘\(pattern)’") }
-    if let role = rule.role { conditions.append("role \(role)") }
-    if let subrole = rule.subrole { conditions.append("subrole \(subrole)") }
+    if let title = rule.title { conditions.append(String(localized: "title contains ‘\(title)’")) }
+    if let pattern = rule.titleRegex { conditions.append(String(localized: "title matches ‘\(pattern)’")) }
+    if let role = rule.role { conditions.append(String(localized: "role \(role)")) }
+    if let subrole = rule.subrole { conditions.append(String(localized: "subrole \(subrole)")) }
     var actions: [String] = []
-    if let workspace = rule.workspace { actions.append("workspace \(workspace)") }
-    if let monitor = rule.monitor { actions.append("display \(ruleDisplayTitle(monitor))") }
-    if rule.followFocus { actions.append("follow focus") }
-    if let openFocused = rule.openFocused { actions.append(openFocused ? "open focused" : "open unfocused") }
+    if let workspace = rule.workspace { actions.append(String(localized: "workspace \(workspace)")) }
+    if let monitor = rule.monitor { actions.append(String(localized: "display \(ruleDisplayTitle(monitor))")) }
+    if rule.followFocus { actions.append(String(localized: "follow focus")) }
+    if let openFocused = rule.openFocused { actions.append(openFocused ? String(localized: "open focused") : String(localized: "open unfocused")) }
     if let window = rule.window { actions.append(window.settingsTitle.lowercased()) }
-    if rule.intrinsicSize { actions.append("intrinsic size") }
-    if let width = rule.initialColumnWidth { actions.append("initial width \(percent(width))") }
-    if rule.includeInitialWidthInCycle { actions.append("include width in cycle") }
-    if let pin = rule.pin { actions.append("pin to the \(pin.rawValue)") }
-    let conditionText = conditions.isEmpty ? "any matching window" : conditions.joined(separator: " · ")
+    if rule.intrinsicSize { actions.append(String(localized: "intrinsic size")) }
+    if let width = rule.initialColumnWidth { actions.append(String(localized: "initial width \(percent(width))")) }
+    if rule.includeInitialWidthInCycle { actions.append(String(localized: "include width in cycle")) }
+    if let pin = rule.pin { actions.append(pin == .left ? String(localized: "pin to the left") : String(localized: "pin to the right")) }
+    let conditionText = conditions.isEmpty ? String(localized: "any matching window") : conditions.joined(separator: " · ")
     return "\(conditionText)  →  \(actions.joined(separator: ", "))"
   }
 }
@@ -187,7 +187,7 @@ struct AppRulesSettingsView: View {
 @MainActor
 struct SettingsApplicationIcon: View {
   let application: SettingsApplicationOption?
-  let fallbackLabel: String
+  let fallbackLabel: LocalizedStringResource
 
   var body: some View {
     Group {
@@ -201,7 +201,7 @@ struct SettingsApplicationIcon: View {
       }
     }
     .frame(width: 28, height: 28)
-    .accessibilityLabel(application?.name ?? fallbackLabel)
+    .accessibilityLabel(application.map { Text(verbatim: $0.name) } ?? Text(fallbackLabel))
   }
 }
 
@@ -237,8 +237,8 @@ struct SettingsRuleEditor: View {
   }
 
   private var selectedApplicationName: String {
-    guard let appID = draft.appID else { return "Any application" }
-    if appID.isEmpty { return "Custom bundle identifier" }
+    guard let appID = draft.appID else { return String(localized: "Any application") }
+    if appID.isEmpty { return String(localized: "Custom bundle identifier") }
     return selectedApplication?.name ?? appID
   }
 
@@ -439,7 +439,7 @@ struct SettingsRuleEditor: View {
         self.originalIndex = nil
         self.original = nil
         originalWasRemoved = true
-        saveError = "This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule."
+        saveError = String(localized: "This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule.")
       }
     }
     .onAppear {
@@ -469,7 +469,7 @@ struct SettingsRuleEditor: View {
     )
   }
 
-  private func settingsDraftToggle(_ title: String, _ info: String, value keyPath: WritableKeyPath<Rule, Bool>) -> some View {
+  private func settingsDraftToggle(_ title: LocalizedStringResource, _ info: LocalizedStringResource, value keyPath: WritableKeyPath<Rule, Bool>) -> some View {
     Toggle(isOn: Binding(get: { draft[keyPath: keyPath] }, set: { draft[keyPath: keyPath] = $0 })) {
       SettingsInfoLabel(title, info)
     }
@@ -565,8 +565,8 @@ struct ApplicationPickerView: View {
 extension RuleWindow {
   var settingsTitle: String {
     switch self {
-    case .forceFloating: "Force floating"
-    case .forceTiled: "Force tiled"
+    case .forceFloating: String(localized: "Force floating")
+    case .forceTiled: String(localized: "Force tiled")
     }
   }
 }
@@ -574,5 +574,5 @@ extension RuleWindow {
 @MainActor
 func ruleDisplayTitle(_ name: String) -> String {
   let connected = NSScreen.screens.contains { $0.localizedName.caseInsensitiveCompare(name) == .orderedSame }
-  return connected ? name : "\(name) (not connected)"
+  return connected ? name : String(localized: "\(name) (not connected)")
 }

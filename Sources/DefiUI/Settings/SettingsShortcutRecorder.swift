@@ -94,7 +94,7 @@ struct SettingsShortcutField: View {
       }
       .animation(Self.morph, value: label)
       .accessibilityLabel("Record shortcut for \(command)")
-      .accessibilityValue(recording ? "Recording" : label)
+      .accessibilityValue(recording ? String(localized: "Recording") : label)
   }
 
   /// An invisible copy of the target content sizes the capsule, so its width springs to the new face at
@@ -199,7 +199,7 @@ struct SettingsShortcutRecorder: NSViewRepresentable {
     button.onRecord = onRecord
     button.onStart = onStart
     button.onStop = onStop
-    button.setAccessibilityLabel("Record shortcut for \(command)")
+    button.setAccessibilityLabel(String(localized: "Record shortcut for \(command)"))
     button.refreshTitle()
   }
 
@@ -231,7 +231,7 @@ final class ShortcutRecorderButton: NSButton {
     font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
     target = self
     action = #selector(startRecording)
-    toolTip = "Click to record a shortcut. Escape cancels."
+    toolTip = String(localized: "Click to record a shortcut. Escape cancels.")
   }
 
   required init?(coder: NSCoder) { nil }
@@ -301,7 +301,7 @@ final class ShortcutRecorderButton: NSButton {
   }
 
   func refreshTitle() {
-    let text = isRecording ? "Press shortcut…" : shortcutLabel
+    let text = isRecording ? String(localized: "Press shortcut…") : shortcutLabel
     title = drawsNothing ? "" : text
     setAccessibilityValue(text)
   }
@@ -338,8 +338,8 @@ final class ShortcutRecorderButton: NSButton {
         keyCode: keyCode, modifiers: modifiers, layout: currentKeyboardLayout()
       )
     else {
-      setAccessibilityValue("Use ⌃, ⌥ or ⌘ + key")
-      if !drawsNothing { title = "Use ⌃, ⌥ or ⌘ + key" }
+      setAccessibilityValue(String(localized: "Use ⌃, ⌥ or ⌘ + key"))
+      if !drawsNothing { title = String(localized: "Use ⌃, ⌥ or ⌘ + key") }
       NSSound.beep()
       return
     }

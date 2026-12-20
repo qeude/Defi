@@ -41,7 +41,7 @@ public final class MenuBarController: NSObject {
       button.target = self
       button.action = #selector(columnsClicked)
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-      button.setAccessibilityLabel("Defi columns")
+      button.setAccessibilityLabel(String(localized: "Defi columns"))
     }
     state.onChange = { [weak self] in self?.render() }
     NSWorkspace.shared.notificationCenter.addObserver(
@@ -53,8 +53,9 @@ public final class MenuBarController: NSObject {
   private func render() {
     item.isVisible = state.isInserted
     renderColumns()
-    item.button?.setAccessibilityLabel("Defi workspace \(state.activeLabel)")
-    item.button?.toolTip = "Defi workspace \(state.activeLabel)"
+    let label = String(localized: "Defi workspace \(state.activeLabel)")
+    item.button?.setAccessibilityLabel(label)
+    item.button?.toolTip = label
     let next = menuBarLayout(state.displayedMonitors, config: state.config,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
