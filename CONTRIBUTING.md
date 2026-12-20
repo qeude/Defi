@@ -249,8 +249,9 @@ and known limitations. Keep changes small and reversible.
 
 Defi's own text lives in `Support/Localizable.xcstrings`, keyed by the English
 source. To translate, open the catalog in Xcode, add the language, and fill in
-its strings; the app build compiles the catalog into `Defi.app`. Translations
-come from native speakers, not machine translation.
+its strings; the app build compiles the catalog into `Defi.app`. A machine
+translation may ship after review; corrections from native speakers are
+welcome.
 
 Text shown to people goes through SwiftUI string literals or
 `String(localized:)`; use `Text(verbatim:)` for text that must stay as is. After

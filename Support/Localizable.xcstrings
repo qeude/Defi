@@ -5,13 +5,34 @@
 
     },
     ", then " : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "，然后"
+          }
+        }
+      }
     },
     "%@ (Disabled)" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（已停用）"
+          }
+        }
+      }
     },
     "%@ (not connected)" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（未连接）"
+          }
+        }
+      }
     },
     "%@ %@" : {
       "comment" : "A shortcut action and its argument or keys, such as Workspace 3",
@@ -21,20 +42,54 @@
             "state" : "new",
             "value" : "%1$@ %2$@"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
         }
       }
     },
     "%@ are running" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在运行"
+          }
+        }
+      }
     },
     "%@ gap" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 间距"
+          }
+        }
+      }
     },
     "%@ is running" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在运行"
+          }
+        }
+      }
     },
     "%@ lets Defi arrange windows. Screen Recording is optional for smooth 120fps motion and Overview previews." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 让 Defi 能够排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
+          }
+        }
+      }
     },
     "%@ with %@ held" : {
       "localizations" : {
@@ -42,6 +97,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ with %2$@ held"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（按住 %2$@）"
           }
         }
       }
@@ -53,6 +114,12 @@
             "state" : "new",
             "value" : "%1$@, %2$@, macOS Full Screen"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$@，macOS 全屏幕"
+          }
         }
       }
     },
@@ -63,11 +130,24 @@
             "state" : "new",
             "value" : "%1$@, %2$lld fallback displays"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$lld 个备用显示器"
+          }
         }
       }
     },
     "%@, macOS Full Screen" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，macOS 全屏幕"
+          }
+        }
+      }
     },
     "%@: %@." : {
       "localizations" : {
@@ -76,452 +156,1494 @@
             "state" : "new",
             "value" : "%1$@: %2$@."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@：%2$@。"
+          }
         }
       }
     },
     "%lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld"
+          }
+        }
+      }
     },
     "%lld matches" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个匹配项"
+          }
+        }
+      }
     },
     "%lld open" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已打开 %lld 个窗口"
+          }
+        }
+      }
     },
     "%lld percent" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "百分之 %lld"
+          }
+        }
+      }
     },
     "%lld uninstalled" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个已卸载"
+          }
+        }
+      }
     },
     "%lld%%" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%%"
+          }
+        }
+      }
     },
     "↩  Open" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "↩  打开"
+          }
+        }
+      }
     },
     "+ swipe" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+ 轻扫"
+          }
+        }
+      }
     },
     "1 match" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个匹配项"
+          }
+        }
+      }
     },
     "1 never overshoots. Lower values arrive sooner and overshoot slightly." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为 1 时从不过冲。数值越低，到达越快，但会略微过冲。"
+          }
+        }
+      }
     },
     "120fps Strip" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "120fps 窗口带"
+          }
+        }
+      }
     },
     "A couple of quick tips, then make Defi yours." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先看几条小提示，然后按你的喜好设置 Defi。"
+          }
+        }
+      }
     },
     "A native macOS window manager with scrolling columns." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生 macOS 滚动列窗口管理器。"
+          }
+        }
+      }
     },
     "A workspace named ‘%@’ already exists." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名为“%@”的工作区已存在。"
+          }
+        }
+      }
     },
     "About" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于"
+          }
+        }
+      }
     },
     "About %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于 %@"
+          }
+        }
+      }
     },
     "About Defi" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于 Defi"
+          }
+        }
+      }
     },
     "Accessibility" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无障碍"
+          }
+        }
+      }
     },
     "Accessibility role" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无障碍角色"
+          }
+        }
+      }
     },
     "Accessibility subrole" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无障碍子角色"
+          }
+        }
+      }
     },
     "Action" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作"
+          }
+        }
+      }
     },
     "Actions" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作"
+          }
+        }
+      }
     },
     "Activate window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "激活窗口"
+          }
+        }
+      }
     },
     "Active workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前工作区"
+          }
+        }
+      }
     },
     "Add" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
+          }
+        }
+      }
     },
     "Add a display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加显示器"
+          }
+        }
+      }
     },
     "Add App Rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加 App 规则"
+          }
+        }
+      }
     },
     "Add Custom Shortcut" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加自定快捷键"
+          }
+        }
+      }
     },
     "Add display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加显示器"
+          }
+        }
+      }
     },
     "Add height preset" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加高度预设"
+          }
+        }
+      }
     },
     "Add preset" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加预设"
+          }
+        }
+      }
     },
     "Add to or take out of scratchpad" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放入或移出暂存区"
+          }
+        }
+      }
     },
     "Add width preset" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加宽度预设"
+          }
+        }
+      }
     },
     "Add workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加工作区"
+          }
+        }
+      }
     },
     "Add Workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加工作区"
+          }
+        }
+      }
     },
     "Adds this width to the sizes Cycle Width steps through." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此宽度加入“循环宽度”依次切换的尺寸中。"
+          }
+        }
+      }
     },
     "Advanced" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高级"
+          }
+        }
+      }
     },
     "Advanced conditions" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高级条件"
+          }
+        }
+      }
     },
     "All core moves unlocked." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有核心操作均已解锁。"
+          }
+        }
+      }
     },
     "All displays" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有显示器"
+          }
+        }
+      }
     },
     "Allow Defi to Control All Apps…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 Defi 控制所有 App…"
+          }
+        }
+      }
     },
     "Always center" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终居中"
+          }
+        }
+      }
     },
     "Animation" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画"
+          }
+        }
+      }
     },
     "Animations and previews" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画与预览"
+          }
+        }
+      }
     },
     "Another window manager can fight Defi over window sizes and shortcuts. Quit it while using Defi to avoid layout glitches." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他窗口管理器可能与 Defi 争夺窗口尺寸和快捷键。使用 Defi 时请退出它，以免布局出错。"
+          }
+        }
+      }
     },
     "Any application" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意应用程序"
+          }
+        }
+      }
     },
     "any matching window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意匹配的窗口"
+          }
+        }
+      }
     },
     "App Rules" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 规则"
+          }
+        }
+      }
     },
     "Appearance" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外观"
+          }
+        }
+      }
     },
     "Application" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用程序"
+          }
+        }
+      }
     },
     "Application rules" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用程序规则"
+          }
+        }
+      }
     },
     "Applies only while the screen has no pinned column." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在屏幕上没有固定列时生效。"
+          }
+        }
+      }
     },
     "Approval required in System Settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要在系统设置中批准"
+          }
+        }
+      }
     },
     "Argument" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "参数"
+          }
+        }
+      }
     },
     "Ask for support after major updates" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重大更新后邀请支持 Defi"
+          }
+        }
+      }
     },
     "Automatic" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        }
+      }
     },
     "Automatic suits most apps: app windows tile, while dialogs, progress, and fixed-size windows float." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“自动”适合大多数 App：App 窗口平铺，对话框、进度窗口和固定尺寸窗口浮动。"
+          }
+        }
+      }
     },
     "Automatically check for updates" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动检查更新"
+          }
+        }
+      }
     },
     "Back" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
     },
     "Back to %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回 %@"
+          }
+        }
+      }
     },
     "Border placement" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "边框位置"
+          }
+        }
+      }
     },
     "Border width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "边框宽度"
+          }
+        }
+      }
     },
     "Bottom" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底部"
+          }
+        }
+      }
     },
     "Bottom edge" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底边"
+          }
+        }
+      }
     },
     "Boxes" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "方框"
+          }
+        }
+      }
     },
     "Bugs and feature requests" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "错误报告与功能请求"
+          }
+        }
+      }
     },
     "Bundle identifier or suffix" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bundle 标识符或后缀"
+          }
+        }
+      }
     },
     "Cancel" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
     },
     "Center a lone column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单独一列时居中"
+          }
+        }
+      }
     },
     "Center column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列居中"
+          }
+        }
+      }
     },
     "Center on overflow" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "溢出时居中"
+          }
+        }
+      }
     },
     "Center visible columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将可见列居中"
+          }
+        }
+      }
     },
     "Change them in More Gestures to use them here." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“更多手势”中更改，以便在此处使用。"
+          }
+        }
+      }
     },
     "Check for Updates" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新"
+          }
+        }
+      }
     },
     "Check for Updates…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新…"
+          }
+        }
+      }
     },
     "Checking…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查…"
+          }
+        }
+      }
     },
     "Choose a command for this shortcut." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为此快捷键选择一个命令。"
+          }
+        }
+      }
     },
     "Choose a valid SF Symbol available on this Mac." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择此 Mac 上可用的有效 SF Symbol。"
+          }
+        }
+      }
     },
     "Choose an application or add a title or role condition." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择一个应用程序，或添加标题或角色条件。"
+          }
+        }
+      }
     },
     "Choose Application" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择应用程序"
+          }
+        }
+      }
     },
     "Choose Application…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择应用程序…"
+          }
+        }
+      }
     },
     "Choose Apps limits Defi to selected apps. Open System Settings, remove Defi with −, add it again with +, and pick Override System Protections." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“选取App”会将 Defi 限制在所选 App 中。打开系统设置，用 − 移除 Defi，再用 + 重新添加，然后选择“覆盖系统保护”。"
+          }
+        }
+      }
     },
     "Choose at least one action for this application rule." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请为此应用程序规则至少选择一个操作。"
+          }
+        }
+      }
     },
     "Choose icon for %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 选择图标"
+          }
+        }
+      }
     },
     "Circles" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圆圈"
+          }
+        }
+      }
     },
     "Clear" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        }
+      }
     },
     "Click to record a shortcut. Escape cancels." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按以录制快捷键。按 Esc 取消。"
+          }
+        }
+      }
     },
     "Close" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        }
+      }
     },
     "Close window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭窗口"
+          }
+        }
+      }
     },
     "Column left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向左一列"
+          }
+        }
+      }
     },
     "Column or monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向左一列或显示器"
+          }
+        }
+      }
     },
     "Column or monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右一列或显示器"
+          }
+        }
+      }
     },
     "Column right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右一列"
+          }
+        }
+      }
     },
     "Columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列"
+          }
+        }
+      }
     },
     "Columns width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列宽"
+          }
+        }
+      }
     },
     "command" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command"
+          }
+        }
+      }
     },
     "Command" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command"
+          }
+        }
+      }
     },
     "Configuration" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置"
+          }
+        }
+      }
     },
     "Configuration guide" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置指南"
+          }
+        }
+      }
     },
     "Configuration Guide…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置指南…"
+          }
+        }
+      }
     },
     "Conflicting Window Manager" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口管理器冲突"
+          }
+        }
+      }
     },
     "Connected · fallback" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接 · 备用"
+          }
+        }
+      }
     },
     "Continue" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续"
+          }
+        }
+      }
     },
     "control" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control"
+          }
+        }
+      }
     },
     "Control" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control"
+          }
+        }
+      }
     },
     "Corner radius" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圆角半径"
+          }
+        }
+      }
     },
     "Could not change Launch at Login: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改“登录时打开”：%@"
+          }
+        }
+      }
     },
     "Could not open a terminal. Run defi triage from one instead." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开终端。请在终端中自行运行 defi triage。"
+          }
+        }
+      }
     },
     "Could not open the configuration file: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开配置文件：%@"
+          }
+        }
+      }
     },
     "Could not open the logs folder in Finder." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在访达中打开日志文件夹。"
+          }
+        }
+      }
     },
     "Could not open the logs folder: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法打开日志文件夹：%@"
+          }
+        }
+      }
     },
     "Could not start triage: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法开始诊断：%@"
+          }
+        }
+      }
     },
     "Couldn’t Save Rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法存储规则"
+          }
+        }
+      }
     },
     "Custom application" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定应用程序"
+          }
+        }
+      }
     },
     "Custom application rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定应用程序规则"
+          }
+        }
+      }
     },
     "Custom bundle identifier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定 Bundle 标识符"
+          }
+        }
+      }
     },
     "Custom command…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定命令…"
+          }
+        }
+      }
     },
     "Customize widths and outer gaps on this display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定此显示器上的宽度和外边距"
+          }
+        }
+      }
     },
     "Customize your shortcuts, Mod key, borders, and trackpad preferences." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定快捷键、Mod 键、边框和触控板偏好设置。"
+          }
+        }
+      }
     },
     "Cycle column width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循环切换列宽"
+          }
+        }
+      }
     },
     "Cycle width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循环宽度"
+          }
+        }
+      }
     },
     "Cycle Width steps through these on %@." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 上，“循环宽度”会依次切换这些宽度。"
+          }
+        }
+      }
     },
     "Cycle Width switches between these sizes in list order." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“循环宽度”按列表顺序在这些尺寸间切换。"
+          }
+        }
+      }
     },
     "Damping ratio" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阻尼比"
+          }
+        }
+      }
     },
     "Default" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认"
+          }
+        }
+      }
     },
     "Default column width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认列宽"
+          }
+        }
+      }
     },
     "Default focuses a window opened from the app you are using. Keep current focus opens it in the background without scrolling." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“默认”会聚焦你正在使用的 App 打开的窗口。“保持当前焦点”会在后台打开它，不会滚动。"
+          }
+        }
+      }
     },
     "Default workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认工作区"
+          }
+        }
+      }
     },
     "Defi %@ Is Available" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi %@ 现已推出"
+          }
+        }
+      }
     },
     "Defi %@ is available." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi %@ 现已推出。"
+          }
+        }
+      }
     },
     "Defi can currently control only selected apps. Open System & App Protection Override, remove Defi with −, add it again with +, and click Override System Protections." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 目前只能控制所选 App。打开“系统与App保护覆盖”，用 − 移除 Defi，再用 + 重新添加，然后点按“覆盖系统保护”。"
+          }
+        }
+      }
     },
     "Defi columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 列"
+          }
+        }
+      }
     },
     "Defi Could Not Start" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 无法启动"
+          }
+        }
+      }
     },
     "Defi Hotkeys Are Disabled" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 快捷键已停用"
+          }
+        }
+      }
     },
     "Defi is free and built in my spare time. A coffee keeps it going." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 免费，是我利用业余时间开发的。请我喝杯咖啡，让它继续下去。"
+          }
+        }
+      }
     },
     "Defi is free and open source, built in my spare time. If you enjoy it, a star or a sponsorship is a nice way to say thanks." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 免费开源，是我利用业余时间开发的。如果你喜欢它，点个 Star 或赞助一下就是很好的感谢。"
+          }
+        }
+      }
     },
     "Defi Is Up to Date" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 已是最新版本"
+          }
+        }
+      }
     },
     "Defi is up to date." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 已是最新版本。"
+          }
+        }
+      }
     },
     "Defi keyboard shortcuts" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 键盘快捷键"
+          }
+        }
+      }
     },
     "Defi Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 概览"
+          }
+        }
+      }
     },
     "Defi restarts by itself and keeps your workspaces." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 会自行重新启动，并保留你的工作区。"
+          }
+        }
+      }
     },
     "Defi Settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 设置"
+          }
+        }
+      }
     },
     "Defi Update" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 更新"
+          }
+        }
+      }
     },
     "Defi Update Failed" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 更新失败"
+          }
+        }
+      }
     },
     "Defi workspace %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi 工作区 %@"
+          }
+        }
+      }
     },
     "Delete named workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除命名工作区"
+          }
+        }
+      }
     },
     "Delete Workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除工作区"
+          }
+        }
+      }
     },
     "Delete workspace ‘%@’?" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除工作区“%@”？"
+          }
+        }
+      }
     },
     "Deleting ‘%@’ will remove its workspace assignment from: %@." : {
       "localizations" : {
@@ -530,35 +1652,104 @@
             "state" : "new",
             "value" : "Deleting ‘%1$@’ will remove its workspace assignment from: %2$@."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除“%1$@”会从以下规则中移除其工作区分配：%2$@。"
+          }
         }
       }
     },
     "Demo: %lld fingers swipe the strip" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示：%lld 指轻扫窗口带"
+          }
+        }
+      }
     },
     "Demo: %lld fingers swipe up for the Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示：%lld 指向上轻扫打开概览"
+          }
+        }
+      }
     },
     "Desktop & Dock…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌面与程序坞…"
+          }
+        }
+      }
     },
     "Development build" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开发版本"
+          }
+        }
+      }
     },
     "Diagnostics" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "诊断"
+          }
+        }
+      }
     },
     "Dim unfocused windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调暗未聚焦的窗口"
+          }
+        }
+      }
     },
     "Disabled" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停用"
+          }
+        }
+      }
     },
     "Disconnected display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已断开的显示器"
+          }
+        }
+      }
     },
     "display %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器 %@"
+          }
+        }
+      }
     },
     "Display %lld · %@" : {
       "localizations" : {
@@ -567,899 +1758,2984 @@
             "state" : "new",
             "value" : "Display %1$lld · %2$@"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器 %1$lld · %2$@"
+          }
         }
       }
     },
     "Display for %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的显示器"
+          }
+        }
+      }
     },
     "Display number" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器编号"
+          }
+        }
+      }
     },
     "Display Position" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器位置"
+          }
+        }
+      }
     },
     "Display position %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器位置 %lld"
+          }
+        }
+      }
     },
     "Display position must be a positive whole number." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器位置必须是正整数。"
+          }
+        }
+      }
     },
     "Display positions change when displays are rearranged. Add a display instead to follow it." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新排列显示器时，显示器位置会改变。若要跟随某台显示器，请改为添加该显示器。"
+          }
+        }
+      }
     },
     "Displays" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器"
+          }
+        }
+      }
     },
     "Displays for “%@”" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”的显示器"
+          }
+        }
+      }
     },
     "Documentation" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文档"
+          }
+        }
+      }
     },
     "Don't show after updates" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新后不再显示"
+          }
+        }
+      }
     },
     "Done" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
+          }
+        }
+      }
     },
     "Dots" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圆点"
+          }
+        }
+      }
     },
     "Double-click to rename" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连按以重新命名"
+          }
+        }
+      }
     },
     "down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下"
+          }
+        }
+      }
     },
     "Down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下"
+          }
+        }
+      }
     },
     "Drag to reorder" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移以重新排序"
+          }
+        }
+      }
     },
     "e.g. airplane" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如 airplane"
+          }
+        }
+      }
     },
     "e.g. design" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如 design"
+          }
+        }
+      }
     },
     "Each edge uses the same value as all displays until you turn it on for %@." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你为 %@ 打开之前，每条边都使用与所有显示器相同的值。"
+          }
+        }
+      }
     },
     "Edit" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑"
+          }
+        }
+      }
     },
     "Edit…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑…"
+          }
+        }
+      }
     },
     "Enable animations" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用动画"
+          }
+        }
+      }
     },
     "Enter a 1-based workspace position." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入从 1 开始的工作区位置。"
+          }
+        }
+      }
     },
     "Enter the argument accepted by this action." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入此操作接受的参数。"
+          }
+        }
+      }
     },
     "Equal workspace widths" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区等宽"
+          }
+        }
+      }
     },
     "Even window heights" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "均分窗口高度"
+          }
+        }
+      }
     },
     "Every built-in shortcut and each mod- shortcut you write uses these modifiers." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有内置快捷键以及你编写的每个 mod- 快捷键都使用这些修饰键。"
+          }
+        }
+      }
     },
     "Every connected display is listed" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已列出所有已连接的显示器"
+          }
+        }
+      }
     },
     "Every display's menu bar shows this same item. With All displays, a click switches the display the workspace belongs to." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每台显示器的菜单栏都显示相同的项目。选择“所有显示器”时，点按会在工作区所属的显示器上切换到该工作区。"
+          }
+        }
+      }
     },
     "File" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件"
+          }
+        }
+      }
     },
     "Fill free width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填满剩余宽度"
+          }
+        }
+      }
     },
     "Filled" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填充"
+          }
+        }
+      }
     },
     "Filter" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过滤"
+          }
+        }
+      }
     },
     "Filter cleared" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清除过滤"
+          }
+        }
+      }
     },
     "Fingers" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手指数量"
+          }
+        }
+      }
     },
     "First column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一列"
+          }
+        }
+      }
     },
     "First declared workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一个声明的工作区"
+          }
+        }
+      }
     },
     "First floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一个浮动窗口"
+          }
+        }
+      }
     },
     "First window in stack" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堆叠中的第一个窗口"
+          }
+        }
+      }
     },
     "Fix…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复…"
+          }
+        }
+      }
     },
     "Float or tile window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动或平铺窗口"
+          }
+        }
+      }
     },
     "Floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动"
+          }
+        }
+      }
     },
     "Floating border color" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动窗口边框颜色"
+          }
+        }
+      }
     },
     "Focus column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦列"
+          }
+        }
+      }
     },
     "Focus follows pointer" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "焦点跟随指针"
+          }
+        }
+      }
     },
     "Focus monitor" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦显示器"
+          }
+        }
+      }
     },
     "Focus monitor down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦下方显示器"
+          }
+        }
+      }
     },
     "Focus monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦左侧显示器"
+          }
+        }
+      }
     },
     "Focus monitor next" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦下一台显示器"
+          }
+        }
+      }
     },
     "Focus monitor previous" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦上一台显示器"
+          }
+        }
+      }
     },
     "Focus monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦右侧显示器"
+          }
+        }
+      }
     },
     "Focus monitor up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦上方显示器"
+          }
+        }
+      }
     },
     "Focus the window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦窗口"
+          }
+        }
+      }
     },
     "Focused border color" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦窗口边框颜色"
+          }
+        }
+      }
     },
     "Focused column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦的列"
+          }
+        }
+      }
     },
     "Focused display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦的显示器"
+          }
+        }
+      }
     },
     "follow focus" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随焦点"
+          }
+        }
+      }
     },
     "Follow focus" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随焦点"
+          }
+        }
+      }
     },
     "Force floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "强制浮动"
+          }
+        }
+      }
     },
     "Force only for a window Defi gets wrong. Force tiled also tiles the app’s dialogs; add a title to target one window." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在 Defi 判断错误时强制。“强制平铺”也会平铺该 App 的对话框；添加标题可只针对某个窗口。"
+          }
+        }
+      }
     },
     "Force tiled" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "强制平铺"
+          }
+        }
+      }
     },
     "Four" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "四指"
+          }
+        }
+      }
     },
     "Four fingers" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "四指"
+          }
+        }
+      }
     },
     "Four-finger swipes move the strip. Choose another number of fingers for one of them." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "四指轻扫用于移动窗口带。请为其中一项选择其他手指数量。"
+          }
+        }
+      }
     },
     "Full Screen" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏幕"
+          }
+        }
+      }
     },
     "Fullscreen swipe target" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏幕轻扫目标"
+          }
+        }
+      }
     },
     "Gap" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "间距"
+          }
+        }
+      }
     },
     "Gap between windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口间距"
+          }
+        }
+      }
     },
     "gaps %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "间距 %@"
+          }
+        }
+      }
     },
     "General" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通用"
+          }
+        }
+      }
     },
     "Get Started" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始使用"
+          }
+        }
+      }
     },
     "GitHub" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub"
+          }
+        }
+      }
     },
     "GitHub returned an unexpected response." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 返回了意外的响应。"
+          }
+        }
+      }
     },
     "Give a display its own column widths and outer gaps. Other displays use the values above." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为某台显示器设置单独的列宽和外边距。其他显示器使用上面的值。"
+          }
+        }
+      }
     },
     "Glide between columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在列之间滑动"
+          }
+        }
+      }
     },
     "Grant Accessibility Permission…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授予无障碍权限…"
+          }
+        }
+      }
     },
     "Grant…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "授权…"
+          }
+        }
+      }
     },
     "Granted" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已授权"
+          }
+        }
+      }
     },
     "Guide" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指南"
+          }
+        }
+      }
     },
     "Haptic feedback" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "触感反馈"
+          }
+        }
+      }
     },
     "Height" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高度"
+          }
+        }
+      }
     },
     "Height presets" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高度预设"
+          }
+        }
+      }
     },
     "Height presets: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高度预设：%@"
+          }
+        }
+      }
     },
     "Held by %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已被 %@ 占用"
+          }
+        }
+      }
     },
     "Held by another app" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已被其他 App 占用"
+          }
+        }
+      }
     },
     "Held by another app: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已被其他 App 占用：%@"
+          }
+        }
+      }
     },
     "Hide advanced settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏高级设置"
+          }
+        }
+      }
     },
     "Hold %@ briefly to see every shortcut anytime." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "随时按住 %@ 片刻即可查看所有快捷键。"
+          }
+        }
+      }
     },
     "Hold %@ while swiping, or set the modifier to None in Mouse & Trackpad." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻扫时按住 %@，或在“鼠标与触控板”中将修饰键设为“无”。"
+          }
+        }
+      }
     },
     "Hold to open the cheatsheet" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住以打开快捷键速查表"
+          }
+        }
+      }
     },
     "How far the strip may scroll to focus a window under the pointer, as a share of the screen width. 0 % focuses only windows already fully in view." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为聚焦指针下的窗口，窗口带最多可滚动的距离，以屏幕宽度的百分比表示。0% 时仅聚焦已完全可见的窗口。"
+          }
+        }
+      }
     },
     "How long the pointer must rest on a window before it takes focus. 0 ms focuses at once." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指针需在窗口上停留多久该窗口才获得焦点。0 毫秒表示立即聚焦。"
+          }
+        }
+      }
     },
     "Hyper" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hyper"
+          }
+        }
+      }
     },
     "Icon and name" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图标和名称"
+          }
+        }
+      }
     },
     "Icon only" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅图标"
+          }
+        }
+      }
     },
     "Inactive workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非当前工作区"
+          }
+        }
+      }
     },
     "Include borders in screenshots" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截屏时包含边框"
+          }
+        }
+      }
     },
     "Include this width in Cycle Width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此宽度加入“循环宽度”"
+          }
+        }
+      }
     },
     "include width in cycle" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入循环宽度"
+          }
+        }
+      }
     },
     "Initial width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "初始宽度"
+          }
+        }
+      }
     },
     "initial width %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "初始宽度 %@"
+          }
+        }
+      }
     },
     "Input" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入"
+          }
+        }
+      }
     },
     "Input · Keyboard shortcuts" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入 · 键盘快捷键"
+          }
+        }
+      }
     },
     "Inside window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口内侧"
+          }
+        }
+      }
     },
     "Installed applications" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已安装的应用程序"
+          }
+        }
+      }
     },
     "Interface" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "界面"
+          }
+        }
+      }
     },
     "intrinsic size" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固有尺寸"
+          }
+        }
+      }
     },
     "Join left column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "并入左侧列"
+          }
+        }
+      }
     },
     "Join or leave stack left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向左加入或离开堆叠"
+          }
+        }
+      }
     },
     "Join or leave stack right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右加入或离开堆叠"
+          }
+        }
+      }
     },
     "Join right column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "并入右侧列"
+          }
+        }
+      }
     },
     "Keep current focus" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持当前焦点"
+          }
+        }
+      }
     },
     "Keep playing with the strip above, or continue when you're ready." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续在上方的窗口带中试玩，准备好后点按继续。"
+          }
+        }
+      }
     },
     "Keeps the window’s column at this edge of the screen, on every workspace, while the other columns scroll beside it." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在每个工作区中将该窗口所在的列固定在屏幕的这一边，其他列在旁边滚动。"
+          }
+        }
+      }
     },
     "Keeps the window’s own size inside its column instead of filling it." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在列中保持窗口自身尺寸，而不是填满整列。"
+          }
+        }
+      }
     },
     "Keyboard" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘"
+          }
+        }
+      }
     },
     "Keyboard & Trackpad" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘与触控板"
+          }
+        }
+      }
     },
     "Keyboard shortcuts" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘快捷键"
+          }
+        }
+      }
     },
     "Keyboard shortcuts suspended" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘快捷键已暂停"
+          }
+        }
+      }
     },
     "Keyboard shortcuts unavailable: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘快捷键不可用：%@"
+          }
+        }
+      }
     },
     "Last column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一列"
+          }
+        }
+      }
     },
     "Last floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一个浮动窗口"
+          }
+        }
+      }
     },
     "Last window in stack" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堆叠中的最后一个窗口"
+          }
+        }
+      }
     },
     "Later" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍后"
+          }
+        }
+      }
     },
     "Latest releases" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新版本"
+          }
+        }
+      }
     },
     "Launch Defi at login" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录时打开 Defi"
+          }
+        }
+      }
     },
     "Layout" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局"
+          }
+        }
+      }
     },
     "Leave display unchanged" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不更改显示器"
+          }
+        }
+      }
     },
     "Leave workspace unchanged" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不更改工作区"
+          }
+        }
+      }
     },
     "left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左"
+          }
+        }
+      }
     },
     "Left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左"
+          }
+        }
+      }
     },
     "Left edge" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左边"
+          }
+        }
+      }
     },
     "left or right for columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左右切换列"
+          }
+        }
+      }
     },
     "Left-click any workspace pill to switch. Right-click for workspaces, Settings (⌘,), or Quit." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左键点按任意工作区胶囊即可切换。右键点按可打开工作区、设置（⌘,）或退出。"
+          }
+        }
+      }
     },
     "Like Mission Control: point at a window in the Overview, then swipe down to focus it." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与调度中心一样：在概览中指向一个窗口，然后向下轻扫即可聚焦它。"
+          }
+        }
+      }
     },
     "Limited" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受限"
+          }
+        }
+      }
     },
     "Link left and right edges" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接左右两边"
+          }
+        }
+      }
     },
     "Link top and bottom edges" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接上下两边"
+          }
+        }
+      }
     },
     "Linked" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已链接"
+          }
+        }
+      }
     },
     "Links" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链接"
+          }
+        }
+      }
     },
     "Logs" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日志"
+          }
+        }
+      }
     },
     "macOS 27.3+ needs you to add Defi by hand. Click Grant…, then in System Settings click +, choose Choose App…, pick Defi, choose Override System Protections, and confirm the warnings." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 27.3 及更高版本需要手动添加 Defi。点按“授权…”，然后在系统设置中点按 +，选择“选取App…”，选取 Defi，选择“覆盖系统保护”，并确认警告。"
+          }
+        }
+      }
     },
     "macOS 27.3+ no longer shows a grant prompt. Open System & App Protection Override, click +, choose Choose App…, pick Defi, click Override System Protections, confirm every warning, then enter your Mac password." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 27.3 及更高版本不再显示授权提示。打开“系统与App保护覆盖”，点按 +，选择“选取App…”，选取 Defi，点按“覆盖系统保护”，确认所有警告，然后输入你的 Mac 密码。"
+          }
+        }
+      }
     },
     "macOS already uses four-finger swipes left or right." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用四指向左或向右轻扫。"
+          }
+        }
+      }
     },
     "macOS already uses four-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用四指向上和向下轻扫。请在“更多手势”中将调度中心的手势设为“关”或其他手指数量；调度中心仍可通过其按键打开。"
+          }
+        }
+      }
     },
     "macOS already uses four-finger swipes up or down." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用四指向上或向下轻扫。"
+          }
+        }
+      }
     },
     "macOS already uses four-finger swipes." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用四指轻扫。"
+          }
+        }
+      }
     },
     "macOS already uses three-finger swipes left or right." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用三指向左或向右轻扫。"
+          }
+        }
+      }
     },
     "macOS already uses three-finger swipes up and down. Set Mission Control's gesture to Off or another number of fingers in More Gestures; Mission Control stays on its key." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用三指向上和向下轻扫。请在“更多手势”中将调度中心的手势设为“关”或其他手指数量；调度中心仍可通过其按键打开。"
+          }
+        }
+      }
     },
     "macOS already uses three-finger swipes up or down." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用三指向上或向下轻扫。"
+          }
+        }
+      }
     },
     "macOS already uses three-finger swipes." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已使用三指轻扫。"
+          }
+        }
+      }
     },
     "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag there smoothly. Defi will not show this again; Settings › Input keeps a reminder while it is on." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 也会平铺你拖到屏幕边缘或菜单栏的窗口，因此它在 Defi 将窗口移到你松开的位置之前调整了窗口大小。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。Defi 不会再显示此提示；只要该功能处于打开状态，“设置 › 输入”中会保留提醒。"
+          }
+        }
+      }
     },
     "macOS also tiles a window you drag to a screen edge or the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 也会平铺你拖到屏幕边缘或菜单栏的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+          }
+        }
+      }
     },
     "macOS also tiles a window you drag to a screen's side edge, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 也会平铺你拖到屏幕左右边缘的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+          }
+        }
+      }
     },
     "macOS also tiles a window you drag to the menu bar, then Defi puts it back. Turn off its tiling in Desktop & Dock to drag there smoothly." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 也会平铺你拖到菜单栏的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+          }
+        }
+      }
     },
     "macOS Tiled This Window Too" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 也平铺了此窗口"
+          }
+        }
+      }
     },
     "Make it yours" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按你的喜好设置"
+          }
+        }
+      }
     },
     "Margins at each screen edge, the gap between windows, and the areas kept free at the top and bottom of the screen." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕各边的边距、窗口间距，以及屏幕顶部和底部保留的区域。"
+          }
+        }
+      }
     },
     "Match the app alone when you can: titles change with the system language and some appear late." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尽量只匹配 App：标题会随系统语言变化，有些还会延迟出现。"
+          }
+        }
+      }
     },
     "Matches the app’s bundle identifier, or its end, in any case. For example, “com.apple.Notes” or “Notes”." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配 App 的 Bundle 标识符或其结尾，不区分大小写。例如“com.apple.Notes”或“Notes”。"
+          }
+        }
+      }
     },
     "Matches the window’s accessibility role exactly, such as “AXWindow”. Rarely needed." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精确匹配窗口的无障碍角色，例如“AXWindow”。很少需要。"
+          }
+        }
+      }
     },
     "Matches the window’s accessibility subrole exactly, such as “AXStandardWindow”. Unset matches any subrole, so a role-only rule still matches standard windows and dialogs." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精确匹配窗口的无障碍子角色，例如“AXStandardWindow”。未设置时匹配任意子角色，因此仅设置角色的规则仍会匹配标准窗口和对话框。"
+          }
+        }
+      }
     },
     "Matches whichever display has this position" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配处于此位置的显示器"
+          }
+        }
+      }
     },
     "Matches windows whose title contains this text, in any case. For example, “picture-in-picture” for a browser’s floating video." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配标题包含此文本的窗口，不区分大小写。例如，浏览器的浮动视频可使用“picture-in-picture”。"
+          }
+        }
+      }
     },
     "Matches windows whose title matches this regular expression, in any case. For example, “^note-[0-9]+$”." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配标题符合此正则表达式的窗口，不区分大小写。例如“^note-[0-9]+$”。"
+          }
+        }
+      }
     },
     "Maximize column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最大化列"
+          }
+        }
+      }
     },
     "Maximum pointer-focus scroll" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指针聚焦最大滚动距离"
+          }
+        }
+      }
     },
     "Menu Bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏"
+          }
+        }
+      }
     },
     "Mod key" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mod 键"
+          }
+        }
+      }
     },
     "Modifier key" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修饰键"
+          }
+        }
+      }
     },
     "Monitors" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器"
+          }
+        }
+      }
     },
     "More Gestures…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多手势…"
+          }
+        }
+      }
     },
     "More information" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多信息"
+          }
+        }
+      }
     },
     "Mouse & Trackpad" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标与触控板"
+          }
+        }
+      }
     },
     "Move column left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向左移动列"
+          }
+        }
+      }
     },
     "Move column or to monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向左移动列或移到左侧显示器"
+          }
+        }
+      }
     },
     "Move column or to monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右移动列或移到右侧显示器"
+          }
+        }
+      }
     },
     "Move column right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向右移动列"
+          }
+        }
+      }
     },
     "Move column to first" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最前"
+          }
+        }
+      }
     },
     "Move column to last" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最后"
+          }
+        }
+      }
     },
     "Move column to monitor" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到显示器"
+          }
+        }
+      }
     },
     "Move column to monitor down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到下方显示器"
+          }
+        }
+      }
     },
     "Move column to monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到左侧显示器"
+          }
+        }
+      }
     },
     "Move column to monitor next" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到下一台显示器"
+          }
+        }
+      }
     },
     "Move column to monitor previous" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到上一台显示器"
+          }
+        }
+      }
     },
     "Move column to monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到右侧显示器"
+          }
+        }
+      }
     },
     "Move column to monitor up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到上方显示器"
+          }
+        }
+      }
     },
     "Move column to workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到工作区"
+          }
+        }
+      }
     },
     "Move column to workspace down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到下方工作区"
+          }
+        }
+      }
     },
     "Move column to workspace up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到上方工作区"
+          }
+        }
+      }
     },
     "Move earlier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移"
+          }
+        }
+      }
     },
     "Move later" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移"
+          }
+        }
+      }
     },
     "Move pointer to keyboard focus" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将指针移到键盘焦点"
+          }
+        }
+      }
     },
     "Move rule earlier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移规则"
+          }
+        }
+      }
     },
     "Move rule later" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移规则"
+          }
+        }
+      }
     },
     "Move the strip with swipes" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻扫移动窗口带"
+          }
+        }
+      }
     },
     "Move to display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到显示器"
+          }
+        }
+      }
     },
     "Move to workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到工作区"
+          }
+        }
+      }
     },
     "Move window down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下移动窗口"
+          }
+        }
+      }
     },
     "Move window or to workspace down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下移动窗口或移到下方工作区"
+          }
+        }
+      }
     },
     "Move window or to workspace up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向上移动窗口或移到上方工作区"
+          }
+        }
+      }
     },
     "Move window to monitor" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到显示器"
+          }
+        }
+      }
     },
     "Move window to monitor down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到下方显示器"
+          }
+        }
+      }
     },
     "Move window to monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到左侧显示器"
+          }
+        }
+      }
     },
     "Move window to monitor next" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到下一台显示器"
+          }
+        }
+      }
     },
     "Move window to monitor previous" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到上一台显示器"
+          }
+        }
+      }
     },
     "Move window to monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到右侧显示器"
+          }
+        }
+      }
     },
     "Move window to monitor up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到上方显示器"
+          }
+        }
+      }
     },
     "Move window to workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口移到工作区"
+          }
+        }
+      }
     },
     "Move window up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向上移动窗口"
+          }
+        }
+      }
     },
     "Move workspace earlier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移工作区"
+          }
+        }
+      }
     },
     "Move workspace later" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移工作区"
+          }
+        }
+      }
     },
     "Move workspace to monitor" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到下方显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到左侧显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor next" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到下一台显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor previous" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到上一台显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到右侧显示器"
+          }
+        }
+      }
     },
     "Move workspace to monitor up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区移到上方显示器"
+          }
+        }
+      }
     },
     "Moves and focuses windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移动并聚焦窗口"
+          }
+        }
+      }
     },
     "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用键盘聚焦窗口时，将指针移到该窗口中央，除非指针已在窗口内。"
+          }
+        }
+      }
     },
     "Moves, focuses, and arranges windows. Picks up automatically with no restart needed." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移动、聚焦和排列窗口。授权后自动生效，无需重新启动。"
+          }
+        }
+      }
     },
     "Moving the pointer onto a window focuses it, without a click." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将指针移到窗口上即可聚焦它，无需点按。"
+          }
+        }
+      }
     },
     "Name only" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅名称"
+          }
+        }
+      }
     },
     "Named workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命名工作区"
+          }
+        }
+      }
     },
     "Narrower" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更窄"
+          }
+        }
+      }
     },
     "New columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新列"
+          }
+        }
+      }
     },
     "New Rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新规则"
+          }
+        }
+      }
     },
     "New shortcut" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新快捷键"
+          }
+        }
+      }
     },
     "New Shortcut" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新快捷键"
+          }
+        }
+      }
     },
     "New windows on %@ open at this width." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上的新窗口以此宽度打开。"
+          }
+        }
+      }
     },
     "Next floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一个浮动窗口"
+          }
+        }
+      }
     },
     "Next window height" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换窗口高度预设"
+          }
+        }
+      }
     },
     "Next window in stack" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堆叠中的下一个窗口"
+          }
+        }
+      }
     },
     "No application rules are configured." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未配置应用程序规则。"
+          }
+        }
+      }
     },
     "No custom icon" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无自定图标"
+          }
+        }
+      }
     },
     "No display identity is available. Display affinity remains unchanged." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有可用的显示器标识。显示器归属保持不变。"
+          }
+        }
+      }
     },
     "No matches" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无匹配项"
+          }
+        }
+      }
     },
     "No matching actions." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的操作。"
+          }
+        }
+      }
     },
     "No matching rules." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的规则。"
+          }
+        }
+      }
     },
     "No matching settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的设置"
+          }
+        }
+      }
     },
     "No named workspaces are configured." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未配置命名工作区。"
+          }
+        }
+      }
     },
     "None" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无"
+          }
+        }
+      }
     },
     "Not assigned" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未分配"
+          }
+        }
+      }
     },
     "Not connected" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未连接"
+          }
+        }
+      }
     },
     "Not connected · %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未连接 · %@"
+          }
+        }
+      }
     },
     "Not linked" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未链接"
+          }
+        }
+      }
     },
     "Not Now" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后"
+          }
+        }
+      }
     },
     "Not on this layout" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此键盘布局中没有"
+          }
+        }
+      }
     },
     "Number" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数字"
+          }
+        }
+      }
     },
     "Off" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关"
+          }
+        }
+      }
     },
     "OK" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "好"
+          }
+        }
+      }
     },
     "Onboarding walkthrough" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入门引导"
+          }
+        }
+      }
     },
     "One-based display position; this can change when displays are rearranged." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 1 开始的显示器位置；重新排列显示器时可能会改变。"
+          }
+        }
+      }
     },
     "Only while holding the modifier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在按住修饰键时"
+          }
+        }
+      }
     },
     "Open" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开"
+          }
+        }
+      }
     },
     "Open Configuration File" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开配置文件"
+          }
+        }
+      }
     },
     "Open Configuration File…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开配置文件…"
+          }
+        }
+      }
     },
     "Open Desktop & Dock" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开“桌面与程序坞”"
+          }
+        }
+      }
     },
     "open focused" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开时聚焦"
+          }
+        }
+      }
     },
     "Open Logs Folder…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开日志文件夹…"
+          }
+        }
+      }
     },
     "Open Release Page" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开发布页面"
+          }
+        }
+      }
     },
     "Open Settings…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开设置…"
+          }
+        }
+      }
     },
     "open unfocused" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开时不聚焦"
+          }
+        }
+      }
     },
     "Open windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开的窗口"
+          }
+        }
+      }
     },
     "Opens new matching windows on this display’s active workspace." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此显示器的当前工作区打开新的匹配窗口。"
+          }
+        }
+      }
     },
     "Opens new matching windows on this named workspace." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此命名工作区打开新的匹配窗口。"
+          }
+        }
+      }
     },
     "Opens the window’s column at this width instead of the default." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以此宽度而非默认宽度打开窗口所在的列。"
+          }
+        }
+      }
     },
     "option" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option"
+          }
+        }
+      }
     },
     "Option" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Option"
+          }
+        }
+      }
     },
     "Optional" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选"
+          }
+        }
+      }
     },
     "Other" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        }
+      }
     },
     "Outer gaps" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外边距"
+          }
+        }
+      }
     },
     "Outlined" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描边"
+          }
+        }
+      }
     },
     "Outside window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口外侧"
+          }
+        }
+      }
     },
     "overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览"
+          }
+        }
+      }
     },
     "Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览"
+          }
+        }
+      }
     },
     "Overview swipe" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览轻扫"
+          }
+        }
+      }
     },
     "Per-display layout" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按显示器布局"
+          }
+        }
+      }
     },
     "Permissions" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限"
+          }
+        }
+      }
     },
     "Pills" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "胶囊"
+          }
+        }
+      }
     },
     "Pin column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定列"
+          }
+        }
+      }
     },
     "Pin column left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列固定在左侧"
+          }
+        }
+      }
     },
     "Pin column right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列固定在右侧"
+          }
+        }
+      }
     },
     "pin to the left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定在左侧"
+          }
+        }
+      }
     },
     "Pin to the left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定在左侧"
+          }
+        }
+      }
     },
     "pin to the right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定在右侧"
+          }
+        }
+      }
     },
     "Pin to the right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定在右侧"
+          }
+        }
+      }
     },
     "Pinch to zoom the Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双指捏合缩放概览"
+          }
+        }
+      }
     },
     "Pointer" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指针"
+          }
+        }
+      }
     },
     "Pointer-focus delay" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指针聚焦延迟"
+          }
+        }
+      }
     },
     "Position" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置"
+          }
+        }
+      }
     },
     "Position %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置 %lld"
+          }
+        }
+      }
     },
     "Preferred now" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前首选"
+          }
+        }
+      }
     },
     "Preset %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %lld"
+          }
+        }
+      }
     },
     "Preset %lld height" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %lld 高度"
+          }
+        }
+      }
     },
     "Preset %lld width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %lld 宽度"
+          }
+        }
+      }
     },
     "Preset %lld, %lld percent" : {
       "localizations" : {
@@ -1468,446 +4744,1474 @@
             "state" : "new",
             "value" : "Preset %1$lld, %2$lld percent"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %1$lld，百分之 %2$lld"
+          }
         }
       }
     },
     "Presets" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设"
+          }
+        }
+      }
     },
     "presets %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %@"
+          }
+        }
+      }
     },
     "Press each shortcut on your keyboard to control the strip above." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在键盘上按下每个快捷键，控制上方的窗口带。"
+          }
+        }
+      }
     },
     "Press O while holding %@ to see all workspaces." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 %@ 并按 O 查看所有工作区。"
+          }
+        }
+      }
     },
     "Press R while holding %@ to expand or shrink a column." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 %@ 并按 R 扩大或缩小一列。"
+          }
+        }
+      }
     },
     "Press Return to open" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Return 键打开"
+          }
+        }
+      }
     },
     "Press shortcut…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按下快捷键…"
+          }
+        }
+      }
     },
     "Preview of new columns and how the strip follows focus" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新列及窗口带跟随焦点方式的预览"
+          }
+        }
+      }
     },
     "Preview of the menu bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏预览"
+          }
+        }
+      }
     },
     "Preview of window borders" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口边框预览"
+          }
+        }
+      }
     },
     "Previous floating" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一个浮动窗口"
+          }
+        }
+      }
     },
     "Previous window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一个窗口"
+          }
+        }
+      }
     },
     "Previous window in stack" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堆叠中的上一个窗口"
+          }
+        }
+      }
     },
     "Previous workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一个工作区"
+          }
+        }
+      }
     },
     "Quit" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出"
+          }
+        }
+      }
     },
     "Quit %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 %@"
+          }
+        }
+      }
     },
     "Quit %@ (Conflicts with Defi)" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 %@（与 Defi 冲突）"
+          }
+        }
+      }
     },
     "Quit Defi" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 Defi"
+          }
+        }
+      }
     },
     "Recent windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近的窗口"
+          }
+        }
+      }
     },
     "Recent windows, backward" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近的窗口（反向）"
+          }
+        }
+      }
     },
     "Record shortcut for %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 录制快捷键"
+          }
+        }
+      }
     },
     "Record Shortcut…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录制快捷键…"
+          }
+        }
+      }
     },
     "Recording" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在录制"
+          }
+        }
+      }
     },
     "Release Notes" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发布说明"
+          }
+        }
+      }
     },
     "Remove" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        }
+      }
     },
     "Remove application rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除应用程序规则"
+          }
+        }
+      }
     },
     "Remove display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除显示器"
+          }
+        }
+      }
     },
     "Remove Preset" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除预设"
+          }
+        }
+      }
     },
     "Remove rules for uninstalled apps?" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除已卸载 App 的规则？"
+          }
+        }
+      }
     },
     "Remove shortcut for %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@ 的快捷键"
+          }
+        }
+      }
     },
     "Remove the rule for an uninstalled app?" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除已卸载 App 的规则？"
+          }
+        }
+      }
     },
     "Remove the rules of apps that are no longer installed" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除已不再安装的 App 的规则"
+          }
+        }
+      }
     },
     "Remove the selected display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除所选显示器"
+          }
+        }
+      }
     },
     "Rename workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新命名工作区"
+          }
+        }
+      }
     },
     "Rename…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新命名…"
+          }
+        }
+      }
     },
     "Reorder workspace down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区下移"
+          }
+        }
+      }
     },
     "Reorder workspace up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将工作区上移"
+          }
+        }
+      }
     },
     "Report an Issue" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "报告问题"
+          }
+        }
+      }
     },
     "Required" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "必需"
+          }
+        }
+      }
     },
     "Reserved bottom area" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "底部保留区域"
+          }
+        }
+      }
     },
     "Reserved top area" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顶部保留区域"
+          }
+        }
+      }
     },
     "Reset" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置"
+          }
+        }
+      }
     },
     "Reset to Default" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复默认"
+          }
+        }
+      }
     },
     "resize" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整大小"
+          }
+        }
+      }
     },
     "Reveal as needed" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按需滚动"
+          }
+        }
+      }
     },
     "right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右"
+          }
+        }
+      }
     },
     "Right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右"
+          }
+        }
+      }
     },
     "Right edge" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右边"
+          }
+        }
+      }
     },
     "Right-click the menu bar for Settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右键点按菜单栏以打开设置"
+          }
+        }
+      }
     },
     "role %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色 %@"
+          }
+        }
+      }
     },
     "Role: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色：%@"
+          }
+        }
+      }
     },
     "Rule %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "规则 %lld"
+          }
+        }
+      }
     },
     "Rules apply only to new windows when an app opens them. Saving a rule does not change existing windows. Matching rules combine in list order: the last workspace or display, window placement, opening focus, or initial width wins, while enabled behavior flags accumulate." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "规则仅在 App 打开新窗口时应用于新窗口。存储规则不会更改现有窗口。匹配的规则按列表顺序合并：工作区或显示器、窗口位置、打开时的焦点和初始宽度以最后一条为准，而已启用的行为选项会累加。"
+          }
+        }
+      }
     },
     "Run" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行"
+          }
+        }
+      }
     },
     "Same as all displays" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与所有显示器相同"
+          }
+        }
+      }
     },
     "same presets" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相同预设"
+          }
+        }
+      }
     },
     "same width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相同宽度"
+          }
+        }
+      }
     },
     "Save" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储"
+          }
+        }
+      }
     },
     "Save Rule" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储规则"
+          }
+        }
+      }
     },
     "Saved" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已存储"
+          }
+        }
+      }
     },
     "Scale" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩放"
+          }
+        }
+      }
     },
     "Screen Recording" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录屏"
+          }
+        }
+      }
     },
     "Scroll the Overview freely" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自由滚动概览"
+          }
+        }
+      }
     },
     "Scroll with the strip" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "随窗口带滚动"
+          }
+        }
+      }
     },
     "Search applications" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索应用程序"
+          }
+        }
+      }
     },
     "Search rules" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索规则"
+          }
+        }
+      }
     },
     "Search settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索设置"
+          }
+        }
+      }
     },
     "Search shortcuts" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索快捷键"
+          }
+        }
+      }
     },
     "Send column to workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列发送到工作区"
+          }
+        }
+      }
     },
     "Send window to workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将窗口发送到工作区"
+          }
+        }
+      }
     },
     "Separate floating border color" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单独的浮动窗口边框颜色"
+          }
+        }
+      }
     },
     "Set initial column width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置初始列宽"
+          }
+        }
+      }
     },
     "Set Up System & App Protection Override…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置“系统与App保护覆盖”…"
+          }
+        }
+      }
     },
     "Set width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置宽度"
+          }
+        }
+      }
     },
     "Settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置"
+          }
+        }
+      }
     },
     "Settings could not be saved: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法存储设置：%@"
+          }
+        }
+      }
     },
     "Settings page" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置页面"
+          }
+        }
+      }
     },
     "Settings…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置…"
+          }
+        }
+      }
     },
     "SF Symbol name" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SF Symbol 名称"
+          }
+        }
+      }
     },
     "shift" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shift"
+          }
+        }
+      }
     },
     "Shift" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shift"
+          }
+        }
+      }
     },
     "Shortcut" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷键"
+          }
+        }
+      }
     },
     "Shortcuts" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷键"
+          }
+        }
+      }
     },
     "Show advanced settings" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示高级设置"
+          }
+        }
+      }
     },
     "Show as tabs" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以标签页显示"
+          }
+        }
+      }
     },
     "Show cheatsheet when holding the main modifier" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住主修饰键时显示快捷键速查表"
+          }
+        }
+      }
     },
     "Show Defi in the menu bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在菜单栏中显示 Defi"
+          }
+        }
+      }
     },
     "Show floating layer" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示浮动层"
+          }
+        }
+      }
     },
     "Show focused window border" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示聚焦窗口的边框"
+          }
+        }
+      }
     },
     "Show mod (%@) as ✧" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 mod（%@）显示为 ✧"
+          }
+        }
+      }
     },
     "Show mod as ✧" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 mod 显示为 ✧"
+          }
+        }
+      }
     },
     "Show optional window previews" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示可选的窗口预览"
+          }
+        }
+      }
     },
     "Show or hide scratchpad" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示或隐藏暂存区"
+          }
+        }
+      }
     },
     "Show search bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示搜索栏"
+          }
+        }
+      }
     },
     "Show the columns of the active workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示当前工作区的列"
+          }
+        }
+      }
     },
     "Show the workspace name when switching" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换时显示工作区名称"
+          }
+        }
+      }
     },
     "Show unfocused window borders" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示未聚焦窗口的边框"
+          }
+        }
+      }
     },
     "Size" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大小"
+          }
+        }
+      }
     },
     "Skip" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过"
+          }
+        }
+      }
     },
     "Skip for Now" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时跳过"
+          }
+        }
+      }
     },
     "Skip tutorial" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过教程"
+          }
+        }
+      }
     },
     "Snap to columns" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对齐到列"
+          }
+        }
+      }
     },
     "Space for a bottom bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为底部栏留出空间"
+          }
+        }
+      }
     },
     "Space for a top bar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为顶部栏留出空间"
+          }
+        }
+      }
     },
     "Space kept free at the bottom of the screen, for a bar or dock" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕底部保留的空间，用于状态栏或程序坞"
+          }
+        }
+      }
     },
     "Space kept free below the menu bar, for a status bar such as SketchyBar" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏下方保留的空间，用于 SketchyBar 等状态栏"
+          }
+        }
+      }
     },
     "Spacing" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "间距"
+          }
+        }
+      }
     },
     "Sponsor…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "赞助…"
+          }
+        }
+      }
     },
     "Spring stiffness" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "弹簧刚度"
+          }
+        }
+      }
     },
     "Spring stiffness of every motion. Higher is faster." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有动画的弹簧刚度。数值越高越快。"
+          }
+        }
+      }
     },
     "Stack windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堆叠窗口"
+          }
+        }
+      }
     },
     "Star on GitHub…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 GitHub 上点 Star…"
+          }
+        }
+      }
     },
     "Start Triage" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始诊断"
+          }
+        }
+      }
     },
     "Start Using Defi" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始使用 Defi"
+          }
+        }
+      }
     },
     "Startup" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动"
+          }
+        }
+      }
     },
     "Startup workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动工作区"
+          }
+        }
+      }
     },
     "Step %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 步"
+          }
+        }
+      }
     },
     "subrole %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子角色 %@"
+          }
+        }
+      }
     },
     "Support" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持"
+          }
+        }
+      }
     },
     "Support Defi" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 Defi"
+          }
+        }
+      }
     },
     "Support Defi…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 Defi…"
+          }
+        }
+      }
     },
     "Swap window left" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与左侧窗口交换"
+          }
+        }
+      }
     },
     "Swap window right" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与右侧窗口交换"
+          }
+        }
+      }
     },
     "Swipe down focuses the window under the pointer" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下轻扫聚焦指针下的窗口"
+          }
+        }
+      }
     },
     "Swipe speed" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻扫速度"
+          }
+        }
+      }
     },
     "Switch Preset Window Height gives a stacked window these shares of its column in list order." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“切换窗口高度预设”会按列表顺序为堆叠窗口分配其所在列的这些比例。"
+          }
+        }
+      }
     },
     "Switch workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换工作区"
+          }
+        }
+      }
     },
     "Switch workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换工作区"
+          }
+        }
+      }
     },
     "Switches to that workspace when the new window takes focus." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新窗口获得焦点时切换到该工作区。"
+          }
+        }
+      }
     },
     "Switching" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换"
+          }
+        }
+      }
     },
     "System & App Protection Override" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统与App保护覆盖"
+          }
+        }
+      }
     },
     "Tabs or stack" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标签页或堆叠"
+          }
+        }
+      }
     },
     "Taps a Force Touch trackpad as a swipe or a dragged window reaches another column or workspace, or a resized window its width limit." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当轻扫或拖移窗口到达另一列或另一个工作区，或调整窗口大小达到宽度限制时，在 Force Touch 触控板上提供触感反馈。"
+          }
+        }
+      }
     },
     "The configuration changed outside Settings. Review the updated values and try again." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置已在设置之外被更改。请检查更新后的值并重试。"
+          }
+        }
+      }
     },
     "The configuration file changed and is invalid. Defi keeps the last valid settings. %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件已更改且无效。Defi 保留上次有效的设置。%@"
+          }
+        }
+      }
     },
     "The configuration file is invalid. Defi keeps its last valid settings. %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件无效。Defi 保留上次有效的设置。%@"
+          }
+        }
+      }
     },
     "The configuration file is not valid UTF-8 and was left unchanged." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件不是有效的 UTF-8，未作更改。"
+          }
+        }
+      }
     },
     "The downloaded app has version %@." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的 App 版本为 %@。"
+          }
+        }
+      }
     },
     "The downloaded app is not signed by Defi's release certificate." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载的 App 未使用 Defi 的发布证书签名。"
+          }
+        }
+      }
     },
     "The downloaded archive could not be read." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取下载的归档。"
+          }
+        }
+      }
     },
     "The mouse wheel works too." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标滚轮也可以。"
+          }
+        }
+      }
     },
     "The Overview swipe is off" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览轻扫已关闭"
+          }
+        }
+      }
     },
     "The Overview uses this gesture. Choose a different number of fingers to enable scrolling." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "概览正在使用此手势。请选择不同的手指数量以启用滚动。"
+          }
+        }
+      }
     },
     "The strip lands on the nearest column." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口带停在最近的列上。"
+          }
+        }
+      }
     },
     "The strip stops where you let go. The column in the middle gets focus." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口带停在你松手的位置。中间的列获得焦点。"
+          }
+        }
+      }
     },
     "The workspace goes to the first connected display in this list. Drag to reorder." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区会放到此列表中第一台已连接的显示器上。拖移以重新排序。"
+          }
+        }
+      }
     },
     "These shortcuts still refer to ‘%@’: %@. Change them before deleting the workspace." : {
       "localizations" : {
@@ -1916,158 +6220,514 @@
             "state" : "new",
             "value" : "These shortcuts still refer to ‘%1$@’: %2$@. Change them before deleting the workspace."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下快捷键仍指向“%1$@”：%2$@。请在删除工作区前更改它们。"
+          }
         }
       }
     },
     "This application rule changed or was removed in the configuration file." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用程序规则已在配置文件中被更改或移除。"
+          }
+        }
+      }
     },
     "This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此规则已因外部配置编辑而被更改或移除。请关闭并重新打开最新的规则。"
+          }
+        }
+      }
     },
     "This shortcut is already used by ‘%@’. Choose another combination." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此快捷键已被“%@”使用。请选择其他组合。"
+          }
+        }
+      }
     },
     "Three" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三指"
+          }
+        }
+      }
     },
     "Three fingers" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三指"
+          }
+        }
+      }
     },
     "Three-finger swipes move the strip. Choose another number of fingers for one of them." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "三指轻扫用于移动窗口带。请为其中一项选择其他手指数量。"
+          }
+        }
+      }
     },
     "Title contains" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题包含"
+          }
+        }
+      }
     },
     "title contains ‘%@’" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题包含“%@”"
+          }
+        }
+      }
     },
     "title matches ‘%@’" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题匹配“%@”"
+          }
+        }
+      }
     },
     "Title matches pattern" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题匹配模式"
+          }
+        }
+      }
     },
     "Title: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题：%@"
+          }
+        }
+      }
     },
     "Toggle Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开或关闭概览"
+          }
+        }
+      }
     },
     "Top" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顶部"
+          }
+        }
+      }
     },
     "Top edge" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顶边"
+          }
+        }
+      }
     },
     "Trackpad" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "触控板"
+          }
+        }
+      }
     },
     "Trackpad gestures use %@ by default" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "触控板手势默认使用 %@"
+          }
+        }
+      }
     },
     "Try another term or clear Search." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请尝试其他关键词或清除搜索。"
+          }
+        }
+      }
     },
     "Try Defi right here" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这里试用 Defi"
+          }
+        }
+      }
     },
     "Two" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双指"
+          }
+        }
+      }
     },
     "Two fingers" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双指"
+          }
+        }
+      }
     },
     "Two quick permissions" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只需两项权限"
+          }
+        }
+      }
     },
     "Type keys…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入按键…"
+          }
+        }
+      }
     },
     "Type to filter" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入以过滤"
+          }
+        }
+      }
     },
     "Type to filter windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入以过滤窗口"
+          }
+        }
+      }
     },
     "Unavailable" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用"
+          }
+        }
+      }
     },
     "Unavailable for this app build" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 App 版本不可用"
+          }
+        }
+      }
     },
     "Unfocused border color" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未聚焦窗口边框颜色"
+          }
+        }
+      }
     },
     "Unfocused windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未聚焦的窗口"
+          }
+        }
+      }
     },
     "Unjoin" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消合并"
+          }
+        }
+      }
     },
     "unknown" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知"
+          }
+        }
+      }
     },
     "up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上"
+          }
+        }
+      }
     },
     "Up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上"
+          }
+        }
+      }
     },
     "up or down for workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下切换工作区"
+          }
+        }
+      }
     },
     "Update" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
+          }
+        }
+      }
     },
     "Update to Defi %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新到 Defi %@"
+          }
+        }
+      }
     },
     "Updating Defi to %@…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在将 Defi 更新到 %@…"
+          }
+        }
+      }
     },
     "Updating…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新…"
+          }
+        }
+      }
     },
     "Use ⌃, ⌥ or ⌘ + key" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 ⌃、⌥ 或 ⌘ + 按键"
+          }
+        }
+      }
     },
     "Use a custom bundle identifier…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用自定 Bundle 标识符…"
+          }
+        }
+      }
     },
     "Use any command documented in the configuration guide." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可使用配置指南中记录的任意命令。"
+          }
+        }
+      }
     },
     "Use Control–Option" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Control–Option"
+          }
+        }
+      }
     },
     "Use Control, Option, or Command with a supported key." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请将 Control、Option 或 Command 与支持的按键搭配使用。"
+          }
+        }
+      }
     },
     "Use intrinsic window size" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用窗口固有尺寸"
+          }
+        }
+      }
     },
     "Use Left or Right arrow while holding %@." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 %@ 并使用左箭头或右箭头。"
+          }
+        }
+      }
     },
     "Use Symbol" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用符号"
+          }
+        }
+      }
     },
     "Use Up or Down arrow while holding %@ to move between workspaces." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住 %@ 并使用上箭头或下箭头在工作区之间移动。"
+          }
+        }
+      }
     },
     "used by scrolling" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用于滚动"
+          }
+        }
+      }
     },
     "used by the Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用于概览"
+          }
+        }
+      }
     },
     "Used only for 120fps window animations and Overview previews. macOS calls this \"Screen & System Audio Recording\", but Defi never records audio." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅用于 120fps 窗口动画和概览预览。macOS 将其称为“录屏与系统录音”，但 Defi 从不录制音频。"
+          }
+        }
+      }
     },
     "Version %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %@"
+          }
+        }
+      }
     },
     "Version %@ (%@)" : {
       "localizations" : {
@@ -2076,143 +6736,464 @@
             "state" : "new",
             "value" : "Version %1$@ (%2$@)"
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版本 %1$@（%2$@）"
+          }
         }
       }
     },
     "View" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示"
+          }
+        }
+      }
     },
     "Website" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网站"
+          }
+        }
+      }
     },
     "Welcome Guide" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎指南"
+          }
+        }
+      }
     },
     "Welcome to Defi" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用 Defi"
+          }
+        }
+      }
     },
     "When the window opens" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口打开时"
+          }
+        }
+      }
     },
     "While the display is disconnected, windows open where they would without this rule." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器断开连接时，窗口会在没有此规则时的位置打开。"
+          }
+        }
+      }
     },
     "Wider" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更宽"
+          }
+        }
+      }
     },
     "Width" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "宽度"
+          }
+        }
+      }
     },
     "Width presets" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "宽度预设"
+          }
+        }
+      }
     },
     "Width presets: %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "宽度预设：%@"
+          }
+        }
+      }
     },
     "Window" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口"
+          }
+        }
+      }
     },
     "Window borders" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口边框"
+          }
+        }
+      }
     },
     "Window conditions" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口条件"
+          }
+        }
+      }
     },
     "Window down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下一个窗口"
+          }
+        }
+      }
     },
     "Window height" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口高度"
+          }
+        }
+      }
     },
     "Window or workspace down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下一个窗口或工作区"
+          }
+        }
+      }
     },
     "Window or workspace up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向上一个窗口或工作区"
+          }
+        }
+      }
     },
     "Window up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向上一个窗口"
+          }
+        }
+      }
     },
     "Windows" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "窗口"
+          }
+        }
+      }
     },
     "Windows in a column" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列中的窗口"
+          }
+        }
+      }
     },
     "With no display listed, the workspace opens on the primary display." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未列出显示器时，工作区会在主显示器上打开。"
+          }
+        }
+      }
     },
     "Workspace" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区"
+          }
+        }
+      }
     },
     "workspace %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区 %@"
+          }
+        }
+      }
     },
     "Workspace %@" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区 %@"
+          }
+        }
+      }
     },
     "Workspace %@, does not match the filter" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区 %@，与过滤条件不匹配"
+          }
+        }
+      }
     },
     "Workspace %lld" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区 %lld"
+          }
+        }
+      }
     },
     "Workspace assignments will be removed from these rules. Their other actions will be kept: %@." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将从以下规则中移除工作区分配，其他操作会保留：%@。"
+          }
+        }
+      }
     },
     "Workspace display" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区显示器"
+          }
+        }
+      }
     },
     "Workspace down" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向下一个工作区"
+          }
+        }
+      }
     },
     "Workspace icon" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区图标"
+          }
+        }
+      }
     },
     "Workspace indicator" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区指示器"
+          }
+        }
+      }
     },
     "Workspace labels" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区标签"
+          }
+        }
+      }
     },
     "Workspace name" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区名称"
+          }
+        }
+      }
     },
     "Workspace names cannot contain spaces or use Defi’s reserved prefix." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区名称不能包含空格，也不能使用 Defi 的保留前缀。"
+          }
+        }
+      }
     },
     "Workspace target" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目标工作区"
+          }
+        }
+      }
     },
     "Workspace up" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向上一个工作区"
+          }
+        }
+      }
     },
     "Workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区"
+          }
+        }
+      }
     },
     "Workspaces · Named workspaces" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区 · 命名工作区"
+          }
+        }
+      }
     },
     "X" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "X"
+          }
+        }
+      }
     },
     "You have the latest version of Defi." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你使用的是最新版本的 Defi。"
+          }
+        }
+      }
     },
     "You're ready to roll" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一切就绪"
+          }
+        }
+      }
     },
     "You've got the basics" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你已掌握基础操作"
+          }
+        }
+      }
     },
     "Your own coding agent investigates a problem in Terminal and drafts an issue. It asks before it fixes or posts anything." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你自己的编程智能体会在终端中调查问题并起草问题报告。它在修复或发布任何内容前都会先询问你。"
+          }
+        }
+      }
     },
     "Your windows glide side by side on a continuous scrolling strip, so every app keeps its space." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的窗口在一条连续滚动的窗口带上并排滑动，每个 App 都有自己的空间。"
+          }
+        }
+      }
     },
     "Zoom out to Overview" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩小到概览"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
