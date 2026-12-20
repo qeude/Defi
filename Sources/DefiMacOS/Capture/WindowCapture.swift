@@ -342,12 +342,13 @@ func ribbonProxySampleGrid(_ image: CGImage, side: Int = 5) -> [UInt8]? {
 
 /// Whether a window capture is missing a backdrop the Compositor was showing through it.
 /// Both captures come from the same live window, so isolated content changes can differ;
-/// a large difference across the interior marks a glass or otherwise translucent window.
+/// a large difference across an opaque interior marks a glass window.
 func ribbonProxyImageNeedsBackdrop(_ direct: CGImage, _ composite: CGImage) -> Bool {
   guard direct.width == composite.width, direct.height == composite.height,
-    ribbonProxyImageHasOpaqueInterior(direct),
     let directPixels = ribbonProxySampleGrid(direct),
-    let compositePixels = ribbonProxySampleGrid(composite)
+    let compositePixels = ribbonProxySampleGrid(composite),
+    // A window with its own alpha already shows the live desktop through the overlay.
+    stride(from: 3, to: directPixels.count, by: 4).allSatisfy({ directPixels[$0] >= 250 })
   else { return false }
   var changed = 0, total = 0
   for offset in stride(from: 0, to: directPixels.count, by: 4) {

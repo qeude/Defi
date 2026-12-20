@@ -85,7 +85,8 @@ struct WindowCaptureService: Sendable {
       }
       if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame),
         composite.image.width == direct.image.width, composite.image.height == direct.image.height,
-        let again = directImage(number: number, id: id, fallbackFrame: fallbackFrame)
+        let again = directImage(number: number, id: id, fallbackFrame: fallbackFrame),
+        again.image.width == direct.image.width, again.image.height == direct.image.height
       {
         // Content that changed between the two direct captures would read as a backdrop.
         let required = !ribbonProxyImageNeedsBackdrop(direct.image, again.image)

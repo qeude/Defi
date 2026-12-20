@@ -100,13 +100,34 @@ struct WindowCaptureServiceTests {
     #expect(shot.backdropRequired == false)
   }
 
+
+  @Test func aWindowWithItsOwnAlphaKeepsItsDirectCapture() throws {
+    let direct = try makeImage(red: 0.2, green: 0.2, blue: 0.2, alpha: 0.85)
+    let composite = try makeImage(red: 0.9, green: 0.9, blue: 0.9)
+    let frame = Rect(x: 0, y: 0, width: 100, height: 50)
+    let service = WindowCaptureService(
+      direct: { _ in [direct] },
+      composite: { _, _ in composite },
+      nativeFrame: { _ in frame },
+      isFullyOnScreen: { _ in true },
+      store: WindowCaptureStore())
+
+    guard case .image(let shot) = service.capture(number: 7, id: WindowID(rawValue: 7),
+      processID: 42, fallbackFrame: frame)
+    else {
+      Issue.record("Expected a captured image")
+      return
+    }
+    #expect(shot.mode == .windowServer)
+    #expect(shot.backdropRequired == false)
+  }
 }
 
-private func makeImage(red: CGFloat, green: CGFloat, blue: CGFloat) throws -> CGImage {
+private func makeImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1) throws -> CGImage {
   let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
   let context = try #require(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8,
     bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-  context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+  context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha))
   context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
   return try #require(context.makeImage())
 }
