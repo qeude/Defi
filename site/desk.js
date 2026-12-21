@@ -49,7 +49,7 @@ const GLYPHS = {
 };
 export const appIcon = app => `<i class="app-icon" data-app="${app}">${GLYPHS[app]}</i>`;
 
-const icon = `${import.meta.env.BASE_URL}media/defi-icon.png`;
+const icon = document.querySelector('link[rel=icon]').href; // the documentation shows the desk from nested pages
 const lights = '<span class="lights"><i></i><i></i><i></i></span>';
 const sym = p => `<svg class="sym" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const SYM = {
@@ -78,7 +78,7 @@ const swift = [
 ];
 const repoFiles = [
   ['dir', '.github', 'feat(site): refresh landing page presentation', '8 days ago'], ['dir', 'Sources', 'fix(overview): show the captured wallpaper on every opening', '10 hours ago'],
-  ['dir', 'Support', 'chore: prepare Defi 0.5.1 release', '8 days ago'], ['dir', 'Tests', 'fix(overview): show the captured wallpaper on every opening', '10 hours ago'],
+  ['dir', 'Support', 'chore: prepare the next release', '8 days ago'], ['dir', 'Tests', 'fix(overview): show the captured wallpaper on every opening', '10 hours ago'],
   ['dir', 'docs', 'fix(macos): keep the ribbon reactive to window lifecycle', '14 hours ago'], ['dir', 'script', 'fix(macos): keep the ribbon reactive to window lifecycle', '14 hours ago'],
   ['dir', 'site', 'feat(permissions): request Screen Recording after Accessibility', '15 hours ago'], ['file', 'AGENTS.md', 'feat(permissions): request Screen Recording after Accessibility', '15 hours ago'],
   ['file', 'CONFIGURATION.md', 'fix(layout): keep configured gaps at every screen edge', '15 hours ago'], ['file', 'LICENSE', 'chore: prepare repository for public release', '3 months ago'],
@@ -94,7 +94,7 @@ const CONTENT = {
       <div class="gh-body"><div class="gh-main"><div class="gh-bar"><span class="gh-btn">⑂ main ▾</span><span class="gh-muted">6 Branches · 12 Tags</span><span class="gh-btn gh-goto">Go to file</span><span class="gh-btn gh-code">‹› Code ▾</span></div>
       <div class="gh-files"><p class="gh-commit"><i></i><b>qeude</b> fix(overview): show the captured wallpaper on every opening (<u>#170</u>) <span>c12e82c · 10 hours ago · <b>160 Commits</b></span></p>${repoFiles.map(([kind, name, message, when]) => `<p><i class="${kind}"></i><span>${name}</span><em>${message}</em><small>${when}</small></p>`).join('')}</div>
       <div class="gh-readme"><p class="gh-readme-tab"><b>README</b><span>MIT license</span></p><img src="${icon}" alt=""><h4>Defi</h4><p>A fast, native scrollable-tiling window manager for macOS, inspired by Niri.</p><code>brew install --cask qeude/tap/defi</code><p class="gh-egg">Psst: you are looking at it. Press <kbd>⌃⌥</kbd> <kbd>→</kbd>.</p></div></div>
-      <aside class="gh-about"><h5>About</h5><p>A fast, native scrollable-tiling window manager for macOS, inspired by Niri.</p><p class="gh-link">⚲ getdefi.app</p><p class="gh-topics">${topics.map(t => `<span>${t}</span>`).join('')}</p><p class="gh-muted">▤ Readme<br>⚖ MIT license<br>☆ <b class="gh-stars">37</b> stars<br>◉ 1 watching<br>⑂ 2 forks</p><h5>Releases <i>12</i></h5><p><span class="gh-latest">Latest</span> Defi 0.5.1</p></aside></div></div>`}`,
+      <aside class="gh-about"><h5>About</h5><p>A fast, native scrollable-tiling window manager for macOS, inspired by Niri.</p><p class="gh-link">⚲ getdefi.app</p><p class="gh-topics">${topics.map(t => `<span>${t}</span>`).join('')}</p><p class="gh-muted">▤ Readme<br>⚖ MIT license<br>☆ <b class="gh-stars">37</b> stars<br>◉ 1 watching<br>⑂ 2 forks</p><h5>Releases <i>12</i></h5><p><span class="gh-latest">Latest</span> Defi ${document.querySelector('.w-brand small')?.textContent ?? ''}</p></aside></div></div>`}`,
   ghostty: title => `<div class="tb tb-term">${lights}<span class="tb-title">${title === 'tests' ? 'swift test' : '~'}</span></div><pre class="term">${title === 'tests'
     ? `<g>~/Developer/Defi</g> <p>❯</p> swift test --filter DefiCoreTests
 Building for debugging...
@@ -153,7 +153,7 @@ const COMMAND_KEYS = {
   Home: 'move-column first', End: 'move-column last',
   KeyU: 'move-column-to-workspace down', KeyI: 'move-column-to-workspace up', PageDown: 'move-column-to-workspace down', PageUp: 'move-column-to-workspace up',
 };
-// The preview has one display, so the monitor shortcuts change nothing, as in Defi.
+// The preview has one display, so the display shortcuts change nothing, as in Defi.
 const SHIFT_KEYS = {
   KeyV: 'activate-floating', Comma: 'focus-floating previous', Period: 'focus-floating next',
   KeyP: 'pin-column right', KeyS: 'toggle-scratchpad-window',
@@ -172,7 +172,7 @@ const cheatsheet = [
   ],
   [
     ['Workspaces', [['⌃⌥', 'I', 'Workspace up', '⌃⌥⌘', 'Move column to workspace up'], ['⌃⌥', 'U', 'Workspace down', '⌃⌥⌘', 'Move column to workspace down'], ['⌃⌥', '⇥', 'Recent windows', '⌃⌥⇧', 'Recent windows, backward'], ['⌃⌥', '1–9', 'Workspace 1–9', '⌃⌥⌘', 'Move column to workspace 1–9'], ['⌃⌥', 'O', 'Overview'], ['⌃⌥⇧', 'I', 'Reorder workspace up'], ['⌃⌥⇧', 'U', 'Reorder workspace down'], ['⌃⌥', '↩', 'Activate window']]],
-    ['Monitors', [['⌃⌥⇧', '←↑↓→', 'Focus monitor', '⌃⌥⇧⌘', 'Move column to monitor']]],
+    ['Displays', [['⌃⌥⇧', '←↑↓→', 'Focus display', '⌃⌥⇧⌘', 'Move column to display']]],
     ['Size', [['⌃⌥', '−', 'Narrower'], ['⌃⌥', '=', 'Wider'], ['⌃⌥', 'F', 'Maximize column']]],
     ['Floating', [['⌃⌥', 'V', 'Float or tile window', '⌃⌥⇧', 'Show floating layer'], ['⌃⌥⇧', ',', 'Previous floating'], ['⌃⌥⇧', '.', 'Next floating'], ['⌃⌥', 'S', 'Show or hide scratchpad', '⌃⌥⇧', 'Add to or take out of scratchpad']]],
     ['Other', [['⌃⌥⇧', '/', 'Shortcuts']]],
@@ -1103,7 +1103,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     clock.textContent = `${now.toLocaleDateString('en-US', { weekday: 'short' })} ${now.getDate()} ${now.toLocaleDateString('en-US', { month: 'short' })}  ${now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
   };
   tick();
-  setInterval(tick, 15000);
+  const clockTimer = setInterval(() => (root.isConnected ? tick() : clearInterval(clockTimer)), 15000);
 
   // Trackpad swipes as Defi takes them with scroll_gestures on and the default mod: a swipe that
   // starts with ⌃⌥ held. Its first 16 points pick the axis. Sideways the strip follows the fingers,
@@ -1313,5 +1313,6 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   syncMotion();
   // A phone's Dock is too small to tap; the keypad under the desk does its work.
   root.querySelector('.dock').inert = matchMedia('(hover:none) and (max-width:600px)').matches;
-  return { press, pressInOverview, holdModifier, hideSheet, release, cancelSwitcher: closeSwitcher, launch };
+  return { press, pressInOverview, holdModifier, hideSheet, release, cancelSwitcher: closeSwitcher, launch,
+    state: () => { const space = spaces[active], floating = space.layer === 'floating' && space.floats.length > 0, column = floating ? null : space.cols[space.focus]; return { overview, all: JSON.stringify([active, overview, spaces.map(s => [s.focus, s.layer, s.floatFocus, s.cols.map(c => [c.w, c.focus, c.tabbed, c.wins.map(w => w.title)]), s.floats.length]), pin?.side, scratch, outside]), pinned: !!pin, shown: scratch.shown, floating, tabbed: !!column?.tabbed, stacked: column?.wins.length > 1, width: column?.w }; } };
 }

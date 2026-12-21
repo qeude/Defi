@@ -22,6 +22,7 @@
 <p align="center">
   <a href="https://getdefi.app/">Website</a> ·
   <a href="#get-started">Get started</a> ·
+  <a href="https://getdefi.app/docs/">Documentation</a> ·
   <a href="CONFIGURATION.md">Configuration</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -157,7 +158,7 @@ See [all built-in shortcuts](CONFIGURATION.md#built-in-defaults).
 > [`mod`](CONFIGURATION.md#mod) to `"ctrl+alt+cmd"` in your config or in
 > Settings › Keyboard › Mod key.
 > Hyper already holds Command, so moving takes `mod-shift` instead of `mod-cmd`,
-> and the monitor shortcuts need bindings of your own in `[keys]`.
+> and the display shortcuts need bindings of your own in `[keys]`.
 
 ## Configuration
 
@@ -255,7 +256,7 @@ posts anything. To use another agent, pick **another agent** in the menu or run
 you can paste into any coding agent.
 
 To report by hand, include your Defi and macOS versions, the affected apps, your
-monitor setup, and steps to reproduce. `defi status` and `defi trace` help.
+display setup, and steps to reproduce. `defi status` and `defi trace` help.
 Their output can show window titles, paths, and workspace names, so share only
 the relevant parts, redacted.
 

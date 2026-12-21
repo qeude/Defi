@@ -1075,7 +1075,7 @@
         }
       }
     },
-    "Column or monitor left" : {
+    "Column or display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1085,7 +1085,7 @@
         }
       }
     },
-    "Column or monitor right" : {
+    "Column or display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2227,7 +2227,7 @@
         }
       }
     },
-    "Focus monitor" : {
+    "Focus display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2237,7 +2237,7 @@
         }
       }
     },
-    "Focus monitor down" : {
+    "Focus display down" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2247,7 +2247,7 @@
         }
       }
     },
-    "Focus monitor left" : {
+    "Focus display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2257,7 +2257,7 @@
         }
       }
     },
-    "Focus monitor next" : {
+    "Focus display next" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2267,7 +2267,7 @@
         }
       }
     },
-    "Focus monitor previous" : {
+    "Focus display previous" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2277,7 +2277,7 @@
         }
       }
     },
-    "Focus monitor right" : {
+    "Focus display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2287,7 +2287,7 @@
         }
       }
     },
-    "Focus monitor up" : {
+    "Focus display up" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3497,16 +3497,6 @@
         }
       }
     },
-    "Monitors" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示器"
-          }
-        }
-      }
-    },
     "More Gestures…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3547,7 +3537,7 @@
         }
       }
     },
-    "Move column or to monitor left" : {
+    "Move column or to display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3557,7 +3547,7 @@
         }
       }
     },
-    "Move column or to monitor right" : {
+    "Move column or to display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3597,7 +3587,7 @@
         }
       }
     },
-    "Move column to monitor" : {
+    "Move column to display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3607,7 +3597,7 @@
         }
       }
     },
-    "Move column to monitor down" : {
+    "Move column to display down" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3617,7 +3607,7 @@
         }
       }
     },
-    "Move column to monitor left" : {
+    "Move column to display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3627,7 +3617,7 @@
         }
       }
     },
-    "Move column to monitor next" : {
+    "Move column to display next" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3637,7 +3627,7 @@
         }
       }
     },
-    "Move column to monitor previous" : {
+    "Move column to display previous" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3647,7 +3637,7 @@
         }
       }
     },
-    "Move column to monitor right" : {
+    "Move column to display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3657,7 +3647,7 @@
         }
       }
     },
-    "Move column to monitor up" : {
+    "Move column to display up" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3807,7 +3797,7 @@
         }
       }
     },
-    "Move window to monitor" : {
+    "Move window to display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3817,7 +3807,7 @@
         }
       }
     },
-    "Move window to monitor down" : {
+    "Move window to display down" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3827,7 +3817,7 @@
         }
       }
     },
-    "Move window to monitor left" : {
+    "Move window to display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3837,7 +3827,7 @@
         }
       }
     },
-    "Move window to monitor next" : {
+    "Move window to display next" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3847,7 +3837,7 @@
         }
       }
     },
-    "Move window to monitor previous" : {
+    "Move window to display previous" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3857,7 +3847,7 @@
         }
       }
     },
-    "Move window to monitor right" : {
+    "Move window to display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3867,7 +3857,7 @@
         }
       }
     },
-    "Move window to monitor up" : {
+    "Move window to display up" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3917,7 +3907,7 @@
         }
       }
     },
-    "Move workspace to monitor" : {
+    "Move workspace to display" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3927,7 +3917,7 @@
         }
       }
     },
-    "Move workspace to monitor down" : {
+    "Move workspace to display down" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3937,7 +3927,7 @@
         }
       }
     },
-    "Move workspace to monitor left" : {
+    "Move workspace to display left" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3947,7 +3937,7 @@
         }
       }
     },
-    "Move workspace to monitor next" : {
+    "Move workspace to display next" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3957,7 +3947,7 @@
         }
       }
     },
-    "Move workspace to monitor previous" : {
+    "Move workspace to display previous" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3967,7 +3957,7 @@
         }
       }
     },
-    "Move workspace to monitor right" : {
+    "Move workspace to display right" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3977,7 +3967,7 @@
         }
       }
     },
-    "Move workspace to monitor up" : {
+    "Move workspace to display up" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

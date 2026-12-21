@@ -21,4 +21,5 @@ traps that the source alone does not explain. Follow the
 - [Window identity](./internals/window-identity.md)
 - [Ribbon motion](./internals/ribbon-motion.md)
 - [Overview capture](./internals/overview-capture.md)
+- [Exact behavior](./internals/exact-behavior.md)
 - [Performance contract](../PERFORMANCE.md)
