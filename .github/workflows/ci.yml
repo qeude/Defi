@@ -70,6 +70,15 @@ jobs:
           DEFI_TEST_CEILING: 60
         run: script/unit_tests.sh
 
+  checks:
+    name: Strings and scripts
+    runs-on: xcode-27
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: String catalog
         run: script/strings.sh --check
 
