@@ -28,6 +28,14 @@ navigation actor, where a window that needs its backdrop keeps its previous
 picture. ScreenCaptureKit remains the fallback and lights the menu bar
 recording indicator.
 
+A glass sheet or alert defeats that probe: its window is mostly a transparent
+shadow margin, so it reads as a window with its own alpha and its own capture
+is a flat grey card. A window whose WindowServer parent chain reaches a managed
+window (sheets, and on macOS 27 an alert's host window) rides that window on
+the overlay, as macOS moves it, and its picture is the composite cut to its own
+alpha. The backdrop it carries is its parent, which moves with it. Only a
+capture taken fully on screen replaces that picture.
+
 The last valid images may stay in a bounded memory-only cache while fresh
 captures are pending. There are explicit pixel-buffer budgets, no persistent
 capture sessions, no disk cache, and no frame history. Persistent per-window

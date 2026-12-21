@@ -39,6 +39,43 @@ struct RibbonProxyWindow {
   var unmanaged = false
 }
 
+/// The managed window each candidate hangs from, through its chain of parents: macOS 27
+/// attaches an alert's window to a hidden host window, itself the sheet of the managed one.
+func ribbonProxyAttachedOwners(
+  _ candidates: [WindowID], managed: Set<WindowID>, parents: ([UInt32]) -> [UInt32: UInt32]
+) -> [WindowID: WindowID] {
+  var owners: [WindowID: WindowID] = [:]
+  var pending = Dictionary(candidates.compactMap { id in UInt32(exactly: id.rawValue).map { (id, $0) } },
+    uniquingKeysWith: { first, _ in first })
+  for _ in 0..<4 where !pending.isEmpty {
+    let found = parents(Array(Set(pending.values)))
+    var next: [WindowID: UInt32] = [:]
+    for (id, current) in pending {
+      guard let parent = found[current] else { continue }
+      if managed.contains(WindowID(rawValue: UInt64(parent))) {
+        owners[id] = WindowID(rawValue: UInt64(parent))
+      } else {
+        next[id] = parent
+      }
+    }
+    pending = next
+  }
+  return owners
+}
+
+/// Where a window attached to a moving one travels: centred on it and at the same depth
+/// below its top, as macOS keeps a sheet.
+func ribbonProxyAttachedPath(_ native: Rect, ownerNative: Rect, ownerFrom: Rect, ownerTo: Rect)
+  -> (from: Rect, to: Rect)
+{
+  func place(_ owner: Rect) -> Rect {
+    Rect(x: owner.x + owner.width / 2 + (native.x + native.width / 2 - ownerNative.x - ownerNative.width / 2)
+      - native.width / 2,
+      y: owner.y + native.y - ownerNative.y, width: native.width, height: native.height)
+  }
+  return (place(ownerFrom), place(ownerTo))
+}
+
 /// Pictures stay valid only for the native size they were captured at.
 package func ribbonProxyPictureMatches(captured: CGSize, native: Rect) -> Bool {
   abs(captured.width - native.width) < 3 && abs(captured.height - native.height) < 3
@@ -220,6 +257,8 @@ package struct RibbonProxyRefresh: Sendable {
   package let frame: Rect
   // Distance from the viewport along the ribbon; 0 means visible.
   package let distance: Double
+  /// A sheet or child window riding a managed window: its backdrop moves with it.
+  package var attached = false
 
   package init(id: WindowID, appID: String, processID: Int32, frame: Rect, distance: Double) {
     self.id = id
