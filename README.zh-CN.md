@@ -11,6 +11,7 @@
 <p align="center">macOS 滚动窗口管理器。</p>
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
+<p align="center"><sub>社区翻译，内容以 <a href="README.md">英文版 README</a> 为准。</sub></p>
 
 <p align="center">
   <a href="https://github.com/qeude/Defi/releases/latest"><img alt="下载最新发行版" src="docs/assets/badges/download.svg"></a>
@@ -105,7 +106,7 @@ Defi 每天会检查一次 GitHub 上的发行版，这是它唯一的网络请�
 | 打开概览 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd> |
 | 切换到其他显示器 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd> + 方向键 |
 
-Control + Option 用于切换焦点，加上 Command 会移动当前焦点，加上 Shift 会切换显示器或重新排序工作区。
+Control + Option 用于切换焦点，加上 Command 会移动当前聚焦的列或窗口，加上 Shift 会切换显示器或重新排序工作区。
 
 请参阅[全部内置快捷键](CONFIGURATION.md#built-in-defaults)。
 
