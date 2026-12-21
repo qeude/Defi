@@ -393,7 +393,6 @@ fl.innerHTML = FL + FL;
 const rise = () => fl.style.setProperty('--rise', anim ? Math.min(1, Math.max(0, (innerHeight - closing.getBoundingClientRect().top) / closing.offsetHeight)).toFixed(3) : 1);
 addEventListener('scroll', rise, { passive: true });
 rise();
-copyButtons($('[data-faq]'));
 // Answers open and close with a spring instead of jumping.
 if (anim) document.querySelectorAll('.w-faq details').forEach(d => d.querySelector('summary').addEventListener('click', ev => {
   ev.preventDefault();
