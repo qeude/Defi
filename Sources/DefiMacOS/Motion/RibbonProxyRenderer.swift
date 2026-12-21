@@ -309,7 +309,7 @@ final class RibbonProxyPresenter {
     duration: TimeInterval, selectedWindowID: WindowID?,
     keepsOffscreen: Bool = false, holds: Bool = false,
     managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil,
-    held: Bool = false, isLayoutTransform: Bool = false) -> Bool {
+    held: Bool = false, isLayoutTransform: Bool = false, carriedWindowID: WindowID? = nil) -> Bool {
     let began = CACurrentMediaTime()
     // Any layout landing mid-drag leaves the carried proxy to the pointer.
     let draggedWindowID = drag.heldWindowID
@@ -379,24 +379,45 @@ final class RibbonProxyPresenter {
     // Radii arrive for visible windows only and are kept for later entries; closed ones go.
     if !managedWindowIDs.isEmpty { cornerRadii = cornerRadii.filter { managed.contains($0.key) } }
     // Whole frames: the capture returns the whole window and the root layer clips it.
-    let unmanaged = onScreen.compactMap { window -> (id: WindowID, processID: Int32, frame: Rect)? in
-      guard !knownManaged.contains(window.id), window.processID != getpid(), window.layer == 0,
-        windowProxyVisibleOverlap(window.frame, area) > 1.01 else { return nil }
-      return (window.id, window.processID, window.frame)
+    let candidates = onScreen.filter {
+      !knownManaged.contains($0.id) && $0.processID != getpid() && $0.layer == 0
+    }
+    // Sheets and child windows ride their parent, as macOS moves them.
+    let moving = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let movingProcesses = Set(windows.map(\.processID))
+    let owners = ribbonProxyAttachedOwners(
+      candidates.filter { movingProcesses.contains($0.processID) }.map(\.id),
+      managed: Set(moving.keys), parents: SkyLight.parentIDs)
+    let nativeFrames = Dictionary(onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+    // A carried window's sheet is not drawn: the native one stays under the overlay until the drop.
+    let carriedSheets = owners.filter { $0.value == (carriedWindowID ?? draggedWindowID) }.map(\.key)
+    for id in carriedSheets { windowLayers[id]?.removeFromSuperlayer(); windowLayers[id] = nil }
+    let unmanaged = candidates.compactMap { window -> (id: WindowID, processID: Int32, from: Rect, to: Rect, attached: Bool)? in
+      if carriedSheets.contains(window.id) { return nil }
+      if let ownerID = owners[window.id], let owner = moving[ownerID], let ownerNative = nativeFrames[ownerID] {
+        let path = ribbonProxyAttachedPath(window.frame, ownerNative: ownerNative, ownerFrom: owner.from, ownerTo: owner.to)
+        guard path.from.ribbonIntersects(area) || path.to.ribbonIntersects(area) else { return nil }
+        return (window.id, window.processID, path.from, path.to, true)
+      }
+      guard windowProxyVisibleOverlap(window.frame, area) > 1.01 else { return nil }
+      return (window.id, window.processID, window.frame, window.frame, false)
     }
     let missing = unmanaged.filter { window in
       guard let picture = pictures.picture(window.id) else { return true }
-      return !ribbonProxyPictureMatches(captured: picture.size, native: window.frame)
+      return !ribbonProxyPictureMatches(captured: picture.size, native: window.from)
     }
     // An uncapturable still must not cost the animation: it is briefly covered
     // instead, and captured for the next motion.
     let missingIDs = Set(missing.map(\.id))
+    let attachedIDs = Set(unmanaged.filter(\.attached).map(\.id))
     let unmanagedShown = unmanaged.filter { !missingIDs.contains($0.id) }
     shown += unmanagedShown.map {
-      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.frame, to: $0.frame, unmanaged: true)
+      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.from, to: $0.to, unmanaged: true)
     }
     stills = unmanaged.map {
-      RibbonProxyRefresh(id: $0.id, appID: "", processID: $0.processID, frame: $0.frame, distance: 0)
+      var still = RibbonProxyRefresh(id: $0.id, appID: "", processID: $0.processID, frame: $0.to, distance: 0)
+      still.attached = $0.attached
+      return still
     }
     // Stack like the screen: front-most windows on top, parked ones beneath.
     let depth = Dictionary(onScreen.enumerated().map { ($0.element.id, Double(onScreen.count - $0.offset)) }) {
@@ -482,6 +503,17 @@ final class RibbonProxyPresenter {
       return (window.id, (local(window.from, area), current, velocity, sizeVelocity, window.pinned || window.floats))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
+    // The active column travels above the windows it crosses, as in Niri.
+    func zPosition(_ window: RibbonProxyWindow) -> CGFloat {
+      let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
+      if window.tucked { return -1 }
+      if window.pinned { return 150_000 }
+      if window.floats { return 120_000 + (selected ? 10_000 : stacked) }
+      if selected { return 100_000 }
+      if selectedColumnIDs.contains(window.id) { return 99_999 }
+      return stacked
+    }
+    let attachedOwners = owners.filter { attachedIDs.contains($0.key) }
     hasResizedVisible = false
     let deferResize = !presenting && !held && !holds && releasedPan == nil && isLayoutTransform
       && shown.contains { window in
@@ -552,21 +584,9 @@ final class RibbonProxyPresenter {
       } else {
         standIns.remove(window.id)
       }
-      // The active column travels above the windows it crosses, as in Niri.
-      let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
-      if window.tucked {
-        layer.zPosition = -1
-      } else if window.pinned {
-        layer.zPosition = 150_000
-      } else if window.floats {
-        layer.zPosition = 120_000 + (selected ? 10_000 : stacked)
-      } else if selected {
-        layer.zPosition = 100_000
-      } else if selectedColumnIDs.contains(window.id) {
-        layer.zPosition = 99_999
-      } else {
-        layer.zPosition = stacked
-      }
+      // A sheet stays just above the window it rides, wherever that one travels.
+      layer.zPosition = attachedOwners[window.id].flatMap { moving[$0] }.map { zPosition($0) + 0.5 }
+        ?? zPosition(window)
       // Mid-flight windows retarget at once: holding them still would stall their motion.
       let start = current == nil && carried == nil ? motionStart : now
       if deferResize {
@@ -1434,7 +1454,7 @@ final class RibbonProxyPresenter {
     windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true, held: true)
+      keepsOffscreen: true, held: true, carriedWindowID: id)
     else { return }
     // Still in the motion's transaction, with actions off: the lift lands in its one commit.
     guard let layer = windowLayers[id], let layers else { return ribbonProxyCommit(#line) }
@@ -1558,7 +1578,7 @@ final class RibbonProxyPresenter {
     generation submission: UInt64) -> Bool {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true, held: true)
+      keepsOffscreen: true, held: true, carriedWindowID: id)
     else { return false }
     guard let layer = windowLayers[id], let layers else { ribbonProxyCommit(#line); return false }
     drag = .hosting(id)

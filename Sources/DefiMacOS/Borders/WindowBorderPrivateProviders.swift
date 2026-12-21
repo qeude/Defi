@@ -98,6 +98,30 @@ enum SkyLight {
     guard iteratorCount(iterator) > 0, iteratorAdvance(iterator) else { return nil }
     return body(iterator)
   }
+
+  private typealias IteratorIDFunc = @convention(c) (UnsafeRawPointer?) -> UInt32
+  private static let iteratorWindowID: IteratorIDFunc? = symbol("SLSWindowIteratorGetWindowID")
+  private static let iteratorParentID: IteratorIDFunc? = symbol("SLSWindowIteratorGetParentID")
+
+  /// Each window's parent, for those that have one: sheets and child windows, which macOS
+  /// moves with their parent. Empty when the symbols are missing.
+  static func parentIDs(of rawWindowIDs: [UInt32]) -> [UInt32: UInt32] {
+    guard !rawWindowIDs.isEmpty, let mainConnectionID, let windowQuery, let queryCopyWindows,
+      let iteratorAdvance, let iteratorWindowID, let iteratorParentID
+    else { return [:] }
+    let windowIDs = rawWindowIDs.map { NSNumber(value: $0) } as NSArray
+    guard let query = windowQuery(mainConnectionID(), Unmanaged.passUnretained(windowIDs).toOpaque(), 0)
+    else { return [:] }
+    defer { Unmanaged<AnyObject>.fromOpaque(query).release() }
+    guard let iterator = queryCopyWindows(query) else { return [:] }
+    defer { Unmanaged<AnyObject>.fromOpaque(iterator).release() }
+    var parents: [UInt32: UInt32] = [:]
+    while iteratorAdvance(iterator) {
+      let parent = iteratorParentID(iterator)
+      if parent != 0 { parents[iteratorWindowID(iterator)] = parent }
+    }
+    return parents
+  }
 }
 
 // Bounds reads share a locked state across frame lanes and presentation.
