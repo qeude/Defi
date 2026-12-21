@@ -59,6 +59,7 @@ kbd{display:inline-grid;place-items:center;min-width:1.7em;height:1.7em;padding:
 .ov-drop{position:absolute;z-index:50;border-radius:21px;pointer-events:none}
 .ov-drop.column{background:linear-gradient(90deg,#0000 calc(50% - 3px),#fff calc(50% - 3px) calc(50% + 3px),#0000 calc(50% + 3px)),#ffffff2e}
 .ov-drop.stack{border-radius:5px;background:#fff}
+.ov-drop.workspace{background:linear-gradient(#fff,#fff) center/calc(100% - 34px) 6px no-repeat,#ffffff2e}
 .win{position:absolute;top:0;left:0;border-radius:12px;transition:transform var(--spring-s) var(--spring),width var(--spring-s) var(--spring),height var(--spring-s) var(--spring)}
 .win .app{position:absolute;inset:0;border-radius:inherit;overflow:hidden;box-shadow:0 0 0 .5px #0006,0 26px 60px -10px #000b}
 .win.is-focused{box-shadow:0 0 0 4px #fff}

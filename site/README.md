@@ -43,7 +43,8 @@ GitHub Pages by `.github/workflows/site.yml`.
   previews), widths, workspaces and 1–9; Command moves. The monitor shortcuts
   do nothing, as on a single display.
   In the Overview, plain arrows put the selected column at the row's left edge,
-  the pills page a row by one column, cards drag into a stack or a new column,
+  the pills page a row by one column, cards drag into a stack, a new column,
+  or a new workspace in the gap between rows,
   and Return or Escape close it.
 - The preview opens on an ordinary crowded desktop; Defi then opens from
   Spotlight and the windows leave the pile for their columns and workspaces.
