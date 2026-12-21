@@ -214,7 +214,8 @@ final class WindowBorderManager {
     _ windowID: WindowID?,
     displayedFrame: Rect?,
     plannedFrame: Rect? = nil,
-    previousActiveIsHidden: Bool = false
+    previousActiveIsHidden: Bool = false,
+    previousActiveStaysLit: Bool = false
   ) -> Bool {
     guard !isSuppressed, activeWindowID != windowID else { return false }
     let previousActiveWindowID = activeWindowID
@@ -264,7 +265,7 @@ final class WindowBorderManager {
         } else {
           overlay.hide()
         }
-        overlay.setDim(floating ? 0 : style.inactiveDim, animated: true)
+        overlay.setDim(floating || previousActiveStaysLit ? 0 : style.inactiveDim, animated: true)
       }
     }
     if let windowID { overlays[windowID]?.setDim(0, animated: false) }

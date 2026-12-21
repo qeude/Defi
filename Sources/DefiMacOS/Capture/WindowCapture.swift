@@ -10,6 +10,11 @@ import ScreenCaptureKit
 import Synchronization
 import VideoToolbox
 
+package enum WindowCaptureMode: Sendable {
+  case windowServer
+  case composited
+}
+
 package struct WindowPicture: @unchecked Sendable {
   // An IOSurface or CGImage; the buffer keeps a captured surface alive.
   package let contents: AnyObject
@@ -19,12 +24,19 @@ package struct WindowPicture: @unchecked Sendable {
   package var capturedAt: TimeInterval
   package var pixelScale: CGFloat = 1
   /// The colour along the right and bottom edges: fills a frame larger than the
-  /// picture, which is never scaled up. Read only then: computing it decodes the picture.
+  /// picture, which is never scaled up. Nil when the edge is transparent. Read only
+  /// then: computing it decodes the picture.
   package var edge: CGColor? { edgeColor.value }
   private var edgeColor: WindowPictureEdge
   /// Whether the picture's interior is opaque: transparent overlays carry no synthetic shadow.
   package var hasOpaqueInterior: Bool { interiorOpacity.value }
   private var interiorOpacity: WindowPictureOpacity
+  /// The picture includes the compositor backdrop behind a translucent window, so its
+  /// square corners must be clipped to the window's corner radius.
+  package var captureMode: WindowCaptureMode = .windowServer
+  /// Whether the window needs the compositor backdrop behind its content; nil until classified.
+  package var backdropRequired: Bool?
+  package var needsCornerClip: Bool { captureMode == .composited }
 
   /// Set by the store from the capture request; consumers compare it with their window.
   package var appID = ""
@@ -68,6 +80,7 @@ package struct WindowPicture: @unchecked Sendable {
         pixelScale: CGFloat(standIn.width) / max(size.width, 1))
       picture.appID = appID; picture.processID = processID; picture.isReduced = true
       picture.full = full; picture.edgeColor = edgeColor; picture.interiorOpacity = interiorOpacity
+      picture.captureMode = captureMode; picture.backdropRequired = backdropRequired
       return picture
     }
     guard let image, let pixels = windowPictureReducedPixels(image),
@@ -80,6 +93,7 @@ package struct WindowPicture: @unchecked Sendable {
       pixelScale: CGFloat(pixels.width) / max(size.width, 1))
     picture.appID = appID; picture.processID = processID; picture.isReduced = true
     picture.full = full ?? WindowPixels(source, colorSpace: image.colorSpace)
+    picture.captureMode = captureMode; picture.backdropRequired = backdropRequired
     // Keeps a colour already read; else the stand-in reads its own, small and cheap.
     if edgeColor.isRead { picture.edgeColor = edgeColor }
     if interiorOpacity.isRead { picture.interiorOpacity = interiorOpacity }
@@ -94,6 +108,7 @@ package struct WindowPicture: @unchecked Sendable {
       pixelScale: CGFloat(full.width) / max(size.width, 1))
     picture.appID = appID; picture.processID = processID; picture.full = full
     picture.standIn = self.image
+    picture.captureMode = captureMode; picture.backdropRequired = backdropRequired
     // Same pixels: the stand-in's colour holds, and decoding the full picture is spared.
     picture.edgeColor = edgeColor
     picture.interiorOpacity = interiorOpacity
@@ -267,12 +282,14 @@ func ribbonProxyEdgeColor(_ image: CGImage) -> CGColor? {
   context.setAlpha(0.5)
   context.draw(bottom, in: CGRect(x: 0, y: 0, width: 1, height: 1))
   // Premultiplied: transparent corners leave alpha below 1.
-  let alpha = max(CGFloat(pixel[3]), 1)
-  return CGColor(srgbRed: CGFloat(pixel[0]) / alpha, green: CGFloat(pixel[1]) / alpha,
-    blue: CGFloat(pixel[2]) / alpha, alpha: 1)
+  guard pixel[3] > 0 else { return nil }
+  let alpha = CGFloat(pixel[3]) / 255
+  return CGColor(srgbRed: CGFloat(pixel[0]) / CGFloat(pixel[3]),
+    green: CGFloat(pixel[1]) / CGFloat(pixel[3]),
+    blue: CGFloat(pixel[2]) / CGFloat(pixel[3]), alpha: alpha)
 }
 
-/// Transparent overlays (cursor layers, annotators) must not receive the filled card shadow.
+/// Transparent pictures must not receive the filled card shadow.
 func ribbonProxyImageHasOpaqueInterior(_ image: CGImage) -> Bool {
   switch image.alphaInfo {
   case .none, .noneSkipFirst, .noneSkipLast: return true
@@ -299,14 +316,98 @@ func ribbonProxyImageHasOpaqueInterior(_ image: CGImage) -> Bool {
   return stride(from: 3, to: count, by: 4).allSatisfy { pixels[$0] >= 128 }
 }
 
+/// Samples a uniform grid of single pixels, avoiding the rounded corners of a capture.
+func ribbonProxySampleGrid(_ image: CGImage, side: Int = 5) -> [UInt8]? {
+  guard side > 0, image.width >= side, image.height >= side else { return nil }
+  var pixels = [UInt8](repeating: 0, count: side * side * 4)
+  let sampled = pixels.withUnsafeMutableBytes { raw -> Bool in
+    guard let base = raw.baseAddress,
+      let context = CGContext(data: base, width: side, height: side, bitsPerComponent: 8,
+        bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return false }
+    context.interpolationQuality = .none
+    for row in 0..<side {
+      for column in 0..<side {
+        let point = CGRect(x: (2 * column + 1) * image.width / (2 * side),
+          y: (2 * row + 1) * image.height / (2 * side), width: 1, height: 1)
+        guard let sample = image.cropping(to: point) else { return false }
+        context.draw(sample, in: CGRect(x: column, y: row, width: 1, height: 1))
+      }
+    }
+    return true
+  }
+  return sampled ? pixels : nil
+}
+
+/// The composite cut to the window's own alpha: a glass sheet keeps the blur the compositor
+/// drew through it, and its transparent shadow margin stays transparent.
+func ribbonProxyImageMasked(_ composite: CGImage, by direct: CGImage) -> CGImage? {
+  guard composite.width == direct.width, composite.height == direct.height,
+    let context = CGContext(data: nil, width: direct.width, height: direct.height, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+  else { return nil }
+  let bounds = CGRect(x: 0, y: 0, width: direct.width, height: direct.height)
+  context.draw(composite, in: bounds)
+  context.setBlendMode(.destinationIn)
+  context.draw(direct, in: bounds)
+  return context.makeImage()
+}
+
+/// Whether a window capture is missing a backdrop the Compositor was showing through it.
+/// Both captures come from the same live window, so isolated content changes can differ;
+/// a large difference across an opaque interior marks a glass window.
+func ribbonProxyImageNeedsBackdrop(_ direct: CGImage, _ composite: CGImage) -> Bool {
+  guard direct.width == composite.width, direct.height == composite.height,
+    let directPixels = ribbonProxySampleGrid(direct),
+    let compositePixels = ribbonProxySampleGrid(composite),
+    // A window with its own alpha already shows the live desktop through the overlay.
+    stride(from: 3, to: directPixels.count, by: 4).allSatisfy({ directPixels[$0] >= 250 })
+  else { return false }
+  var changed = 0, total = 0
+  for offset in stride(from: 0, to: directPixels.count, by: 4) {
+    let difference = abs(Int(directPixels[offset]) - Int(compositePixels[offset]))
+      + abs(Int(directPixels[offset + 1]) - Int(compositePixels[offset + 1]))
+      + abs(Int(directPixels[offset + 2]) - Int(compositePixels[offset + 2]))
+    total += difference
+    if difference >= 45 { changed += 1 }
+  }
+  let cells = directPixels.count / 4
+  return changed >= max(2, cells / 4) && total >= cells * 12
+}
+
 /// A single-window capture as a picture, or nil when it does not match the window.
 /// Kept as the CGImage: an IOSurface copy ignores contentsScale and showed Retina
 /// pictures at twice their size.
-func windowPicture(_ images: [CGImage]?, native: Rect) -> WindowPicture? {
-  guard let images, images.count == 1, let image = images.first,
-    let points = ribbonProxyCapturedPoints(image, native: native) else { return nil }
+func windowPicture(_ image: CGImage, native: Rect) -> WindowPicture? {
+  guard let points = ribbonProxyCapturedPoints(image, native: native) else { return nil }
   return WindowPicture(contents: image, size: points.size, capturedAt: CACurrentMediaTime(),
     pixelScale: points.scale)
+}
+
+func windowPicture(_ capture: WindowCaptureImage) -> WindowPicture? {
+  guard var picture = windowPicture(capture.image, native: capture.frame) else { return nil }
+  picture.captureMode = capture.mode
+  picture.backdropRequired = capture.backdropRequired
+  return picture
+}
+
+/// A window macOS is still growing in: its frame is a few points off its picture, so the
+/// picture keeps its own size.
+func windowPicture(_ capture: WindowCaptureImage, scale: CGFloat) -> WindowPicture {
+  var picture = WindowPicture(contents: capture.image,
+    size: CGSize(width: Double(capture.image.width) / scale,
+      height: Double(capture.image.height) / scale),
+    capturedAt: CACurrentMediaTime(), pixelScale: scale)
+  picture.captureMode = capture.mode
+  picture.backdropRequired = capture.backdropRequired
+  return picture
+}
+
+func windowPicture(_ images: [CGImage]?, native: Rect) -> WindowPicture? {
+  guard let images, images.count == 1, let image = images.first else { return nil }
+  return windowPicture(image, native: native)
 }
 
 /// The point size of a capture of a window `native` points large, at 1× or Retina.
@@ -480,7 +581,16 @@ final package class WindowCaptureStore: @unchecked Sendable {
   }
 
   /// Every picture becomes stale (kept as a stand-in until recaptured).
-  package func expirePictures() { locked { pictures = pictures.mapValues { var picture = $0; picture.capturedAt = 0; return picture } } }
+  package func expirePictures() {
+    locked {
+      pictures = pictures.mapValues {
+        var picture = $0
+        picture.capturedAt = 0
+        picture.backdropRequired = nil
+        return picture
+      }
+    }
+  }
   package func retainPictures(_ ids: Set<WindowID>) {
     locked {
       pictures = pictures.filter { ids.contains($0.key) }
@@ -682,7 +792,7 @@ final package class WindowCaptureCache {
           keepWarmParked.store(true, ordering: .releasing)
           return
         }
-        guard RibbonProxyStore.shared.isAuthorized, ribbonProxyWindowServerCapture != nil,
+        guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCaptureDirect,
           !RibbonProxyStore.shared.isMoving
         else { continue }
         // Checked here, in memory, against the last pass's WindowServer list: a pass only
@@ -719,7 +829,7 @@ final package class WindowCaptureCache {
     RibbonProxyRenderer.shared.refreshEnvironment()
     guard RibbonProxyStore.shared.isAuthorized else { return }
     WindowCaptureStore.shared.markShown(windows.filter { $0.distance == 0 }.map(\.id))
-    if landing, ribbonProxyWindowServerCapture == nil {
+    if landing, !windowCaptureService.canCaptureDirect {
       let shown = windows.filter { $0.distance == 0 }.map(\.id)
       overviewRefreshes.formUnion(shown)
       for id in shown { fallbackFailures[id] = nil }
@@ -836,6 +946,22 @@ final package class WindowCaptureCache {
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
     pendingRefresh.removeAll { !alive.contains($0.id) }
+    // A sheet opened since the last landing gets its picture before it first slides.
+    let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
+    let unpictured = onScreen.filter { window in
+      window.layer == 0 && processes.contains(window.processID) && !managed.contains(window.id)
+        && ribbonProxyVisibleOnScreen(window.frame) && store.picture(window.id) == nil
+        && !pendingStills.contains { $0.id == window.id }
+    }
+    if !unpictured.isEmpty {
+      let owners = ribbonProxyAttachedOwners(unpictured.map(\.id), managed: managed, parents: SkyLight.parentIDs)
+      pendingStills += unpictured.filter { owners[$0.id] != nil }.map { window in
+        var sheet = RibbonProxyRefresh(id: window.id, appID: "", processID: window.processID,
+          frame: window.frame, distance: 0)
+        sheet.attached = true
+        return sheet
+      }
+    }
     let now = CACurrentMediaTime()
     // Missing or resized windows are captured at once; after a landing, windows in view
     // are recaptured too, others when older than a minute.
@@ -869,7 +995,7 @@ final package class WindowCaptureCache {
     // ScreenCaptureKit lights the recording indicator and pays a privacy check (tccd,
     // systemstatusd) per call: the WindowServer capture covers the wallpaper and every
     // window, parked ones included, and ScreenCaptureKit is only its fallback.
-    if let capture = ribbonProxyWindowServerCapture {
+    if let capture = windowCaptureService.direct {
       for shown in displays {
         if ribbon.isMoving {
           // Kept for the next pass, never handed to ScreenCaptureKit.
@@ -904,7 +1030,7 @@ final package class WindowCaptureCache {
     let visible = requests.compactMap { request -> RibbonProxyRefresh? in
       // A reused window number must never show another app's picture.
       guard owners[request.id].map({ $0 == request.processID }) != false else { return nil }
-      guard ribbonProxyWindowServerCapture != nil
+      guard windowCaptureService.canCaptureDirect
         || native[request.id].map(ribbonProxyFullyOnScreen) == true else { return nil }
       return RibbonProxyRefresh(id: request.id, appID: request.appID, processID: request.processID,
         frame: native[request.id] ?? request.frame, distance: request.distance)
@@ -914,8 +1040,8 @@ final package class WindowCaptureCache {
     // change), or expired by an appearance change; a cropped picture made each landing wait.
     requests = requests.filter { request in
       if fallbackFailures[request.id] == request.frame { return false }
-      if ribbonProxyWindowServerCapture == nil, overviewRefreshes.contains(request.id) { return true }
-      return (ribbonProxyWindowServerCapture == nil || !visibleIDs.contains(request.id)) && store.picture(request.id).map {
+      if !windowCaptureService.canCaptureDirect, overviewRefreshes.contains(request.id) { return true }
+      return (!windowCaptureService.canCaptureDirect || !visibleIDs.contains(request.id)) && store.picture(request.id).map {
         $0.capturedAt == 0 || !ribbonProxyPictureMatches(captured: $0.size, native: native[request.id] ?? request.frame)
       } ?? true
     }
@@ -930,13 +1056,18 @@ final package class WindowCaptureCache {
     else { return }
     // One call per window: a multi-window call returns a single composite whose
     // extent did not reliably match the requested frames, losing every picture.
-    if let capture = ribbonProxyWindowServerCapture {
+    if windowCaptureService.canCapture {
       // A landing waits for these: capture them together, report each at once.
       let pressing = visible.filter { urgent.contains($0.id) }
       await withTaskGroup(of: (RibbonProxyRefresh, WindowPicture?).self) { group in
         for request in pressing {
           guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
-          group.addTask(priority: .userInitiated) { (request, windowPicture(capture([id]), native: request.frame)) }
+          group.addTask(priority: .userInitiated) {
+            let result = windowCaptureService.capture(number: id, id: request.id,
+              processID: request.processID, fallbackFrame: request.frame)
+            guard case .image(let captured) = result else { return (request, nil) }
+            return (request, windowPicture(captured))
+          }
         }
         for await (request, picture) in group {
           urgent.remove(request.id)
@@ -950,24 +1081,49 @@ final package class WindowCaptureCache {
         guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: request.id.rawValue) else { continue }
         let started = CACurrentMediaTime()
-        let picture = await Task.detached(priority: .utility) {
-          windowPicture(capture([id]), native: request.frame)
+        let outcome = await Task.detached(priority: .utility) { () -> (WindowPicture?, Bool) in
+          let result = windowCaptureService.capture(number: id, id: request.id,
+            processID: request.processID, fallbackFrame: request.frame)
+          switch result {
+          case .image(let captured):
+            return (windowPicture(captured), false)
+          case .preserved:
+            return (nil, true)
+          case .failed:
+            return (nil, false)
+          }
         }.value
-        ribbonProxyLogger.debug("capture-fast id=\(id) ok=\(picture != nil) expected=\(Int(request.frame.width))x\(Int(request.frame.height)) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
-        if let picture { store.setPicture(picture, for: request, enforcingBudget: false) } else { failureCount += 1 }
+        let (picture, preserved) = outcome
+        ribbonProxyLogger.debug("capture-fast id=\(id) ok=\(picture != nil) preserved=\(preserved) expected=\(Int(request.frame.width))x\(Int(request.frame.height)) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+        if let picture {
+          store.setPicture(picture, for: request, enforcingBudget: false)
+        } else if !preserved {
+          failureCount += 1
+        }
       }
     }
     // Unmanaged windows may overlap managed ones, so each gets its own call.
-    if let capture = ribbonProxyWindowServerCapture {
+    if let capture = windowCaptureService.direct {
       for still in pendingStills {
         if let picture = store.picture(still.id), !afterLanding || now - picture.capturedAt < 2,
           ribbonProxyPictureMatches(captured: picture.size, native: still.frame) { continue }
+        // An attached window is only captured whole on screen: its own buffer is grey glass.
+        if still.attached, !windowCaptureService.isFullyOnScreen(still.frame) { continue }
         guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: still.id.rawValue) else { continue }
-        let picture = await Task.detached(priority: .utility) {
-          windowPicture(capture([id]), native: still.frame)
+        let service = windowCaptureService
+        let (picture, glass) = await Task.detached(priority: .utility) { () -> (WindowPicture?, Bool) in
+          let direct = capture([id])
+          guard still.attached else { return (windowPicture(direct, native: still.frame), false) }
+          // Only an attached window takes the backdrop: it moves with what lies beneath it.
+          guard let image = direct?.first, let composite = service.composite,
+            let below = stableCompositeCapture(number: id, composite: composite,
+              frame: { service.nativeFrame(still.id) ?? still.frame }, accepts: service.isFullyOnScreen),
+            let masked = ribbonProxyImageMasked(below.image, by: image)
+          else { return (nil, false) }
+          return (windowPicture(masked, native: below.frame), true)
         }.value
-        ribbonProxyLogger.notice("capture-still id=\(still.id.rawValue) ok=\(picture != nil) expected=\(Int(still.frame.width))x\(Int(still.frame.height))")
+        ribbonProxyLogger.notice("capture-still id=\(still.id.rawValue) ok=\(picture != nil) attached=\(still.attached) glass=\(glass) expected=\(Int(still.frame.width))x\(Int(still.frame.height))")
         if let picture {
           store.setPicture(picture, for: still, enforcingBudget: false)
         } else {

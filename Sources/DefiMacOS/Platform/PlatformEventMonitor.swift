@@ -219,6 +219,7 @@ final class PlatformEventMonitor {
       monitor.handler(.applicationTerminated, processID)
     })
     defaultCenterTokens.append(observe(defaultCenter, NSApplication.didChangeScreenParametersNotification) { monitor, _ in
+      ParkingEdgeLineManager.shared.refresh()
       monitor.handler(.screens, nil)
     })
     displayCallbackRegistered = CGDisplayRegisterReconfigurationCallback(

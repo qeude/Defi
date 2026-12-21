@@ -1,0 +1,148 @@
+import CoreGraphics
+import DefiModel
+import Foundation
+
+struct WindowCaptureImage: @unchecked Sendable {
+  let image: CGImage
+  let frame: Rect
+  let mode: WindowCaptureMode
+  let backdropRequired: Bool?
+
+  func withBackdropRequired(_ required: Bool?) -> WindowCaptureImage {
+    WindowCaptureImage(image: image, frame: frame, mode: mode, backdropRequired: required)
+  }
+}
+
+enum WindowCaptureResult: @unchecked Sendable {
+  case image(WindowCaptureImage)
+  case preserved
+  case failed
+}
+
+func windowCaptureFramesMatch(_ first: Rect, _ second: Rect) -> Bool {
+  abs(first.x - second.x) <= 0.5 && abs(first.y - second.y) <= 0.5
+    && abs(first.width - second.width) <= 0.5 && abs(first.height - second.height) <= 0.5
+}
+
+/// Crops the compositor at the window's live frame. AX applies size and position
+/// separately, so the frame is read again after the capture and discarded if it moved.
+func stableCompositeCapture(
+  number: CGWindowID,
+  composite: (CGWindowID, CGRect) -> CGImage?,
+  frame: () -> Rect?,
+  accepts: (Rect) -> Bool = { _ in true }
+) -> (image: CGImage, frame: Rect)? {
+  for _ in 0..<2 {
+    guard let before = frame(), accepts(before),
+      let image = composite(
+        number, CGRect(x: before.x, y: before.y, width: before.width, height: before.height)),
+      let after = frame(), accepts(after), windowCaptureFramesMatch(before, after),
+      ribbonProxyCapturedPoints(image, native: before) != nil
+    else { continue }
+    return (image, before)
+  }
+  return nil
+}
+
+/// Captures one window by its own pixels, or through the compositor when the app needs
+/// the backdrop behind it. The previous picture carries that classification, so another
+/// capture source only has to provide the frame and image suppliers.
+struct WindowCaptureService: Sendable {
+  let direct: WindowCaptureDirect?
+  let composite: WindowCaptureComposite?
+  let nativeFrame: @Sendable (WindowID) -> Rect?
+  let isFullyOnScreen: @Sendable (Rect) -> Bool
+  let store: WindowCaptureStore
+
+  var canCapture: Bool { direct != nil || composite != nil }
+  var canCaptureDirect: Bool { direct != nil }
+
+  func capture(
+    number: CGWindowID,
+    id: WindowID,
+    processID: Int32,
+    fallbackFrame: Rect
+  ) -> WindowCaptureResult {
+    let previous = store.picture(id).flatMap { $0.processID == processID ? $0 : nil }
+    if previous?.backdropRequired == true {
+      if let image = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+        return .image(image.withBackdropRequired(true))
+      }
+      return .preserved
+    }
+    if previous?.backdropRequired == false {
+      if let image = directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+        return .image(image.withBackdropRequired(false))
+      }
+      if let image = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+        return .image(image.withBackdropRequired(false))
+      }
+      return .preserved
+    }
+    if let direct = directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+      if !ribbonProxyImageHasOpaqueInterior(direct.image) {
+        return .image(direct.withBackdropRequired(false))
+      }
+      if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame),
+        composite.image.width == direct.image.width, composite.image.height == direct.image.height,
+        let again = directImage(number: number, id: id, fallbackFrame: fallbackFrame),
+        again.image.width == direct.image.width, again.image.height == direct.image.height
+      {
+        // Content that changed between the two direct captures would read as a backdrop.
+        let required = !ribbonProxyImageNeedsBackdrop(direct.image, again.image)
+          && ribbonProxyImageNeedsBackdrop(direct.image, composite.image)
+        return .image((required ? composite : direct).withBackdropRequired(required))
+      }
+      return .image(direct)
+    }
+    if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+      return .image(composite)
+    }
+    return previous == nil ? .failed : .preserved
+  }
+
+  private func directImage(number: CGWindowID, id: WindowID, fallbackFrame: Rect) -> WindowCaptureImage? {
+    guard let direct, let images = direct([number]), images.count == 1 else { return nil }
+    return WindowCaptureImage(image: images[0], frame: nativeFrame(id) ?? fallbackFrame,
+      mode: .windowServer, backdropRequired: nil)
+  }
+
+  private func compositeImage(number: CGWindowID, id: WindowID, fallbackFrame: Rect)
+    -> WindowCaptureImage?
+  {
+    guard let composite,
+      let captured = stableCompositeCapture(
+        number: number,
+        composite: composite,
+        frame: { nativeFrame(id) ?? fallbackFrame },
+        accepts: isFullyOnScreen)
+    else { return nil }
+    return WindowCaptureImage(image: captured.image, frame: captured.frame,
+      mode: .composited, backdropRequired: nil)
+  }
+}
+
+private func windowCaptureFrameFullyOnScreen(_ frame: Rect) -> Bool {
+  RibbonProxyStore.shared.screen(containing: frame).map { screen in
+    frame.x >= screen.frame.x - 0.5
+      && frame.x + frame.width <= screen.frame.x + screen.frame.width + 0.5
+      && frame.y >= screen.frame.y - 0.5
+      && frame.y + frame.height <= screen.frame.y + screen.frame.height + 0.5
+  } ?? false
+}
+
+let windowCaptureService = WindowCaptureService(
+  direct: windowCaptureDirect,
+  composite: windowCaptureComposite,
+  nativeFrame: { ribbonProxyNativeFrames([$0])[$0] },
+  isFullyOnScreen: windowCaptureFrameFullyOnScreen,
+  store: .shared)
+
+// Runs on the navigation actor: no composite, whose retries would hold key intake; a
+// window that needs its backdrop keeps its previous picture.
+let spawnedWindowCaptureService = WindowCaptureService(
+  direct: windowCaptureDirectSpawned,
+  composite: nil,
+  nativeFrame: { ribbonProxyNativeFrames([$0])[$0] },
+  isFullyOnScreen: windowCaptureFrameFullyOnScreen,
+  store: .shared)

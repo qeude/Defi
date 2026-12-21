@@ -83,6 +83,7 @@ outer_bottom_gap = 8
 outer_left_gap = 8
 reserved_top = 0
 reserved_bottom = 0
+hide_parked_edges = true
 ```
 
 | Setting | Default | Values | Description |
@@ -97,6 +98,7 @@ reserved_bottom = 0
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one monitor edge. |
 | `reserved_top` | `0` | `0` to `512` | Extra top inset below the macOS menu bar, for a status bar such as SketchyBar. |
 | `reserved_bottom` | `0` | `0` to `512` | Extra bottom inset. |
+| `hide_parked_edges` | `true` | boolean | Draws a black 1 pt line along both side edges of every display, over the sliver a window parked offscreen leaves there. |
 
 Widths are fractions of the monitor's usable width: the monitor width minus the
 left and right outer gaps, plus the space between two windows. Fractions that
@@ -475,7 +477,7 @@ mod = "ctrl+alt+cmd"
 | Control | `ctrl`, `control` |
 | Shift | `shift` |
 
-Names and order are case-insensitive. Settings › Input › Mod key sets the same
+Names and order are case-insensitive. Settings › Keyboard › Mod key sets the same
 value.
 
 The built-in shortcuts form three layers: `mod` focuses, `mod-cmd` moves the
@@ -518,7 +520,7 @@ toggle it again, press Escape, click, or run any Defi shortcut. After a
 shortcut, release the modifiers before holding them again. Reloading the
 configuration and display or session changes also close it.
 
-Settings › Input › Modifiers controls whether the `mod` combination shows as
+Settings › Keyboard › Modifier key controls whether the `mod` combination shows as
 `✧` in Settings and the cheatsheet. It does not change any shortcut. The
 cheatsheet fade follows `[animation].enabled` and Reduce Motion.
 
@@ -1085,7 +1087,7 @@ sits to the edge, until it reaches the strip's end or the pointer moves away.
 macOS tiling uses the same places: it fills the screen with a window released in
 the menu bar, and tiles one released against a side edge, before Defi moves it to
 the drop. Turn off its edge tiling in System Settings › Desktop & Dock to avoid
-that jump. Settings › Input › Pointer says when it is on, and Defi explains it
+that jump. Settings › Mouse & Trackpad says when it is on, and Defi explains it
 once after the first drop it affects.
 
 ## `[animation]`
@@ -1265,7 +1267,7 @@ placement = "outside"
 | `floating_color` | `color` | `#AARRGGBB` or `0xAARRGGBB` | Focused floating-window border color. Unset follows `color`; `#00000000` hides the ring. |
 | `inactive_enabled` | `false` | boolean | Also draws borders around the other visible tiled windows. |
 | `inactive_color` | `"#667FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
-| `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one by this much; `0` turns it off. Works with borders off. |
+| `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one, and the selected window of each other monitor, by this much; `0` turns it off. Works with borders off. |
 | `placement` | `"outside"` | `"outside"`, `"inside"` | Draws the border just outside the window, or over its outer pixels. |
 | `capture_enabled` | `false` | boolean | Shows borders and the dim in screenshots and screen recordings, for debugging. |
 

@@ -70,7 +70,7 @@ public func presentMacOSTilingNotice() {
   let alert = NSAlert()
   alert.messageText = String(localized: "macOS Tiled This Window Too")
   alert.informativeText = String(
-    localized: "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag there smoothly. Defi will not show this again; Settings › Input keeps a reminder while it is on.")
+    localized: "macOS also tiles a window you drag to a screen edge or the menu bar, so it resized this one before Defi moved it where you dropped it. Turn off its tiling in Desktop & Dock to drag there smoothly. Defi will not show this again; Settings › Mouse & Trackpad keeps a reminder while it is on.")
   alert.addButton(withTitle: String(localized: "Open Desktop & Dock"))
   alert.addButton(withTitle: String(localized: "Not Now"))
   NSApplication.shared.activate(ignoringOtherApps: true)

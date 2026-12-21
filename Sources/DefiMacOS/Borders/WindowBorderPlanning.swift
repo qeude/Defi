@@ -141,6 +141,7 @@ func planWindowBorders(
   hiddenWindowIDs: Set<WindowID>,
   monitorFrames: [Rect],
   floatingWindowIDs: Set<WindowID> = [],
+  otherMonitorSelections: Set<WindowID> = [],
   style: WindowBorderStyle
 ) -> WindowBorderRenderPlan {
   guard style.drawsAnything else {
@@ -154,7 +155,8 @@ func planWindowBorders(
   let tracked = frames.filter(isVisible).sorted { $0.windowID.rawValue < $1.windowID.rawValue }
   // A floating window, such as a dialog, gets only the focus ring: it may sit under other apps.
   let unfocused = tracked.filter { $0.windowID != selectedWindowID && !floatingWindowIDs.contains($0.windowID) }
-  let dimmed = style.inactiveDim > 0 ? unfocused : []
+  // Each other monitor keeps its own selection lit, as the window the user reads there.
+  let dimmed = style.inactiveDim > 0 ? unfocused.filter { !otherMonitorSelections.contains($0.windowID) } : []
   let selectedIsFloating = selectedWindowID.map(floatingWindowIDs.contains) ?? false
   let active =
     style.drawsRings && windowBorderAlpha(of: style.activeColor(floating: selectedIsFloating)) > 0
@@ -249,4 +251,11 @@ package func windowBorderAlpha(of color: UInt32) -> UInt8 {
 
 func borderOpacity(_ color: UInt32) -> Float {
   Float(windowBorderAlpha(of: color)) / 255
+}
+
+/// Focus moving to another monitor leaves the previous selection as that monitor's own, undimmed.
+func selectionLeavesMonitor(from previous: Rect?, to next: Rect?, monitorFrames: [Rect]) -> Bool {
+  guard let previous, let next, let monitor = monitorFrames.first(where: { $0.contains(centerOf: previous) })
+  else { return false }
+  return !monitor.contains(centerOf: next)
 }

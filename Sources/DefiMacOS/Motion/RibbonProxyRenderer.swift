@@ -7,7 +7,6 @@ import DefiModel
 import OSLog
 import QuartzCore
 import ScreenCaptureKit
-import Synchronization
 import VideoToolbox
 
 let ribbonProxyLogger = Logger(subsystem: "com.qeude.defi", category: "ribbon-proxy")
@@ -197,6 +196,10 @@ final class RibbonProxyPresenter {
   static var dimFocusChangedAt: CFTimeInterval = 0
   /// Floating windows, which no native dim covers, so their cards stay lit too.
   static var floatingWindowIDs: Set<WindowID> = []
+  /// Each other monitor's selection, which the native dim leaves lit.
+  static var otherMonitorSelections: Set<WindowID> = []
+  /// Windows no native dim covers besides the focused one.
+  static var undimmedWindowIDs: Set<WindowID> { floatingWindowIDs.union(otherMonitorSelections) }
   static var tabIndicators: [WindowID: TabIndicator] = [:]
   static var tabIndicatorColors: TabIndicatorColors?
   /// Each tab's process, whose icon the rail draws; the icons are cached before it is set.
@@ -310,7 +313,7 @@ final class RibbonProxyPresenter {
     duration: TimeInterval, selectedWindowID: WindowID?,
     keepsOffscreen: Bool = false, holds: Bool = false,
     managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil,
-    held: Bool = false, isLayoutTransform: Bool = false) -> Bool {
+    held: Bool = false, isLayoutTransform: Bool = false, carriedWindowID: WindowID? = nil) -> Bool {
     let began = CACurrentMediaTime()
     // Any layout landing mid-drag leaves the carried proxy to the pointer.
     let draggedWindowID = drag.heldWindowID
@@ -380,24 +383,45 @@ final class RibbonProxyPresenter {
     // Radii arrive for visible windows only and are kept for later entries; closed ones go.
     if !managedWindowIDs.isEmpty { cornerRadii = cornerRadii.filter { managed.contains($0.key) } }
     // Whole frames: the capture returns the whole window and the root layer clips it.
-    let unmanaged = onScreen.compactMap { window -> (id: WindowID, processID: Int32, frame: Rect)? in
-      guard !knownManaged.contains(window.id), window.processID != getpid(), window.layer == 0,
-        windowProxyVisibleOverlap(window.frame, area) > 1.01 else { return nil }
-      return (window.id, window.processID, window.frame)
+    let candidates = onScreen.filter {
+      !knownManaged.contains($0.id) && $0.processID != getpid() && $0.layer == 0
+    }
+    // Sheets and child windows ride their parent, as macOS moves them.
+    let moving = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let movingProcesses = Set(windows.map(\.processID))
+    let owners = ribbonProxyAttachedOwners(
+      candidates.filter { movingProcesses.contains($0.processID) }.map(\.id),
+      managed: Set(moving.keys), parents: SkyLight.parentIDs)
+    let nativeFrames = Dictionary(onScreen.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+    // A carried window's sheet is not drawn: the native one stays under the overlay until the drop.
+    let carriedSheets = owners.filter { $0.value == (carriedWindowID ?? draggedWindowID) }.map(\.key)
+    for id in carriedSheets { windowLayers[id]?.removeFromSuperlayer(); windowLayers[id] = nil }
+    let unmanaged = candidates.compactMap { window -> (id: WindowID, processID: Int32, from: Rect, to: Rect, attached: Bool)? in
+      if carriedSheets.contains(window.id) { return nil }
+      if let ownerID = owners[window.id], let owner = moving[ownerID], let ownerNative = nativeFrames[ownerID] {
+        let path = ribbonProxyAttachedPath(window.frame, ownerNative: ownerNative, ownerFrom: owner.from, ownerTo: owner.to)
+        guard path.from.ribbonIntersects(area) || path.to.ribbonIntersects(area) else { return nil }
+        return (window.id, window.processID, path.from, path.to, true)
+      }
+      guard windowProxyVisibleOverlap(window.frame, area) > 1.01 else { return nil }
+      return (window.id, window.processID, window.frame, window.frame, false)
     }
     let missing = unmanaged.filter { window in
       guard let picture = pictures.picture(window.id) else { return true }
-      return !ribbonProxyPictureMatches(captured: picture.size, native: window.frame)
+      return !ribbonProxyPictureMatches(captured: picture.size, native: window.from)
     }
     // An uncapturable still must not cost the animation: it is briefly covered
     // instead, and captured for the next motion.
     let missingIDs = Set(missing.map(\.id))
+    let attachedIDs = Set(unmanaged.filter(\.attached).map(\.id))
     let unmanagedShown = unmanaged.filter { !missingIDs.contains($0.id) }
     shown += unmanagedShown.map {
-      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.frame, to: $0.frame, unmanaged: true)
+      RibbonProxyWindow(id: $0.id, appID: "", processID: $0.processID, from: $0.from, to: $0.to, unmanaged: true)
     }
     stills = unmanaged.map {
-      RibbonProxyRefresh(id: $0.id, appID: "", processID: $0.processID, frame: $0.frame, distance: 0)
+      var still = RibbonProxyRefresh(id: $0.id, appID: "", processID: $0.processID, frame: $0.to, distance: 0)
+      still.attached = $0.attached
+      return still
     }
     // Stack like the screen: front-most windows on top, parked ones beneath.
     let depth = Dictionary(onScreen.enumerated().map { ($0.element.id, Double(onScreen.count - $0.offset)) }) {
@@ -483,6 +507,17 @@ final class RibbonProxyPresenter {
       return (window.id, (local(window.from, area), current, velocity, sizeVelocity, window.pinned || window.floats))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
+    // The active column travels above the windows it crosses, as in Niri.
+    func zPosition(_ window: RibbonProxyWindow) -> CGFloat {
+      let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
+      if window.tucked { return -1 }
+      if window.pinned { return 150_000 }
+      if window.floats { return 120_000 + (selected ? 10_000 : stacked) }
+      if selected { return 100_000 }
+      if selectedColumnIDs.contains(window.id) { return 99_999 }
+      return stacked
+    }
+    let attachedOwners = owners.filter { attachedIDs.contains($0.key) }
     hasResizedVisible = false
     let deferResize = !presenting && !held && !holds && releasedPan == nil && isLayoutTransform
       && shown.contains { window in
@@ -529,7 +564,7 @@ final class RibbonProxyPresenter {
       }
       // The dim on screen as the motion takes over: the card's own, or the desktop's.
       var dimFrom = ribbonCardDimStart(
-        lit: window.id == previousSelectedID || Self.floatingWindowIDs.contains(window.id),
+        lit: window.id == previousSelectedID || Self.undimmedWindowIDs.contains(window.id),
         onScreen: ribbonProxyShows(from, in: layers.root.bounds),
         inactiveDim: borderStyle?.inactiveDim ?? 0)
       if presenting, !layer.isHidden, let dim = layer.sublayers?.first(where: { $0.name == "dim" }) {
@@ -553,21 +588,9 @@ final class RibbonProxyPresenter {
       } else {
         standIns.remove(window.id)
       }
-      // The active column travels above the windows it crosses, as in Niri.
-      let selected = window.id == selectedWindowID, stacked = depth[window.id] ?? 0
-      if window.tucked {
-        layer.zPosition = -1
-      } else if window.pinned {
-        layer.zPosition = 150_000
-      } else if window.floats {
-        layer.zPosition = 120_000 + (selected ? 10_000 : stacked)
-      } else if selected {
-        layer.zPosition = 100_000
-      } else if selectedColumnIDs.contains(window.id) {
-        layer.zPosition = 99_999
-      } else {
-        layer.zPosition = stacked
-      }
+      // A sheet stays just above the window it rides, wherever that one travels.
+      layer.zPosition = attachedOwners[window.id].flatMap { moving[$0] }.map { zPosition($0) + 0.5 }
+        ?? zPosition(window)
       // Mid-flight windows retarget at once: holding them still would stall their motion.
       let start = current == nil && carried == nil ? motionStart : now
       if deferResize {
@@ -648,6 +671,11 @@ final class RibbonProxyPresenter {
       card.contents = picture.contents
       card.contentsGravity = .resize
       card.frame = frame
+      if picture.needsCornerClip {
+        card.cornerRadius = cornerRadii[id] ?? defaultWindowCornerRadius
+        card.cornerCurve = .continuous
+        card.masksToBounds = true
+      }
       card.zPosition = -10
       card.opacity = 0
       card.transform = CATransform3DMakeScale(0.92, 0.92, 1)
@@ -802,7 +830,7 @@ final class RibbonProxyPresenter {
         let commitDeadline = waitStart + 0.13
         let resizingSet = Set(deferredResizing.map(\.id))
         var painted = Set<WindowID>()
-        let capture = ribbonProxyWindowServerCapture
+        let capture = windowCaptureService.direct
         while CACurrentMediaTime() < commitDeadline, painted.count < deferredResizing.count {
           guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
           let frames = await MainActor.run { ribbonProxyNativeFrames(resizingSet) }
@@ -818,10 +846,21 @@ final class RibbonProxyPresenter {
                 from: CGSize(width: window.from.width, height: window.from.height),
                 to: CGSize(width: window.to.width, height: window.to.height), scale: scale)
               if ready {
-                let pic = ribbonProxyGrowingPicture(image, scale: scale)
-                WindowCaptureStore.shared.setPicture(pic,
-                  for: RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID, frame: frame, distance: 0))
-                painted.insert(window.id)
+                let result = windowCaptureService.capture(number: number, id: window.id,
+                  processID: window.processID, fallbackFrame: frame)
+                switch result {
+                case .image(let captured):
+                  let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
+                  WindowCaptureStore.shared.setPicture(
+                    windowPicture(captured, scale: capturedScale),
+                    for: RibbonProxyRefresh(id: window.id, appID: window.appID,
+                      processID: window.processID, frame: captured.frame, distance: 0))
+                  painted.insert(window.id)
+                case .preserved:
+                  painted.insert(window.id)
+                case .failed:
+                  allReady = false
+                }
               } else {
                 allReady = false
               }
@@ -1159,7 +1198,7 @@ final class RibbonProxyPresenter {
       }
       let nativeBordersShown = Self.nativeBordersShown
       let dimmed = (borderStyle?.inactiveDim ?? 0) > 0
-        ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.floatingWindowIDs) : []
+        ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.undimmedWindowIDs) : []
       Task {
         if ringID != nil || !dimmed.isEmpty, let nativeBordersShown {
           // shortcut: a slow app's focus beyond 300 ms still leaves a short gap.
@@ -1191,7 +1230,7 @@ final class RibbonProxyPresenter {
         for (id, layer) in self.windowLayers {
           guard let dim = layer.sublayers?.first(where: { $0.name == "dim" }) else { continue }
           let shown = (dim.presentation() ?? dim).opacity
-          let target = id == focused || Self.floatingWindowIDs.contains(id) ? 0 : inactiveDim
+          let target = id == focused || Self.undimmedWindowIDs.contains(id) ? 0 : inactiveDim
           dim.removeAllAnimations()
           dim.opacity = target
           // Glides with the dissolve: a snap right before it showed as a flash.
@@ -1233,6 +1272,7 @@ final class RibbonProxyPresenter {
       guard let layer = windowLayers[id], let picture = WindowCaptureStore.shared.picture(id), !picture.isReduced,
         let content = layer.sublayers?.first(where: { $0.name == "content" }) else { continue }
       show(picture, in: content)
+      if picture.needsCornerClip { content.masksToBounds = true }
       standIns.remove(id)
     }
     CATransaction.commit()
@@ -1294,7 +1334,9 @@ final class RibbonProxyPresenter {
           show(picture, in: sublayer)
           // A slot-sized picture arriving while the window still grows is cropped by it.
           let shown = (sublayer.presentation() ?? sublayer).bounds.size
-          if picture.size.width > shown.width + 0.5 || picture.size.height > shown.height + 0.5 {
+          if picture.needsCornerClip || picture.size.width > shown.width + 0.5
+            || picture.size.height > shown.height + 0.5
+          {
             sublayer.masksToBounds = true
           }
         case "icon": sublayer.opacity = 0
@@ -1315,6 +1357,7 @@ final class RibbonProxyPresenter {
       guard let content = layer.sublayers?.first(where: { $0.name == "content" }),
         content.contents == nil, let picture = WindowCaptureStore.shared.picture(id) else { continue }
       show(picture, in: content)
+      if picture.needsCornerClip { content.masksToBounds = true }
     }
     ribbonProxyCommit(#line)
   }
@@ -1415,7 +1458,7 @@ final class RibbonProxyPresenter {
     windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true, held: true)
+      keepsOffscreen: true, held: true, carriedWindowID: id)
     else { return }
     // Still in the motion's transaction, with actions off: the lift lands in its one commit.
     guard let layer = windowLayers[id], let layers else { return ribbonProxyCommit(#line) }
@@ -1539,7 +1582,7 @@ final class RibbonProxyPresenter {
     generation submission: UInt64) -> Bool {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
-      keepsOffscreen: true, held: true)
+      keepsOffscreen: true, held: true, carriedWindowID: id)
     else { return false }
     guard let layer = windowLayers[id], let layers else { ribbonProxyCommit(#line); return false }
     drag = .hosting(id)
@@ -1586,7 +1629,7 @@ final class RibbonProxyPresenter {
       // so un-previewing a stack does not pop the full-height picture out before the frame grows.
       if let content = layer.sublayers?.first(where: { $0.name == "content" }),
         let picture = WindowCaptureStore.shared.picture(id) {
-        content.masksToBounds = ribbonProxyNeedsContentMask(picture: picture.size, from: current.size, to: to.size)
+        content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: current.size, to: to.size)
         content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
           width: max(current.width, to.width), height: max(current.height, to.height)))
       }
@@ -1666,7 +1709,7 @@ final class RibbonProxyPresenter {
         slides[id] = (from, landing, now, launched.position, launched.size)
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
-          content.masksToBounds = ribbonProxyNeedsContentMask(picture: picture.size, from: from.size, to: landing.size)
+          content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: from.size, to: landing.size)
           content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
             width: max(from.width, landing.width), height: max(from.height, landing.height)))
         }
@@ -1886,9 +1929,9 @@ final class RibbonProxyPresenter {
       }
     }
     let picture = suppliedPicture ?? WindowCaptureStore.shared.picture(window.id)
-    // Transparent unmanaged overlays carry no window shadow; drawing the filled shadow card
+    // Transparent pictures carry no window shadow; drawing the filled shadow card
     // behind them darkens the whole backdrop for the duration of every motion.
-    sublayers["shadow"]?.isHidden = window.unmanaged && picture?.hasOpaqueInterior == false
+    sublayers["shadow"]?.isHidden = picture?.hasOpaqueInterior == false
     // Any picture reads as the window: an icon popped over an old or reduced one at every
     // workspace switch, then faded. Only a window without a picture gets its icon.
     let badged = !window.unmanaged && window.appID != "" && picture == nil
@@ -1898,7 +1941,8 @@ final class RibbonProxyPresenter {
     setContents(sublayers["content"], picture?.contents)
     sublayers["content"]?.contentsGravity = .topLeft
     sublayers["content"]?.masksToBounds = picture.map {
-      $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
+      $0.needsCornerClip
+        || $0.size.width > window.to.width + 0.5 || $0.size.height > window.to.height + 0.5
         || $0.size.width > window.from.width + 0.5 || $0.size.height > window.from.height + 0.5
     } ?? false
     sublayers["content"]?.contentsScale = picture?.pixelScale ?? 1
@@ -1916,7 +1960,7 @@ final class RibbonProxyPresenter {
         // Starts as the desktop shows the window, then darkens like the native dim: the card
         // leaving focus stays lit while the next one slides in. One leaving the screen keeps
         // its look, as a Space does: darkening it on its way out left a frame with no lit window.
-        let target = leaves ? dimFrom : selected || Self.floatingWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
+        let target = leaves ? dimFrom : selected || Self.undimmedWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
         dim.opacity = target
         if target > dimFrom {
           let fade = CABasicAnimation(keyPath: "opacity")
@@ -1982,18 +2026,13 @@ func ribbonProxyFullyOnScreen(_ frame: Rect) -> Bool {
 let ribbonProxyDrawingAlpha: CGFloat = 0.999
 let ribbonProxyClickFadeDuration: CFTimeInterval = 0.06
 
-/// The edge colour fills only a frame larger than its picture: under a picture that covers
-/// it, the fill is a second full-window pass the compositor blends for nothing.
+/// The edge colour fills only an opaque picture in a frame larger than it: under a picture
+/// that covers it, the fill is a second full-window pass the compositor blends for nothing.
 func ribbonProxyEdgeFill(_ picture: WindowPicture, covering size: CGSize) -> CGColor? {
-  picture.size.width + 0.5 >= size.width && picture.size.height + 0.5 >= size.height ? nil : picture.edge
-}
-
-/// A window macOS is still growing in: its frame is a few points off its picture, so the
-/// picture keeps its own size.
-func ribbonProxyGrowingPicture(_ image: CGImage, scale: Double) -> WindowPicture {
-  WindowPicture(contents: image,
-    size: CGSize(width: Double(image.width) / scale, height: Double(image.height) / scale),
-    capturedAt: CACurrentMediaTime(), pixelScale: scale)
+  guard picture.hasOpaqueInterior,
+    picture.size.width + 0.5 < size.width || picture.size.height + 0.5 < size.height
+  else { return nil }
+  return picture.edge
 }
 
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
@@ -2042,14 +2081,19 @@ func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, sc
 /// One window captured at once, off the presenter's thread, even while moving.
 func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
   let id = window.id
-  guard RibbonProxyStore.shared.isAuthorized, let capture = ribbonProxyWindowServerCapture,
+  guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCapture,
     let number = CGWindowID(exactly: id.rawValue) else { return }
   Task.detached(priority: .userInitiated) {
     guard let frame = ribbonProxyNativeFrames([id])[id],
-      let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
-      let images = capture([number]), images.count == 1, let image = images.first else { return }
-    WindowCaptureStore.shared.setPicture(ribbonProxyGrowingPicture(image, scale: scale),
-      for: RibbonProxyRefresh(id: id, appID: window.appID, processID: window.processID, frame: frame, distance: 0))
+      let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale else { return }
+    let result = windowCaptureService.capture(number: number, id: id, processID: window.processID,
+      fallbackFrame: frame)
+    guard case .image(let captured) = result else { return }
+    let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
+    WindowCaptureStore.shared.setPicture(
+      windowPicture(captured, scale: capturedScale),
+      for: RibbonProxyRefresh(id: id, appID: window.appID, processID: window.processID,
+        frame: captured.frame, distance: 0))
     NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
   }
 }
@@ -2073,85 +2117,6 @@ let ribbonProxyClearEventShape: (@Sendable (Int) -> Void)? = {
     _ = setEventShape(connectionID(), windowID, region)
   }
 }()
-
-// Private, read-only and optional: SkyLight's window capture reads the window's
-// own buffer in tens of milliseconds where a ScreenCaptureKit screenshot costs
-// about a second here. Missing symbols leave ScreenCaptureKit as the only path.
-private let ribbonProxyRawWindowServerCapture: (@Sendable ([CGWindowID]) -> [CGImage]?)? = {
-  typealias Capture = @convention(c) (Int32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32)
-    -> Unmanaged<CFArray>?
-  guard let connection = SkyLight.mainConnectionID,
-    let capture: Capture = SkyLight.symbol("CGSHWCaptureWindowList", "SLSHWCaptureWindowList")
-  else { return nil }
-  let connectionID = connection()
-  return { windowIDs in
-    // Only windows WindowServer shows: macOS 27 draws an alert through a separate host
-    // window, and capturing the alert's own hidden window blanks it until it redraws.
-    var windowIDs = ribbonProxyWindowDescriptions(windowIDs)
-      .filter { ($0[kCGWindowIsOnscreen as String] as? Bool) == true }
-      .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
-    guard !windowIDs.isEmpty else { return nil }
-    // Ignore the global clip shape; bit 15 keeps the parts beyond the display, so a
-    // parked window comes whole rather than as its one-point strip.
-    // Full backing resolution (no nominal-resolution flag): crisp text on Retina.
-    return MotionSignpost.cause("capture") {
-      capture(connectionID, &windowIDs, UInt32(windowIDs.count), 1 << 11 | 1 << 15)?
-        .takeRetainedValue() as? [CGImage]
-    }
-  }
-}()
-
-/// A capture takes tens of milliseconds; one still running past this has stalled.
-let ribbonProxyCaptureDeadline: TimeInterval = 0.25
-
-let ribbonProxyWindowServerCapture = ribbonProxyRawWindowServerCapture.map {
-  ribbonProxyBoundedCapture(deadline: ribbonProxyCaptureDeadline, $0)
-}
-
-/// Runs on the navigation actor: a busy WindowServer must not hold key intake.
-let ribbonProxySpawnedWindowCapture = ribbonProxyRawWindowServerCapture.map {
-  ribbonProxyBoundedCapture(deadline: 0.035, $0)
-}
-
-/// macOS can hold the WindowServer capture for minutes (it waits on the screen capture
-/// service, e.g. after a cold boot). Callers run on Swift concurrency and dispatch worker
-/// threads; blocked there, they starved the threads IPC and window discovery run on.
-/// Each call runs on its own thread and is abandoned (nil) past `deadline`; while an
-/// abandoned call is still running, every call returns nil at once, so callers fall back.
-func ribbonProxyBoundedCapture(deadline: TimeInterval,
-  _ capture: @escaping @Sendable ([CGWindowID]) -> [CGImage]?) -> @Sendable ([CGWindowID]) -> [CGImage]? {
-  let stalled = Mutex(0)
-  return { windowIDs in
-    guard stalled.withLock({ $0 == 0 }) else { return nil }
-    let call = Mutex<(finished: Bool, abandoned: Bool, images: [CGImage]?)>((false, false, nil))
-    let done = DispatchSemaphore(value: 0)
-    // A plain thread, not a worker: a stalled one never counts against any pool.
-    let thread = Thread {
-      let images = capture(windowIDs)
-      let abandoned = call.withLock { state in
-        state.finished = true
-        state.images = images
-        return state.abandoned
-      }
-      if abandoned {
-        stalled.withLock { $0 -= 1 }
-        ribbonProxyLogger.notice("capture-recovered")
-      }
-      done.signal()
-    }
-    thread.qualityOfService = .userInitiated
-    thread.start()
-    guard done.wait(timeout: .now() + deadline) == .timedOut else { return call.withLock { $0.images } }
-    // The count rises under the call's lock, so its late completion can only lower it after.
-    return call.withLock { state in
-      guard !state.finished else { return state.images }
-      state.abandoned = true
-      stalled.withLock { $0 += 1 }
-      ribbonProxyLogger.error("capture-stalled ids=\(windowIDs.count)")
-      return nil
-    }
-  }
-}
 
 /// The wallpaper and desktop icons of a display (`area` in global top-left points),
 /// one capture of its desktop-level windows.
@@ -2191,19 +2156,6 @@ func ribbonProxyImageIsBlack(_ image: CGImage) -> Bool {
     }
   }
   return pixels.enumerated().allSatisfy { $0.offset % 4 == 3 || $0.element < 8 }
-}
-
-package func ribbonProxyWindowDescriptions(_ numbers: [CGWindowID]) -> [NSDictionary] {
-  cgWindowDescriptions(numbers) ?? []
-}
-
-func ribbonProxyNativeFrames(_ ids: Set<WindowID>) -> [WindowID: Rect] {
-  var result: [WindowID: Rect] = [:]
-  for info in ribbonProxyWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) }) {
-    guard let id = info.cgWindowNumber, let frame = info.cgWindowRect else { continue }
-    result[id] = frame
-  }
-  return result
 }
 
 /// Front-to-back on-screen windows, for unmanaged stills and stacking order.
@@ -2344,6 +2296,10 @@ func ribbonProxyLandingFadeDuration(veiled: Bool, resized: Bool) -> CFTimeInterv
 func ribbonProxyNeedsContentMask(picture: CGSize, from: CGSize, to: CGSize) -> Bool {
   picture.width > to.width + 0.5 || picture.height > to.height + 0.5
     || picture.width > from.width + 0.5 || picture.height > from.height + 0.5
+}
+
+func ribbonProxyNeedsContentMask(_ picture: WindowPicture, from: CGSize, to: CGSize) -> Bool {
+  picture.needsCornerClip || ribbonProxyNeedsContentMask(picture: picture.size, from: from, to: to)
 }
 
 /// Glides a small landing adjustment over the exact fade duration so the card meets its native frame.

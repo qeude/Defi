@@ -724,6 +724,44 @@ struct RibbonProxyTests {
     #expect(sublayers["border"]?.isHidden == false)
   }
 
+  @Test func transparentPictureEdgeDoesNotBecomeOpaqueBlack() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    func makeImage(alpha: CGFloat) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      if alpha > 0 {
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: alpha))
+        context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+      }
+      return try #require(context.makeImage())
+    }
+    #expect(ribbonProxyEdgeColor(try makeImage(alpha: 0)) == nil)
+    let translucent = try #require(ribbonProxyEdgeColor(try makeImage(alpha: 0.5)))
+    #expect(translucent.alpha > 0.1 && translucent.alpha < 0.99)
+  }
+
+  @Test @NavigationActor func transparentManagedWindowKeepsTransparencyInsteadOfBlackEdgeFill() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 0))
+    context.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 56, y: 56, width: 8, height: 8))
+    let picture = WindowPicture(contents: try #require(context.makeImage()),
+      size: CGSize(width: 119, height: 119), capturedAt: 0)
+    let frame = Rect(x: 0, y: 0, width: 120, height: 120)
+    let managed = RibbonProxyWindow(id: WindowID(rawValue: 88), appID: "com.mitchellh.ghostty", processID: 44,
+      from: frame, to: frame)
+    let layer = RibbonProxyPresenter(display: 0).makeLayer()
+    _ = RibbonProxyPresenter(display: 0).style(layer, for: managed, selected: true, dimFrom: 0, leaves: false,
+      picture: picture)
+    let content = layer.sublayers?.first { $0.name == "content" }
+    let shadow = layer.sublayers?.first { $0.name == "shadow" }
+    #expect(content?.backgroundColor == nil)
+    #expect(shadow?.isHidden == true)
+  }
+
   @Test func opaqueInteriorDistinguishesNormalWindowsFromTransparentOverlays() throws {
     let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
     func makeImage(
@@ -776,6 +814,52 @@ struct RibbonProxyTests {
     ]
     #expect(ribbonProxyOnScreenWindow(from: invisible) == nil)
     #expect(ribbonProxyOnScreenWindow(from: visible)?.id == WindowID(rawValue: 87))
+  }
+
+  @Test func aSheetRidesTheManagedWindowItHangsFrom() {
+    // macOS 27: the alert's window 65 is a child of a hidden host 64, the sheet of window 62.
+    let parents: [UInt32: UInt32] = [65: 64, 64: 62, 70: 9]
+    var queries = 0
+    let owners = ribbonProxyAttachedOwners(
+      [WindowID(rawValue: 65), WindowID(rawValue: 70), WindowID(rawValue: 71)],
+      managed: [WindowID(rawValue: 62)]) { ids in
+        queries += 1
+        return parents.filter { ids.contains($0.key) }
+      }
+    #expect(owners == [WindowID(rawValue: 65): WindowID(rawValue: 62)])
+    #expect(queries == 2)
+
+    let path = ribbonProxyAttachedPath(Rect(x: 1118, y: 172, width: 410, height: 272),
+      ownerNative: Rect(x: 1023, y: 42, width: 600, height: 532),
+      ownerFrom: Rect(x: 1700, y: 42, width: 600, height: 532),
+      ownerTo: Rect(x: 200, y: 42, width: 620, height: 532))
+    #expect(path.from == Rect(x: 1795, y: 172, width: 410, height: 272))
+    #expect(path.to == Rect(x: 305, y: 172, width: 410, height: 272))
+  }
+
+  @Test func aGlassSheetKeepsItsBackdropOnlyWithinItsOwnShape() throws {
+    func image(_ fill: (CGContext) -> Void) throws -> CGImage {
+      let context = try #require(CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      fill(context)
+      return try #require(context.makeImage())
+    }
+    let composite = try image { context in
+      context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 2, height: 1))
+    }
+    // The direct capture: an opaque grey card on the left, transparent margin on the right.
+    let direct = try image { context in
+      context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+    let masked = try #require(ribbonProxyImageMasked(composite, by: direct))
+    var pixels = [UInt8](repeating: 0, count: 8)
+    let context = try #require(CGContext(data: &pixels, width: 2, height: 1, bitsPerComponent: 8,
+      bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(masked, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+    #expect(pixels[0] > 240 && pixels[1] < 15 && pixels[3] == 255)
+    #expect(pixels[7] == 0)
   }
 
 }

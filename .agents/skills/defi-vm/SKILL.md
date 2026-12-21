@@ -39,12 +39,11 @@ runs as background tasks; a `nohup … &` dies with its tool call.
   when done.
 - Run GUI work in the user session: `sudo -n launchctl asuser 501 sudo -n -u
   admin CMD`.
-- Grant a staged daemon its own TCC rows in
-  `/Library/Application Support/com.apple.TCC/TCC.db` (client = the
-  `defi-daemon` path, `csreq` NULL), then `pkill tccd`. A bundle launched with
-  `open` also needs the `com.qeude.defi` Screen Recording row at 2. Touch only
-  Defi's rows, scoped by `client`, and put them back afterwards: an unscoped
-  update once denied ssh and `screencapture`.
+- Grant a staged daemon through `com.qeude.defi` rows in
+  `/Library/Application Support/com.apple.TCC/TCC.db` (`client_type` 0,
+  `csreq` NULL), then `pkill tccd`; `defi-daemon` path rows grant nothing.
+  Tools started over ssh need no row. Touch only Defi's rows, by `client`,
+  and restore them: an unscoped update once denied ssh and `screencapture`.
 - Grant Screen Recording for any film or bench: without it the overlay stays
   off and windows jump.
 - Restore the guest's `~/.config/defi/config.toml`; give runs a scratch

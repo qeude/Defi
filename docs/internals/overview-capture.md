@@ -15,13 +15,32 @@ degrade to identifiable cards without errors or repeated prompts;
 
 ## Capture
 
-Pictures come from the WindowServer window capture and fall back to
-ScreenCaptureKit, which lights the menu bar recording indicator. The last valid
-images may stay in a bounded memory-only cache while fresh captures are
-pending. There are explicit pixel-buffer budgets, no persistent capture
-sessions, no disk cache, and no frame history. Persistent per-window streams
-kept the capture badge on captured windows and disrupted ribbon motion, so every
-capture is one-shot.
+Pictures normally come from the window's own WindowServer capture. When its
+content depends on the desktop behind a translucent window, such as Liquid
+Glass, Defi uses the onscreen composite below that window instead and keeps
+that choice on the cached picture. The compositor crop is read from the live
+WindowServer frame before and after capture because Accessibility applies
+position and size separately during a resize; a capture whose window moved is
+discarded and retried. The composite comes from `CGWindowListCreateImage`,
+which newer SDKs mark unavailable, so it is resolved at runtime; without it a
+translucent window keeps its own capture. Its retries never run on the
+navigation actor, where a window that needs its backdrop keeps its previous
+picture. ScreenCaptureKit remains the fallback and lights the menu bar
+recording indicator.
+
+A glass sheet or alert defeats that probe: its window is mostly a transparent
+shadow margin, so it reads as a window with its own alpha and its own capture
+is a flat grey card. A window whose WindowServer parent chain reaches a managed
+window (sheets, and on macOS 27 an alert's host window) rides that window on
+the overlay, as macOS moves it, and its picture is the composite cut to its own
+alpha. The backdrop it carries is its parent, which moves with it. Only a
+capture taken fully on screen replaces that picture.
+
+The last valid images may stay in a bounded memory-only cache while fresh
+captures are pending. There are explicit pixel-buffer budgets, no persistent
+capture sessions, no disk cache, and no frame history. Persistent per-window
+streams kept the capture badge on captured windows and disrupted ribbon motion,
+so every capture is one-shot.
 
 When another app shares a whole display, it shares the Overview and ribbon
 overlay too, so other workspaces' windows can appear in the share.

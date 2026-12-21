@@ -959,17 +959,28 @@ extension MacOSPlatform {
     forceRefresh: Bool = false
   ) -> Set<WindowID> {
     guard !windows.isEmpty, RibbonProxyStore.shared.isAuthorized,
-      let capture = ribbonProxySpawnedWindowCapture else { return [] }
+      spawnedWindowCaptureService.canCapture
+    else { return [] }
     let started = CACurrentMediaTime()
     var captured: Set<WindowID> = []
     // A window missed here grows in and dissolves its own capture on arrival.
     for window in windows where forceRefresh || WindowCaptureStore.shared.picture(window.id) == nil {
       guard CACurrentMediaTime() - started < 0.04 else { break }
-      guard let number = CGWindowID(exactly: window.id.rawValue), let images = capture([number]),
-        images.count == 1, let image = images.first,
+      guard let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }
-      WindowCaptureStore.shared.setPicture(ribbonProxyGrowingPicture(image, scale: scale), for: window)
-      captured.insert(window.id)
+      let result = spawnedWindowCaptureService.capture(number: number, id: window.id,
+        processID: window.processID, fallbackFrame: window.frame)
+      switch result {
+      case .image(let shot):
+        let capturedScale = RibbonProxyStore.shared.screen(containing: shot.frame)?.scale ?? scale
+        WindowCaptureStore.shared.setPicture(
+          windowPicture(shot, scale: capturedScale), for: window)
+        captured.insert(window.id)
+      case .preserved:
+        if WindowCaptureStore.shared.picture(window.id) != nil { captured.insert(window.id) }
+      case .failed:
+        continue
+      }
     }
     ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) force=\(forceRefresh) captured=\(captured.count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
     return captured

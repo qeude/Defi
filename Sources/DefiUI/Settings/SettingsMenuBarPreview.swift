@@ -11,6 +11,9 @@ struct SettingsMenuBarPreview: View {
   @State private var from: MenuBarLayout?
   @State private var progress = 1.0
   @Environment(\.colorSchemeContrast) private var contrast
+  /// A Thursday at 9:41, Apple's demo time, in the viewer's language.
+  private static let sampleTime = DateComponents(calendar: Calendar(identifier: .gregorian),
+    year: 2026, month: 1, day: 8, hour: 9, minute: 41).date ?? .now
 
   var body: some View {
     let menuBar = config.menuBar
@@ -39,7 +42,7 @@ struct SettingsMenuBarPreview: View {
         }
         Image(systemName: "wifi")
         Image(systemName: "battery.75percent")
-        Text(verbatim: "Thu 9:41")
+        Text(Self.sampleTime, format: .dateTime.weekday(.abbreviated).hour(.defaultDigits(amPM: .omitted)).minute())
       }
       .font(.system(size: 13))
       .foregroundStyle(.white)
