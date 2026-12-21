@@ -27,9 +27,12 @@ struct ConfigTests {
   }
 
   @Test
-  func literalKeyNamesAreValidConfiguration() throws {
-    let config = Config(keys: ["ctrl-alt-¥": "toggle-floating", "ctrl-alt-é": "maximize-column"])
+  func literalAndSpaceKeyNamesAreValidConfiguration() throws {
+    let config = Config(keys: [
+      "ctrl-alt-¥": "toggle-floating", "ctrl-alt-é": "maximize-column", "mod-space": "spawn-sh open -a Raycast",
+    ])
     try config.validate()
+    #expect(config.keys["mod-space"] == "spawn-sh open -a Raycast")
     #expect(config.keys["ctrl-alt-¥"] == "toggle-floating")
   }
 

@@ -403,7 +403,7 @@ package func resolveHotKeys(
         added: added, follows: follows, userFirst: written && [0, 1, 3].contains(rank)))
     }
     let physical = acceleratorKeyCodes[name]
-    // Digits, Tab, and navigation keys never follow the layout.
+    // Digits, Tab, Space, and navigation keys never follow the layout.
     if let physical, layout == nil || Int(name) != nil || acceleratorKeyKeepsName(physical) {
       claim(0, modifiers, physical)
       continue

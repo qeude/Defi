@@ -343,6 +343,7 @@ struct KeyboardLayoutLabelTests {
     #expect(label("ctrl-alt-rightbracket", french) == "⌃⌥$")
     #expect(label("ctrl-alt-leftbracket", french) == "⌃⌥^")
     #expect(label("ctrl-alt-1", french) == "⌃⌥1")
+    #expect(label("ctrl-alt-space", french) == "⌃⌥␣")
     #expect(label("ctrl-alt-backslash", try installed("ABC", type: jis)) == "⌃⌥¥")
   }
 
@@ -378,7 +379,8 @@ struct KeyboardLayoutLabelTests {
   func recordedKeysResolveBackToTheKeyPressed(name: String) throws {
     let layout = try installed(name, type: name == "ABC" ? jis : ansi)
     let modifiers: NSEvent.ModifierFlags = [.control, .option]
-    for code in layoutScannedKeyCodes {
+    #expect(recordedAccelerator(keyCode: 49, modifiers: modifiers, layout: layout) == "alt-ctrl-space")
+    for code in layoutScannedKeyCodes + [49] {
       guard let accelerator = recordedAccelerator(keyCode: code, modifiers: modifiers, layout: layout) else {
         // Only a key with no table name may stay unrecorded, e.g. French 93 printing a character that
         // an earlier key already prints.

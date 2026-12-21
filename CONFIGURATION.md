@@ -577,8 +577,12 @@ The key is one of these names, or any other single character, such as
 | Letters | `a` to `z` |
 | Digits | `0` to `9` |
 | Arrows | `left`, `right`, `up`, `down` |
-| Navigation | `return`, `tab`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
+| Navigation | `return`, `tab`, `space`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
+
+macOS uses `cmd-space` for Spotlight and, with several input sources,
+`ctrl-space` and `ctrl-alt-space` to switch between them. Turn the macOS shortcut
+off in System Settings > Keyboard > Keyboard Shortcuts before you bind one of these.
 
 ### Keyboard layouts
 
@@ -586,7 +590,7 @@ Shortcuts follow your keyboard layout and update when it changes:
 
 | Key | Where it lands |
 | --- | --- |
-| Digits, arrows, Tab, and navigation keys | Always the same physical key. `ctrl-alt-1` stays on the number row on AZERTY. |
+| Digits, arrows, Tab, Space, and navigation keys | Always the same physical key. `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key printing that letter, such as `ctrl-alt-f` on Dvorak. A layout without the letter keeps the US position. |
 | Punctuation | The key printing the character, adding Shift or Option when it needs them: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
 | Other characters | The key printing the character. If the layout lacks it, only that shortcut is inactive. |
