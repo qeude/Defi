@@ -129,7 +129,7 @@ enum Help {
     case .column: "Columns"
     case .window: "Windows"
     case .workspace: "Workspaces"
-    case .monitor: "Monitors"
+    case .monitor: "Displays"
     case .size: "Size"
     case .floating: "Floating"
     case .other: "Other"

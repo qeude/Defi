@@ -85,8 +85,8 @@ directory, but only entries whose git state is clean (no uncommitted changes, no
 unpushed commits).
 
 Use the clone to map log lines, status fields and trace events to real code.
-`AGENTS.md` and `CONFIGURATION.md` in it describe the intended behavior. Diagnosis
-grounded in source beats guessing.
+`AGENTS.md`, `CONFIGURATION.md`, and `docs/internals/exact-behavior.md` in it describe
+the intended behavior. Diagnosis grounded in source beats guessing.
 
 ## 5. Investigate
 

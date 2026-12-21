@@ -29,10 +29,11 @@ struct SettingsSearchViewTests {
   // real-time: SwiftUI updates the hosted view on the main run loop, which async tests must turn.
   private func turnMainRunLoop() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 
-  private func converge(_ condition: () -> Bool, timeout: TimeInterval = 2) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    // real-time: SwiftUI updates the hosted view on the main run loop and MainActor tasks
-    while !condition(), Date() < deadline {
+  // Counts turns, not seconds: under load, other MainActor tests can fill any wall-clock deadline
+  // before the hosted view gets a single turn.
+  private func converge(_ condition: () -> Bool, turns: Int = 200) async -> Bool {
+    for _ in 0..<turns where !condition() {
+      // real-time: SwiftUI updates the hosted view on the main run loop and MainActor tasks
       try? await Task.sleep(for: .milliseconds(10))
       turnMainRunLoop()
     }
@@ -125,7 +126,7 @@ struct SettingsSearchViewTests {
     for (offset, character) in "cen".enumerated() {
       let editor = try #require(search.currentEditor() as? NSTextView, "Focus left the field before character \(offset + 1)")
       editor.insertText(String(character), replacementRange: NSRange(location: offset, length: 0))
-      _ = await converge({ false }, timeout: 0.05)
+      _ = await converge({ false }, turns: 3)
     }
     #expect(search.stringValue == "cen")
     #expect(search.currentEditor() != nil, "The results appearing must not take focus from the search field")

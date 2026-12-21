@@ -1,6 +1,8 @@
-# Defi landing page
+# getdefi.app
 
-One page: a hero over Defi's interactive desk, feature tabs that drive it, a
+The landing page and, under `/docs/`, the documentation.
+
+The landing is one page: a hero over Defi's interactive desk, feature tabs that drive it, a
 bento grid of features, the FAQ and a closing install action.
 
 ```sh
@@ -17,7 +19,8 @@ npm run preview
 ```
 
 The build creates `site/dist/` with relative asset URLs, suitable for a static
-host or repository subpath. Pushes to `main` that touch `site/` are published to
+host or repository subpath. Pushes to `main` that touch `site/` or a file the
+documentation reads are published to
 GitHub Pages by `.github/workflows/site.yml`.
 
 - `index.html` holds the whole page as plain HTML, so it paints before any
@@ -59,6 +62,31 @@ GitHub Pages by `.github/workflows/site.yml`.
   Sizes inside the preview use container units. The page's motion uses one
   spring curve, `--x-bounce`.
 - `icons/` holds the app icons the desk and the cards draw.
+
+## Documentation
+
+- `docs/pages/` holds one short Markdown file per page. A line such as
+  `<!-- CONFIGURATION.md#pinned-columns -->` pulls in that section, so options
+  and commands are described once, in `CONFIGURATION.md`. `README.md` and
+  `contrib/` work the same way. `options-last "Title"` after the section name moves its
+  example and options under a heading of their own, below the prose.
+- `<!-- desk: KeyO KeyO -->` places the landing's interactive desk and loops those
+  keys on it; `<!-- desk: setup | loop -->` plays the first keys once, unseen. A
+  loop should end where it starts. `Hold` holds the modifier for the cheatsheet. `{mod-left}` draws a shortcut as keycaps.
+- `<!-- cards -->` turns the list of links below it into cards,
+  `<!-- search: words, other words -->` adds what readers call the heading above it, and
+  `<!-- figure: name -->` draws one of `FIGURES`. `<!-- live -->` marks a paragraph about the
+  demos, left out where they do not show, and `<!-- names -->` lists the page's commands. A page that runs `defi` commands gets a
+  line on adding it to the terminal.
+- `docs/build.js` is the Vite plugin that renders the pages, the search index, a
+  Markdown copy of each page and `sitemap.xml`. The page order is `NAV`, at its
+  top. The build fails when a section of `CONFIGURATION.md` is on no page, or a
+  link leads nowhere, so a new section needs a place in `docs/pages/`.
+- `docs/page.html` is the template, `docs/docs.js` and `docs/docs.css` the search,
+  outline, copy buttons and styles, on top of `style.css`. `SAME`, in `docs.js`, lists the
+  words search treats as equal.
+- `public/404.html` answers wrong addresses, and sends its search to `/docs/?q=`. It is
+  served from any depth, so its links are absolute.
 
 Under reduced motion, or when `navigator.webdriver` is set, the headline shows
 at once, the desk launches without its intro, the tabs do not advance and the
