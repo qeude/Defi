@@ -19,7 +19,7 @@ enum Help {
       help <command>      describe one command
       version             CLI and daemon versions
       doctor              check permissions, versions, config, and conflicts
-      config              path, check, get, set, unset, or edit config.toml
+      config              read and change config.toml, workspaces included
       completions         print a zsh, bash, or fish completion script
       service             enable|disable|start|stop|restart|status
       triage              investigate a problem with an agent
@@ -158,7 +158,7 @@ enum Completions {
         \(cases)
             help) compadd -- \(names.joined(separator: " ")) ;;
             completions) compadd -- zsh bash fish ;;
-            config) compadd -- path check get set unset edit ;;
+            config) compadd -- path check get set unset edit workspace ;;
             service) compadd -- enable disable start stop restart status ;;
           esac
         }
@@ -176,7 +176,7 @@ enum Completions {
         \(cases)
             help) words="\(names.joined(separator: " "))" ;;
             completions) words="zsh bash fish" ;;
-            config) words="path check get set unset edit" ;;
+            config) words="path check get set unset edit workspace" ;;
             service) words="enable disable start stop restart status" ;;
             esac
           fi
@@ -197,7 +197,7 @@ enum Completions {
         lines.append("complete -c defi -n '__fish_seen_subcommand_from \(name)' -a '\(keywords.joined(separator: " "))'")
       }
       lines.append("complete -c defi -n '__fish_seen_subcommand_from completions' -a 'zsh bash fish'")
-      lines.append("complete -c defi -n '__fish_seen_subcommand_from config' -a 'path check get set unset edit'")
+      lines.append("complete -c defi -n '__fish_seen_subcommand_from config' -a 'path check get set unset edit workspace'")
       return lines.joined(separator: "\n")
     default:
       throw CLIFailure.usage("expected completions zsh|bash|fish")

@@ -210,7 +210,10 @@ struct Options {
         wait = true
         remaining.removeAll { $0 == "--wait" }
       }
-      if remaining.dropFirst().contains("--json") { json = true }
+      if remaining.dropFirst().contains("--json") {
+        json = true
+        if verbSpec(named: name)?.acceptsJSON != true { remaining.removeAll { $0 == "--json" } }
+      }
     }
     if showHelp { remaining = ["help"] + remaining }
 

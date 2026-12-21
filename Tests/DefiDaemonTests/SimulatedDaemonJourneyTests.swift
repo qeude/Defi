@@ -422,6 +422,99 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `JSON listings report geometry, columns, and the scroll offset`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.4\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let left = desktop.openWindow(), right = desktop.openWindow()
+      try desktop.run("set-column-width 60%")
+
+      let windows = try JSONDecoder().decode(
+        WindowListSnapshot.self, from: Data(try desktop.run("list-windows --json").utf8))
+      let entry = try #require(windows.windows.first { $0.id == right.rawValue })
+      #expect(entry.frame == desktop.frame(of: right))
+      #expect(entry.visible == true)
+
+      let state = try JSONDecoder().decode(
+        WorkspaceStateSnapshot.self, from: Data(try desktop.run("list-workspaces --json").utf8))
+      let monitor = try #require(state.monitors.first)
+      #expect(monitor.frame == desktop.monitors[0].frame && monitor.name == desktop.monitors[0].name)
+      #expect(monitor.visibleFrame != nil)
+      let workspace = try #require(monitor.workspaces.first { $0.id == "a" })
+      #expect(workspace.columns.map(\.windows) == [[left.rawValue], [right.rawValue]])
+      #expect(workspace.columns.map(\.widthFraction) == [0.4, 0.6])
+      #expect(workspace.scrollOffset != nil)
+
+      try desktop.run("workspace b")
+      let parked = try JSONDecoder().decode(
+        WindowListSnapshot.self, from: Data(try desktop.run("list-windows --json").utf8))
+      #expect(parked.windows.first { $0.id == left.rawValue }?.visible == false)
+    }
+  }
+
+  @Test @NavigationActor
+  func `on-window edits another window and keeps the selection`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let first = desktop.openWindow(), second = desktop.openWindow(), third = desktop.openWindow()
+      try desktop.run("focus-window-id \(first.rawValue)")
+
+      try desktop.run("on-window \(third.rawValue) set-column-width 50%")
+      #expect(desktop.selectedWindowID() == first)
+      #expect(desktop.daemon.state.monitors[0].workspaces.first { $0.id.rawValue == "a" }?.columns.last?.width == .fraction(0.5))
+      #expect(desktop.frame(of: third)?.width ?? 0 > desktop.frame(of: second)?.width ?? 0)
+
+      try desktop.run("on-window \(second.rawValue) join-window left")
+      #expect(desktop.columns(of: "a") == [[first, second], [third]])
+      #expect(desktop.selectedWindowID() == first)
+
+      #expect(desktop.send("on-window \(third.rawValue) focus-column left").code == "unsupported")
+      #expect(desktop.send("on-window 999999 set-column-width 50%").code == "not-found")
+      #expect(desktop.send("on-window \(third.rawValue) spawn-sh echo").ok == false)
+    }
+  }
+
+  @Test @NavigationActor
+  func `place-window puts a window at an exact column, row, or new workspace`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let first = desktop.openWindow(), second = desktop.openWindow(), third = desktop.openWindow()
+
+      try desktop.run("place-window \(third.rawValue) column a 1")
+      #expect(desktop.columns(of: "a") == [[third], [first], [second]])
+      #expect(desktop.selectedWindowID() == third)
+
+      try desktop.run("place-window \(second.rawValue) stack a 1 2")
+      #expect(desktop.columns(of: "a") == [[third, second], [first]])
+
+      try desktop.run("place-window focused column b 1")
+      #expect(desktop.columns(of: "b") == [[second]])
+      #expect(desktop.activeWorkspaceID() == "b")
+
+      try desktop.run("place-window \(first.rawValue) new-workspace 1 1")
+      let monitor = desktop.daemon.state.monitors[0]
+      #expect(monitor.workspaces.first?.columns.flatMap(\.windows) == [first])
+      #expect(monitor.activeWorkspace == monitor.workspaces.first?.id)
+
+      #expect(desktop.send("place-window \(third.rawValue) column nowhere 1").code == "not-found")
+      #expect(desktop.send("place-window \(third.rawValue) stack a 9 1").code == "refused")
+      #expect(desktop.send("place-window \(third.rawValue) floating a 10 10 400 300").code == "refused")
+    }
+  }
+
+  @Test @NavigationActor
+  func `status --json and version report a stable shape`() async throws {
+    try await withDesktop { desktop in
+      _ = desktop.openWindow()
+      let status = try JSONSerialization.jsonObject(with: Data(try desktop.run("status --json").utf8)) as? [String: Any]
+      #expect(status?["windows"] as? Int == 1)
+      #expect(status?["pending"] is [String])
+      #expect((status?["metrics"] as? [String: String])?["hotkeys"] != nil)
+      let version = try JSONDecoder().decode(VersionInfo.self, from: Data(try desktop.run("version").utf8))
+      #expect(version.protocolVersion == ipcProtocolVersion)
+    }
+  }
+
   // MARK: Deterministic anti-glitch regressions
 
   @Test @NavigationActor

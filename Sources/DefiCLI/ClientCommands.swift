@@ -154,7 +154,10 @@ enum Doctor {
 }
 
 enum ConfigCommand {
-  static let usage = "expected config [--file <path>] path|check|get <key>|set <key> <value>|unset <key>|edit"
+  static let usage =
+    "expected config [--file <path>] path|check|get <key>|set <key> <value>|unset <key>|edit|workspace add|rename|remove"
+  static let workspaceUsage =
+    "expected config workspace add <name>|rename <old> <new>|remove <name> [--clear-rules]"
 
   static func run(_ arguments: [String], json: Bool) throws {
     var arguments = arguments
@@ -174,8 +177,8 @@ enum ConfigCommand {
       Output.success("\(target.path) is valid", json: json)
     case "get":
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
-      let (table, key) = split(arguments[1])
-      guard let value = document(at: url).value(table: table, key: key) else {
+      let path = try split(arguments[1])
+      guard let value = document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) else {
         throw CLIFailure(code: "not-found", message: "\(arguments[1]) is not set in \(url.path); the default applies")
       }
       Output.success(value, json: json)
@@ -187,6 +190,8 @@ enum ConfigCommand {
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
       try write(url, key: arguments[1], value: nil)
       Output.success("unset \(arguments[1])", json: json)
+    case "workspace":
+      Output.success(try workspace(url, Array(arguments.dropFirst())), json: json)
     case "edit":
       guard arguments.count == 1 else { throw CLIFailure.usage(usage) }
       try edit(url)
@@ -205,10 +210,48 @@ enum ConfigCommand {
     }
   }
 
+  struct KeyPath: Equatable {
+    var table: String
+    var key: String
+    /// Which `[[rules]]` entry, 0-based; 0 for an ordinary table.
+    var occurrence = 0
+  }
+
   /// `layout.gaps` names key `gaps` in table `layout`; a key without a dot is top-level.
-  static func split(_ path: String) -> (table: String, key: String) {
-    guard let dot = path.lastIndex(of: ".") else { return ("", path) }
-    return (String(path[..<dot]), String(path[path.index(after: dot)...]))
+  /// A quoted part keeps its dots, and `rules.2.app_id` names a key of the second rule.
+  static func split(_ path: String) throws -> KeyPath {
+    var parts: [String] = []
+    var current = ""
+    var quote: Character?
+    for character in path {
+      if let open = quote {
+        if character == open { quote = nil }
+        current.append(character)
+      } else if character == "." {
+        parts.append(current)
+        current = ""
+      } else {
+        if character == "\"" || character == "'" { quote = character }
+        current.append(character)
+      }
+    }
+    parts.append(current)
+    guard quote == nil, !parts.contains(where: \.isEmpty) else {
+      throw CLIFailure(code: "invalid-argument", message: "'\(path)' is not a key such as layout.gaps")
+    }
+    if parts.first == "rules" {
+      guard parts.count <= 3, parts.count >= 2, let index = Int(parts[1]), index >= 1 else {
+        throw CLIFailure(code: "invalid-argument", message: "rules keys look like rules.<n>.<key>, n from 1")
+      }
+      return KeyPath(table: "rules", key: parts.count == 3 ? unquoted(parts[2]) : "", occurrence: index - 1)
+    }
+    let key = unquoted(parts.removeLast())
+    return KeyPath(table: parts.joined(separator: "."), key: key)
+  }
+
+  private static func unquoted(_ part: String) -> String {
+    guard part.count >= 2, let first = part.first, first == part.last, first == "\"" || first == "'" else { return part }
+    return String(part.dropFirst().dropLast())
   }
 
   /// Keeps TOML values as written and quotes a bare word, so `set mod ctrl+alt` works.
@@ -229,22 +272,98 @@ enum ConfigCommand {
 
   /// Writes only a file Defi accepts; on any error the file is left as it was.
   static func write(_ url: URL, key: String, value: String?) throws {
+    let path = try split(key)
+    try commit(url, describing: key) { document, _ in
+      let rules = document.arrayTableCount("rules")
+      switch (path.table, path.key, value) {
+      case ("rules", "", .some):
+        throw CLIFailure(code: "invalid-argument", message: "set a key of the rule, such as rules.\(path.occurrence + 1).app_id")
+      case ("rules", "", nil):
+        guard path.occurrence < rules else { throw ruleNotFound(path, rules) }
+        document.removeArrayTable("rules", occurrence: path.occurrence)
+      case ("rules", _, .some(let value)) where path.occurrence == rules:
+        document.appendArrayTable("rules", values: [(path.key, value)])
+      case ("rules", _, _) where path.occurrence > rules || (value == nil && path.occurrence == rules):
+        throw ruleNotFound(path, rules)
+      default:
+        document.set(table: path.table, key: path.key, value: value, occurrence: path.occurrence)
+      }
+    }
+  }
+
+  /// Adds, renames, or removes a named workspace with everything that refers to it, as Settings does.
+  @discardableResult
+  static func workspace(_ url: URL, _ arguments: [String]) throws -> String {
+    try commit(url, describing: "workspaces") { document, decoded in
+      // The cascade reads the current config, so it cannot start from a file Defi rejects.
+      guard case .success(let config) = decoded else {
+        throw CLIFailure(code: "invalid-config", message: "\(url.path) is invalid; fix it first", remedy: "defi config check")
+      }
+      do {
+        let names = arguments.dropFirst()
+        switch (arguments.first, names.count) {
+        case ("add", 1):
+          return "added workspace \(try document.addWorkspace(names[1], in: config))"
+        case ("rename", 2):
+          return "renamed workspace \(names[1]) to \(try document.renameWorkspace(names[1], to: names[2], in: config))"
+        case ("remove", 1...2) where names.count == 1 || names.last == "--clear-rules":
+          try document.removeWorkspace(names[1], in: config, clearingRules: names.count == 2)
+          return "removed workspace \(names[1])"
+        default:
+          throw CLIFailure.usage(workspaceUsage)
+        }
+      } catch let error as WorkspaceEditError {
+        throw failure(error, url: url)
+      }
+    }
+  }
+
+  private static func failure(_ error: WorkspaceEditError, url: URL) -> CLIFailure {
+    switch error {
+    case .unknown(let name):
+      CLIFailure(code: "not-found", message: "\(url.path) names no workspace '\(name)'", remedy: "defi config get workspaces.names")
+    case .exists(let name):
+      CLIFailure(code: "refused", message: "a workspace named '\(name)' already exists")
+    case .invalid(let name):
+      CLIFailure(code: "invalid-argument",
+        message: "'\(name)' cannot name a workspace: use one word without spaces or Defi's reserved prefix")
+    case .referencedByRules(let rules):
+      CLIFailure(code: "refused",
+        message: "rules \(rules.map { String($0 + 1) }.joined(separator: ", ")) assign this workspace",
+        remedy: "add --clear-rules to remove those assignments")
+    case .referencedByShortcuts(let accelerators):
+      CLIFailure(code: "refused", message: "shortcuts \(accelerators.joined(separator: ", ")) refer to this workspace",
+        remedy: "change them with defi config set keys.<accelerator> <command>")
+    }
+  }
+
+  /// Applies `edit` to the file and writes the result only if Defi accepts it.
+  @discardableResult
+  private static func commit<Value>(
+    _ url: URL, describing subject: String,
+    _ edit: (inout LosslessTOMLDocument, Result<Config, any Error>) throws -> Value
+  ) throws -> Value {
     let original = try? Data(contentsOf: url)
-    guard original.map({ String(data: $0, encoding: .utf8) != nil }) ?? true else {
+    guard let source = original.map({ String(data: $0, encoding: .utf8) }) ?? "" else {
       throw CLIFailure(code: "invalid-config", message: "\(url.path) is not UTF-8; it was left unchanged")
     }
-    var document = document(at: url)
-    let (table, name) = split(key)
-    document.set(table: table, key: name, value: value)
+    let config = Result { try original.map(Config.decode) ?? Config() }
+    var document = LosslessTOMLDocument(source)
+    let result = try edit(&document, config)
     let updated = Data(document.render().utf8)
     do {
       _ = try Config.decode(updated)
     } catch {
-      throw CLIFailure(code: "invalid-config", message: "\(key): \(error); \(url.path) was left unchanged")
+      throw CLIFailure(code: "invalid-config", message: "\(subject): \(error); \(url.path) was left unchanged")
     }
-    guard updated != original else { return }
+    guard updated != original else { return result }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try updated.write(to: url, options: .atomic)
+    return result
+  }
+
+  private static func ruleNotFound(_ path: KeyPath, _ count: Int) -> CLIFailure {
+    CLIFailure(code: "not-found", message: "there is no rule \(path.occurrence + 1); the file has \(count), and rules.\(count + 1) adds one")
   }
 
   private static func edit(_ url: URL) throws {

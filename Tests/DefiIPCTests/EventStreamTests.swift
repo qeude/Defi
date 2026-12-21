@@ -177,16 +177,16 @@ struct EventStreamTests {
   }
 
   @Test
-  func `Diff reports overview open and close as workspace changes`() {
+  func `Diff reports overview open and close as workspace changes and their own events`() {
     let closed = makeState()
     let opened = makeState(overviewOpen: true)
 
     let opening = streamEvents(from: closed, to: opened)
-    #expect(opening.map(\.event) == ["workspaces-changed"])
+    #expect(opening.map(\.event) == ["workspaces-changed", "overview-opened"])
     #expect(opening.first?.workspaces?.overviewOpen == true)
 
     let closing = streamEvents(from: opened, to: closed)
-    #expect(closing.map(\.event) == ["workspaces-changed"])
+    #expect(closing.map(\.event) == ["workspaces-changed", "overview-closed"])
     #expect(closing.first?.workspaces?.overviewOpen == false)
   }
 

@@ -68,8 +68,8 @@ package struct LosslessTOMLDocument {
   }
 
   /// The value's source text as the file spells it, without a trailing comment.
-  package func value(table: String, key: String) -> String? {
-    let (start, end) = range(of: table)
+  package func value(table: String, key: String, occurrence: Int = 0) -> String? {
+    let (start, end) = range(of: table, occurrence: occurrence)
     let sectionStart: Int
     if table.isEmpty {
       sectionStart = 0
@@ -110,6 +110,8 @@ package struct LosslessTOMLDocument {
     guard let start else { return }
     lines.removeSubrange(leadingCommentStart(before: start)..<(end ?? lines.endIndex))
   }
+
+  package func arrayTableCount(_ table: String) -> Int { ranges(of: table).count }
 
   package mutating func removeArrayTable(_ table: String, occurrence: Int) {
     let sections = ranges(of: table)

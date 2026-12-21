@@ -281,8 +281,12 @@ extension Daemon {
       updateMenuBar()
       scheduleTick()
       return .success()
+    } catch OverviewRuntimeError.invalidDropTarget {
+      return .failure("\(rawCommand) does not apply to this window", code: "refused")
+    } catch let error as OverviewRuntimeError {
+      return .failure(placementMessage(error), code: "refused")
     } catch {
-      return .failure(String(describing: error), code: "refused")
+      return .failure("\(rawCommand) changed nothing: \(error)", code: "refused")
     }
   }
 
