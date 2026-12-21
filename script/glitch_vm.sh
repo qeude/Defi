@@ -63,6 +63,7 @@ fi
 [[ "${DEFI_VM_RUNNING:-0}" == 1 ]] || vm_start
 G=/Users/admin/defi-glitch
 TCC='/Library/Application Support/com.apple.TCC/TCC.db'
+APPROVALS='/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'
 INSTALLED=/Users/admin/Applications/Defi.app/Contents/MacOS/defi-daemon
 
 cleanup() {
@@ -71,7 +72,8 @@ cleanup() {
   vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"delete from access where client like '$G/%';\"; sudo -n pkill tccd; true" || true
   # Put the installed app's rows back as they were before the run, absent ones included.
   vm "if [ -f ~/.glitch-tcc.orig ]; then sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"delete from access where client='com.qeude.defi';\" \".read \$HOME/.glitch-tcc.orig\" && rm -f ~/.glitch-tcc.orig; sudo -n pkill tccd; fi; true" || true
-  vm "[ ! -f ~/.glitch-approvals.orig ] || mv ~/.glitch-approvals.orig '/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'" || true
+  vm "if [ -f ~/.glitch-approvals.orig ]; then mv ~/.glitch-approvals.orig '$APPROVALS'; elif [ -f ~/.glitch-approvals-created ]; then rm -f '$APPROVALS'; fi; rm -f ~/.glitch-approvals-created; true" || true
+  vm "[ ! -f ~/.glitch-onboarding.orig ] || { v=\$(cat ~/.glitch-onboarding.orig); if [ -z \"\$v\" ]; then defaults delete com.qeude.defi hasCompletedOnboarding; else defaults write com.qeude.defi hasCompletedOnboarding -bool \$v; fi; rm -f ~/.glitch-onboarding.orig; }; true" || true
   # Only a config the bench created is removed; any other stays as found.
   vm "if [ -f ~/.glitch-config.orig ]; then mv ~/.glitch-config.orig ~/.config/defi/config.toml; elif [ -f ~/.glitch-config-created ]; then rm -f ~/.config/defi/config.toml; fi; rm -f ~/.glitch-config-created; rm -rf $G; sync" || true
   # The guest's installed daemon runs again if it ran before the bench.
@@ -84,6 +86,8 @@ vm "[ -f ~/.glitch-daemon-was-running ] || ! pgrep -x defi-daemon >/dev/null || 
 # A config without its backup is never overwritten: cleanup would then delete it.
 printf '[layout]\ndefault_column_width = %s\n\n[menu_bar]\nenabled = false\n%b' "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" |
   vm "[ -f ~/.glitch-config.orig ] || [ -f ~/.glitch-config-created ] || [ ! -f ~/.config/defi/config.toml ] || { echo 'config.toml has no backup' >&2; exit 1; }; [ -f ~/.config/defi/config.toml ] || touch ~/.glitch-config-created; cat > ~/.config/defi/config.toml"
+# A daemon that shows first-launch onboarding leaves windows untiled; an empty backup means the key was unset.
+vm "[ -f ~/.glitch-onboarding.orig ] || defaults read com.qeude.defi hasCompletedOnboarding > ~/.glitch-onboarding.orig 2>/dev/null || true; defaults write com.qeude.defi hasCompletedOnboarding -bool true"
 for tool in .build/glitch/PerformanceFixture .build/glitch/GlitchCamera script/tools/.build/release/defi-dev; do
   vm "cat > $G/tools/${tool##*/} && chmod +x $G/tools/${tool##*/}" < "$tool"
 done
@@ -114,8 +118,7 @@ for entry in "${BUNDLES[@]}"; do
   grant_targets "$G/$label/Defi.app/Contents/MacOS/defi-daemon"
 done
 # macOS's monthly "bypass the private window picker" alert would cover the windows the camera reads.
-APPROVALS='/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'
-vm "[ -f ~/.glitch-approvals.orig ] || [ ! -f '$APPROVALS' ] || cp '$APPROVALS' ~/.glitch-approvals.orig; $G/tools/defi-dev glitch-bench approve-capture '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
+vm "[ -f ~/.glitch-approvals.orig ] || [ -f ~/.glitch-approvals-created ] || if [ -f '$APPROVALS' ]; then cp '$APPROVALS' ~/.glitch-approvals.orig; else touch ~/.glitch-approvals-created; fi; $G/tools/defi-dev glitch-bench approve-capture '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
 # A staged daemon started as a service is known by its bundle id, which the image may not have granted yet.
 CAPTURE=2; [[ "${DEFI_GLITCH_NO_CAPTURE:-0}" != 1 ]] || CAPTURE=0
 # Saved once, so a killed run keeps the first copy; cleanup restores it.
