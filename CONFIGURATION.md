@@ -477,7 +477,7 @@ mod = "ctrl+alt+cmd"
 | Control | `ctrl`, `control` |
 | Shift | `shift` |
 
-Names and order are case-insensitive. Settings › Input › Mod key sets the same
+Names and order are case-insensitive. Settings › Keyboard › Mod key sets the same
 value.
 
 The built-in shortcuts form three layers: `mod` focuses, `mod-cmd` moves the
@@ -520,7 +520,7 @@ toggle it again, press Escape, click, or run any Defi shortcut. After a
 shortcut, release the modifiers before holding them again. Reloading the
 configuration and display or session changes also close it.
 
-Settings › Input › Modifiers controls whether the `mod` combination shows as
+Settings › Keyboard › Modifier key controls whether the `mod` combination shows as
 `✧` in Settings and the cheatsheet. It does not change any shortcut. The
 cheatsheet fade follows `[animation].enabled` and Reduce Motion.
 
@@ -1050,7 +1050,7 @@ sits to the edge, until it reaches the strip's end or the pointer moves away.
 macOS tiling uses the same places: it fills the screen with a window released in
 the menu bar, and tiles one released against a side edge, before Defi moves it to
 the drop. Turn off its edge tiling in System Settings › Desktop & Dock to avoid
-that jump. Settings › Input › Pointer says when it is on, and Defi explains it
+that jump. Settings › Mouse & Trackpad says when it is on, and Defi explains it
 once after the first drop it affects.
 
 ## `[animation]`
