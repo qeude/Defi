@@ -2417,6 +2417,16 @@
         }
       }
     },
+    "Full Changelog" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整更新日志"
+          }
+        }
+      }
+    },
     "Full Screen" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6801,6 +6811,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "欢迎使用 Defi"
+          }
+        }
+      }
+    },
+    "What's New in Defi %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Defi %@ 新功能"
           }
         }
       }
