@@ -524,9 +524,10 @@ extension MacOSPlatform {
     borderConfig = config
     borderStyle = WindowBorderStyle(config: config,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    let style = borderStyle, shownSelection = borderSelectedWindowID
+    let style = borderStyle, shownSelection = borderSelectedWindowID, otherSelections = borderOtherMonitorSelections
     NavigationActor.enqueue {
       RibbonProxyPresenter.borderStyle = style
+      RibbonProxyPresenter.otherMonitorSelections = otherSelections
       RibbonProxyPresenter.setDimFocus(shownSelection)
     }
     watchBorderAccessibility()
@@ -567,7 +568,10 @@ extension MacOSPlatform {
       selectedWindowID,
       displayedFrame: selectedFrame,
       plannedFrame: plannedFrame,
-      previousActiveIsHidden: previousActiveIsHidden
+      previousActiveIsHidden: previousActiveIsHidden,
+      previousActiveStaysLit: selectionLeavesMonitor(
+        from: borderFrames.first { $0.windowID == previousActiveWindowID }?.frame, to: plannedFrame,
+        monitorFrames: lastMonitorFrames)
     )
     if keptVisible, let selectedWindowID,
       windowBorderStacking.targetWindowID == previousActiveWindowID
@@ -712,6 +716,7 @@ extension MacOSPlatform {
       hiddenWindowIDs: borderHiddenWindowIDs,
       monitorFrames: lastMonitorFrames,
       floatingWindowIDs: borderFloatingWindowIDs,
+      otherMonitorSelections: borderOtherMonitorSelections,
       style: drawnBorderStyle
     )
     let planWindowIDs = Set(plan.tracked.map(\.windowID))

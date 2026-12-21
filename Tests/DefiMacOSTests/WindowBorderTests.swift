@@ -132,6 +132,23 @@ struct WindowBorderTests {
     #expect(floating.active?.windowID.rawValue == 4)
     #expect(floating.dimmed.map(\.windowID.rawValue) == [1, 2])
     #expect(floating.inactive.map(\.windowID.rawValue) == [1, 2])
+
+    // Another monitor's selection stays lit, still ringed inactive.
+    let otherMonitor = planWindowBorders(frames: frames, selectedWindowID: WindowID(rawValue: 2),
+      hiddenWindowIDs: [], monitorFrames: [monitor], otherMonitorSelections: [WindowID(rawValue: 3)],
+      style: floating.style)
+    #expect(otherMonitor.dimmed.map(\.windowID.rawValue) == [1, 4])
+    #expect(otherMonitor.inactive.map(\.windowID.rawValue) == [1, 3, 4])
+  }
+
+  @Test
+  func selectionLeavesMonitorOnlyAcrossDisplays() {
+    let left = Rect(x: 0, y: 0, width: 1000, height: 800), right = Rect(x: 1000, y: 0, width: 1000, height: 800)
+    let a = Rect(x: 10, y: 10, width: 400, height: 700), b = Rect(x: 500, y: 10, width: 400, height: 700)
+    let c = Rect(x: 1100, y: 10, width: 400, height: 700)
+    #expect(!selectionLeavesMonitor(from: a, to: b, monitorFrames: [left, right]))
+    #expect(selectionLeavesMonitor(from: a, to: c, monitorFrames: [left, right]))
+    #expect(!selectionLeavesMonitor(from: a, to: nil, monitorFrames: [left, right]))
   }
 
   @Test

@@ -196,6 +196,10 @@ final class RibbonProxyPresenter {
   static var dimFocusChangedAt: CFTimeInterval = 0
   /// Floating windows, which no native dim covers, so their cards stay lit too.
   static var floatingWindowIDs: Set<WindowID> = []
+  /// Each other monitor's selection, which the native dim leaves lit.
+  static var otherMonitorSelections: Set<WindowID> = []
+  /// Windows no native dim covers besides the focused one.
+  static var undimmedWindowIDs: Set<WindowID> { floatingWindowIDs.union(otherMonitorSelections) }
   static var tabIndicators: [WindowID: TabIndicator] = [:]
   static var tabIndicatorColors: TabIndicatorColors?
   /// Each tab's process, whose icon the rail draws; the icons are cached before it is set.
@@ -560,7 +564,7 @@ final class RibbonProxyPresenter {
       }
       // The dim on screen as the motion takes over: the card's own, or the desktop's.
       var dimFrom = ribbonCardDimStart(
-        lit: window.id == previousSelectedID || Self.floatingWindowIDs.contains(window.id),
+        lit: window.id == previousSelectedID || Self.undimmedWindowIDs.contains(window.id),
         onScreen: ribbonProxyShows(from, in: layers.root.bounds),
         inactiveDim: borderStyle?.inactiveDim ?? 0)
       if presenting, !layer.isHidden, let dim = layer.sublayers?.first(where: { $0.name == "dim" }) {
@@ -1194,7 +1198,7 @@ final class RibbonProxyPresenter {
       }
       let nativeBordersShown = Self.nativeBordersShown
       let dimmed = (borderStyle?.inactiveDim ?? 0) > 0
-        ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.floatingWindowIDs) : []
+        ? remainingIDs.subtracting([Self.dimFocus.current].compactMap { $0 }).subtracting(Self.undimmedWindowIDs) : []
       Task {
         if ringID != nil || !dimmed.isEmpty, let nativeBordersShown {
           // shortcut: a slow app's focus beyond 300 ms still leaves a short gap.
@@ -1226,7 +1230,7 @@ final class RibbonProxyPresenter {
         for (id, layer) in self.windowLayers {
           guard let dim = layer.sublayers?.first(where: { $0.name == "dim" }) else { continue }
           let shown = (dim.presentation() ?? dim).opacity
-          let target = id == focused || Self.floatingWindowIDs.contains(id) ? 0 : inactiveDim
+          let target = id == focused || Self.undimmedWindowIDs.contains(id) ? 0 : inactiveDim
           dim.removeAllAnimations()
           dim.opacity = target
           // Glides with the dissolve: a snap right before it showed as a flash.
@@ -1956,7 +1960,7 @@ final class RibbonProxyPresenter {
         // Starts as the desktop shows the window, then darkens like the native dim: the card
         // leaving focus stays lit while the next one slides in. One leaving the screen keeps
         // its look, as a Space does: darkening it on its way out left a frame with no lit window.
-        let target = leaves ? dimFrom : selected || Self.floatingWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
+        let target = leaves ? dimFrom : selected || Self.undimmedWindowIDs.contains(window.id) ? 0 : borderStyle?.inactiveDim ?? 0
         dim.opacity = target
         if target > dimFrom {
           let fade = CABasicAnimation(keyPath: "opacity")
