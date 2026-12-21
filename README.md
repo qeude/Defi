@@ -144,7 +144,7 @@ See [all built-in shortcuts](CONFIGURATION.md#built-in-defaults).
 > [!TIP]
 > Prefer one key? Remap Caps Lock to a Hyper key (⌃⌥⌘), then set
 > [`mod`](CONFIGURATION.md#mod) to `"ctrl+alt+cmd"` in your config or in
-> Settings › Input › Mod key.
+> Settings › Keyboard › Mod key.
 > Hyper already holds Command, so moving takes `mod-shift` instead of `mod-cmd`,
 > and the monitor shortcuts need bindings of your own in `[keys]`.
 
@@ -217,8 +217,8 @@ bar. Defi uses the same places: holding a dragged window at a side edge scrolls
 the strip, and the menu bar targets a column's top. On release, macOS resizes
 the window first and Defi then moves it where you dropped it. Turn off **Drag
 windows to screen edges to tile** and **Drag windows to menu bar to fill
-screen** in System Settings › Desktop & Dock › Windows. Defi's Settings › Input
-› Pointer shows a notice while either is on.
+screen** in System Settings › Desktop & Dock › Windows. Defi's Settings ›
+Mouse & Trackpad shows a notice while either is on.
 
 </details>
 
