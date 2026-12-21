@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://getdefi.app/">网站</a> ·
   <a href="#开始使用">开始使用</a> ·
   <a href="CONFIGURATION.md">配置参考</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a>
@@ -30,15 +31,16 @@ https://github.com/user-attachments/assets/690e4301-b95d-4412-9df8-6e8c9f94c489
 
 Defi 将窗口排列成可以横向滚动的列。每打开一个窗口，就会新增一列，切换到屏幕外的窗口时，窗口带会自动滚动到它。点击窗口、使用程序坞或 Command-Tab 都与 macOS 原本的操作一致。
 
-Defi 的设计受到 [Niri](https://github.com/YaLTeR/niri) 启发，专为原生 macOS 窗口打造。Defi 目前处于 beta 阶段，1.0 之前行为和配置可能继续调整，发行说明会列出每次配置变化。
+Defi 的设计受到 [Niri](https://github.com/YaLTeR/niri) 启发，专为原生 macOS 窗口打造，无需关闭系统完整性保护（SIP）。Defi 目前处于 beta 阶段，1.0 之前行为和配置可能继续调整，发行说明会列出每次配置变化。
 
 ## 功能
 
 - **滚动列**：自动平铺、垂直堆叠、标签页列和可调宽度。
-- **工作区**：每台显示器都有独立工作区，并始终保留一个空工作区；概览会显示所有工作区。
+- **工作区**：每台显示器都有独立工作区，并始终保留一个空工作区；概览会显示所有工作区。断开显示器时，其工作区会移到另一台显示器，重新连接后再移回。
+- **固定列和暂存区**：将一列固定在屏幕边缘，其他列照常滚动；也可以在任意工作区调出浮动窗口。
 - **流畅动画**：窗口先在叠加层中平滑移动，然后在底层一次完成实际移动。
 - **App 规则**：将 App 发送到指定工作区、设置为浮动窗口或指定宽度。
-- **键盘和鼠标**：自定义快捷键、快捷键速查表，以及拖动重排窗口。
+- **键盘、鼠标和触控板**：自定义快捷键、快捷键速查表、拖动重排窗口，以及可选的轻扫手势。
 - **可脚本控制**：实时 TOML 配置、CLI、[Raycast 扩展](https://www.raycast.com/qeude/defi) 和 [SketchyBar 集成](contrib/sketchybar/README.md)。
 
 窗口边框、间距和其他选项请参阅[配置参考](CONFIGURATION.md)。
@@ -72,7 +74,17 @@ curl -fsSL https://raw.githubusercontent.com/qeude/Defi/main/script/install.sh |
 
 Defi 首次启动时会请求“无障碍”权限，授权后无需重启即可生效，然后请求“录屏”（系统设置中显示为“录屏与系统录音”，Defi 不会录制音频）。
 
-在 macOS 27.3 及更高版本中，macOS 将此权限改名为 **系统与 App 保护覆盖**，并且不再显示授权提示。请在系统设置 › 隐私与安全中打开 **系统与 App 保护覆盖**，点击“+”，点按 **选取 App…**，选择 Defi，点击 **覆盖系统保护**，确认每条警告并输入 Mac 密码。Defi 需要控制所有 App，仅选择部分 App 不够。
+<details>
+<summary>在 macOS 27.3 及更高版本中授权</summary>
+
+macOS 将“无障碍”改名为 **系统与 App 保护覆盖**，并且不再显示授权提示：
+
+1. 打开系统设置 › 隐私与安全 › 系统与 App 保护覆盖。
+2. 点击“+”，点按 **选取 App…**，选择 Defi。
+3. 点击 **覆盖系统保护**。Defi 需要控制所有 App，仅选择部分 App 不够。
+4. 确认每条警告并输入 Mac 密码。
+
+</details>
 
 | 权限 | 用途 | 缺少权限时 |
 | --- | --- | --- |
@@ -83,11 +95,9 @@ Defi 首次启动时会请求“无障碍”权限，授权后无需重启即可
 
 ### 更新
 
-Defi 每天会检查一次 GitHub 上的发行版，这是它唯一的网络请求，不会发送任何个人信息。新版本会在小面板中安装，只有签名证书一致时才会接受，并保留工作区。
+Defi 每天会在 GitHub 上检查一次新版本，经你同意后安装，且只接受使用同一发行证书签名的版本，并保留工作区。Defi 只会连接 GitHub，仅用于获取更新和发行说明，不会发送任何个人信息。
 
-可以在“设置” › “通用”中关闭检查，也可以从“设置” › “关于”或菜单栏手动检查。没有使用发行证书签名的构建不会检查更新。Homebrew 用户可以继续使用 `brew upgrade --cask defi`。
-
-更新到新的主要版本后，面板会邀请你赞助 Defi 或为仓库点 Star。可以在面板中关闭此提示，也可以在“设置” › “通用”中关闭；菜单栏中的“支持 Defi…”随时可以打开面板。
+可以在“设置” › “通用”中关闭检查。Homebrew 用户可以继续使用 `brew upgrade --cask defi`。功能版本更新后（例如从 0.16 到 0.17），面板会显示新功能并邀请你支持 Defi，也可以在“通用”中关闭。
 
 ## 键盘快捷键
 
@@ -120,15 +130,18 @@ Defi 无需配置文件即可运行。将覆盖项写入 `~/.config/defi/config.
 <details>
 <summary>命令行</summary>
 
-`defi` CLI 已包含在 App 中：
+使用 Homebrew 安装时，`defi` CLI 会加入 `PATH`：
 
 ```sh
-/Applications/Defi.app/Contents/MacOS/defi status
-/Applications/Defi.app/Contents/MacOS/defi focus-column right
-/Applications/Defi.app/Contents/MacOS/defi workspace dev  # 需要名为 dev 的工作区
+defi status
+defi focus-column right
+defi workspace dev  # 需要名为 dev 的工作区
+defi doctor
 ```
 
-源代码构建或无法写入 `/Applications` 的安装使用 `~/Applications`。请参阅[命令参考](CONFIGURATION.md#commands)。
+`defi help` 会列出命令和选项，`defi doctor` 会检查权限、版本和配置。
+
+使用其他安装方式时，请运行 `/Applications/Defi.app/Contents/MacOS/defi`；源代码构建或无法写入 `/Applications` 时，请使用 `~/Applications` 下的相同路径。请参阅 [CLI 参考](CONFIGURATION.md#cli-commands)。
 
 </details>
 
@@ -173,7 +186,7 @@ Defi 无需配置文件即可运行。将覆盖项写入 `~/.config/defi/config.
 <details>
 <summary>没有菜单栏时如何退出 Defi</summary>
 
-运行 `/Applications/Defi.app/Contents/MacOS/defi quit`，或在“活动监视器”中退出 `defi-daemon`。
+运行 `defi quit`，或在“活动监视器”中退出 `defi-daemon`。
 
 </details>
 
