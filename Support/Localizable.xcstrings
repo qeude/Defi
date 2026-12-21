@@ -86,7 +86,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@让 Defi 能够排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
+            "value" : "%@ 可让 Defi 排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
           }
         }
       }
@@ -340,7 +340,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无障碍"
+            "value" : "辅助功能"
           }
         }
       }
@@ -350,7 +350,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无障碍角色"
+            "value" : "辅助功能角色"
           }
         }
       }
@@ -360,7 +360,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无障碍子角色"
+            "value" : "辅助功能子角色"
           }
         }
       }
@@ -620,7 +620,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "任意应用程序"
+            "value" : "任意 App"
           }
         }
       }
@@ -660,7 +660,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用程序"
+            "value" : "App"
           }
         }
       }
@@ -950,7 +950,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请选择一个应用程序，或添加标题或角色条件。"
+            "value" : "请选取一个 App，或添加标题或角色条件。"
           }
         }
       }
@@ -960,7 +960,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择应用程序"
+            "value" : "选取 App"
           }
         }
       }
@@ -970,7 +970,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择应用程序…"
+            "value" : "选取 App…"
           }
         }
       }
@@ -980,7 +980,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“选取App”会将 Defi 限制在所选 App 中。打开系统设置，用 − 移除 Defi，再用 + 重新添加，然后选择“覆盖系统保护”。"
+            "value" : "Choose Apps 会将 Defi 限制在所选 App 中。打开“系统设置”，点按 − 移除 Defi，再点按 + 重新添加，然后选取 Override System Protections。"
           }
         }
       }
@@ -1070,7 +1070,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向左一列或显示器"
+            "value" : "向左切换列或显示器"
           }
         }
       }
@@ -1080,7 +1080,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向右一列或显示器"
+            "value" : "向右切换列或显示器"
           }
         }
       }
@@ -1300,7 +1300,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自定应用程序"
+            "value" : "自定 App"
           }
         }
       }
@@ -1350,7 +1350,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自定快捷键、Mod 键、边框和触控板偏好设置。"
+            "value" : "自定快捷键、Mod 键、边框和触控板设置。"
           }
         }
       }
@@ -1430,7 +1430,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“默认”会聚焦你正在使用的 App 打开的窗口。“保持当前焦点”会在后台打开它，不会滚动。"
+            "value" : "“默认”会聚焦当前正在使用的 App 所打开的新窗口。“保持当前焦点”会在后台打开，不滚动窗口带。"
           }
         }
       }
@@ -1470,7 +1470,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Defi 目前只能控制所选 App。打开“系统与App保护覆盖”，用 − 移除 Defi，再用 + 重新添加，然后点按“覆盖系统保护”。"
+            "value" : "Defi 目前只能控制所选 App。打开 System & App Protection Override，点按 − 移除 Defi，再点按 + 重新添加，然后点按 Override System Protections。"
           }
         }
       }
@@ -1510,7 +1510,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Defi 免费，是我利用业余时间开发的。请我喝杯咖啡，让它继续下去。"
+            "value" : "Defi 免费，由我利用业余时间开发。请我喝杯咖啡，支持它继续迭代。"
           }
         }
       }
@@ -1520,7 +1520,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Defi 免费开源，是我利用业余时间开发的。如果你喜欢它，点个 Star 或赞助一下就是很好的感谢。"
+            "value" : "Defi 免费开源，由我利用业余时间开发。如果用得顺手，点个 Star 或赞助支持就是最好的鼓励。"
           }
         }
       }
@@ -1570,7 +1570,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Defi 会自行重新启动，并保留你的工作区。"
+            "value" : "Defi 会自动重启，并保留现有工作区。"
           }
         }
       }
@@ -1952,7 +1952,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你为 %@ 打开之前，每条边都使用与所有显示器相同的值。"
+            "value" : "为 %@ 单独开启前，各边缘默认沿用“所有显示器”的设置。"
           }
         }
       }
@@ -2132,7 +2132,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "第一个声明的工作区"
+            "value" : "首个已定义工作区"
           }
         }
       }
@@ -2362,7 +2362,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅在 Defi 判断错误时强制。“强制平铺”也会平铺该 App 的对话框；添加标题可只针对某个窗口。"
+            "value" : "仅在 Defi 判断有误时强制指定。“强制平铺”也会平铺该 App 的对话框，可添加标题条件仅匹配单个窗口。"
           }
         }
       }
@@ -2402,7 +2402,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "四指轻扫用于移动窗口带。请为其中一项选择其他手指数量。"
+            "value" : "四指轻扫用于滚动窗口带。请为其中一个手势选取其他手指数。"
           }
         }
       }
@@ -2522,7 +2522,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "授予无障碍权限…"
+            "value" : "授予辅助功能权限…"
           }
         }
       }
@@ -2672,7 +2672,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "为聚焦指针下的窗口，窗口带最多可滚动的距离，以屏幕宽度的百分比表示。0% 时仅聚焦已完全可见的窗口。"
+            "value" : "聚焦指针下的窗口时，窗口带最多可滚动的距离（占屏幕宽度的百分比）。0% 表示仅聚焦已完全可见的窗口。"
           }
         }
       }
@@ -2812,7 +2812,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已安装的应用程序"
+            "value" : "已安装的 App"
           }
         }
       }
@@ -2852,7 +2852,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向左加入或离开堆叠"
+            "value" : "向左并入或移出堆叠"
           }
         }
       }
@@ -2862,7 +2862,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向右加入或离开堆叠"
+            "value" : "向右并入或移出堆叠"
           }
         }
       }
@@ -2892,7 +2892,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "继续在上方的窗口带中试玩，准备好后点按继续。"
+            "value" : "可以继续体验上方的窗口带，准备好后点按“继续”。"
           }
         }
       }
@@ -3112,7 +3112,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "与调度中心一样：在概览中指向一个窗口，然后向下轻扫即可聚焦它。"
+            "value" : "类似“调度中心”：将指针移到概览中的窗口上，向下轻扫即可聚焦。"
           }
         }
       }
@@ -3132,7 +3132,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "链接左右两边"
+            "value" : "关联左右边缘"
           }
         }
       }
@@ -3142,7 +3142,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "链接上下两边"
+            "value" : "关联上下边缘"
           }
         }
       }
@@ -3152,7 +3152,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已链接"
+            "value" : "已关联"
           }
         }
       }
@@ -3182,7 +3182,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 27.3 及更高版本需要手动添加 Defi。点按“授权…”，然后在系统设置中点按 +，选择“选取App…”，选取 Defi，选择“覆盖系统保护”，并确认警告。"
+            "value" : "macOS 27.3 及更高版本需要手动添加 Defi。点按“授权…”，在“系统设置”中点按 +，选取 Choose App…，选择 Defi，点按 Override System Protections，并确认警告。"
           }
         }
       }
@@ -3192,7 +3192,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 27.3 及更高版本不再显示授权提示。打开“系统与App保护覆盖”，点按 +，选择“选取App…”，选取 Defi，点按“覆盖系统保护”，确认所有警告，然后输入你的 Mac 密码。"
+            "value" : "macOS 27.3 及更高版本不再显示授权提示。打开 System & App Protection Override，点按 +，选取 Choose App…，选择 Defi，点按 Override System Protections，确认每条警告，然后输入 Mac 密码。"
           }
         }
       }
@@ -3282,7 +3282,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 也会平铺你拖到屏幕边缘或菜单栏的窗口，因此它在 Defi 将窗口移到你松开的位置之前调整了窗口大小。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。Defi 不会再显示此提示；只要该功能处于打开状态，“设置 › 输入”中会保留提醒。"
+            "value" : "macOS 也会平铺拖到屏幕边缘或菜单栏的窗口，因此它在 Defi 移动窗口前就调整了窗口大小。请在“桌面与程序坞”中关闭平铺功能，即可顺畅拖移。Defi 不会再次显示此提示；只要该功能处于开启状态，“设置 › 鼠标与触控板”中会保留提醒。"
           }
         }
       }
@@ -3292,7 +3292,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 也会平铺你拖到屏幕边缘或菜单栏的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+            "value" : "macOS 也会平铺拖到屏幕边缘或菜单栏的窗口，随后 Defi 会将其放回原处。请在“桌面与程序坞”中关闭平铺功能，即可顺畅拖移。"
           }
         }
       }
@@ -3302,7 +3302,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 也会平铺你拖到屏幕左右边缘的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+            "value" : "macOS 也会平铺拖到屏幕左右边缘的窗口，随后 Defi 会将其放回原处。请在“桌面与程序坞”中关闭平铺功能，即可顺畅拖移。"
           }
         }
       }
@@ -3312,7 +3312,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 也会平铺你拖到菜单栏的窗口，然后 Defi 会将它放回原处。在“桌面与程序坞”中关闭其平铺功能，即可顺畅地拖到那里。"
+            "value" : "macOS 也会平铺拖到菜单栏的窗口，随后 Defi 会将其放回原处。请在“桌面与程序坞”中关闭平铺功能，即可顺畅拖移。"
           }
         }
       }
@@ -3372,7 +3372,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "精确匹配窗口的无障碍角色，例如“AXWindow”。很少需要。"
+            "value" : "精确匹配窗口的辅助功能角色，例如“AXWindow”。通常很少需要。"
           }
         }
       }
@@ -3382,7 +3382,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "精确匹配窗口的无障碍子角色，例如“AXStandardWindow”。未设置时匹配任意子角色，因此仅设置角色的规则仍会匹配标准窗口和对话框。"
+            "value" : "精确匹配窗口的辅助功能子角色，例如“AXStandardWindow”。留空表示匹配任意子角色，因此仅设置角色也能匹配标准窗口和对话框。"
           }
         }
       }
@@ -3692,7 +3692,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将指针移到键盘焦点"
+            "value" : "键盘切换焦点时移动指针"
           }
         }
       }
@@ -3992,7 +3992,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将指针移到窗口上即可聚焦它，无需点按。"
+            "value" : "将指针移到窗口上即可聚焦，无需点按。"
           }
         }
       }
@@ -4232,7 +4232,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未链接"
+            "value" : "未关联"
           }
         }
       }
@@ -5068,7 +5068,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "移除已不再安装的 App 的规则"
+            "value" : "移除已卸载 App 的规则"
           }
         }
       }
@@ -5278,7 +5278,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "规则仅在 App 打开新窗口时应用于新窗口。存储规则不会更改现有窗口。匹配的规则按列表顺序合并：工作区或显示器、窗口位置、打开时的焦点和初始宽度以最后一条为准，而已启用的行为选项会累加。"
+            "value" : "规则仅适用于 App 新打开的窗口。存储规则不会更改现有窗口。匹配的规则按列表顺序合并：工作区、显示器、窗口位置、打开时焦点和初始宽度以最后一条为准，已启用的行为选项则累加。"
           }
         }
       }
@@ -5398,7 +5398,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "搜索应用程序"
+            "value" : "搜索 App"
           }
         }
       }
@@ -5478,7 +5478,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置“系统与App保护覆盖”…"
+            "value" : "设置 System & App Protection Override…"
           }
         }
       }
@@ -6058,7 +6058,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系统与App保护覆盖"
+            "value" : "System & App Protection Override"
           }
         }
       }
@@ -6148,7 +6148,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法读取下载的归档。"
+            "value" : "无法读取下载的压缩包。"
           }
         }
       }
@@ -6284,7 +6284,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "三指轻扫用于移动窗口带。请为其中一项选择其他手指数量。"
+            "value" : "三指轻扫用于滚动窗口带。请为其中一个手势选取其他手指数。"
           }
         }
       }
@@ -6514,7 +6514,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "取消合并"
+            "value" : "移出堆叠"
           }
         }
       }
@@ -6664,7 +6664,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住 %@ 并使用左箭头或右箭头。"
+            "value" : "按住 %@ 并按左右方向键。"
           }
         }
       }
@@ -6684,7 +6684,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住 %@ 并使用上箭头或下箭头在工作区之间移动。"
+            "value" : "按住 %@ 并按上下方向键切换工作区。"
           }
         }
       }
@@ -6800,7 +6800,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示器断开连接时，窗口会在没有此规则时的位置打开。"
+            "value" : "显示器断开连接时，窗口会按未设置此规则时的默认位置打开。"
           }
         }
       }
@@ -6900,7 +6900,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向下一个窗口或工作区"
+            "value" : "向下切换窗口或工作区"
           }
         }
       }
@@ -6910,7 +6910,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向上一个窗口或工作区"
+            "value" : "向上切换窗口或工作区"
           }
         }
       }
@@ -7170,7 +7170,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你自己的编程智能体会在终端中调查问题并起草问题报告。它在修复或发布任何内容前都会先询问你。"
+            "value" : "由你的编码代理在终端中排查问题并起草 Issue，修复或发布前都会先征求确认。"
           }
         }
       }
@@ -7180,7 +7180,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的窗口在一条连续滚动的窗口带上并排滑动，每个 App 都有自己的空间。"
+            "value" : "窗口在连续滚动的窗口带上并排滑行，每个 App 都能保有自己的空间。"
           }
         }
       }
