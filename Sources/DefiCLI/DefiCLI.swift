@@ -43,7 +43,8 @@ struct DefiCLI {
     case "help":
       try Help.run(arguments)
     case "commands":
-      try Help.listCommands(json: options.json || arguments == ["--json"])
+      guard arguments.isEmpty else { throw CLIFailure.usage("expected commands [--json]") }
+      try Help.listCommands(json: options.json)
     case "completions":
       guard arguments.count == 1 else { throw CLIFailure.usage("expected completions zsh|bash|fish") }
       print(try Completions.script(for: arguments[0]))
@@ -214,6 +215,12 @@ struct Options {
         json = true
         if verbSpec(named: name)?.acceptsJSON != true { remaining.removeAll { $0 == "--json" } }
       }
+    }
+    if ["commands", "version", "doctor", "config"].contains(remaining.first), remaining.count > 1,
+      remaining.last == "--json"
+    {
+      json = true
+      remaining.removeLast()
     }
     if showHelp { remaining = ["help"] + remaining }
 

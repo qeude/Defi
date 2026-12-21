@@ -15,7 +15,7 @@ enum Help {
       wait-idle [s]       return once windows stop moving
       place-window        put a window in an exact column, stack, or floating frame
       subscribe           print one JSON event per line as Defi changes
-      commands            list every command (--json for the catalog)
+      commands            list the commands you can bind or send (--json for the catalog)
       help <command>      describe one command
       version             CLI and daemon versions
       doctor              check permissions, versions, config, and conflicts

@@ -471,6 +471,9 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.send("on-window \(third.rawValue) focus-column left").code == "unsupported")
       #expect(desktop.send("on-window 999999 set-column-width 50%").code == "not-found")
       #expect(desktop.send("on-window \(third.rawValue) spawn-sh echo").ok == false)
+      try desktop.run("toggle-overview")
+      #expect(desktop.send("on-window \(third.rawValue) set-column-width 30%").code == "overview-open")
+      try desktop.run("toggle-overview")
     }
   }
 
@@ -480,15 +483,23 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("workspace a")
       let first = desktop.openWindow(), second = desktop.openWindow(), third = desktop.openWindow()
 
+      try desktop.run("place-window \(first.rawValue) column a 2")
+      #expect(desktop.columns(of: "a") == [[second], [first], [third]])
+      try desktop.run("place-window \(second.rawValue) column a 3")
+      #expect(desktop.columns(of: "a") == [[first], [third], [second]])
       try desktop.run("place-window \(third.rawValue) column a 1")
       #expect(desktop.columns(of: "a") == [[third], [first], [second]])
       #expect(desktop.selectedWindowID() == third)
 
       try desktop.run("place-window \(second.rawValue) stack a 1 2")
       #expect(desktop.columns(of: "a") == [[third, second], [first]])
+      try desktop.run("place-window \(third.rawValue) stack a 1 2")
+      #expect(desktop.columns(of: "a") == [[second, third], [first]])
+      try desktop.run("place-window \(third.rawValue) stack a 1 1")
+      #expect(desktop.columns(of: "a") == [[third, second], [first]])
 
       try desktop.run("place-window focused column b 1")
-      #expect(desktop.columns(of: "b") == [[second]])
+      #expect(desktop.columns(of: "b") == [[third]])
       #expect(desktop.activeWorkspaceID() == "b")
 
       try desktop.run("place-window \(first.rawValue) new-workspace 1 1")

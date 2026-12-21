@@ -9,33 +9,47 @@ var cliVersion: VersionInfo {
   return VersionInfo(bundle: bundle ?? .main)
 }
 
-func daemonVersion(_ options: Options) -> VersionInfo? {
-  guard let response = try? sendCommand("version", to: options.socketURL), response.ok else { return nil }
-  return try? JSONDecoder().decode(VersionInfo.self, from: Data(response.message.utf8))
+enum DaemonVersion {
+  case notRunning
+  /// A daemon from before `version` existed.
+  case older
+  case known(VersionInfo)
+}
+
+func daemonVersion(_ options: Options) -> DaemonVersion {
+  guard let response = try? sendCommand("version", to: options.socketURL) else { return .notRunning }
+  guard response.ok, let info = try? JSONDecoder().decode(VersionInfo.self, from: Data(response.message.utf8)) else {
+    return .older
+  }
+  return .known(info)
 }
 
 enum Version {
   struct Report: Encodable {
     let cli: VersionInfo
     let daemon: VersionInfo?
+    let running: Bool
     let matches: Bool
   }
 
   static func run(_ options: Options) throws {
     let cli = cliVersion
-    let daemon = daemonVersion(options)
-    let matches = daemon.map { $0 == cli } ?? false
+    let state = daemonVersion(options)
+    var daemon: VersionInfo?
+    if case .known(let info) = state { daemon = info }
+    let running = if case .notRunning = state { false } else { true }
+    let matches = daemon == cli
     if options.json {
-      Output.printEncoded(Report(cli: cli, daemon: daemon, matches: matches))
+      Output.printEncoded(Report(cli: cli, daemon: daemon, running: running, matches: matches))
       return
     }
     print("defi \(cli.description)")
-    guard let daemon else {
-      print("daemon not running")
-      return
+    switch state {
+    case .notRunning: print("daemon not running")
+    case .older: print("daemon: an older build that cannot report its version")
+    case .known(let info): print("daemon \(info.description)")
     }
-    print("daemon \(daemon.description)")
-    if !matches { print("The daemon runs another build; restart it with: defi service restart") }
+    if !matches, running { print("The daemon runs another build; restart it with: defi service restart") }
   }
 }
 
@@ -66,17 +80,23 @@ enum Doctor {
     var checks: [Check] = []
     let cli = cliVersion
     let processes = processIDs(named: "defi-daemon").count
-    guard let daemon = daemonVersion(options) else {
+    switch daemonVersion(options) {
+    case .notRunning:
       checks.append(Check(
         name: "daemon", status: "fail", detail: "Defi is not running", remedy: "defi service start"))
       checks.append(configCheck(path: Config.defaultURL.path, daemonError: nil))
       return checks
-    }
-    checks.append(Check(name: "daemon", status: "ok", detail: "Defi \(daemon.description) is running"))
-    checks.append(daemon == cli
-      ? Check(name: "version", status: "ok", detail: "the CLI and the daemon are the same build")
-      : Check(name: "version", status: "warn", detail: "CLI \(cli.description), daemon \(daemon.description)",
+    case .older:
+      checks.append(Check(name: "daemon", status: "ok", detail: "Defi is running"))
+      checks.append(Check(name: "version", status: "warn", detail: "the daemon is older than this CLI (\(cli.description))",
         remedy: "defi service restart"))
+    case .known(let daemon):
+      checks.append(Check(name: "daemon", status: "ok", detail: "Defi \(daemon.description) is running"))
+      checks.append(daemon == cli
+        ? Check(name: "version", status: "ok", detail: "the CLI and the daemon are the same build")
+        : Check(name: "version", status: "warn", detail: "CLI \(cli.description), daemon \(daemon.description)",
+          remedy: "defi service restart"))
+    }
     checks.append(processes > 1
       ? Check(name: "instances", status: "fail", detail: "\(processes) defi-daemon processes fight over windows",
         remedy: "defi service restart")
@@ -169,7 +189,8 @@ enum ConfigCommand {
     }
     switch arguments.first {
     case "path":
-      print(url.path)
+      guard arguments.count == 1 else { throw CLIFailure.usage(usage) }
+      Output.success(url.path, json: json)
     case "check":
       guard arguments.count <= 2 else { throw CLIFailure.usage(usage) }
       let target = arguments.count == 2 ? URL(filePath: arguments[1]) : url
@@ -343,7 +364,14 @@ enum ConfigCommand {
     _ url: URL, describing subject: String,
     _ edit: (inout LosslessTOMLDocument, Result<Config, any Error>) throws -> Value
   ) throws -> Value {
-    let original = try? Data(contentsOf: url)
+    let original: Data?
+    do {
+      original = try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      original = nil
+    } catch {
+      throw CLIFailure(code: "failed", message: "cannot read \(url.path): \(error.localizedDescription); it was left unchanged")
+    }
     guard let source = original.map({ String(data: $0, encoding: .utf8) }) ?? "" else {
       throw CLIFailure(code: "invalid-config", message: "\(url.path) is not UTF-8; it was left unchanged")
     }

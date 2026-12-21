@@ -44,10 +44,10 @@ final class DeferredCommandReply: @unchecked Sendable {
     ready.signal()
   }
 
-  func fail(_ message: String) {
+  func fail(_ message: String, code: String = "failed") {
     let failed = lock.withLock {
       guard response == nil, !executing else { return false }
-      response = .failure(message)
+      response = .failure(message, code: code)
       return true
     }
     if failed { ready.signal() }
@@ -57,7 +57,7 @@ final class DeferredCommandReply: @unchecked Sendable {
   /// own timeout instead of the socket's.
   func wait(timeout: DispatchTime = .now() + ipcResponseTimeoutSeconds - 0.5) -> CommandResponse {
     if ready.wait(timeout: timeout) == .timedOut {
-      fail("window geometry read timed out; command was not applied")
+      fail("Defi did not answer in time; the command was not applied", code: "timeout")
       if lock.withLock({ executing }) { ready.wait() }
     }
     return lock.withLock { response ?? .failure("window geometry response unavailable") }

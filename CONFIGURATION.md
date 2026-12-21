@@ -1413,7 +1413,7 @@ the app:
 
 Every [command](#commands) also runs from the `defi` CLI, which ships inside the
 app at `/Applications/Defi.app/Contents/MacOS/defi`. `defi help` lists the
-options, `defi commands` lists every command (`--json` for the catalog), and
+options, `defi commands` lists the commands you can bind or send (`--json` for the catalog), and
 `defi help <command>` describes one. These commands are CLI-only:
 
 | Command | Description |
@@ -1426,8 +1426,8 @@ options, `defi commands` lists every command (`--json` for the catalog), and
 | `focus-window-id <id>` | Focus a window by its `list-windows` ID, switching its display to its workspace. |
 | `close-window <id>` | Close a window by its `list-windows` ID, as its close button does. |
 | `wait-idle [seconds]` | Return once Defi has no animation, frame write, focus write, or queued command left, for at least 50 ms. Fails with `timeout` after `seconds` (default 5, at most 60) and names what is still pending. |
-| `on-window <id> <command>` | Run a layout edit, such as `set-column-width 50%` or `move-column-left`, on a window without moving focus or the selection. Same as `--window <id> <command>`. |
-| `place-window <id\|focused> <target>` | Put a window at an exact place, like an Overview drop. Targets: `column <workspace> <index>`, `stack <workspace> <column> <row>`, `floating <workspace> <x> <y> <width> <height>`, `new-workspace <display> <position>`. A workspace is its ID, its name, or `current`; positions are 1-based; a floating frame is in points from the top left of the usable area. Refused while the Overview is open. |
+| `on-window <id> <command>` | Run a layout edit, such as `set-column-width 50%` or `move-column-left`, on a window without moving focus or the selection. Same as `--window <id> <command>`. Refused while the Overview is open. |
+| `place-window <id\|focused> <target>` | Put a window at an exact place, like an Overview drop. Targets: `column <workspace> <index>`, `stack <workspace> <column> <row>`, `floating <workspace> <x> <y> <width> <height>`, `new-workspace <display> <position>`. A workspace is its ID, its name, or `current`; positions are 1-based and name where the window ends up; a floating frame is in points from the top left of the usable area. Refused while the Overview is open. |
 | `check-for-updates` / `install-update` | Check GitHub for a new release, or install the one found, as the menu bar does. |
 | `quit-conflicting-window-managers` | Quit the other window managers Defi detected, as the menu bar offers. |
 | `subscribe [--event <name>]...` | Keep the connection open and print one JSON event per line, optionally only the named events. See [Event stream](#event-stream). |

@@ -133,11 +133,11 @@ extension Daemon {
         return
       }
       nextIdleSince = since
-    } else if now >= deadline {
+    }
+    if now >= deadline {
       let waited = String(format: "%.1f", now - startedAt)
-      reply.perform {
-        .failure("still busy after \(waited) s: \(pending.joined(separator: ", "))", code: "timeout")
-      }
+      let reason = pending.isEmpty ? "windows were still settling" : pending.joined(separator: ", ")
+      reply.perform { .failure("still busy after \(waited) s: \(reason)", code: "timeout") }
       return
     }
     NavigationActor.shared.queue.asyncAfter(deadline: .now() + idlePollSeconds) { [weak self] in
@@ -254,10 +254,9 @@ extension Daemon {
       return .failure(
         "on-window runs layout edits only; run focus-window-id \(windowID.rawValue) first", code: "unsupported")
     }
-    if overviewState.isOpen {
-      return editLayoutFromOverview(command, intent: OverviewWindowIntent(
-        windowID: windowID, expectedAppID: window.appID,
-        sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID))
+    // An Overview edit selects the edited window, so it cannot keep the selection.
+    guard !overviewState.isOpen else {
+      return .failure("the Overview is open; edit the window there or close it first", code: "overview-open")
     }
     guard !shouldShutdown, !restorationInFlight else { return .failure("window restoration in progress", code: "busy") }
     let previousFloatingFrame = floatingWindowFrames[windowID]
@@ -324,6 +323,11 @@ extension Daemon {
     guard let window = state.windows[windowID], let source = state.location(containing: windowID) else {
       return .failure("no managed window \(windowID.rawValue); see defi list-windows", code: "not-found")
     }
+    let sourceColumns = state.workspaceLocation(for: source.workspaceID)
+      .map { state.monitors[$0.monitorIndex].workspaces[$0.workspaceIndex].columns } ?? []
+    let sourceColumnIndex = sourceColumns.firstIndex { $0.windows.contains(windowID) }
+    let sourceColumn = sourceColumnIndex.map { sourceColumns[$0] }
+    let sourceRowIndex = sourceColumn?.windows.firstIndex(of: windowID)
     func workspace(_ reference: String) throws -> (MonitorID, WorkspaceID) {
       guard let resolved = resolveWorkspace(reference, monitorIndex: monitorIndex) else {
         throw PlacementError.unknownWorkspace(reference)
@@ -333,12 +337,18 @@ extension Daemon {
     let target: OverviewDropTarget
     do {
       switch placement {
+      // Drop targets count gaps before the window leaves its place; positions here are final ones.
       case .column(let reference, let index):
         let (monitorID, workspaceID) = try workspace(reference)
-        target = .newColumn(monitorID: monitorID, workspaceID: workspaceID, columnIndex: index - 1)
+        let leavesColumn = workspaceID == source.workspaceID && sourceColumn?.windows.count == 1
+        let gap = leavesColumn && (sourceColumnIndex ?? .max) <= index - 1 ? index : index - 1
+        target = .newColumn(monitorID: monitorID, workspaceID: workspaceID, columnIndex: gap)
       case .stack(let reference, let column, let row):
         let (monitorID, workspaceID) = try workspace(reference)
-        target = .stack(monitorID: monitorID, workspaceID: workspaceID, columnIndex: column - 1, windowIndex: row - 1)
+        let staysInColumn = workspaceID == source.workspaceID && sourceColumnIndex == column - 1
+          && (sourceColumn?.windows.count ?? 0) > 1
+        let gap = staysInColumn && (sourceRowIndex ?? .max) <= row - 1 ? row : row - 1
+        target = .stack(monitorID: monitorID, workspaceID: workspaceID, columnIndex: column - 1, windowIndex: gap)
       case .floating(let reference, let frame):
         let (monitorID, workspaceID) = try workspace(reference)
         guard let viewport = viewportsByMonitor[monitorID], viewport.width > 0, viewport.height > 0 else {

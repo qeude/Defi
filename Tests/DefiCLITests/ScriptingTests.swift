@@ -14,6 +14,10 @@ struct ScriptingTests {
     #expect(options.windowID == 42 && options.timeout == 2 && options.wait && options.json)
     #expect(options.command == ["set-column-width", "50%"])
     #expect(try Options(arguments: ["list-windows", "--json"], environment: [:]).command == ["list-windows", "--json"])
+    let doctor = try Options(arguments: ["doctor", "--json"], environment: [:])
+    #expect(doctor.json && doctor.command == ["doctor"])
+    let config = try Options(arguments: ["config", "get", "layout.gaps", "--json"], environment: [:])
+    #expect(config.json && config.command == ["config", "get", "layout.gaps"])
   }
 
   @Test
@@ -73,6 +77,11 @@ struct ScriptingTests {
     #expect(try String(contentsOf: url, encoding: .utf8).contains("gaps = 12"))
     try ConfigCommand.write(url, key: "layout.gaps", value: nil)
     #expect(try !String(contentsOf: url, encoding: .utf8).contains("gaps"))
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: url.path)
+    #expect(throws: CLIFailure.self) { try ConfigCommand.write(url, key: "mod", value: "\"ctrl\"") }
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    #expect(try String(contentsOf: url, encoding: .utf8).hasPrefix("# mine"))
 
     try ConfigCommand.write(url, key: "keys.\"mod-.\"", value: "\"focus-column right\"")
     try ConfigCommand.write(url, key: "rules.1.app_id", value: "\"com.apple.Safari\"")
