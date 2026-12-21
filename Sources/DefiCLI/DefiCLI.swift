@@ -35,6 +35,7 @@ struct DefiCLI {
       return
     }
     guard let name = options.command.first else {
+      if options.json { throw CLIFailure.usage("expected a command; see defi help") }
       print(Help.overview)
       exit(options.showHelp ? 0 : 2)
     }
@@ -85,11 +86,17 @@ struct DefiCLI {
     }
     let response = try request(line, options: options)
     guard response.ok else { throw CLIFailure.daemon(response) }
-    if options.wait, !isWaitIdle(verb) {
+    if options.wait, !isWaitIdle(verb), !isStop(verb) {
       let settled = try request("wait-idle \(options.timeout ?? defaultWaitIdleSeconds)", options: options)
       guard settled.ok else { throw CLIFailure.daemon(settled) }
     }
     Output.success(response.message, json: options.json)
+  }
+
+  /// The daemon is gone once it answers, so nothing is left to wait for.
+  private static func isStop(_ verb: Verb) -> Bool {
+    if case .daemon(.stop) = verb { return true }
+    return false
   }
 
   private static func isWaitIdle(_ verb: Verb) -> Bool {
@@ -202,7 +209,7 @@ struct Options {
     var remaining = Array(arguments[min(index, arguments.count)...])
     if showVersion { remaining = ["version"] }
     // Trailing `--json`, `--wait`, and `--help` after a command, never inside a shell command.
-    if let name = remaining.first, verbSpec(named: name) != nil, name != "spawn-sh", name != "on-window" {
+    if let name = remaining.first, verbSpec(named: name) != nil, name != "spawn-sh" {
       if remaining.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) {
         showHelp = true
         remaining = [name]

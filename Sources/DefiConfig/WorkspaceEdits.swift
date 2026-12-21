@@ -128,6 +128,10 @@ private func commandByRenamingWorkspace(_ command: String, from oldName: String,
   guard target == oldName else { return nil }
   var parts = command.split(whereSeparator: \.isWhitespace).map(String.init)
   parts[1] = newName
+  // These verbs read `up` and `down` as relative moves; their -name forms always take a name.
+  let relativeVerbs = ["move-window-to-workspace", "send-window-to-workspace", "move-column-to-workspace",
+    "send-column-to-workspace"]
+  if ["up", "down"].contains(newName), relativeVerbs.contains(parts[0]) { parts[0] += "-name" }
   return parts.joined(separator: " ")
 }
 

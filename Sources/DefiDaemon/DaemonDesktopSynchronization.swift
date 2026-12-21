@@ -150,6 +150,7 @@ extension Daemon {
   ) {
     defer {
       desktopSnapshotInFlight = false
+      publishIdleTransition()
       // Recompute the idle deadline without recursively requesting another snapshot.
       if timerFrequencyHz == 0 { scheduleIdleTick() }
       if let pending = supersededDesktopSnapshotRequest {

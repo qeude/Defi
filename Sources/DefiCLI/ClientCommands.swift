@@ -199,7 +199,7 @@ enum ConfigCommand {
     case "get":
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
       let path = try split(arguments[1])
-      guard let value = document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) else {
+      guard let value = try document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) else {
         throw CLIFailure(code: "not-found", message: "\(arguments[1]) is not set in \(url.path); the default applies")
       }
       Output.success(value, json: json)
@@ -287,8 +287,26 @@ enum ConfigCommand {
     return "\"\(escaped)\""
   }
 
-  private static func document(at url: URL) -> LosslessTOMLDocument {
-    LosslessTOMLDocument((try? String(contentsOf: url, encoding: .utf8)) ?? "")
+  private static func document(at url: URL) throws -> LosslessTOMLDocument {
+    LosslessTOMLDocument(try source(of: try contents(of: url), at: url))
+  }
+
+  /// The file's bytes, or nil when it does not exist; any other read error stops the command.
+  private static func contents(of url: URL) throws -> Data? {
+    do {
+      return try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      return nil
+    } catch {
+      throw CLIFailure(code: "failed", message: "cannot read \(url.path): \(error.localizedDescription); it was left unchanged")
+    }
+  }
+
+  private static func source(of data: Data?, at url: URL) throws -> String {
+    guard let source = data.map({ String(data: $0, encoding: .utf8) }) ?? "" else {
+      throw CLIFailure(code: "invalid-config", message: "\(url.path) is not UTF-8; it was left unchanged")
+    }
+    return source
   }
 
   /// Writes only a file Defi accepts; on any error the file is left as it was.
@@ -364,17 +382,8 @@ enum ConfigCommand {
     _ url: URL, describing subject: String,
     _ edit: (inout LosslessTOMLDocument, Result<Config, any Error>) throws -> Value
   ) throws -> Value {
-    let original: Data?
-    do {
-      original = try Data(contentsOf: url)
-    } catch CocoaError.fileReadNoSuchFile {
-      original = nil
-    } catch {
-      throw CLIFailure(code: "failed", message: "cannot read \(url.path): \(error.localizedDescription); it was left unchanged")
-    }
-    guard let source = original.map({ String(data: $0, encoding: .utf8) }) ?? "" else {
-      throw CLIFailure(code: "invalid-config", message: "\(url.path) is not UTF-8; it was left unchanged")
-    }
+    let original = try contents(of: url)
+    let source = try source(of: original, at: url)
     let config = Result { try original.map(Config.decode) ?? Config() }
     var document = LosslessTOMLDocument(source)
     let result = try edit(&document, config)

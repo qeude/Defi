@@ -88,7 +88,11 @@ package struct LosslessTOMLDocument {
     }
     let valueEnd = assignmentEnd(after: index, equals: equals).0
     let first = String(lines[index][lines[index].index(after: equals)...])
-    let text = ([first] + lines[(index + 1)..<valueEnd]).map(uncommented).joined(separator: "\n")
+    let opening = first.trimmingCharacters(in: .whitespaces)
+    // A `#` inside a multiline string is text; `commentStart` reads one line at a time.
+    let multilineString = opening.hasPrefix("'''") || opening.hasPrefix(#"""""#)
+    let text = ([first] + lines[(index + 1)..<valueEnd]).map { multilineString ? $0 : uncommented($0) }
+      .joined(separator: "\n")
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 

@@ -14,6 +14,8 @@ struct ScriptingTests {
     #expect(options.windowID == 42 && options.timeout == 2 && options.wait && options.json)
     #expect(options.command == ["set-column-width", "50%"])
     #expect(try Options(arguments: ["list-windows", "--json"], environment: [:]).command == ["list-windows", "--json"])
+    let onWindow = try Options(arguments: ["on-window", "42", "set-column-width", "50%", "--wait"], environment: [:])
+    #expect(onWindow.wait && onWindow.command == ["on-window", "42", "set-column-width", "50%"])
     let doctor = try Options(arguments: ["doctor", "--json"], environment: [:])
     #expect(doctor.json && doctor.command == ["doctor"])
     let config = try Options(arguments: ["config", "get", "layout.gaps", "--json"], environment: [:])
@@ -107,6 +109,7 @@ struct ScriptingTests {
 
       [keys]
       "mod-1" = "workspace dev"
+      "mod-2" = "move-column-to-workspace web"
 
       [[rules]]
       app_id = "com.apple.dt.Xcode"
@@ -120,7 +123,9 @@ struct ScriptingTests {
     #expect(config.keyOverrides["mod-1"] == "workspace code")
     #expect(config.rules.first?.workspace == "code")
 
-    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["rename", "web", "code"]) }
+    try ConfigCommand.workspace(url, ["rename", "web", "up"])
+    #expect(try Config.load(from: url).keyOverrides["mod-2"] == "move-column-to-workspace-name up")
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["rename", "up", "code"]) }
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["add", "two words"]) }
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"]) }
     try ConfigCommand.write(url, key: "keys.mod-1", value: nil)
@@ -128,7 +133,7 @@ struct ScriptingTests {
     try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"])
     try ConfigCommand.workspace(url, ["add", "chat"])
     config = try Config.load(from: url)
-    #expect(config.workspaces.names == ["web", "chat"])
+    #expect(config.workspaces.names == ["up", "chat"])
     #expect(config.workspaces.icons.isEmpty && config.rules.isEmpty)
   }
 

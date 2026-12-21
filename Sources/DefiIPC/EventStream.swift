@@ -252,6 +252,7 @@ public final class EventStreamHub: @unchecked Sendable {
   private let maximumClients: Int
   private var latest: EventStreamState?
   private var sent: EventStreamState?
+  private var idleEvent: StreamEvent?
   private var flushScheduled = false
   private var clients: [Int32: Client] = [:]
   private let clientCount = Atomic<Int>(0)
@@ -291,6 +292,7 @@ public final class EventStreamHub: @unchecked Sendable {
   /// any state change already published.
   public func publish(event: StreamEvent) {
     queue.async { [self] in
+      if event.event == "idle" || event.event == "busy" { idleEvent = event }
       guard !clients.isEmpty else { return }
       flush()
       let line = encodedLines([event])
@@ -307,6 +309,7 @@ public final class EventStreamHub: @unchecked Sendable {
       guard clients.isEmpty else { return }
       latest = nil
       sent = nil
+      idleEvent = nil
     }
   }
 
@@ -344,7 +347,7 @@ public final class EventStreamHub: @unchecked Sendable {
       client.readSource = readSource
       readSource.resume()
       if let sent {
-        enqueue(encodedLines([.snapshot(sent)]), to: client)
+        enqueue(encodedLines([.snapshot(sent)] + (idleEvent.map { [$0] } ?? [])), to: client)
       } else {
         client.needsSnapshot = true
       }
@@ -360,7 +363,8 @@ public final class EventStreamHub: @unchecked Sendable {
     let events = sent.map { latest == $0 ? [] : streamEvents(from: $0, to: latest) } ?? []
     sent = latest
     // Encoded only for a client that joined before any state.
-    lazy var snapshot = encodedLines([.snapshot(latest)])
+    // A subscriber learns the current idle state right after its snapshot.
+    lazy var snapshot = encodedLines([.snapshot(latest)] + (idleEvent.map { [$0] } ?? []))
     let lines = encodedLines(events)
     for client in Array(clients.values) {
       if client.needsSnapshot {

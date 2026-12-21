@@ -478,6 +478,27 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `on-window on an inactive workspace leaves the pinned column and scratchpad alone`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace b")
+      let other = desktop.openWindow()
+      try desktop.run("workspace a")
+      let pinned = desktop.openWindow()
+      try desktop.run("pin-column left")
+      _ = desktop.openWindow()
+
+      try desktop.run("on-window \(other.rawValue) set-column-width 50%")
+      let holders = desktop.daemon.state.monitors.flatMap(\.workspaces).filter {
+        $0.columns.contains { $0.windows.contains(pinned) }
+      }
+      #expect(holders.map(\.id.rawValue) == ["a"])
+      #expect(desktop.activeWorkspaceID() == "a")
+
+      #expect(desktop.send("on-window \(other.rawValue) toggle-scratchpad-window").code == "unsupported")
+    }
+  }
+
+  @Test @NavigationActor
   func `place-window puts a window at an exact column, row, or new workspace`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace a")
@@ -497,6 +518,10 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.columns(of: "a") == [[second, third], [first]])
       try desktop.run("place-window \(third.rawValue) stack a 1 1")
       #expect(desktop.columns(of: "a") == [[third, second], [first]])
+      try desktop.run("focus-window-id \(third.rawValue)")
+      try desktop.run("toggle-column-tabbed-display")
+      #expect(desktop.send("place-window \(third.rawValue) stack a 1 2").code == "unsupported")
+      try desktop.run("toggle-column-tabbed-display")
 
       try desktop.run("place-window focused column b 1")
       #expect(desktop.columns(of: "b") == [[third]])

@@ -280,6 +280,20 @@ struct EventStreamTests {
   }
 
   @Test
+  func `Subscriber learns the idle state after its snapshot, even one published before it`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.subscribe(server)
+    var busy = StreamEvent("busy")
+    busy.message = "animation"
+    hub.publish(event: busy)
+    hub.publish(makeState())
+    let events = try readEvents(from: client, count: 2)
+    #expect(events.map(\.event) == ["snapshot", "busy"])
+  }
+
+  @Test
   func `Subscriber joining during a pending change still starts with its snapshot`() throws {
     let (firstServer, first) = try socketPair()
     let (secondServer, second) = try socketPair()

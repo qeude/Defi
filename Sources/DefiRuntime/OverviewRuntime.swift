@@ -83,8 +83,20 @@ public func applyOverviewLayoutCommand(
   }
   // Local edits cannot transfer windows or workspaces. Preserve the original
   // topology and activation, including an active empty trailing workspace.
-  state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] =
-    next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
+  let original = state.monitors[source.monitorIndex].workspaces[source.workspaceIndex]
+  var edited = next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
+  // Selecting a window on an inactive workspace activates it in `next`, which carries the
+  // monitor's pinned column and shown scratchpad there; they stay where they were.
+  let originalWindows = Set(original.columns.flatMap(\.windows) + original.floatingWindows)
+  if let pinned = pinnedColumnIndices(edited.columns).values.first,
+    !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
+  {
+    _ = removePinnedColumn(from: &edited)
+  }
+  let selectedFloating = edited.focusedFloatingWindowID
+  edited.floatingWindows.removeAll { !originalWindows.contains($0) && $0 != intent.windowID }
+  edited.focusedFloatingWindow = selectedFloating.flatMap(edited.floatingWindows.firstIndex(of:)) ?? 0
+  state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] = edited
   state.windows = next.windows
   state.pendingNativeFullscreenWidthResetWindowIDs = next.pendingNativeFullscreenWidthResetWindowIDs
   state.suspendedTiledPlacements[intent.windowID] = next.suspendedTiledPlacements[intent.windowID]
@@ -124,6 +136,7 @@ public func applyLayoutCommand(
     workspace.columns[column].focusedWindow = row
   }
   workspace.scrollFocus = previous.scrollFocus
+  workspace.focusReturn = previous.focusReturn
   state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex] = workspace
   return frames
 }

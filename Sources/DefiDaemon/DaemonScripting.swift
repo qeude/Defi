@@ -250,7 +250,8 @@ extension Daemon {
       return .failure("no managed window \(windowID.rawValue); see defi list-windows", code: "not-found")
     }
     if command == .closeWindow(nil) { return closeWindow(windowID) }
-    guard command.editsSelectedLayout else {
+    // The scratchpad commits its membership outside the layout edit.
+    guard command.editsSelectedLayout, command != .toggleScratchpadWindow else {
       return .failure(
         "on-window runs layout edits only; run focus-window-id \(windowID.rawValue) first", code: "unsupported")
     }
@@ -347,6 +348,9 @@ extension Daemon {
         let (monitorID, workspaceID) = try workspace(reference)
         let staysInColumn = workspaceID == source.workspaceID && sourceColumnIndex == column - 1
           && (sourceColumn?.windows.count ?? 0) > 1
+        if staysInColumn, sourceColumn?.isTabbed == true, sourceRowIndex != row - 1 {
+          return .failure("place-window cannot reorder tabs", code: "unsupported")
+        }
         let gap = staysInColumn && (sourceRowIndex ?? .max) <= row - 1 ? row : row - 1
         target = .stack(monitorID: monitorID, workspaceID: workspaceID, columnIndex: column - 1, windowIndex: gap)
       case .floating(let reference, let frame):
