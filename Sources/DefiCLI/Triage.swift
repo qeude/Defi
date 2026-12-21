@@ -25,6 +25,7 @@ struct TriageContext {
   let cliVersion: String
   let cliPath: String
   let daemon: DaemonState
+  let doctor: String
   let macOS: String
   let architecture: String
   let paths: [(label: String, path: String)]
@@ -105,6 +106,14 @@ func renderTriageContext(_ context: TriageContext) -> String {
 
     \(daemon)
 
+    ## Checks
+
+    `defi doctor` printed:
+
+    ```
+    \(context.doctor)
+    ```
+
     ## Paths
 
     \(paths)
@@ -146,7 +155,8 @@ func renderTriageAgentsFile(promptPath: String) -> String {
 enum Triage {
   static let playbookURL = "https://raw.githubusercontent.com/qeude/Defi/main/.github/triage/PLAYBOOK.md"
 
-  static func run(agent requested: String?, socketURL: URL) throws {
+  static func run(_ options: Options) throws {
+    let requested = options.triageAgent
     let installed = (TriageAgent.known + [requested].compactMap { $0 }).filter {
       executablePath(named: $0, searching: ProcessInfo.processInfo.environment["PATH"]) != nil
     }
@@ -178,7 +188,8 @@ enum Triage {
       generatedAt: now,
       cliVersion: appURL.flatMap(Bundle.init(url:)).map(versionString) ?? "development",
       cliPath: Bundle.main.executableURL?.path ?? CommandLine.arguments[0],
-      daemon: daemonState(socketURL: socketURL),
+      daemon: daemonState(socketURL: options.socketURL),
+      doctor: Doctor.report(Doctor.checks(options)),
       macOS: ProcessInfo.processInfo.operatingSystemVersionString,
       architecture: architecture,
       paths: [
