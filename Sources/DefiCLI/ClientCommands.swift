@@ -66,14 +66,19 @@ enum Doctor {
     if options.json {
       Output.printEncoded(checks)
     } else {
-      let width = checks.map(\.name.count).max() ?? 0
-      for check in checks {
-        let name = check.name.padding(toLength: width, withPad: " ", startingAt: 0)
-        print("\(check.status.padding(toLength: 4, withPad: " ", startingAt: 0)) \(name)  \(check.detail)")
-        if let remedy = check.remedy { print("     \(String(repeating: " ", count: width))  remedy: \(remedy)") }
-      }
+      print(report(checks))
     }
     if checks.contains(where: { $0.status == "fail" }) { exit(1) }
+  }
+
+  static func report(_ checks: [Check]) -> String {
+    let width = checks.map(\.name.count).max() ?? 0
+    return checks.map { check in
+      let name = check.name.padding(toLength: width, withPad: " ", startingAt: 0)
+      let line = "\(check.status.padding(toLength: 4, withPad: " ", startingAt: 0)) \(name)  \(check.detail)"
+      guard let remedy = check.remedy else { return line }
+      return "\(line)\n     \(String(repeating: " ", count: width))  remedy: \(remedy)"
+    }.joined(separator: "\n")
   }
 
   static func checks(_ options: Options) -> [Check] {

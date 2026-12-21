@@ -27,7 +27,7 @@ struct DefiCLI {
       return
     }
     if options.triage {
-      try Triage.run(agent: options.triageAgent, socketURL: options.socketURL)
+      try Triage.run(options)
       return
     }
     if options.purge {

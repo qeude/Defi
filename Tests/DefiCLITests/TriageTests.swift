@@ -67,6 +67,16 @@ struct TriageTests {
     #expect(text.contains("Running. `defi status` printed:"))
     #expect(text.contains("running session=active version=0.6.0+12"))
     #expect(text.contains("- Config: `/Users/me/.config/defi/config.toml`"))
+    #expect(text.contains(
+      """
+      `defi doctor` printed:
+
+      ```
+      ok   daemon         Defi is running
+      fail accessibility  denied
+                          remedy: System Settings
+      ```
+      """))
   }
 
   @Test
@@ -93,6 +103,10 @@ struct TriageTests {
       cliVersion: "0.6.0+12",
       cliPath: "/Applications/Defi.app/Contents/MacOS/defi",
       daemon: daemon,
+      doctor: Doctor.report([
+        Doctor.Check(name: "daemon", status: "ok", detail: "Defi is running"),
+        Doctor.Check(name: "accessibility", status: "fail", detail: "denied", remedy: "System Settings"),
+      ]),
       macOS: "Version 26.0 (Build 25A1)",
       architecture: "arm64",
       paths: [("Config", "/Users/me/.config/defi/config.toml")])
