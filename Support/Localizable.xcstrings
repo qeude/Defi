@@ -86,7 +86,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 可让 Defi 排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
+            "value" : "%@让 Defi 能够排列窗口。录屏为可选项，用于流畅的 120fps 动画和概览预览。"
           }
         }
       }
@@ -340,7 +340,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "辅助功能"
+            "value" : "无障碍"
           }
         }
       }
@@ -350,7 +350,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "辅助功能角色"
+            "value" : "无障碍角色"
           }
         }
       }
@@ -360,7 +360,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "辅助功能子角色"
+            "value" : "无障碍子角色"
           }
         }
       }
@@ -980,7 +980,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose Apps 会将 Defi 限制在所选 App 中。打开“系统设置”，点按 − 移除 Defi，再点按 + 重新添加，然后选取 Override System Protections。"
+            "value" : "“选取App”会将 Defi 限制在所选 App 中。打开系统设置，用 − 移除 Defi，再用 + 重新添加，然后选择“覆盖系统保护”。"
           }
         }
       }
@@ -1470,7 +1470,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Defi 目前只能控制所选 App。打开 System & App Protection Override，点按 − 移除 Defi，再点按 + 重新添加，然后点按 Override System Protections。"
+            "value" : "Defi 目前只能控制所选 App。打开“系统与App保护覆盖”，用 − 移除 Defi，再用 + 重新添加，然后点按“覆盖系统保护”。"
           }
         }
       }
@@ -2522,7 +2522,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "授予辅助功能权限…"
+            "value" : "授予无障碍权限…"
           }
         }
       }
@@ -3182,7 +3182,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 27.3 及更高版本需要手动添加 Defi。点按“授权…”，在“系统设置”中点按 +，选取 Choose App…，选择 Defi，点按 Override System Protections，并确认警告。"
+            "value" : "macOS 27.3 及更高版本需要手动添加 Defi。点按“授权…”，然后在系统设置中点按 +，选择“选取App…”，选取 Defi，选择“覆盖系统保护”，并确认警告。"
           }
         }
       }
@@ -3192,7 +3192,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 27.3 及更高版本不再显示授权提示。打开 System & App Protection Override，点按 +，选取 Choose App…，选择 Defi，点按 Override System Protections，确认每条警告，然后输入 Mac 密码。"
+            "value" : "macOS 27.3 及更高版本不再显示授权提示。打开“系统与App保护覆盖”，点按 +，选择“选取App…”，选取 Defi，点按“覆盖系统保护”，确认所有警告，然后输入你的 Mac 密码。"
           }
         }
       }
@@ -3372,7 +3372,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "精确匹配窗口的辅助功能角色，例如“AXWindow”。通常很少需要。"
+            "value" : "精确匹配窗口的无障碍角色，例如“AXWindow”。很少需要。"
           }
         }
       }
@@ -3382,7 +3382,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "精确匹配窗口的辅助功能子角色，例如“AXStandardWindow”。留空表示匹配任意子角色，因此仅设置角色也能匹配标准窗口和对话框。"
+            "value" : "精确匹配窗口的无障碍子角色，例如“AXStandardWindow”。未设置时匹配任意子角色，因此仅设置角色的规则仍会匹配标准窗口和对话框。"
           }
         }
       }
@@ -5478,7 +5478,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 System & App Protection Override…"
+            "value" : "设置“系统与App保护覆盖”…"
           }
         }
       }
@@ -6058,7 +6058,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "System & App Protection Override"
+            "value" : "系统与App保护覆盖"
           }
         }
       }

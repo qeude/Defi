@@ -69,13 +69,13 @@ curl -fsSL https://raw.githubusercontent.com/qeude/Defi/main/script/install.sh |
 
 ### 权限
 
-Defi 首次启动时会请求“辅助功能”权限，授权后无需重启即可生效，然后请求“录屏”（系统设置中显示为“录屏与系统录音”，Defi 不会录制音频）。
+Defi 首次启动时会请求“无障碍”权限，授权后无需重启即可生效，然后请求“录屏”（系统设置中显示为“录屏与系统录音”，Defi 不会录制音频）。
 
-在 macOS 27.3 及更高版本中，macOS 将此权限改名为 **System & App Protection Override**，并且不再显示授权提示。请在系统设置 › 隐私与安全中打开 **System & App Protection Override**，点击“+”，选取 **Choose App…**，选择 Defi，点击 **Override System Protections**，确认每条警告并输入 Mac 密码。Defi 需要控制所有 App，仅选择部分 App 不够。
+在 macOS 27.3 及更高版本中，macOS 将此权限改名为 **系统与 App 保护覆盖**，并且不再显示授权提示。请在系统设置 › 隐私与安全中打开 **系统与 App 保护覆盖**，点击“+”，点按 **选取 App…**，选择 Defi，点击 **覆盖系统保护**，确认每条警告并输入 Mac 密码。Defi 需要控制所有 App，仅选择部分 App 不够。
 
 | 权限 | 用途 | 缺少权限时 |
 | --- | --- | --- |
-| **辅助功能**（macOS 27.3+ 为 **System & App Protection Override**，必需） | 切换焦点并排列窗口 | Defi 无法管理窗口 |
+| **无障碍**（macOS 27.3+ 为 **系统与 App 保护覆盖**，必需） | 切换焦点并排列窗口 | Defi 无法管理窗口 |
 | **录屏**（系统设置中显示为**录屏与系统录音**） | 为窗口动画、概览和最近窗口预览提供画面 | 窗口会直接移动，概览和最近窗口卡片不显示画面 |
 
 窗口画面只保存在 Mac 内存中，不会离开设备。若要随 macOS 启动，请在 Defi“设置” › “通用”中打开“登录时启动 Defi”。
@@ -149,7 +149,7 @@ Defi 无需配置文件即可运行。将覆盖项写入 `~/.config/defi/config.
 <details>
 <summary>快捷键没有反应</summary>
 
-1. 检查已安装的 Defi 是否拥有“辅助功能”权限，或在 macOS 27.3+ 的 System & App Protection Override 中拥有完整控制权限。
+1. 检查已安装的 Defi 是否拥有“无障碍”权限，或在 macOS 27.3+ 的 **系统与 App 保护覆盖** 中拥有完整控制权限。
 2. 使用 Hyper `mod` 时，确认键盘映射发送的是相同按键。
 3. 退出其他窗口管理器，排除快捷键冲突。
 
@@ -158,7 +158,7 @@ Defi 无需配置文件即可运行。将覆盖项写入 `~/.config/defi/config.
 <details>
 <summary>某个 App 无法正常平铺</summary>
 
-某些 App 会限制窗口大小，或对辅助功能支持不完整。Defi 使用自己的虚拟工作区，而不是 macOS Spaces。请[提交 issue](https://github.com/qeude/Defi/issues/new/choose)，说明 App 名称和预期行为。
+某些 App 会限制窗口大小，或对无障碍支持不完整。Defi 使用自己的虚拟工作区，而不是 macOS Spaces。请[提交 issue](https://github.com/qeude/Defi/issues/new/choose)，说明 App 名称和预期行为。
 
 </details>
 
