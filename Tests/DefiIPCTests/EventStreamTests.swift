@@ -291,6 +291,20 @@ struct EventStreamTests {
     hub.publish(makeState())
     let events = try readEvents(from: client, count: 2)
     #expect(events.map(\.event) == ["snapshot", "busy"])
+    hub.publish(event: StreamEvent("idle"))
+    #expect(try readEvents(from: client, count: 1).map(\.event) == ["idle"])
+  }
+
+  @Test
+  func `A subscriber waiting for its snapshot gets a new idle event once`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.subscribe(server)
+    hub.publish(makeState())
+    hub.publish(event: StreamEvent("idle"))
+    hub.publish(event: StreamEvent("busy"))
+    #expect(try readEvents(from: client, count: 3).map(\.event) == ["snapshot", "idle", "busy"])
   }
 
   @Test

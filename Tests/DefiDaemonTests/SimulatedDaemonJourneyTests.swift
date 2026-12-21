@@ -495,6 +495,10 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.activeWorkspaceID() == "a")
 
       #expect(desktop.send("on-window \(other.rawValue) toggle-scratchpad-window").code == "unsupported")
+      let parked = desktop.openWindow()
+      try desktop.run("toggle-scratchpad-window")
+      try desktop.run("toggle-scratchpad")
+      #expect(desktop.send("on-window \(parked.rawValue) toggle-floating").code == "unsupported")
     }
   }
 

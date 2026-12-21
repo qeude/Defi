@@ -294,9 +294,11 @@ public final class EventStreamHub: @unchecked Sendable {
     queue.async { [self] in
       if event.event == "idle" || event.event == "busy" { idleEvent = event }
       guard !clients.isEmpty else { return }
+      // A client still waiting for its snapshot gets the idle event with it from `flush`.
+      let ready = clients.values.filter { !$0.needsSnapshot }
       flush()
       let line = encodedLines([event])
-      for client in Array(clients.values) where !client.needsSnapshot {
+      for client in ready {
         enqueue(line, to: client)
       }
     }

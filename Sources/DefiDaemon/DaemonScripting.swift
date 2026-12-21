@@ -251,7 +251,8 @@ extension Daemon {
     }
     if command == .closeWindow(nil) { return closeWindow(windowID) }
     // The scratchpad commits its membership outside the layout edit.
-    guard command.editsSelectedLayout, command != .toggleScratchpadWindow else {
+    guard command.editsSelectedLayout, command != .toggleScratchpadWindow, !state.scratchpadWindowIDs.contains(windowID)
+    else {
       return .failure(
         "on-window runs layout edits only; run focus-window-id \(windowID.rawValue) first", code: "unsupported")
     }
