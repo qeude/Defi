@@ -229,6 +229,14 @@ struct Options {
       json = true
       remaining.removeLast()
     }
+    if remaining.first == "config" {
+      // `config set <key>` takes the rest of the line as its value, which may hold a command's own flags.
+      let valueStart = (remaining.firstIndex(of: "set") ?? remaining.count) + 2
+      if remaining.prefix(valueStart).contains(where: { $0 == "--help" || $0 == "-h" }) {
+        showHelp = true
+        remaining = ["config"]
+      }
+    }
     if showHelp { remaining = ["help"] + remaining }
 
     var triage = false
