@@ -561,12 +561,13 @@ struct SimulatedDaemonJourneyTests {
       let daemon = desktop.daemon
       #expect(daemon.windowManagementBlocker(accessibility: .granted) == nil)
       #expect(daemon.windowManagementBlocker(accessibility: .denied) == .accessibility)
+      #expect(daemon.windowManagementBlocker(accessibility: .limited) == .accessibility)
       daemon.setOnboardingVisible(true)
       #expect(daemon.windowManagementBlocker(accessibility: .granted) == nil, "reopened from Settings")
       daemon.setOnboardingVisible(false)
 
       daemon.windowManagementStarted = false
-      #expect(daemon.windowManagementBlocker(accessibility: .limited) == .accessibility)
+      #expect(daemon.windowManagementBlocker(accessibility: .granted) == .accessibility)
       daemon.deferringWindowManagementForOnboarding = true
       let status = try JSONSerialization.jsonObject(with: Data(try desktop.run("status --json").utf8)) as? [String: Any]
       #expect(status?["windowManagement"] as? Bool == false)

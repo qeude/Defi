@@ -182,8 +182,8 @@ extension Daemon {
 
   func windowManagementBlocker(accessibility: AccessibilityPermissionState) -> WindowManagementBlocker? {
     if deferringWindowManagementForOnboarding { return .welcomeWindow }
-    // Management stays started after a revocation, when no window can move.
-    return windowManagementStarted && accessibility != .denied ? nil : .accessibility
+    // Management stays started after the permission is revoked or narrowed to some apps.
+    return windowManagementStarted && accessibility == .granted ? nil : .accessibility
   }
 
   func statusReport() -> StatusReport {
