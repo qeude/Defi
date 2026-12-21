@@ -815,23 +815,7 @@ final package class WindowCaptureCache {
           let maximumAge: CFTimeInterval = window.processID == frontmost ? 2.5 : 6
           return shown.contains(window.id) && store.picture(window.id).map { now - $0.capturedAt > maximumAge } == true
         }.map(\.id)
-        // A sheet opened since the last landing gets its picture before it first slides.
-        let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
-        let unpictured = RibbonProxyStore.shared.onScreen.filter { window in
-          window.layer == 0 && processes.contains(window.processID) && !managed.contains(window.id)
-            && shown.contains(window.id) && store.picture(window.id) == nil
-            && !pendingStills.contains { $0.id == window.id }
-        }
-        let owners = unpictured.isEmpty ? [:]
-          : ribbonProxyAttachedOwners(unpictured.map(\.id), managed: managed, parents: SkyLight.parentIDs)
-        let sheets = unpictured.filter { owners[$0.id] != nil }.map { window in
-          var sheet = RibbonProxyRefresh(id: window.id, appID: "", processID: window.processID,
-            frame: window.frame, distance: 0)
-          sheet.attached = true
-          return sheet
-        }
-        pendingStills += sheets
-        guard !due.isEmpty || !staleScreens.isEmpty || !sheets.isEmpty else { continue }
+        guard !due.isEmpty || !staleScreens.isEmpty else { continue }
         warmIDs = Set(due)
         scheduleRefresh(after: 0, afterLanding: false)
       }
@@ -962,6 +946,22 @@ final package class WindowCaptureCache {
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
     pendingRefresh.removeAll { !alive.contains($0.id) }
+    // A sheet opened since the last landing gets its picture before it first slides.
+    let managed = Set(pendingRefresh.map(\.id)), processes = Set(pendingRefresh.map(\.processID))
+    let unpictured = onScreen.filter { window in
+      window.layer == 0 && processes.contains(window.processID) && !managed.contains(window.id)
+        && ribbonProxyVisibleOnScreen(window.frame) && store.picture(window.id) == nil
+        && !pendingStills.contains { $0.id == window.id }
+    }
+    if !unpictured.isEmpty {
+      let owners = ribbonProxyAttachedOwners(unpictured.map(\.id), managed: managed, parents: SkyLight.parentIDs)
+      pendingStills += unpictured.filter { owners[$0.id] != nil }.map { window in
+        var sheet = RibbonProxyRefresh(id: window.id, appID: "", processID: window.processID,
+          frame: window.frame, distance: 0)
+        sheet.attached = true
+        return sheet
+      }
+    }
     let now = CACurrentMediaTime()
     // Missing or resized windows are captured at once; after a landing, windows in view
     // are recaptured too, others when older than a minute.
@@ -1107,21 +1107,20 @@ final package class WindowCaptureCache {
       for still in pendingStills {
         if let picture = store.picture(still.id), !afterLanding || now - picture.capturedAt < 2,
           ribbonProxyPictureMatches(captured: picture.size, native: still.frame) { continue }
-        // A parked sheet keeps the glass picture taken on screen: its own buffer is grey.
-        if still.attached, !windowCaptureService.isFullyOnScreen(still.frame),
-          store.picture(still.id).map({ ribbonProxyPictureMatches(captured: $0.size, native: still.frame) }) == true
-        { continue }
+        // An attached window is only captured whole on screen: its own buffer is grey glass.
+        if still.attached, !windowCaptureService.isFullyOnScreen(still.frame) { continue }
         guard !ribbon.isMoving else { requeueForMotion(afterLanding: afterLanding); break }
         guard let id = CGWindowID(exactly: still.id.rawValue) else { continue }
         let service = windowCaptureService
         let (picture, glass) = await Task.detached(priority: .utility) { () -> (WindowPicture?, Bool) in
           let direct = capture([id])
+          guard still.attached else { return (windowPicture(direct, native: still.frame), false) }
           // Only an attached window takes the backdrop: it moves with what lies beneath it.
-          guard still.attached, let image = direct?.first, let composite = service.composite,
+          guard let image = direct?.first, let composite = service.composite,
             let below = stableCompositeCapture(number: id, composite: composite,
               frame: { service.nativeFrame(still.id) ?? still.frame }, accepts: service.isFullyOnScreen),
             let masked = ribbonProxyImageMasked(below.image, by: image)
-          else { return (windowPicture(direct, native: still.frame), false) }
+          else { return (nil, false) }
           return (windowPicture(masked, native: below.frame), true)
         }.value
         ribbonProxyLogger.notice("capture-still id=\(still.id.rawValue) ok=\(picture != nil) attached=\(still.attached) glass=\(glass) expected=\(Int(still.frame.width))x\(Int(still.frame.height))")
