@@ -31,7 +31,8 @@ setup, with named workspaces, a Hyper `mod`, and app rules.
 - Visuals: [`[animation]`](#animation) · [`[overview]`](#overview) ·
   [`[decorations.borders]`](#decorationsborders) · [`[menu_bar]`](#menu_bar)
 - [Multiple displays](#multiple-displays) · [Native fullscreen](#native-macos-fullscreen)
-- Scripting: [CLI commands](#cli-commands) · [Event stream](#event-stream) ·
+- Scripting: [CLI commands](#cli-commands) · [Install scripts](#install-scripts) ·
+  [Event stream](#event-stream) ·
   [Diagnostics](#diagnostics)
 - [Built-in defaults](#built-in-defaults) · [Unsupported configuration](#unsupported-configuration)
 
@@ -1422,9 +1423,9 @@ options, `defi commands` lists the commands you can bind or send (`--json` for t
 
 | Command | Description |
 | --- | --- |
-| `status [--json]` | Print Defi's current state. `--json` prints a stable report: version, permissions, displays, window counts, focus, Overview state, config path and last config error, `idle`, and the `pending` work. |
+| `status [--json]` | Print Defi's current state. `--json` prints a stable report: version, permissions, whether Defi [manages windows](#install-scripts), displays, window counts, focus, Overview state, config path and last config error, `idle`, and the `pending` work. |
 | `version` | Print the CLI and daemon versions, build, commit, and IPC protocol version, and whether they match. |
-| `doctor` | Check the daemon, version match, single daemon instance, permissions, displays, conflicting window managers, session, and config. Each failed check prints a remedy. Exits 1 if any check fails. |
+| `doctor` | Check the daemon, version match, single daemon instance, permissions, whether Defi manages windows, displays, conflicting window managers, session, and config. Each failed check prints a remedy. Exits 1 if any check fails. |
 | `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, window layout, columns, scroll offset, display frames, scratchpad visibility, and whether the Overview is open. `icon` is the configured SF Symbol name, absent when none is set. |
 | `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for process ID, bundle ID, workspace, display, column, row, floating, scratchpad, pinned, native fullscreen, tab, focus, frames, and visibility. |
 | `focus-window-id <id>` | Focus a window by its `list-windows` ID, switching its display to its workspace. |
@@ -1509,6 +1510,35 @@ offscreen. A frame is absent until Defi knows it.
 `list-windows` and the event stream include window titles. They are served only
 over the per-user Unix socket and never written to diagnostics files. See the
 [SketchyBar integration](contrib/sketchybar/README.md) for example scripts.
+
+### Install scripts
+
+The daemon answers the CLI before it manages windows. `status --json` has
+`windowManagement`, and plain `status` prints `windowManagement=true` or
+`false`. When it is false, `windowManagementBlockedBy` says why:
+
+| Value | Meaning |
+| --- | --- |
+| `welcome-window` | The first-launch welcome window is open. Defi starts managing windows once you finish or skip it. |
+| `accessibility` | Defi lacks the Accessibility permission (System & App Protection Override on macOS 27.3 and later), or may control only some apps. |
+
+Reopening the welcome window later from Settings › About only suspends the
+shortcuts, so `windowManagement` stays true.
+
+To skip the welcome window, set this before the first launch:
+
+```sh
+defaults write com.qeude.defi hasCompletedOnboarding -bool true
+defi service start
+until defi status --json 2>/dev/null | grep -q '"windowManagement":true'; do sleep 1; done
+defi wait-idle
+```
+
+This grants no permission, and the loop runs until the user grants
+Accessibility. The welcome window is also where Defi explains its permissions,
+so tell the user what [each one is for](README.md#permissions). On macOS 27.3
+and later, macOS shows no prompt and the user must add Defi by hand in System
+Settings. `defi doctor` names the missing permission and where to grant it.
 
 ### Event stream
 

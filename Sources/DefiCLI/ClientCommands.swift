@@ -117,11 +117,12 @@ enum Doctor {
       checks.append(Check(name: "accessibility", status: "ok", detail: "granted"))
     case "limited":
       checks.append(Check(name: "accessibility", status: "warn", detail: "granted for some apps only",
-        remedy: "System Settings › Privacy & Security › System & App Protection Override"))
+        remedy: accessibilityRemedy))
     default:
       checks.append(Check(name: "accessibility", status: "fail", detail: "denied: Defi cannot move windows",
-        remedy: "System Settings › Privacy & Security › Accessibility"))
+        remedy: accessibilityRemedy))
     }
+    if let check = windowManagementCheck(status) { checks.append(check) }
     switch status["screenRecording"] as? String {
     case "granted": checks.append(Check(name: "screen-recording", status: "ok", detail: "granted"))
     case "disabled": checks.append(Check(name: "screen-recording", status: "ok", detail: "window previews are off"))
@@ -146,6 +147,30 @@ enum Doctor {
     checks.append(configCheck(
       path: status["configPath"] as? String ?? Config.defaultURL.path, daemonError: status["configError"] as? String))
     return checks
+  }
+
+  private static var accessibilityRemedy: String {
+    if #available(macOS 27.3, *) {
+      "System Settings › Privacy & Security › System & App Protection Override"
+    } else {
+      "System Settings › Privacy & Security › Accessibility"
+    }
+  }
+
+  /// Nil when the daemon is too old to say whether it manages windows.
+  static func windowManagementCheck(_ status: [String: Any]) -> Check? {
+    let name = "window-management"
+    guard let active = status["windowManagement"] as? Bool else { return nil }
+    if active { return Check(name: name, status: "ok", detail: "Defi arranges windows") }
+    switch status["windowManagementBlockedBy"] as? String {
+    case "welcome-window":
+      return Check(name: name, status: "fail", detail: "off until the welcome window is closed",
+        remedy: "finish or skip the welcome window")
+    case "accessibility":
+      return Check(name: name, status: "fail", detail: "off until Defi may control every app", remedy: accessibilityRemedy)
+    default:
+      return Check(name: name, status: "fail", detail: "off", remedy: "finish the welcome window and grant the permissions")
+    }
   }
 
   private static func configCheck(path: String, daemonError: String?) -> Check {

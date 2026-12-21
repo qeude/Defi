@@ -53,6 +53,18 @@ struct ScriptingTests {
   }
 
   @Test
+  func `Doctor names what keeps Defi from arranging windows`() throws {
+    let welcome = try #require(
+      Doctor.windowManagementCheck(["windowManagement": false, "windowManagementBlockedBy": "welcome-window"]))
+    #expect(welcome.status == "fail" && welcome.remedy?.contains("welcome window") == true)
+    let permission = try #require(
+      Doctor.windowManagementCheck(["windowManagement": false, "windowManagementBlockedBy": "accessibility"]))
+    #expect(permission.status == "fail" && permission.remedy?.contains("System Settings") == true)
+    #expect(Doctor.windowManagementCheck(["windowManagement": true])?.status == "ok")
+    #expect(Doctor.windowManagementCheck(["accessibility": "granted"]) == nil, "an older daemon has no such field")
+  }
+
+  @Test
   func `Config set quotes bare words and keeps TOML values`() throws {
     #expect(ConfigCommand.tomlValue("ctrl+alt") == "\"ctrl+alt\"")
     #expect(ConfigCommand.tomlValue("12") == "12")
