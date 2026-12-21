@@ -40,6 +40,17 @@ touch "$SCRATCH/bench/checks.jsonl" "$SCRATCH/bench/camera.jsonl"
 check "counters" equal "$(jq -c .counters "$SCRATCH/bench/summary.json")" \
   '{"columns":{"posWrites":7,"sizeWrites":2},"restart":{"posWrites":1}}'
 
+CURRENT=an-action-that-writes-nothing-is-not-blind
+mkdir -p "$SCRATCH/still"
+printf '%s\n' '{"t": 1, "scenario": "columns", "action": "column", "args": ["focus-column", "left"]}' \
+  '{"t": 1.5, "scenario": "columns", "action": "settled", "counters": {"posWrites": 0, "sizeWrites": 0}}' \
+  '{"t": 2, "scenario": "columns", "action": "column", "args": ["focus-column", "right"]}' \
+  '{"t": 2.5, "scenario": "columns", "action": "settled", "counters": {"posWrites": 3, "sizeWrites": 0}}' \
+  > "$SCRATCH/still/events.jsonl"
+touch "$SCRATCH/still/checks.jsonl" "$SCRATCH/still/camera.jsonl"
+"$DEV" glitch-bench --analyze "$SCRATCH/still" > /dev/null
+check "blind" equal "$(jq .blind_actions "$SCRATCH/still/summary.json")" 1
+
 CURRENT=noise-writes-the-spread-of-each-defect-kind-and-counter
 run a1 30 100 4
 run a2 35 100
