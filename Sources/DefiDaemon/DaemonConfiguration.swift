@@ -182,6 +182,10 @@ extension Daemon {
     if previousConfig.menuBar != nextConfig.menuBar {
       updateMenuBarAvailability()
     }
+    if windowManagementStarted, previousConfig.layout.hideParkedEdges != nextConfig.layout.hideParkedEdges {
+      let hideParkedEdges = nextConfig.layout.hideParkedEdges
+      platform.enqueuePresentation { $0.presentParkingEdgeLines(hideParkedEdges) }
+    }
 
     let nextViewports = viewportsByMonitor
     let viewportsChanged = previousViewports != nextViewports

@@ -83,6 +83,7 @@ outer_bottom_gap = 8
 outer_left_gap = 8
 reserved_top = 0
 reserved_bottom = 0
+hide_parked_edges = true
 ```
 
 | Setting | Default | Values | Description |
@@ -97,6 +98,7 @@ reserved_bottom = 0
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `gaps` | `0` to `256` | Override the gap on one monitor edge. |
 | `reserved_top` | `0` | `0` to `512` | Extra top inset below the macOS menu bar, for a status bar such as SketchyBar. |
 | `reserved_bottom` | `0` | `0` to `512` | Extra bottom inset. |
+| `hide_parked_edges` | `true` | boolean | Draws a black 1 pt line along both side edges of every display, over the sliver a window parked offscreen leaves there. |
 
 Widths are fractions of the monitor's usable width: the monitor width minus the
 left and right outer gaps, plus the space between two windows. Fractions that

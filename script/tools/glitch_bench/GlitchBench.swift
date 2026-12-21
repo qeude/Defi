@@ -169,14 +169,15 @@ func runBench(_ options: Options) throws {
 func approveCapture(_ path: String, _ clients: [String]) throws {
   let url = URL(fileURLWithPath: path)
   var format = PropertyListSerialization.PropertyListFormat.binary
-  var data = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), options: .mutableContainersAndLeaves,
-                                                        format: &format) as? [String: Any] ?? [:]
+  var data = (try? PropertyListSerialization.propertyList(from: (try? Data(contentsOf: url)) ?? Data(), options: .mutableContainersAndLeaves,
+                                                        format: &format)) as? [String: Any] ?? [:]
   let date = Date()
   for client in clients {
     data[client] = ["kScreenCaptureAlertableUsageCount": 1, "kScreenCaptureApprovalLastAlerted": date,
                     "kScreenCaptureApprovalLastUsed": date, "kScreenCapturePrivacyHintDate": date.addingTimeInterval(30 * 86400),
                     "kScreenCapturePrivacyHintPolicy": 2_592_000] as [String: Any]
   }
+  try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
   try PropertyListSerialization.data(fromPropertyList: data, format: format, options: 0).write(to: url)
 }
 

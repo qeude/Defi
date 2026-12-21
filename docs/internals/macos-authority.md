@@ -65,6 +65,15 @@ is malformed, the same decision comes from public WindowServer surface frames.
 - Third-party window position and size change only through public Accessibility.
   A private frame backend was evaluated, could not move third-party windows, and
   was removed.
+- Stacking order between two applications changes only by activating one.
+  `AXRaise` on a window of a background application reports success and leaves
+  it behind the active application's windows (measured on macOS 27.3). A parked
+  window in front of a visible one therefore cannot be pushed behind it: the
+  1 pt black line Defi keeps along both side edges of every display
+  (`layout.hide_parked_edges`) covers such a sliver whatever the order, and
+  never blinks. Re-parking such windows by
+  stacking order was tried: the order changes with every write, and the layout
+  never settled.
 - Defi works with System Integrity Protection enabled.
 - Defi injects no code into another process.
 
