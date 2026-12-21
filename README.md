@@ -10,6 +10,8 @@
 
 <p align="center">A scrolling window manager for macOS.</p>
 
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
+
 <p align="center">
   <a href="https://github.com/qeude/Defi/releases/latest"><img alt="Download the latest release" src="docs/assets/badges/download.svg"></a>
   <img alt="macOS 15.4+ on Apple Silicon" src="docs/assets/badges/macos.svg">
