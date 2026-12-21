@@ -290,17 +290,6 @@ else {
 }
 
 const icon = d => `<svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const GRID = [
-  ['<g class="m"><path d="M9 4v10l3-3 2.5 5 2-1-2.5-5H18z"/></g>', 'Drag to reorder'],
-  ['<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><g class="m"><path d="M12.5 15h4"/></g>', 'CLI & Raycast extension'],
-  ['<rect x="3" y="4" width="18" height="16" rx="2.5"/><g class="m"><rect x="6.5" y="4" width="11" height="8" rx="1.5"/><path d="M10 9.5h4"/></g>', 'Scratchpad'],
-  ['<g class="m"><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8.5 8.5-9 9z"/><circle cx="8" cy="8" r="1.4"/></g>', 'Named workspaces'],
-  ['<rect x="3" y="8" width="13" height="11" rx="2"/><g class="m"><rect x="9" y="4" width="12" height="9" rx="2"/></g>', 'Floating windows'],
-  ['<rect x="9" y="5" width="5" height="14" rx="1.5"/><rect x="16" y="5" width="5" height="14" rx="1.5"/><g class="m"><path d="M2.5 4v16"/><rect x="3" y="5" width="4" height="14" rx="1.5"/></g>', 'Pinned columns'],
-  ['<rect x="5" y="11" width="14" height="9" rx="2"/><g class="m"><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g>', 'Private by design'],
-  ['<path d="M4 7h16M10 4h4M6 7l1 13h10l1-13"/><g class="m"><path d="M10 11v5M14 11v5"/></g>', 'Gone in one command'],
-];
-$('[data-grid]').innerHTML = GRID.map(([d, t]) => `<li>${icon(d)}<b>${t}</b></li>`).join('');
 
 // The feature tabs: each tab is a state of the hero desk. Picking one leaves the current state and enters its own;
 // the tabs advance on their own until someone picks one or takes over the desk.
@@ -404,18 +393,6 @@ fl.innerHTML = FL + FL;
 const rise = () => fl.style.setProperty('--rise', anim ? Math.min(1, Math.max(0, (innerHeight - closing.getBoundingClientRect().top) / closing.offsetHeight)).toFixed(3) : 1);
 addEventListener('scroll', rise, { passive: true });
 rise();
-const FAQ = [
-  ['Is Defi free?', `<p>Yes. Defi is free and open source under the MIT license, with no account and nothing to buy. If it earns a place on your Mac, <a href="${repo}">star it</a> or <a href="https://github.com/sponsors/qeude">sponsor it</a> on GitHub.</p>`],
-  ['How do I start?', `<p>Install it with Homebrew:</p><button type="button" class="x-cmd" data-copy="${brew}"><code><i>$</i> ${brew}</code><span class="copy-label">Copy</span></button><p>Then open Defi and allow Accessibility and Screen Recording when macOS asks. It works right away with its built-in defaults.</p>`],
-  ['Which Macs does Defi support?', '<p>Apple Silicon Macs running macOS 15.4 or newer.</p>'],
-  ['Does it work with macOS Spaces?', '<p>Defi has its own workspaces, and they replace Spaces: keep one Space per display and switch workspaces with a shortcut. Each display keeps its own.</p><p>Full-screen apps still open in their own Space, as usual.</p>'],
-  ['Which permissions does it need, and why?', '<p><b>Accessibility</b> lets Defi move, resize and focus your windows.</p><p><b>Screen Recording</b> lets Defi animate pictures of your windows, so motion stays smooth even when an app is slow. The pictures stay in memory and never leave your Mac.</p>'],
-  ['Does it support several monitors?', '<p>Yes. Each monitor keeps its own workspaces, active workspace and layout. Switching on one leaves the others as they are.</p>'],
-  ['Can I change the shortcuts?', `<p>Yes. In Settings, click a shortcut and press the new keys. They also live in <code>config.toml</code>; see the <a href="${repo}/blob/main/CONFIGURATION.md">configuration reference</a>.</p>`],
-  ['Is it ready for everyday use?', `<p>Defi is in beta, self-signed and not notarized. Behavior and configuration may change before 1.0, and the release notes list every configuration change. Read <a href="${repo}#get-started">Get started</a> before installing.</p>`],
-];
-$('[data-faq]').innerHTML = FAQ.map(([q, a]) => `<details><summary>${q}<i aria-hidden="true"></i></summary><div class="x-ans">${a}</div></details>`).join('');
-copyButtons($('[data-faq]'));
 // Answers open and close with a spring instead of jumping.
 if (anim) document.querySelectorAll('.w-faq details').forEach(d => d.querySelector('summary').addEventListener('click', ev => {
   ev.preventDefault();

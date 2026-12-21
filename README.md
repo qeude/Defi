@@ -8,7 +8,7 @@
 
 <h1 align="center">Defi</h1>
 
-<p align="center">A scrolling window manager for macOS.</p>
+<p align="center">A scrolling tiling window manager for macOS, inspired by Niri.</p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
