@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A finished run on main leaves the build that pull requests start from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   swift:
@@ -42,15 +43,35 @@ jobs:
           fi
 
       - name: Toolchain
+        id: toolchain
         run: |
           xcodebuild -version
           swift --version
+          echo "key=build-$(xcodebuild -version | awk '/Build/ { print $3 }')" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve dependencies
-        run: swift package resolve
+      - name: Date sources by content
+        # The build recompiles a file whose modification time changed, and a checkout dates every file now.
+        run: |
+          git ls-files -sz | perl -0ne 'chomp; /^\d+ (\w{7})\w* \d\t(.*)/s and utime((1e9 + hex $1) x 2, $2)'
+
+      # Pull requests start from main's build. Main always builds from nothing, so a fault in an
+      # incremental build cannot outlive the merge.
+      - name: Restore main's build
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .build
+            script/tools/.build
+          key: ${{ steps.toolchain.outputs.key }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: ${{ steps.toolchain.outputs.key }}-
 
       - name: Build
-        run: swift build --build-tests
+        # Also extracts the strings that the String catalog step compares.
+        run: |
+          mkdir -p .build/strings
+          swift build --build-tests -Xswiftc -emit-localized-strings \
+            -Xswiftc -emit-localized-strings-path -Xswiftc "$PWD/.build/strings"
 
       - name: Linked SDK
         # macOS picks window chrome from LC_BUILD_VERSION; the daemon must record the SDK it linked.
@@ -70,26 +91,15 @@ jobs:
           DEFI_TEST_CEILING: 60
         run: script/unit_tests.sh
 
-  checks:
-    name: Strings and scripts
-    runs-on: xcode-27
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
       - name: String catalog
-        run: script/strings.sh --check
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.25.x'
-          cache: false
+        run: script/strings.sh --check .build/strings
 
       - name: Release automation checks
         run: |
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.11/actionlint_1.7.11_darwin_arm64.tar.gz -o "$RUNNER_TEMP/actionlint.tgz"
+          echo "a21ba7366d8329e7223faee0ed69eb13da27fe8acabb356bb7eb0b7f1e1cb6d8  $RUNNER_TEMP/actionlint.tgz" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
           bash Tests/Release/test_homebrew_release.sh
           bash Tests/Release/test_install_script.sh
           bash Tests/Release/test_release_notes.sh
@@ -98,3 +108,12 @@ jobs:
           bash Tests/Verification/test_glitch_table.sh
           # AGENTS.md: developer tools are bash or Swift, never Python.
           [[ -z "$(git ls-files '*.py')" ]] || { echo "::error::Python files are not allowed"; git ls-files '*.py'; exit 1; }
+
+      - name: Save main's build
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .build
+            script/tools/.build
+          key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
