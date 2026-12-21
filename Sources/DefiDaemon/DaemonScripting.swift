@@ -12,6 +12,13 @@ import Foundation
 private let idleSettleSeconds = 0.05
 private let idlePollSeconds = 0.016
 
+/// Why Defi leaves windows alone.
+enum WindowManagementBlocker: String, Encodable {
+  /// The first-launch welcome window is open. Reopened later, it only suspends shortcuts.
+  case welcomeWindow = "welcome-window"
+  case accessibility
+}
+
 struct StatusReport: Encodable {
   struct Drift: Encodable {
     let windowID: UInt64
@@ -21,7 +28,9 @@ struct StatusReport: Encodable {
 
   let version: VersionInfo
   let session: String
+  /// Whether Defi arranges windows now; when false, `windowManagementBlockedBy` says why.
   let windowManagement: Bool
+  let windowManagementBlockedBy: WindowManagementBlocker?
   let accessibility: String
   let screenRecording: String
   let displayArrangement: String
@@ -171,6 +180,12 @@ extension Daemon {
 
   // MARK: - Status
 
+  func windowManagementBlocker(accessibility: AccessibilityPermissionState) -> WindowManagementBlocker? {
+    if deferringWindowManagementForOnboarding { return .welcomeWindow }
+    // Management stays started after a revocation, when no window can move.
+    return windowManagementStarted && accessibility != .denied ? nil : .accessibility
+  }
+
   func statusReport() -> StatusReport {
     let text = status()
     var metrics: [String: String] = [:]
@@ -181,11 +196,14 @@ extension Daemon {
     let focusedWindowID = activeMonitorID.flatMap { state.selectedWindowID(on: $0) }
     let managed = state.windows.values.filter { !$0.floating || $0.forceTiling }.count
     let pending = pendingWork
+    let accessibility = platform.accessibilityStateForStatus
+    let blocker = windowManagementBlocker(accessibility: accessibility)
     return StatusReport(
       version: VersionInfo(),
       session: desktopSessionActive ? "active" : "inactive",
-      windowManagement: windowManagementStarted,
-      accessibility: platform.accessibilityStateForStatus.statusName,
+      windowManagement: blocker == nil,
+      windowManagementBlockedBy: blocker,
+      accessibility: accessibility.statusName,
       screenRecording: overviewState.permission ?? (config.overview.windowPreviews ? "not-determined" : "disabled"),
       displayArrangement: displayArrangementStatus,
       configPath: configURL.path,

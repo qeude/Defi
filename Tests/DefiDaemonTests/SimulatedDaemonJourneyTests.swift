@@ -555,6 +555,26 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `Status says why Defi leaves windows alone`() async throws {
+    try await withDesktop { desktop in
+      let daemon = desktop.daemon
+      #expect(daemon.windowManagementBlocker(accessibility: .granted) == nil)
+      #expect(daemon.windowManagementBlocker(accessibility: .denied) == .accessibility)
+      daemon.setOnboardingVisible(true)
+      #expect(daemon.windowManagementBlocker(accessibility: .granted) == nil, "reopened from Settings")
+      daemon.setOnboardingVisible(false)
+
+      daemon.windowManagementStarted = false
+      #expect(daemon.windowManagementBlocker(accessibility: .limited) == .accessibility)
+      daemon.deferringWindowManagementForOnboarding = true
+      let status = try JSONSerialization.jsonObject(with: Data(try desktop.run("status --json").utf8)) as? [String: Any]
+      #expect(status?["windowManagement"] as? Bool == false)
+      #expect(status?["windowManagementBlockedBy"] as? String == "welcome-window")
+      #expect(daemon.status().contains(" windowManagement=false windowManagementBlockedBy=welcome-window"))
+    }
+  }
+
   // MARK: Deterministic anti-glitch regressions
 
   @Test @NavigationActor

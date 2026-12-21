@@ -386,6 +386,8 @@ final class Daemon {
   private func startWindowManagement() {
     guard !windowManagementStarted, !shouldShutdown else { return }
     windowManagementStarted = true
+    // `status` answers with the last state read, still "denied" right after a grant.
+    _ = platform.accessibilityStateForStatus
     DispatchQueue.main.async { [menuBar] in menuBar.refreshAccessibilityPermission() }
     // After the Accessibility grant, so the two system prompts never stack.
     // Onboarding explains and offers Screen Recording directly, so avoid an unsolicited prompt during it.

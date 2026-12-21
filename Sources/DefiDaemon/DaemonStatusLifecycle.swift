@@ -183,6 +183,8 @@ extension Daemon {
         "\(columnWidthStatus(column.width))/pre-max:\(column.preMaximizedWidth.map(columnWidthStatus) ?? "none")/pin:\(column.pin?.rawValue ?? "none")"
     }()
     let bundle = DiagnosticRecorder.bundleVersion
+    let accessibility = platform.accessibilityStateForStatus
+    let blocker = windowManagementBlocker(accessibility: accessibility)
     let displaySizes = displaySizeDescription(latestMonitors)
     let conflictingWindowManagers = ConflictingWindowManager.running()
       .map(\.name)
@@ -213,7 +215,8 @@ extension Daemon {
       + " inputFocusN/P50/P95/P99=\(latencyStatus(commandLatency.focus))"
       + " windowDiscovery{\(platform.windowDiscoveryStatus)}"
       + " version=\(bundle.version)+\(bundle.build)"
-      + " accessibility=\(platform.accessibilityStateForStatus.statusName)"
+      + " accessibility=\(accessibility.statusName)"
+      + " windowManagement=\(blocker == nil)" + (blocker.map { " windowManagementBlockedBy=\($0.rawValue)" } ?? "")
       + " conflictingWindowManagers=[\(conflictingWindowManagers)]"
   }
 
