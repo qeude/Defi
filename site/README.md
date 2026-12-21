@@ -21,8 +21,8 @@ host or repository subpath. Pushes to `main` that touch `site/` are published to
 GitHub Pages by `.github/workflows/site.yml`.
 
 - `index.html` holds the whole page as plain HTML, so it paints before any
-  script runs. The version beside the wordmark is written by hand; bump it with
-  each release.
+  script runs. The version beside the wordmark is written by hand; the release workflow
+  refuses a stable tag until it matches the major and minor version.
 - `main.js` mounts the desk, fills the illustrations of the bento cards, runs
   the feature tabs, the copy buttons, the FAQ's spring, the headline's entrance
   and the reveals on scroll.

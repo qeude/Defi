@@ -47,6 +47,10 @@ jobs:
               echo "::error::Write the highlights in release-notes/v$version.md"
               exit 1
             }
+            [[ "$version" == *-* ]] || grep -qF "<small>${version%.*}</small>" site/index.html || {
+              echo "::error::Set the version beside the wordmark in site/index.html to ${version%.*}"
+              exit 1
+            }
           else
             [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
