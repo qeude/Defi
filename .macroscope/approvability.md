@@ -3,7 +3,8 @@ Repository settings that live only in the Macroscope dashboard (Settings → Rep
 - Review Cross-Repo PRs: on
 - Correctness: Manual invocation only
 - Always Review PR Labels: macroscope-review
-Apply the macroscope-review label to request a review on any PR, including one from a fork.
+.github/workflows/macroscope-label.yml applies macroscope-review to every PR, and to a fork's draft once it
+is ready for review. Apply it by hand to review a fork's draft earlier.
 -->
 
 Use Macroscope's default approvability criteria.

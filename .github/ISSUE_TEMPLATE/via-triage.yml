@@ -2,6 +2,7 @@ name: Triage report
 description: Filed with `defi triage`, where a coding agent investigated the machine. For hand-written reports use the bug report template instead.
 labels:
   - via-triage
+  - bug
 body:
   - type: markdown
     attributes:
