@@ -11,7 +11,9 @@ const say = text => { said.textContent = ''; requestAnimationFrame(() => { said.
 async function copy(button, text) {
   const label = button.querySelector('.copy-label');
   const was = (label.dataset.was ??= label.textContent);
-  try { await navigator.clipboard.writeText(await text()); label.textContent = 'Copied'; } catch { label.textContent = 'Not copied'; }
+  // Safari takes a promise here; a write after an await no longer counts as part of the click.
+  const blob = Promise.resolve(text()).then(t => new Blob([t], { type: 'text/plain' }));
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]); label.textContent = 'Copied'; } catch { label.textContent = 'Not copied'; }
   say(label.textContent);
   clearTimeout(button.timer);
   button.timer = setTimeout(() => { label.textContent = was; }, 1600);
@@ -42,7 +44,7 @@ const mark = () => {
 if (links.length) { addEventListener('scroll', mark, { passive: true }); mark(); }
 
 // A link to a folded block, or to something inside one, opens it.
-const reveal = () => { const el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1))); const fold = el && el.closest('details'); if (fold) { fold.open = true; el.scrollIntoView(); } };
+const reveal = () => { const el = location.hash && document.getElementById(location.hash.slice(1)); const fold = el && el.closest('details'); if (fold) { fold.open = true; el.scrollIntoView(); } };
 addEventListener('hashchange', reveal);
 reveal();
 
