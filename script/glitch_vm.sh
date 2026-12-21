@@ -69,8 +69,8 @@ cleanup() {
   [[ -z "${sampler:-}" ]] || kill "$sampler" 2>/dev/null || true
   vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c 'for b in $G/*/Defi.app; do \"\$b/Contents/MacOS/defi\" service stop >/dev/null 2>&1; done'; pkill -x defi-daemon; pkill -f $G/tools; pkill -f PerformanceFixture; pkill -f DefiVirtualDisplay; true" || true
   vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"delete from access where client like '$G/%';\"; sudo -n pkill tccd; true" || true
-  # Put the installed app's Screen Recording row back as it was before the run.
-  vm "if [ -f ~/.glitch-capture.orig ]; then v=\$(cat ~/.glitch-capture.orig); [ -z \"\$v\" ] || sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"update access set auth_value=\$v where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\"; rm -f ~/.glitch-capture.orig; sudo -n pkill tccd; fi; true" || true
+  # Put the installed app's rows back as they were before the run, absent ones included.
+  vm "if [ -f ~/.glitch-tcc.orig ]; then sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"delete from access where client='com.qeude.defi';\" \".read \$HOME/.glitch-tcc.orig\" && rm -f ~/.glitch-tcc.orig; sudo -n pkill tccd; fi; true" || true
   vm "[ ! -f ~/.glitch-approvals.orig ] || mv ~/.glitch-approvals.orig '/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'" || true
   # Only a config the bench created is removed; any other stays as found.
   vm "if [ -f ~/.glitch-config.orig ]; then mv ~/.glitch-config.orig ~/.config/defi/config.toml; elif [ -f ~/.glitch-config-created ]; then rm -f ~/.config/defi/config.toml; fi; rm -f ~/.glitch-config-created; rm -rf $G; sync" || true
@@ -119,7 +119,7 @@ vm "[ -f ~/.glitch-approvals.orig ] || [ ! -f '$APPROVALS' ] || cp '$APPROVALS' 
 # A staged daemon started as a service is known by its bundle id, which the image may not have granted yet.
 CAPTURE=2; [[ "${DEFI_GLITCH_NO_CAPTURE:-0}" != 1 ]] || CAPTURE=0
 # Saved once, so a killed run keeps the first copy; cleanup restores it.
-vm "[ -f ~/.glitch-capture.orig ] || sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"select auth_value from access where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\" > ~/.glitch-capture.orig"
+vm "[ -f ~/.glitch-tcc.orig ] || sudo -n sqlite3 -cmd '.timeout 10000' -cmd '.mode insert access' '$TCC' \"select * from access where client='com.qeude.defi';\" > ~/.glitch-tcc.orig"
 for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceScreenCapture; do
   value=2; [[ $service != kTCCServiceScreenCapture ]] || value=$CAPTURE
   vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', 'com.qeude.defi', 0, $value, 4, 1, 0);\""
