@@ -7,6 +7,8 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 mkdir -p "$TEST_DIR/script" "$TEST_DIR/release-notes"
 cp "$ROOT/script/release_notes.sh" "$TEST_DIR/script/"
 NOTES="$TEST_DIR/script/release_notes.sh"
+# The fake gh below answers for this repository only, as on a fork's own Actions.
+export GITHUB_REPOSITORY=qeude/Defi
 
 # No network: GitHub's generated notes come from a fake CLI boundary.
 gh() {
