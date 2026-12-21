@@ -174,6 +174,10 @@ final class Daemon {
   var configWatcher: ConfigFileWatcher?
   var configReloadTask: Task<Void, Never>?
   var configGeneration: UInt64 = 0
+  /// Why the last reload failed, while Defi keeps the previous configuration.
+  var configError: String?
+  /// Whether the last `idle` event said Defi was idle, so each change is sent once.
+  var publishedIdle: Bool?
   var pendingHotKeyCommands: [HotKeyInvocation] = []
   var commandFrameReadTask: Task<Void, Never>?
   var commandsAfterFrameRead: [@NavigationActor @Sendable () -> Void] = []
@@ -669,5 +673,6 @@ final class Daemon {
     if liveBorderGesture {
       platform.enqueuePresentation { $0.presentRefreshWindowBorders() }
     }
+    publishIdleTransition()
   }
 }

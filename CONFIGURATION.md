@@ -1412,21 +1412,55 @@ the app:
 ## CLI commands
 
 Every [command](#commands) also runs from the `defi` CLI, which ships inside the
-app at `/Applications/Defi.app/Contents/MacOS/defi`. These commands are
-CLI-only:
+app at `/Applications/Defi.app/Contents/MacOS/defi`. `defi help` lists the
+options, `defi commands` lists the commands you can bind or send (`--json` for the catalog), and
+`defi help <command>` describes one. These commands are CLI-only:
 
 | Command | Description |
 | --- | --- |
-| `status` | Print Defi's current state. |
-| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, window layout, scratchpad visibility, and whether the Overview is open. `icon` is the configured SF Symbol name, absent when none is set. |
-| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for process ID, bundle ID, workspace, display, column, row, floating, scratchpad, pinned, native fullscreen, tab, and focus. |
+| `status [--json]` | Print Defi's current state. `--json` prints a stable report: version, permissions, displays, window counts, focus, Overview state, config path and last config error, `idle`, and the `pending` work. |
+| `version` | Print the CLI and daemon versions, build, commit, and IPC protocol version, and whether they match. |
+| `doctor` | Check the daemon, version match, single daemon instance, permissions, displays, conflicting window managers, session, and config. Each failed check prints a remedy. Exits 1 if any check fails. |
+| `list-workspaces` | Print workspace labels per display. Add `--json` for versioned identity, position, name, icon, kind, app state, window layout, columns, scroll offset, display frames, scratchpad visibility, and whether the Overview is open. `icon` is the configured SF Symbol name, absent when none is set. |
+| `list-windows` | Print one managed window per line: ID, app name, and title. Add `--json` for process ID, bundle ID, workspace, display, column, row, floating, scratchpad, pinned, native fullscreen, tab, focus, frames, and visibility. |
 | `focus-window-id <id>` | Focus a window by its `list-windows` ID, switching its display to its workspace. |
 | `close-window <id>` | Close a window by its `list-windows` ID, as its close button does. |
-| `subscribe --json` | Keep the connection open and print one JSON event per line. See [Event stream](#event-stream). |
-| `--monitor <index> <command>` | Run a command on a display, by its 1-based `NSScreen.screens` / SketchyBar index. |
+| `wait-idle [seconds]` | Return once Defi has no animation, frame write, focus write, or queued command left, for at least 50 ms. Fails with `timeout` after `seconds` (default 5, at most 60) and names what is still pending. |
+| `on-window <id> <command>` | Run a layout edit, such as `set-column-width 50%` or `move-column-left`, on a window without moving focus or the selection. Same as `--window <id> <command>`. Refused while the Overview is open. |
+| `place-window <id\|focused> <target>` | Put a window at an exact place, like an Overview drop. Targets: `column <workspace> <index>`, `stack <workspace> <column> <row>`, `floating <workspace> <x> <y> <width> <height>`, `new-workspace <display> <position>`. A workspace is its ID, its name, or `current`; positions are 1-based and name where the window ends up; a floating frame is in points from the top left of the usable area. Refused while the Overview is open. |
+| `check-for-updates` / `install-update` | Check GitHub for a new release, or install the one found, as the menu bar does. |
+| `quit-conflicting-window-managers` | Quit the other window managers Defi detected, as the menu bar offers. |
+| `subscribe [--event <name>]...` | Keep the connection open and print one JSON event per line, optionally only the named events. See [Event stream](#event-stream). |
+| `config path\|check [file]\|get <key>\|set <key> <value>\|unset <key>\|edit\|workspace` | Show or change the config file. Keys are dotted, such as `layout.gaps`; quote a part that holds a dot, as in `keys."mod-."`. `rules.<n>.<key>` names a key of the nth rule, `rules.<count+1>.<key>` adds a rule, and `unset rules.<n>` removes one. `set` and `unset` keep comments and write only a config that validates; otherwise the file stays unchanged. `config workspace add <name>`, `rename <old> <new>`, and `remove <name> [--clear-rules]` change a named workspace and every place that names it (icons, displays, the default, rules, and shortcuts), as Settings does. `remove` refuses while a shortcut names the workspace, and while a rule does unless `--clear-rules` is given. `--file <path>` works on another file. |
+| `completions zsh\|bash\|fish` | Print a shell completion script. |
 | `set-reserved-area top\|bottom <points>` | Override the reserved edge on every display, or on one with `--monitor`. |
 | `clear-reserved-area` | Restore the configured reserved edges. |
 | `triage [--agent <command>]` | Write machine facts and a support playbook to `~/Library/Application Support/Defi/triage/`, then start `claude` or `codex` to investigate a problem and draft an issue. Any other agent command starts in the session directory without a prompt and finds its instructions in `AGENTS.md` there. Never sent to the daemon. |
+
+Options go before the command:
+
+| Option | Description |
+| --- | --- |
+| `--monitor <index>` | Run on a display, by its 1-based `NSScreen.screens` / SketchyBar index. |
+| `--window <id>` | Run a layout edit on that window without moving focus. |
+| `--json` | Print JSON on stdout, errors included. |
+| `--wait` | After the command, wait until Defi is idle, as `wait-idle` does. `--json` and `--wait` also work after the command. |
+| `--timeout <seconds>` | The limit for `--wait` and `wait-idle`. |
+| `--socket <path>` | The daemon's socket; also `DEFI_SOCKET`. |
+
+The CLI exits with 0 when done, 1 when Defi refused or failed, 2 on bad usage
+(with suggestions for a mistyped command), 3 when Defi is not running, and 4 on
+a timeout. With `--json`, a failure prints `{"ok":false,"code":...,"message":...}`;
+without it, the message and a `remedy:` line go to stderr. Codes are stable:
+`usage`, `unknown-command`, `invalid-argument`, `unavailable`, `timeout`,
+`not-found`, `refused`, `unsupported`, `overview-open`, `busy`,
+`invalid-config`, and `failed`.
+
+```sh
+defi focus-column right --wait
+defi --window 1234 set-column-width 50%
+defi place-window focused column dev 1
+```
 
 In `list-workspaces --json`, each workspace has a `windows` array (empty when
 unoccupied). Each entry has `id`, `appID`, `floating`, `scratchpad`, `pinned`,
@@ -1452,11 +1486,21 @@ window.
 
 `overviewOpen: true` while the Overview panel is open.
 
+Each workspace also has a `columns` array, in strip order. Each column has a
+1-based `index`, its `windows` IDs, its width as `widthFraction` (a share of the
+usable width) or `widthPoints`, the 1-based `focusedRow`, `tabbed`, and
+`pinned` (`left` or `right`, absent otherwise). `list-workspaces --json` adds
+each workspace's `scrollOffset` in points and each display's `name`, `frame`,
+and `visibleFrame`. Frames are `{x, y, width, height}` in points, with the
+origin at the top left of the main display.
+
 `list-windows --json` reports the same `id`, `appID`, `appName`, `title`,
 `workspace`, `monitorID`, `display`, `column`, `row`, `floating`, `scratchpad`,
 `pinned`, `nativeFullscreen`, `tab`, and `focused` as the event stream's
 per-window entries. `pid` is the window's process identifier, absent when
-unknown.
+unknown. It also adds `frame`, the frame Defi wants for the window, `observedFrame`,
+the last frame macOS reported, and `visible`, false while the window is parked
+offscreen. A frame is absent until Defi knows it.
 
 `list-windows` and the event stream include window titles. They are served only
 over the per-user Unix socket and never written to diagnostics files. See the
@@ -1480,6 +1524,9 @@ over the per-user Unix socket and never written to diagnostics files. See the
 | `window-moved` | `window` | a window's workspace (including its position or name), display, column, row, or floating state changes |
 | `window-changed` | `window` | a window's process ID, title, app name, scratchpad membership, pinned state, native fullscreen state, or tab changes |
 | `focus-changed` | `window`, `windowID`, `monitorID` | the focused window or display changes; `window` is absent on an empty workspace |
+| `overview-opened` / `overview-closed` | | the Overview opens or closes |
+| `config-reloaded` | `ok`, `message` | Defi reloads `config.toml`; `message` holds the error when `ok` is false |
+| `busy` / `idle` | `message` | Defi starts or finishes moving windows; `busy` lists the pending work, as `wait-idle` names it |
 
 Window IDs stay stable while the window exists; pass one to `focus-window-id`.
 Changes within about 30 ms arrive together. The daemon never waits for a

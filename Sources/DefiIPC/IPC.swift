@@ -45,6 +45,11 @@ public struct MonitorWorkspaceSnapshot: Codable, Equatable, Sendable {
   public let workspaces: [WorkspaceSnapshot]
   /// The active workspace shows at least one scratchpad window.
   public let scratchpadShown: Bool
+  /// The display's name and frames; only `list-workspaces --json` reports geometry.
+  public var name: String? = nil
+  public var frame: Rect? = nil
+  /// The area columns fill: the frame less the menu bar, Dock, and reserved edges.
+  public var visibleFrame: Rect? = nil
 
   public init(
     id: UInt64,
@@ -77,6 +82,9 @@ public struct WorkspaceSnapshot: Codable, Equatable, Sendable {
   /// The selected window on an active workspace, if any.
   public let selectedWindowID: UInt64?
   public let windows: [WorkspaceWindowSnapshot]
+  public var columns: [ColumnSnapshot] = []
+  /// How far the strip is scrolled, in points; only `list-workspaces --json` reports it.
+  public var scrollOffset: Double? = nil
 
   public init(
     id: String,
@@ -106,6 +114,33 @@ public struct WorkspaceSnapshot: Codable, Equatable, Sendable {
   }
 }
 
+public struct ColumnSnapshot: Codable, Equatable, Sendable {
+  /// 1-based, like `column` in window entries.
+  public let index: Int
+  public let windows: [UInt64]
+  /// A share of the usable width, or points of window width.
+  public let widthFraction: Double?
+  public let widthPoints: Double?
+  /// 1-based row of the column's selected window, or of the shown tab.
+  public let focusedRow: Int
+  public let tabbed: Bool
+  /// `left` or `right` for the pinned column.
+  public let pinned: String?
+}
+
+/// Display frames and scroll offsets that `list-workspaces --json` adds to the snapshot.
+public struct WorkspaceGeometry: Sendable {
+  public let names: [MonitorID: String]
+  public let frames: [MonitorID: Rect]
+  public let visibleFrames: [MonitorID: Rect]
+
+  public init(names: [MonitorID: String], frames: [MonitorID: Rect], visibleFrames: [MonitorID: Rect]) {
+    self.names = names
+    self.frames = frames
+    self.visibleFrames = visibleFrames
+  }
+}
+
 public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let id: UInt64
   public let appID: String
@@ -131,7 +166,8 @@ public func makeWorkspaceStateSnapshot(
   workspaceIcons: [String: String] = [:],
   nativeFullscreenWindowIDs: Set<WindowID> = [],
   scratchpadWindowIDs: Set<WindowID> = [],
-  overviewOpen: Bool = false
+  overviewOpen: Bool = false,
+  geometry: WorkspaceGeometry? = nil
 ) -> WorkspaceStateSnapshot {
   WorkspaceStateSnapshot(
     focusedMonitorID: focusedMonitorID?.rawValue,
@@ -164,7 +200,7 @@ public func makeWorkspaceStateSnapshot(
           }
           // The pinned column and the scratchpad ride every workspace, so they occupy none.
           let occupyingWindows = workspaceWindows.filter { !$0.pinned && !$0.scratchpad }
-          return WorkspaceSnapshot(
+          var snapshot = WorkspaceSnapshot(
             id: workspace.id.rawValue,
             position: offset + 1,
             name: workspace.name,
@@ -177,12 +213,37 @@ public func makeWorkspaceStateSnapshot(
             selectedWindowID: selectedWindow?.id.rawValue,
             windows: workspaceWindows
           )
+          snapshot.columns = workspace.columns.enumerated().map { offset, column in
+            var fraction: Double?, points: Double?
+            switch column.width {
+            case .fraction(let value): fraction = value
+            case .pixels(let value): points = value
+            }
+            return ColumnSnapshot(
+              index: offset + 1, windows: column.windows.map(\.rawValue),
+              widthFraction: fraction, widthPoints: points, focusedRow: column.focusedWindow + 1,
+              tabbed: column.isTabbed, pinned: column.pin?.rawValue)
+          }
+          if geometry != nil { snapshot.scrollOffset = workspace.targetScrollOffset }
+          return snapshot
         },
         scratchpadShown: scratchpadShown
       )
+      .withGeometry(geometry, monitorID: monitor.id)
     },
     overviewOpen: overviewOpen
   )
+}
+
+extension MonitorWorkspaceSnapshot {
+  func withGeometry(_ geometry: WorkspaceGeometry?, monitorID: MonitorID) -> MonitorWorkspaceSnapshot {
+    guard let geometry else { return self }
+    var snapshot = self
+    snapshot.name = geometry.names[monitorID]
+    snapshot.frame = geometry.frames[monitorID]
+    snapshot.visibleFrame = geometry.visibleFrames[monitorID]
+    return snapshot
+  }
 }
 
 /// What a workspace's columns add to each window beyond its placement.
@@ -236,18 +297,43 @@ func forEachWorkspaceWindow(
 public struct CommandResponse: Codable, Equatable, Sendable {
   public let ok: Bool
   public let message: String
+  /// A stable name for a failure, such as `not-found` or `timeout`; absent from older daemons.
+  public var code: String?
 
-  public init(ok: Bool, message: String) {
+  public init(ok: Bool, message: String, code: String? = nil) {
     self.ok = ok
     self.message = message
+    self.code = code
   }
 
   public static func success(_ message: String = "ok") -> CommandResponse {
     CommandResponse(ok: true, message: message)
   }
 
-  public static func failure(_ message: String) -> CommandResponse {
-    CommandResponse(ok: false, message: message)
+  public static func failure(_ message: String, code: String = "failed") -> CommandResponse {
+    CommandResponse(ok: false, message: message, code: code)
+  }
+}
+
+/// Bumped when a client needs to know a daemon understands new verbs or fields.
+public let ipcProtocolVersion = 2
+
+/// What `version` reports, for the daemon and the CLI alike.
+public struct VersionInfo: Codable, Equatable, Sendable {
+  public let version: String
+  public let build: String?
+  public let commit: String?
+  public let protocolVersion: Int
+
+  public init(bundle: Bundle = .main) {
+    version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+    build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    commit = bundle.object(forInfoDictionaryKey: "DefiGitCommit") as? String
+    protocolVersion = ipcProtocolVersion
+  }
+
+  public var description: String {
+    [version + (build.map { "+\($0)" } ?? ""), commit.map { "(\($0))" }].compactMap(\.self).joined(separator: " ")
   }
 }
 
@@ -426,6 +512,15 @@ public final class UnixSocketServer: @unchecked Sendable {
   }
 }
 
+/// How long the daemon may take to answer this command line; a few verbs wait on purpose.
+public func replyTimeoutSeconds(for command: String) -> Double {
+  switch try? parseVerb(command) {
+  case .daemon(.waitIdle(let seconds)): seconds + 1
+  case .daemon(.checkForUpdates): 30
+  default: ipcResponseTimeoutSeconds
+  }
+}
+
 public func sendCommand(
   _ command: String,
   monitorIndex: Int? = nil,
@@ -439,7 +534,7 @@ public func sendCommand(
 
   try connectAndSend(
     CommandRequest(command: command, monitorIndex: monitorIndex),
-    on: descriptor, to: url, readTimeout: true
+    on: descriptor, to: url, readTimeout: replyTimeoutSeconds(for: command)
   )
   let responseData = try readLine(from: descriptor, limit: maximumIPCResponseBytes)
   guard let response = try? JSONDecoder().decode(CommandResponse.self, from: responseData) else {
@@ -458,7 +553,7 @@ public func subscribeToEvents(
   }
   defer { Darwin.close(descriptor) }
   try connectAndSend(
-    CommandRequest(command: subscribeCommand), on: descriptor, to: url, readTimeout: false
+    CommandRequest(command: subscribeCommand), on: descriptor, to: url, readTimeout: nil
   )
   // A daemon without the stream answers with one failed command response.
   var firstLine: Data? = Data()
@@ -491,7 +586,7 @@ private func connectAndSend(
   _ request: CommandRequest,
   on descriptor: Int32,
   to url: URL,
-  readTimeout: Bool
+  readTimeout: Double?
 ) throws {
   try configureNoSigPipe(descriptor)
   try withSocketAddress(path: url.path) { address, length in
@@ -500,7 +595,7 @@ private func connectAndSend(
     }
   }
   // Before the write: once the daemon has replied and closed, setsockopt fails.
-  if readTimeout { try configureTimeouts(descriptor) }
+  if let readTimeout { try configureTimeouts(descriptor, seconds: readTimeout) }
   var data = try JSONEncoder().encode(request)
   data.append(0x0A)
   try writeAll(data, to: descriptor)

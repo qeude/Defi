@@ -83,13 +83,62 @@ public func applyOverviewLayoutCommand(
   }
   // Local edits cannot transfer windows or workspaces. Preserve the original
   // topology and activation, including an active empty trailing workspace.
-  state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] =
-    next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
+  let original = state.monitors[source.monitorIndex].workspaces[source.workspaceIndex]
+  var edited = next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
+  // Selecting a window on an inactive workspace activates it in `next`, which carries the
+  // monitor's pinned column and shown scratchpad there; they stay where they were.
+  let originalWindows = Set(original.columns.flatMap(\.windows) + original.floatingWindows)
+  if let pinned = pinnedColumnIndices(edited.columns).values.first,
+    !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
+  {
+    _ = removePinnedColumn(from: &edited)
+  }
+  let selectedFloating = edited.focusedFloatingWindowID
+  edited.floatingWindows.removeAll { !originalWindows.contains($0) && $0 != intent.windowID }
+  edited.focusedFloatingWindow = selectedFloating.flatMap(edited.floatingWindows.firstIndex(of:)) ?? 0
+  state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] = edited
   state.windows = next.windows
   state.pendingNativeFullscreenWidthResetWindowIDs = next.pendingNativeFullscreenWidthResetWindowIDs
   state.suspendedTiledPlacements[intent.windowID] = next.suspendedTiledPlacements[intent.windowID]
   state.lastFloatingFrames = next.lastFloatingFrames
   return floatingFrames
+}
+
+/// Applies a layout edit to `windowID` as if it were selected, then hands the selection back
+/// to the window that held it, so neither focus nor the active workspace changes.
+@discardableResult
+public func applyLayoutCommand(
+  _ command: Command,
+  toWindow windowID: WindowID,
+  viewports: [MonitorID: Rect],
+  state: inout RuntimeState
+) throws -> [WindowID: Rect] {
+  guard let window = state.windows[windowID], let location = state.location(containing: windowID),
+    let source = state.workspaceLocation(for: location.workspaceID)
+  else { throw OverviewRuntimeError.staleWindow(windowID) }
+  let previous = state.monitors[source.monitorIndex].workspaces[source.workspaceIndex]
+  let frames = try applyOverviewLayoutCommand(command, intent: OverviewWindowIntent(
+    windowID: windowID, expectedAppID: window.appID,
+    sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID
+  ), viewports: viewports, state: &state)
+  guard let selected = previous.selectedWindowID, selected != windowID,
+    let edited = state.workspaceLocation(for: location.workspaceID)
+  else { return frames }
+  var workspace = state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex]
+  if let floatingIndex = workspace.floatingWindows.firstIndex(of: selected) {
+    workspace.focusedLayer = .floating
+    workspace.focusedFloatingWindow = floatingIndex
+  } else if let column = workspace.columns.firstIndex(where: { $0.windows.contains(selected) }),
+    let row = workspace.columns[column].windows.firstIndex(of: selected)
+  {
+    workspace.focusedLayer = .tiled
+    workspace.focusedColumn = column
+    workspace.columns[column].focusedWindow = row
+  }
+  workspace.scrollFocus = previous.scrollFocus
+  workspace.focusReturn = previous.focusReturn
+  state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex] = workspace
+  return frames
 }
 
 @discardableResult

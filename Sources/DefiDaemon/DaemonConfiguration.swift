@@ -139,13 +139,18 @@ extension Daemon {
     configReloadTask = Task { [weak self] in
       do {
         let nextConfig = try await Task.detached { try Config.load(from: url) }.value
-        guard !Task.isCancelled, let self, !shouldShutdown,
-          nextConfig != config else { return }
-        applyConfiguration(nextConfig)
+        guard !Task.isCancelled, let self, !shouldShutdown else { return }
+        let recovered = configError != nil
+        configError = nil
+        guard nextConfig != config || recovered else { return }
+        if nextConfig != config { applyConfiguration(nextConfig) }
+        publishConfigReload(error: nil)
         log("config reloaded")
       } catch {
-        guard !Task.isCancelled else { return }
-        self?.log("config reload failed; keeping previous configuration: \(error)")
+        guard !Task.isCancelled, let self else { return }
+        configError = String(describing: error)
+        publishConfigReload(error: configError)
+        log("config reload failed; keeping previous configuration: \(error)")
       }
     }
   }

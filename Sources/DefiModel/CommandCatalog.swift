@@ -9,6 +9,7 @@ public enum CommandParseError: Error, Equatable, Sendable {
   case invalidWidth(String)
   case invalidWindowID(String)
   case invalidHeight(String)
+  case invalidValue(String)
 }
 
 /// Where a command belongs in the cheatsheet.
@@ -68,7 +69,17 @@ public enum CommandArgument: Equatable, Sendable {
 public enum DaemonVerb: Equatable, Sendable {
   case listWorkspaces(json: Bool)
   case listWindows(json: Bool)
-  case status
+  case status(json: Bool)
+  case version
+  /// Answers once Defi has no motion, frame write, focus write, or desktop sync pending.
+  case waitIdle(timeoutSeconds: Double)
+  /// Runs a layout edit on this window as if it were selected, without moving focus.
+  case onWindow(WindowID, command: String)
+  /// Moves a window to an exact place; nil places the selected window.
+  case placeWindow(WindowID?, WindowPlacement)
+  case checkForUpdates
+  case installUpdate
+  case quitConflictingWindowManagers
   case trace
   case borderAudit
   case restore
@@ -77,6 +88,19 @@ public enum DaemonVerb: Equatable, Sendable {
   case setReservedArea(edge: ReservedEdge, points: Double)
   case clearReservedArea
   case diagnosticMark
+}
+
+/// Where `place-window` puts a window. Workspaces are named by ID, name, or `current`;
+/// indices are 1-based like `list-windows`.
+public enum WindowPlacement: Equatable, Sendable {
+  /// A new column inserted at this position.
+  case column(workspace: String, index: Int)
+  /// Into a column's stack, at this row.
+  case stack(workspace: String, column: Int, row: Int)
+  /// A floating frame in points from the top-left of the display's usable area.
+  case floating(workspace: String, frame: Rect)
+  /// A new ordinary workspace at this position of a display's stack.
+  case newWorkspace(display: Int, position: Int)
 }
 
 /// A viewport edge whose reserved area a command sets.
@@ -93,7 +117,8 @@ public enum Verb: Equatable, Sendable {
   /// Answers without changing anything, so the daemon may serve a recent answer.
   public var isReadOnly: Bool {
     switch self {
-    case .daemon(.listWorkspaces), .daemon(.listWindows), .daemon(.status), .daemon(.trace):
+    case .daemon(.listWorkspaces), .daemon(.listWindows), .daemon(.status), .daemon(.trace),
+      .daemon(.version):
       return true
     case .daemon, .layout:
       return false
@@ -105,7 +130,8 @@ public enum Verb: Equatable, Sendable {
     switch self {
     case .daemon(.listWorkspaces(let json)): "list-workspaces:\(json)"
     case .daemon(.listWindows(let json)): "list-windows:\(json)"
-    case .daemon(.status): "status"
+    case .daemon(.status(let json)): "status:\(json)"
+    case .daemon(.version): "version"
     case .daemon(.trace): "trace"
     case .daemon, .layout: nil
     }
@@ -114,6 +140,7 @@ public enum Verb: Equatable, Sendable {
   /// Runs a shell with Defi's own grants, so the socket refuses it.
   public var isAllowedOverIPC: Bool {
     if case .layout(.spawnShell) = self { return false }
+    if case .daemon(.onWindow(_, let command)) = self { return verbIsAllowedOverIPC(command) }
     return true
   }
 }
@@ -339,7 +366,38 @@ public let daemonVerbSpecs: [CommandSpec] = [
   daemon("list-windows", .window) { arguments, _ in
     .listWindows(json: try jsonOption(arguments))
   },
-  daemon("status", .other) { arguments, _ in try onlyNoArguments(arguments, "status"); return .status },
+  daemon("status", .other) { arguments, _ in .status(json: try jsonOption(arguments)) },
+  daemon("version", .other) { arguments, _ in try onlyNoArguments(arguments, "version"); return .version },
+  daemon("wait-idle", .other) { arguments, _ in
+    guard arguments.count <= 1 else { throw CommandParseError.missingArgument("[seconds]") }
+    guard let value = arguments.first else { return .waitIdle(timeoutSeconds: defaultWaitIdleSeconds) }
+    guard let seconds = Double(value), seconds.isFinite, seconds > 0, seconds <= maximumWaitIdleSeconds else {
+      throw CommandParseError.invalidValue(value)
+    }
+    return .waitIdle(timeoutSeconds: seconds)
+  },
+  daemon("on-window", .window) { arguments, remainder in
+    let value = try argument(arguments, label: "window-id")
+    guard let rawValue = UInt64(value) else { throw CommandParseError.invalidWindowID(value) }
+    let command = String(remainder.dropFirst(value.count)).trimmingCharacters(in: .whitespaces)
+    guard !command.isEmpty else { throw CommandParseError.missingArgument("command") }
+    return .onWindow(WindowID(rawValue: rawValue), command: command)
+  },
+  daemon("place-window", .window) { arguments, _ in
+    try parsePlacement(arguments)
+  },
+  daemon("check-for-updates", .other) { arguments, _ in
+    try onlyNoArguments(arguments, "check-for-updates")
+    return .checkForUpdates
+  },
+  daemon("install-update", .other) { arguments, _ in
+    try onlyNoArguments(arguments, "install-update")
+    return .installUpdate
+  },
+  daemon("quit-conflicting-window-managers", .other) { arguments, _ in
+    try onlyNoArguments(arguments, "quit-conflicting-window-managers")
+    return .quitConflictingWindowManagers
+  },
   daemon("trace", .other) { arguments, _ in try onlyNoArguments(arguments, "trace"); return .trace },
   daemon("border-audit", .other) { arguments, _ in
     try onlyNoArguments(arguments, "border-audit")
@@ -482,6 +540,55 @@ private func jsonOption(_ arguments: [String]) throws -> Bool {
   case ["--json"]: return true
   default: throw CommandParseError.missingArgument("--json")
   }
+}
+
+public let defaultWaitIdleSeconds = 5.0
+public let maximumWaitIdleSeconds = 60.0
+
+/// `place-window <id|focused> column|stack|floating|new-workspace ...`
+private func parsePlacement(_ arguments: [String]) throws -> DaemonVerb {
+  let window = try argument(arguments, label: "window-id")
+  let windowID: WindowID?
+  if window == "focused" {
+    windowID = nil
+  } else if let rawValue = UInt64(window) {
+    windowID = WindowID(rawValue: rawValue)
+  } else {
+    throw CommandParseError.invalidWindowID(window)
+  }
+  let rest = Array(arguments.dropFirst())
+  func expect(_ count: Int, _ usage: String) throws {
+    guard rest.count == count else { throw CommandParseError.missingArgument(usage) }
+  }
+  func position(_ value: String) throws -> Int {
+    guard let number = Int(value), number > 0 else { throw CommandParseError.invalidPosition(value) }
+    return number
+  }
+  func points(_ value: String) throws -> Double {
+    guard let number = Double(value), number.isFinite else { throw CommandParseError.invalidValue(value) }
+    return number
+  }
+  let placement: WindowPlacement
+  switch rest.first {
+  case "column":
+    try expect(3, "column <workspace> <index>")
+    placement = .column(workspace: rest[1], index: try position(rest[2]))
+  case "stack":
+    try expect(4, "stack <workspace> <column> <row>")
+    placement = .stack(workspace: rest[1], column: try position(rest[2]), row: try position(rest[3]))
+  case "floating":
+    try expect(6, "floating <workspace> <x> <y> <width> <height>")
+    let frame = Rect(
+      x: try points(rest[2]), y: try points(rest[3]), width: try points(rest[4]), height: try points(rest[5]))
+    guard frame.width > 0, frame.height > 0 else { throw CommandParseError.invalidValue("\(frame.width)x\(frame.height)") }
+    placement = .floating(workspace: rest[1], frame: frame)
+  case "new-workspace":
+    try expect(3, "new-workspace <display> <position>")
+    placement = .newWorkspace(display: try position(rest[1]), position: try position(rest[2]))
+  default:
+    throw CommandParseError.missingArgument("column|stack|floating|new-workspace")
+  }
+  return .placeWindow(windowID, placement)
 }
 
 private func argument(_ arguments: [String], label: String) throws -> String {

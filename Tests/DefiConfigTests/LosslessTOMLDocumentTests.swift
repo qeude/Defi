@@ -21,6 +21,13 @@ struct LosslessTOMLDocumentTests {
     #expect(result.hasSuffix("[input]\nfocus_follows_mouse = true\n"))
   }
 
+  @Test
+  func valueKeepsHashesInsideMultilineStrings() {
+    let document = LosslessTOMLDocument("[[rules]]\ntitle = '''\nfoo#bar\n'''\nrole = \"x\" # note\n")
+    #expect(document.value(table: "rules", key: "title") == "'''\nfoo#bar\n'''")
+    #expect(document.value(table: "rules", key: "role") == "\"x\"")
+  }
+
   @Test(arguments: ["layout.monitors.LG", "layout.monitors.\"LG\"", " layout . monitors . 'LG' "])
   func dottedTableEditsTheHeaderHoweverTheFileSpellsIt(header: String) throws {
     var document = LosslessTOMLDocument(

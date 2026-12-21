@@ -177,16 +177,16 @@ struct EventStreamTests {
   }
 
   @Test
-  func `Diff reports overview open and close as workspace changes`() {
+  func `Diff reports overview open and close as workspace changes and their own events`() {
     let closed = makeState()
     let opened = makeState(overviewOpen: true)
 
     let opening = streamEvents(from: closed, to: opened)
-    #expect(opening.map(\.event) == ["workspaces-changed"])
+    #expect(opening.map(\.event) == ["workspaces-changed", "overview-opened"])
     #expect(opening.first?.workspaces?.overviewOpen == true)
 
     let closing = streamEvents(from: opened, to: closed)
-    #expect(closing.map(\.event) == ["workspaces-changed"])
+    #expect(closing.map(\.event) == ["workspaces-changed", "overview-closed"])
     #expect(closing.first?.workspaces?.overviewOpen == false)
   }
 
@@ -277,6 +277,34 @@ struct EventStreamTests {
     hub.publish(makeState(focusedColumn: 1, titles: [3: "Renamed"]))
     let events = try readEvents(from: client, count: 3)
     #expect(events.map(\.event) == ["workspaces-changed", "window-changed", "focus-changed"])
+  }
+
+  @Test
+  func `Subscriber learns the idle state after its snapshot, even one published before it`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.subscribe(server)
+    var busy = StreamEvent("busy")
+    busy.message = "animation"
+    hub.publish(event: busy)
+    hub.publish(makeState())
+    let events = try readEvents(from: client, count: 2)
+    #expect(events.map(\.event) == ["snapshot", "busy"])
+    hub.publish(event: StreamEvent("idle"))
+    #expect(try readEvents(from: client, count: 1).map(\.event) == ["idle"])
+  }
+
+  @Test
+  func `A subscriber waiting for its snapshot gets a new idle event once`() throws {
+    let (server, client) = try socketPair()
+    defer { Darwin.close(client) }
+    let hub = EventStreamHub(coalescingInterval: .milliseconds(1))
+    hub.subscribe(server)
+    hub.publish(makeState())
+    hub.publish(event: StreamEvent("idle"))
+    hub.publish(event: StreamEvent("busy"))
+    #expect(try readEvents(from: client, count: 3).map(\.event) == ["snapshot", "idle", "busy"])
   }
 
   @Test

@@ -43,6 +43,8 @@ private enum SettingsTOMLOperation {
   case removeRule(Int)
   case moveRule(from: Int, to: Int)
   case removeTable(String)
+  case renameWorkspace(from: String, to: String)
+  case removeWorkspace(String)
 }
 
 @MainActor
@@ -529,48 +531,23 @@ public final class DefiSettingsModel {
   }
 
   private func validatedNewWorkspaceName(_ rawName: String, unchangedFrom oldName: String? = nil) -> String? {
-    let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty, name != oldName else { return nil }
-    guard !config.workspaces.names.contains(name) else {
+    let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed != oldName else { return nil }
+    do {
+      return try config.validatedWorkspaceName(trimmed, renaming: oldName)
+    } catch .exists(let name) {
       message = String(localized: "A workspace named ‘\(name)’ already exists.")
-      return nil
-    }
-    guard name.allSatisfy({ !$0.isWhitespace }), !name.hasPrefix(WorkspaceID.dynamicPrefix) else {
+    } catch {
       message = String(localized: "Workspace names cannot contain spaces or use Defi’s reserved prefix.")
-      return nil
     }
-    return name
+    return nil
   }
 
   public func renameWorkspace(_ oldName: String, to rawName: String) {
-    guard let name = validatedNewWorkspaceName(rawName, unchangedFrom: oldName) else { return }
-    var names = config.workspaces.names
-    guard let index = names.firstIndex(of: oldName) else { return }
-    names[index] = name
-    var ids = config.workspaces.monitorIDs
-    if let value = ids.removeValue(forKey: oldName) { ids[name] = value }
-    var positions = config.workspaces.monitors
-    if let value = positions.removeValue(forKey: oldName) { positions[name] = value }
-    var icons = config.workspaces.icons
-    if let value = icons.removeValue(forKey: oldName) { icons[name] = value }
-    var operations: [SettingsTOMLOperation] = [
-      .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
-      .set(table: "workspaces", key: "names", value: tomlStrings(names)),
-      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlMonitorIDMap(ids)),
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-    ]
-    if config.workspaces.defaultName == oldName {
-      operations.append(.set(table: "workspaces", key: "default", value: tomlString(name)))
-    }
-    for (ruleIndex, rule) in config.rules.enumerated() where rule.workspace == oldName {
-      operations.append(.set(table: "rules", key: "workspace", value: tomlString(name), occurrence: ruleIndex))
-    }
-    for (accelerator, command) in config.keyOverrides {
-      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
-        operations.append(.set(table: "keys", key: accelerator, value: tomlString(rewritten)))
-      }
-    }
-    save(operations)
+    guard config.workspaces.names.contains(oldName),
+      let name = validatedNewWorkspaceName(rawName, unchangedFrom: oldName)
+    else { return }
+    save([.renameWorkspace(from: oldName, to: name)])
   }
 
   public func moveWorkspace(from source: Int, to destination: Int) {
@@ -690,39 +667,12 @@ public final class DefiSettingsModel {
       message = String(localized: "Deleting ‘\(name)’ will remove its workspace assignment from: \(references.joined(separator: ", ")).")
       return
     }
-    let shortcutReferences = config.keyOverrides.filter {
-      commandByRenamingWorkspace($0.value, from: name, to: "") != nil
-    }.map(\.key)
+    let shortcutReferences = config.shortcutsReferencingWorkspace(name)
     guard shortcutReferences.isEmpty else {
       message = String(localized: "These shortcuts still refer to ‘\(name)’: \(shortcutReferences.joined(separator: ", ")). Change them before deleting the workspace.")
       return
     }
-    let names = config.workspaces.names.filter { $0 != name }
-    var monitorIDs = config.workspaces.monitorIDs
-    var positions = config.workspaces.monitors
-    monitorIDs.removeValue(forKey: name)
-    positions.removeValue(forKey: name)
-    let nextDefault =
-      config.workspaces.defaultName == name ? names.first : config.workspaces.defaultName
-    var icons = config.workspaces.icons
-    icons.removeValue(forKey: name)
-    var operations: [SettingsTOMLOperation] = [
-      .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
-      .set(table: "workspaces", key: "names", value: tomlStrings(names)),
-      .set(table: "workspaces", key: "default", value: nextDefault.map(tomlString)),
-      .set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-    ]
-    for (index, rule) in config.rules.enumerated().reversed() where rule.workspace == name {
-      var remaining = rule
-      remaining.workspace = nil
-      if hasActions(remaining) {
-        operations.append(.set(table: "rules", key: "workspace", value: nil, occurrence: index))
-      } else {
-        operations.append(.removeRule(index))
-      }
-    }
-    save(operations)
+    save([.removeWorkspace(name)])
   }
 
   public func moveShortcut(_ row: SettingsShortcutRow, to rawAccelerator: String) {
@@ -855,17 +805,11 @@ public final class DefiSettingsModel {
       message = String(localized: "Choose an application or add a title or role condition.")
       return false
     }
-    guard hasActions(rule) else {
+    guard rule.hasActions else {
       message = String(localized: "Choose at least one action for this application rule.")
       return false
     }
     return true
-  }
-
-  private func hasActions(_ rule: Rule) -> Bool {
-    rule.workspace != nil || rule.monitor != nil || rule.followFocus || rule.openFocused != nil
-      || rule.window != nil || rule.intrinsicSize || rule.initialColumnWidth != nil || rule.includeInitialWidthInCycle
-      || rule.pin != nil
   }
 
   private func ruleFieldValues(_ rule: Rule, omitFalseFlags: Bool = false) -> [(String, String?)] {
@@ -899,24 +843,6 @@ public final class DefiSettingsModel {
     ruleFieldValues(rule, omitFalseFlags: true).compactMap { key, value in value.map { (key, $0) } }
   }
 
-  private func commandByRenamingWorkspace(_ command: String, from oldName: String, to newName: String) -> String? {
-    guard let parsed = try? parseCommand(command) else { return nil }
-    let target: String
-    switch parsed {
-    case .switchWorkspace(let id), .moveWindowToWorkspace(let id), .sendWindowToWorkspace(let id):
-      target = id.rawValue
-    case .focusWorkspace(.named(let name)), .moveColumnToWorkspace(.named(let name), _),
-      .moveWindowToWorkspaceTarget(.named(let name), _):
-      target = name
-    default:
-      return nil
-    }
-    guard target == oldName else { return nil }
-    var parts = command.split(whereSeparator: \.isWhitespace).map(String.init)
-    parts[1] = newName
-    return parts.joined(separator: " ")
-  }
-
   private func apply(_ operation: SettingsTOMLOperation, to document: inout LosslessTOMLDocument) {
     switch operation {
     case .set(let table, let key, let value, let occurrence):
@@ -929,6 +855,11 @@ public final class DefiSettingsModel {
       document.moveArrayTable("rules", from: from, to: to)
     case .removeTable(let table):
       document.removeTable(table)
+    case .renameWorkspace(let oldName, let name):
+      // Validated before it is queued.
+      _ = try? document.renameWorkspace(oldName, to: name, in: config)
+    case .removeWorkspace(let name):
+      try? document.removeWorkspace(name, in: config, clearingRules: true)
     }
   }
 
@@ -1002,31 +933,6 @@ func reorderedSettingsItems<ID: Hashable>(_ items: [ID], moving sources: [ID], b
   let insertion = destination.flatMap { remaining.firstIndex(of: $0) } ?? remaining.endIndex
   remaining.insert(contentsOf: items.filter { moving.contains($0) }, at: insertion)
   return remaining
-}
-
-func tomlString(_ value: String) -> String {
-  "\"\(value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n"))\""
-}
-
-func tomlStrings(_ values: [String]) -> String {
-  "[\(values.map(tomlString).joined(separator: ", "))]"
-}
-
-func tomlStringMap(_ values: [String: String]) -> String {
-  "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(tomlString(values[$0]!))" }.joined(separator: ", ")) }"
-}
-
-func tomlMonitorIDMap(_ values: [String: [String]]) -> String {
-  let entries = values.keys.sorted().map { key -> String in
-    let identifiers = values[key]!
-    let rendered = identifiers.count == 1 ? tomlString(identifiers[0]) : tomlStrings(identifiers)
-    return "\(tomlString(key)) = \(rendered)"
-  }
-  return "{ \(entries.joined(separator: ", ")) }"
-}
-
-func tomlIntMap(_ values: [String: Int]) -> String {
-  "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(values[$0]!)" }.joined(separator: ", ")) }"
 }
 
 private func visibleWindowCounts() -> [pid_t: Int] {

@@ -67,6 +67,35 @@ package struct LosslessTOMLDocument {
     lines.insert(insertion, at: insertionIndex)
   }
 
+  /// The value's source text as the file spells it, without a trailing comment.
+  package func value(table: String, key: String, occurrence: Int = 0) -> String? {
+    let (start, end) = range(of: table, occurrence: occurrence)
+    let sectionStart: Int
+    if table.isEmpty {
+      sectionStart = 0
+    } else if let start {
+      sectionStart = start + 1
+    } else {
+      return nil
+    }
+    let sectionEnd = table.isEmpty
+      ? lines.firstIndex(where: isTableHeader) ?? lines.endIndex : end ?? lines.endIndex
+    guard let index = assignmentIndex(for: key, in: sectionStart..<sectionEnd),
+      let equals = firstEquals(in: lines[index])
+    else { return nil }
+    func uncommented(_ line: String) -> String {
+      commentStart(in: line).map { String(line[..<$0]) } ?? line
+    }
+    let valueEnd = assignmentEnd(after: index, equals: equals).0
+    let first = String(lines[index][lines[index].index(after: equals)...])
+    let opening = first.trimmingCharacters(in: .whitespaces)
+    // A `#` inside a multiline string is text; `commentStart` reads one line at a time.
+    let multilineString = opening.hasPrefix("'''") || opening.hasPrefix(#"""""#)
+    let text = ([first] + lines[(index + 1)..<valueEnd]).map { multilineString ? $0 : uncommented($0) }
+      .joined(separator: "\n")
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   package mutating func appendArrayTable(_ table: String, values: [(String, String)]) {
     guard !table.isEmpty else { return }
     while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
@@ -85,6 +114,8 @@ package struct LosslessTOMLDocument {
     guard let start else { return }
     lines.removeSubrange(leadingCommentStart(before: start)..<(end ?? lines.endIndex))
   }
+
+  package func arrayTableCount(_ table: String) -> Int { ranges(of: table).count }
 
   package mutating func removeArrayTable(_ table: String, occurrence: Int) {
     let sections = ranges(of: table)

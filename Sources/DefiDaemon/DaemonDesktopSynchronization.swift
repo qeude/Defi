@@ -167,6 +167,7 @@ extension Daemon {
         needsDesktopSync = true
         scheduleTick()
       }
+      publishIdleTransition()
     }
     let snapshotCompletedAt = ProcessInfo.processInfo.systemUptime
     if shouldCloseOverviewAfterNativeFocusChange(

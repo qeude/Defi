@@ -122,6 +122,50 @@ struct ModelTests {
     #expect(throws: error) { try parseCommand(input) }
   }
 
+  @Test(arguments: [
+    ("place-window 7 column dev 2", DaemonVerb.placeWindow(WindowID(rawValue: 7), .column(workspace: "dev", index: 2))),
+    ("place-window focused stack current 1 3", .placeWindow(nil, .stack(workspace: "current", column: 1, row: 3))),
+    ("place-window 7 floating a 10 20 300 200",
+      .placeWindow(WindowID(rawValue: 7), .floating(workspace: "a", frame: Rect(x: 10, y: 20, width: 300, height: 200)))),
+    ("place-window 7 new-workspace 2 1", .placeWindow(WindowID(rawValue: 7), .newWorkspace(display: 2, position: 1))),
+    ("on-window 7 set-column-width 50%", .onWindow(WindowID(rawValue: 7), command: "set-column-width 50%")),
+    ("wait-idle", .waitIdle(timeoutSeconds: defaultWaitIdleSeconds)),
+    ("wait-idle 0.5", .waitIdle(timeoutSeconds: 0.5)),
+    ("status --json", .status(json: true)),
+  ])
+  func `Parses scripting verbs`(testCase: (input: String, expected: DaemonVerb)) throws {
+    #expect(try parseVerb(testCase.input) == .daemon(testCase.expected))
+  }
+
+  @Test(arguments: [
+    ("place-window 7 column dev 0", CommandParseError.invalidPosition("0")),
+    ("place-window window column dev 1", .invalidWindowID("window")),
+    ("place-window 7 diagonal", .missingArgument("column|stack|floating|new-workspace")),
+    ("place-window 7 stack dev 1", .missingArgument("stack <workspace> <column> <row>")),
+    ("on-window 7", .missingArgument("command")),
+    ("wait-idle 0", .invalidValue("0")),
+    ("wait-idle 61", .invalidValue("61")),
+  ])
+  func `Rejects malformed scripting verbs`(input: String, error: CommandParseError) {
+    #expect(throws: error) { try parseVerb(input) }
+  }
+
+  @Test
+  func `Every verb has a summary and a JSON flag only where it takes one`() {
+    for spec in verbSpecs {
+      #expect(!spec.summary.isEmpty, "\(spec.name) has no summary")
+    }
+    #expect(verbSpecs.filter(\.acceptsJSON).map(\.name).sorted() == ["list-windows", "list-workspaces", "status"])
+    #expect(!verbIsAllowedOverIPC("on-window 7 spawn-sh echo"))
+  }
+
+  @Test
+  func `Suggests the closest verbs for a typo`() {
+    #expect(verbSuggestions(for: "focus-colum").first == "focus-column")
+    #expect(verbSuggestions(for: "wokspace").first == "workspace")
+    #expect(verbSuggestions(for: "zzzzzzzz").isEmpty)
+  }
+
   @Test
   func `Client verbs are not layout commands`() {
     #expect(isClientVerb("diagnostic-mark"))
