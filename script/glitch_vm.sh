@@ -119,7 +119,7 @@ vm "[ -f ~/.glitch-approvals.orig ] || [ ! -f '$APPROVALS' ] || cp '$APPROVALS' 
 # A staged daemon started as a service is known by its bundle id, which the image may not have granted yet.
 CAPTURE=2; [[ "${DEFI_GLITCH_NO_CAPTURE:-0}" != 1 ]] || CAPTURE=0
 # Saved once, so a killed run keeps the first copy; cleanup restores it.
-vm "[ -f ~/.glitch-tcc.orig ] || sudo -n sqlite3 -cmd '.timeout 10000' -cmd '.mode insert access' '$TCC' \"select * from access where client='com.qeude.defi';\" > ~/.glitch-tcc.orig"
+vm "[ -f ~/.glitch-tcc.orig ] || sudo -n sqlite3 -cmd '.timeout 10000' -cmd '.mode insert access' '$TCC' \"select * from access where client='com.qeude.defi';\" > ~/.glitch-tcc.part && mv ~/.glitch-tcc.part ~/.glitch-tcc.orig"
 for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceScreenCapture; do
   value=2; [[ $service != kTCCServiceScreenCapture ]] || value=$CAPTURE
   vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', 'com.qeude.defi', 0, $value, 4, 1, 0);\""
