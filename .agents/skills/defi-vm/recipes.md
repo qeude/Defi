@@ -7,7 +7,7 @@ lock, with the guest rules of [SKILL.md](SKILL.md).
 
 - Stage the build on the host (`DEFI_STAGING_ROOT=DIR
   script/build_and_run.sh --stage`), copy it to `~/DIR/Defi.app` in the guest,
-  give its `defi-daemon` path TCC rows, and start it with its own `defi
+  grant `com.qeude.defi` its TCC rows, and start it with its own `defi
   service start`. Leave `~/Applications/Defi.app` in place: sessions share it.
 - Check `defi status` (`running`, `windows=`, `overviewPermission`) and the
   `ribbon-proxy` log before acting. A fresh daemon has no window pictures

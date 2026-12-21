@@ -124,8 +124,9 @@ func analyze(_ out: URL) throws -> JSON {
     let t1 = ([starts[index + 1]] + creates.map { $0["t"].double }.filter { t0 < $0 && $0 < starts[index + 1] }).min()!
     let span = frames.filter { t0 - 0.05 <= $0.t && $0.t < t1 }
     if span.isEmpty {
-      // Every action moves or repaints something; no frame means the camera was down.
-      blind += 1
+      // No frame means the camera was down, unless the action wrote nothing, such as focus-column left at the edge.
+      let counters = settledEvents.first { t0 <= $0["t"].double && $0["t"].double < t1 }?["counters"]
+      if counters?["posWrites"].int != 0 || counters?["sizeWrites"].int != 0 { blind += 1 }
       continue
     }
     var byDisplay: [(JSON, [Frame])] = []

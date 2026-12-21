@@ -13,8 +13,6 @@ mkdir -p "$DIR/out" ~/.config/defi ~/Applications
 TCC='/Library/Application Support/com.apple.TCC/TCC.db'
 for service in kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServicePostEvent; do
   sudo -n sqlite3 "$TCC" \
-    "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', '$APP/Contents/MacOS/defi-daemon', 1, 2, 4, 1, 0);"
-  sudo -n sqlite3 "$TCC" \
     "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', 'com.qeude.defi', 0, 2, 4, 1, 0);"
 done
 sudo -n pkill tccd || true
