@@ -323,8 +323,12 @@ extension Daemon {
         borderAssignments, fullscreenWindowIDs: fullscreenWindowIDs, monitorOf: state.monitorID(containing:)
       ).map(\.windowID))
     let floatingWindowIDs = platform.layoutFloatingWindowIDs
+    let otherMonitorSelections = Set(state.monitors.compactMap {
+      $0.id == self.activeMonitorID ? nil : self.state.selectedTiledWindowID(on: $0.id)
+    })
     platform.enqueuePresentation {
       $0.borderFloatingWindowIDs = floatingWindowIDs
+      $0.borderOtherMonitorSelections = otherMonitorSelections
       // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
       $0.presentUpdateWindowBorders(

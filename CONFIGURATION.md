@@ -1230,7 +1230,7 @@ placement = "outside"
 | `floating_color` | `color` | `#AARRGGBB` or `0xAARRGGBB` | Focused floating-window border color. Unset follows `color`; `#00000000` hides the ring. |
 | `inactive_enabled` | `false` | boolean | Also draws borders around the other visible tiled windows. |
 | `inactive_color` | `"#667FC8FF"` | `#AARRGGBB` or `0xAARRGGBB` | Color of those borders. |
-| `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one by this much; `0` turns it off. Works with borders off. |
+| `inactive_dim` | `0` | `0` to `0.9` | Darkens every visible tiled window except the focused one, and the selected window of each other monitor, by this much; `0` turns it off. Works with borders off. |
 | `placement` | `"outside"` | `"outside"`, `"inside"` | Draws the border just outside the window, or over its outer pixels. |
 | `capture_enabled` | `false` | boolean | Shows borders and the dim in screenshots and screen recordings, for debugging. |
 

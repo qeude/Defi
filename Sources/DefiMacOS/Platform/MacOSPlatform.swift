@@ -586,6 +586,8 @@ public final class MacOSPlatform {
   @MainActor var borderFrames: [FrameAssignment] = []
   @MainActor var borderSelectedWindowID: WindowID?
   @MainActor public var borderFloatingWindowIDs: Set<WindowID> = []
+  /// The selection of each monitor without focus, which the dim leaves lit.
+  @MainActor public var borderOtherMonitorSelections: Set<WindowID> = []
   /// Accessibility was revoked: focus no longer reaches Defi, so no border or dim shows.
   @MainActor var bordersLackAccessibility = false
   @MainActor var borderTrustTimer: Timer?
