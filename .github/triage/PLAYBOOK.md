@@ -137,8 +137,9 @@ the list below. In rough order of value:
    had to re-enable it. When shortcuts do nothing but holding the modifiers still
    opens the cheatsheet, check Secure Event Input while the problem is present:
    `ioreg -d 1 -l -w 0 | grep -o '"kCGSSessionSecureInputPID"=[0-9]*'` prints the
-   process that holds it, and nothing when it is off. Up to v0.16.0 it silences every
-   shortcut; later builds run them another way, so there it is only a clue.
+   process ID of the app responsible for it (the terminal, for a command it runs), and
+   nothing when it is off. Up to v0.16.0 it silences every shortcut; later builds run
+   them another way, so there it is only a clue.
 7. **Slow apps.** `slowAppDetails=[...]` names apps whose Accessibility replies are
    slow, as `app@pid:latency`. Defi treats those apps as latency-sensitive, so
    sluggish or out-of-order movement of one app points here.
