@@ -38,7 +38,7 @@ export function sections(markdown) {
   return out;
 }
 
-const chars = { left: '←', right: '→', up: '↑', down: '↓', return: 'Return', tab: 'Tab', space: 'Space', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down', minus: '−', equal: '=', leftbracket: '[', rightbracket: ']', semicolon: ';', quote: "'", backslash: '\\', comma: ',', period: '.', slash: '/', '<arrow>': 'arrow', cmd: '⌘', shift: '⇧', alt: '⌥', ctrl: '⌃' };
+const chars = { left: '←', right: '→', up: '↑', down: '↓', return: 'Return', tab: 'Tab', space: 'Space', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down', minus: '−', equal: '=', leftbracket: '[', rightbracket: ']', semicolon: ';', quote: "'", backslash: '\\', comma: ',', period: '.', slash: '/', '<arrow>': '←↑↓→', cmd: '⌘', shift: '⇧', alt: '⌥', ctrl: '⌃' };
 const spoken = { cmd: 'Command', shift: 'Shift', alt: 'Option', ctrl: 'Control', pageup: 'Page Up', pagedown: 'Page Down', leftbracket: 'Left Bracket', rightbracket: 'Right Bracket', '<arrow>': 'an arrow key' };
 const keysOf = accelerator => accelerator.replace(/^mod(?=-|$)/, 'ctrl-alt').split('-');
 const symbols = accelerator => keysOf(accelerator).map(k => chars[k] ?? k.toUpperCase()).join('');
@@ -305,7 +305,7 @@ export default function docs() {
     resolveId(id) { return built?.pages.some(p => fileOf(p) === id) ? id : undefined; },
     load(id) { const page = built?.pages.find(p => fileOf(p) === id); return page && renderPage(page, built.pages); },
     // Fonts asked for with the page arrive before the text would move.
-    transformIndexHtml: { order: 'post', handler: (_, { path, bundle }) => (path.startsWith('/docs/') && bundle ? Object.keys(bundle).filter(f => f.endsWith('.woff2')).map(f => ({ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: '', href: `/${f}` }, injectTo: 'head' })) : []) },
+    transformIndexHtml: { order: 'post', handler: (_, { path, bundle }) => (path.startsWith('/docs/') && bundle ? Object.keys(bundle).filter(f => f.endsWith('.woff2')).map(f => ({ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: '', href: `${'../'.repeat(path.split('/').length - 2)}${f}` }, injectTo: 'head' })) : []) },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'docs/search.json', source: JSON.stringify(built.index) });
       for (const p of built.pages) this.emitFile({ type: 'asset', fileName: `${p.path.slice(1)}index.md`, source: p.md });

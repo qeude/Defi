@@ -112,7 +112,7 @@ Run this in Terminal, or quit `defi-daemon`, which is Defi, in Activity Monitor:
 
 ### My config change does nothing
 
-Defi shows an alert when the file has an error, and keeps the last valid version. Check the file from the terminal:
+When the file has an error, Defi keeps the last valid version. Check the file from the terminal:
 
 ```sh
 /Applications/Defi.app/Contents/MacOS/defi config check

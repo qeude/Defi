@@ -126,4 +126,4 @@ Without Homebrew:
 /Applications/Defi.app/Contents/MacOS/defi uninstall --purge
 ```
 
-The Homebrew command leaves Defi's logs, and its entries in Privacy & Security and Login Items. You can remove them by hand.
+The Homebrew command leaves Defi's entries in Privacy & Security and Login Items. You can remove them by hand.

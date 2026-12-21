@@ -6,13 +6,12 @@ diagnosing a report about it, and update it when the behavior changes.
 
 ## Configuration errors
 
-Defi keeps the last valid configuration, shows an alert that names the problem,
-and writes it to `~/Library/Logs/Defi.log`. Fix the line and save again. To check
-the file yourself, run `defi config check`.
-
 Invalid TOML, values, workspace references, commands, accelerators, and `mod`
-values are shown in an app alert. Any of them stops startup, a malformed
-shortcut included. A reload with an error keeps the last valid configuration. A well-formed key name
+values stop startup, a malformed shortcut included, and an alert names the
+problem. A reload with an error keeps the last valid configuration without an
+alert: Settings shows the problem while it is open, `defi doctor` and
+`defi status --json` report it, and the event stream sends it with
+`config-reloaded`. A well-formed key name
 that the current keyboard layout does not have is not an error: only that
 shortcut is inactive, and Settings says why.
 
@@ -32,6 +31,26 @@ Outer gaps apply to that display's strip, scrolling, pinned columns, and edge
 calculations, and take effect on reload. Reloading a width leaves existing
 columns as they are. Inner gaps and the other `[layout]` settings are the same on
 every display. This works like Niri's per-output `layout` and `struts`.
+
+## Option details
+
+- `show_name_on_switch` shows the name in the middle of the display that switched,
+  and not while the Overview is open.
+- `rules.monitor` matches the name in System Settings, ignoring case; the first
+  display wins when names repeat. While that display is disconnected, windows open
+  where they would without the rule.
+- `open_focused = false` opens a window without focus or scrolling, and gives focus
+  back to the previous window if the app takes it within a second. `true` focuses
+  the window and shows its workspace even when it opens in the background. Unset, a
+  window the frontmost app opens takes focus. Windows already open when Defi starts
+  keep that default.
+- `initial_column_width` does not affect floating windows or `intrinsic_size`.
+- `inactive_dim` darkens every visible tiled window except the focused one and the
+  selected window of each other display.
+- `mouse_follows_focus` leaves the pointer alone when it is already inside the window.
+- An unset `floating_color` follows `color`; `#00000000` hides the ring.
+- With both `[animation].enabled` and `overview.window_previews` off, Defi takes no
+  pictures at all.
 
 ## Focused column centering
 

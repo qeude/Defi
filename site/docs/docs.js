@@ -49,7 +49,7 @@ reveal();
 // The page list keeps its place from page to page, and moves only to show the current one.
 const side = $('.d-side'), current = side.querySelector('[aria-current]');
 const place = () => {
-  side.scrollTop = sessionStorage.getItem('d-side') ?? 0;
+  try { side.scrollTop = sessionStorage.getItem('d-side') ?? 0; } catch { /* storage is off */ }
   const top = current.offsetTop - 24, bottom = current.offsetTop + current.offsetHeight + 72;
   if (top < side.scrollTop) side.scrollTop = top;
   else if (bottom > side.scrollTop + side.clientHeight) side.scrollTop = bottom - side.clientHeight;

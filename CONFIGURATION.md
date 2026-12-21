@@ -59,9 +59,8 @@ Quit Defi, then start `defi-daemon`, its background process, with `--config`:
 
 **When a change is not valid**
 
-Defi keeps the last valid configuration and shows an alert that names the
-problem. Fix the line and save again. To check the file yourself, run
-`defi config check`.
+Defi keeps the last valid configuration. To see the problem, run
+`defi config check` or open Settings. Fix the line and save again.
 
 <details>
 <summary>If Defi starts with an error in the file</summary>
@@ -979,7 +978,7 @@ show = "all"
 | `indicator` | `"dot"` | `"dot"`, `"pill"`, `"box"`, `"circle"` | The shape of each workspace. `"circle"` shows a number or an icon. |
 | `inactive_style` | `"filled"` | `"filled"`, `"outlined"` | Draws inactive workspaces as dimmed shapes, or as outlines. |
 | `equal_width` | `true` | boolean | Gives every `"box"` or `"pill"` the width of the widest one. |
-| `show` | `"current"` | `"current"`, `"all"`, `"active"` | `"current"` shows the workspaces of the display you are on, `"all"` those of every display, `"active"` only the one you are on. |
+| `show` | `"current"` | `"current"`, `"all"`, `"active"` | `"current"` shows the workspaces of the display you are on, `"all"` those of every display, `"active"` only the active workspace of the display you are on. |
 | `columns` | `false` | boolean | Adds a map of the columns of the workspace you are on. |
 | `columns_width` | `60` | 30 to 300 points | The widest the columns item gets before its bars narrow. |
 
