@@ -67,6 +67,31 @@ package struct LosslessTOMLDocument {
     lines.insert(insertion, at: insertionIndex)
   }
 
+  /// The value's source text as the file spells it, without a trailing comment.
+  package func value(table: String, key: String) -> String? {
+    let (start, end) = range(of: table)
+    let sectionStart: Int
+    if table.isEmpty {
+      sectionStart = 0
+    } else if let start {
+      sectionStart = start + 1
+    } else {
+      return nil
+    }
+    let sectionEnd = table.isEmpty
+      ? lines.firstIndex(where: isTableHeader) ?? lines.endIndex : end ?? lines.endIndex
+    guard let index = assignmentIndex(for: key, in: sectionStart..<sectionEnd),
+      let equals = firstEquals(in: lines[index])
+    else { return nil }
+    func uncommented(_ line: String) -> String {
+      commentStart(in: line).map { String(line[..<$0]) } ?? line
+    }
+    let valueEnd = assignmentEnd(after: index, equals: equals).0
+    let first = String(lines[index][lines[index].index(after: equals)...])
+    let text = ([first] + lines[(index + 1)..<valueEnd]).map(uncommented).joined(separator: "\n")
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   package mutating func appendArrayTable(_ table: String, values: [(String, String)]) {
     guard !table.isEmpty else { return }
     while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {

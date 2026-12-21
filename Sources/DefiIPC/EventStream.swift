@@ -32,6 +32,13 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
   public var tab: String? = nil
   public let focused: Bool
+  /// Where Defi lays the window out, in global points from the top-left of the main display.
+  /// Only `list-windows --json` reports geometry; the event stream omits it.
+  public var frame: Rect? = nil
+  /// The frame macOS last reported; it converges to `frame` once moves land.
+  public var observedFrame: Rect? = nil
+  /// False while the window is parked off screen: an inactive workspace or a column scrolled away.
+  public var visible: Bool? = nil
 
   func hasSameLocation(as other: WindowSnapshot) -> Bool {
     workspace == other.workspace && monitorID == other.monitorID && display == other.display
@@ -49,6 +56,19 @@ public struct WindowListSnapshot: Codable, Equatable, Sendable {
   }
 }
 
+/// What `list-windows --json` adds to a window entry.
+public struct WindowGeometry: Sendable {
+  public let frame: Rect?
+  public let observedFrame: Rect?
+  public let visible: Bool
+
+  public init(frame: Rect?, observedFrame: Rect?, visible: Bool) {
+    self.frame = frame
+    self.observedFrame = observedFrame
+    self.visible = visible
+  }
+}
+
 /// Lists managed windows in display, workspace, column, row order, then floating windows.
 public func makeWindowListSnapshot(
   monitors: [Monitor],
@@ -57,7 +77,8 @@ public func makeWindowListSnapshot(
   focusedMonitorID: MonitorID?,
   scratchpadWindowIDs: Set<WindowID> = [],
   nativeFullscreenWindowIDs: Set<WindowID> = [],
-  appName: (Window) -> String? = { _ in nil }
+  appName: (Window) -> String? = { _ in nil },
+  geometry: ((WindowID) -> WindowGeometry)? = nil
 ) -> WindowListSnapshot {
   var result: [WindowSnapshot] = []
   for (display, monitor) in orderedMonitors(monitors, displayOrder: displayOrder) {
@@ -71,7 +92,7 @@ public func makeWindowListSnapshot(
       let presentation = workspaceWindowPresentation(workspace)
       forEachWorkspaceWindow(in: workspace) { windowID, column, row in
         guard let window = windows[windowID] else { return }
-        result.append(WindowSnapshot(
+        var snapshot = WindowSnapshot(
           id: windowID.rawValue, pid: window.processID,
           appID: window.appID, appName: appName(window),
           title: window.title, workspace: reference,
@@ -82,7 +103,14 @@ public func makeWindowListSnapshot(
           nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
           tab: presentation.tabs[windowID],
           focused: windowID == focusedWindowID
-        ))
+        )
+        if let geometry {
+          let value = geometry(windowID)
+          snapshot.frame = value.frame
+          snapshot.observedFrame = value.observedFrame
+          snapshot.visible = value.visible
+        }
+        result.append(snapshot)
       }
     }
   }
@@ -115,8 +143,10 @@ public struct StreamEvent: Codable, Equatable, Sendable {
   public var monitorID: UInt64?
   public var display: Int?
   public var workspace: WindowSnapshot.WorkspaceReference?
+  public var ok: Bool?
+  public var message: String?
 
-  init(_ event: String) {
+  public init(_ event: String) {
     version = Self.currentVersion
     self.event = event
   }
@@ -142,6 +172,9 @@ public func streamEvents(from old: EventStreamState, to new: EventStreamState) -
     var event = StreamEvent("workspaces-changed")
     event.workspaces = new.workspaces
     events.append(event)
+  }
+  if old.workspaces.overviewOpen != new.workspaces.overviewOpen {
+    events.append(StreamEvent(new.workspaces.overviewOpen ? "overview-opened" : "overview-closed"))
   }
   let oldActive = Dictionary(
     old.workspaces.monitors.map { ($0.id, $0.activeWorkspace) }, uniquingKeysWith: { $1 }
@@ -250,6 +283,19 @@ public final class EventStreamHub: @unchecked Sendable {
       queue.asyncAfter(deadline: .now() + coalescingInterval) { [self] in
         flushScheduled = false
         flush()
+      }
+    }
+  }
+
+  /// Sends one event that is not a state change, such as a configuration reload, after
+  /// any state change already published.
+  public func publish(event: StreamEvent) {
+    queue.async { [self] in
+      guard !clients.isEmpty else { return }
+      flush()
+      let line = encodedLines([event])
+      for client in Array(clients.values) where !client.needsSnapshot {
+        enqueue(line, to: client)
       }
     }
   }

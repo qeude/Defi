@@ -100,7 +100,8 @@ private func ipcEventHandler(
                 return response
               }
             }
-            return deferred.wasDeferred ? deferred.wait() : response
+            return deferred.wasDeferred
+              ? deferred.wait(timeout: .now() + replyTimeoutSeconds(for: request.command) - 0.5) : response
           },
           completion: { [weak daemon] request in
             guard case .daemon(.stop) = (try? parseVerb(request.command)) else { return }

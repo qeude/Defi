@@ -1,99 +1,219 @@
 import DefiIPC
+import DefiModel
 import Foundation
 
 @main
 struct DefiCLI {
   static func main() {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    let options: Options
     do {
-      let options = try Options(arguments: Array(CommandLine.arguments.dropFirst()))
-      if let service = options.service {
-        try ServiceManager.run(service)
-        return
-      }
-      if options.triage {
-        try Triage.run(agent: options.triageAgent, socketURL: options.socketURL)
-        return
-      }
-      if options.purge {
-        try Uninstaller.purge()
-        return
-      }
-      if options.command.first == subscribeCommand {
-        guard options.command == [subscribeCommand, "--json"] else { throw CLIError.usage }
-        try subscribeToEvents(to: options.socketURL) { FileHandle.standardOutput.write($0) }
-        return
-      }
-      guard !options.command.isEmpty else {
-        print(Options.usage)
-        exit(2)
-      }
-      let response = try sendCommand(
-        options.command.joined(separator: " "),
-        monitorIndex: options.monitorIndex,
-        to: options.socketURL
-      )
-      let stream = response.ok ? FileHandle.standardOutput : FileHandle.standardError
-      stream.write(Data("\(response.message)\n".utf8))
-      if !response.ok { exit(1) }
+      options = try Options(arguments: arguments)
     } catch {
-      FileHandle.standardError.write(Data("defi: \(error)\n".utf8))
-      exit(1)
+      fail(CLIFailure.usage("\(error)"), json: arguments.contains("--json"))
     }
+    do {
+      try run(options)
+    } catch let failure as CLIFailure {
+      fail(failure, json: options.json)
+    } catch {
+      fail(CLIFailure.from(error), json: options.json)
+    }
+  }
+
+  static func run(_ options: Options) throws {
+    if let service = options.service {
+      try ServiceManager.run(service)
+      return
+    }
+    if options.triage {
+      try Triage.run(agent: options.triageAgent, socketURL: options.socketURL)
+      return
+    }
+    if options.purge {
+      try Uninstaller.purge()
+      return
+    }
+    guard let name = options.command.first else {
+      print(Help.overview)
+      exit(options.showHelp ? 0 : 2)
+    }
+    let arguments = Array(options.command.dropFirst())
+    switch name {
+    case "help":
+      try Help.run(arguments)
+    case "commands":
+      try Help.listCommands(json: options.json || arguments == ["--json"])
+    case "completions":
+      guard arguments.count == 1 else { throw CLIFailure.usage("expected completions zsh|bash|fish") }
+      print(try Completions.script(for: arguments[0]))
+    case "version":
+      try Version.run(options)
+    case "doctor":
+      try Doctor.run(options)
+    case "config":
+      try ConfigCommand.run(arguments, json: options.json)
+    case subscribeCommand:
+      try subscribe(arguments, options: options)
+    default:
+      try send(options)
+    }
+  }
+
+  /// Sends a daemon command, then waits for Defi to settle when `--wait` asks.
+  static func send(_ options: Options) throws {
+    var line = options.command.joined(separator: " ")
+    let verb: Verb
+    do {
+      verb = try parseVerb(line)
+    } catch let error as CommandParseError {
+      throw CLIFailure.parse(error, command: options.command[0])
+    }
+    let spec = verbSpec(named: options.command[0])
+    if options.json, spec?.acceptsJSON == true, !options.command.contains("--json") {
+      line += " --json"
+    }
+    if let windowID = options.windowID {
+      guard case .layout = verb else {
+        throw CLIFailure.usage("--window takes a layout command, such as set-column-width 50%")
+      }
+      line = "on-window \(windowID) \(line)"
+    }
+    if case .daemon(.waitIdle) = verb, options.command.count == 1, let timeout = options.timeout {
+      line += " \(timeout)"
+    }
+    let response = try request(line, options: options)
+    guard response.ok else { throw CLIFailure.daemon(response) }
+    if options.wait, !isWaitIdle(verb) {
+      let settled = try request("wait-idle \(options.timeout ?? defaultWaitIdleSeconds)", options: options)
+      guard settled.ok else { throw CLIFailure.daemon(settled) }
+    }
+    Output.success(response.message, json: options.json)
+  }
+
+  private static func isWaitIdle(_ verb: Verb) -> Bool {
+    if case .daemon(.waitIdle) = verb { return true }
+    return false
+  }
+
+  static func request(_ line: String, options: Options) throws -> CommandResponse {
+    do {
+      return try sendCommand(line, monitorIndex: options.monitorIndex, to: options.socketURL)
+    } catch {
+      throw CLIFailure.from(error)
+    }
+  }
+
+  /// `subscribe [--json] [--event <name>]...`: one JSON event per line.
+  static func subscribe(_ arguments: [String], options: Options) throws {
+    var events: Set<String> = []
+    var index = 0
+    while index < arguments.count {
+      switch arguments[index] {
+      case "--json": break
+      case "--event":
+        index += 1
+        guard arguments.indices.contains(index) else { throw CLIFailure.usage("expected --event <name>") }
+        events.insert(arguments[index])
+      default:
+        throw CLIFailure.usage("expected subscribe [--json] [--event <name>]...")
+      }
+      index += 1
+    }
+    var buffer = Data()
+    do {
+      try subscribeToEvents(to: options.socketURL) { chunk in
+        guard !events.isEmpty else {
+          FileHandle.standardOutput.write(chunk)
+          return
+        }
+        buffer.append(chunk)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+          let line = buffer[buffer.startIndex...newline]
+          buffer.removeSubrange(buffer.startIndex...newline)
+          let event = (try? JSONSerialization.jsonObject(with: line) as? [String: Any])?["event"] as? String
+          if let event, events.contains(event) { FileHandle.standardOutput.write(Data(line)) }
+        }
+      }
+    } catch {
+      throw CLIFailure.from(error)
+    }
+  }
+
+  static func fail(_ failure: CLIFailure, json: Bool) -> Never {
+    Output.failure(failure, json: json)
+    exit(failure.exitCode)
   }
 }
 
 struct Options {
-  static let usage = """
-    usage:
-      defi [--socket <path>] [--monitor <index>] <command> [arguments]
-      defi service enable|disable|start|stop|restart|status
-      defi uninstall --purge
-      defi triage [--agent <command>]
-
-    examples:
-      defi focus-column left
-      defi workspace 2
-      defi --monitor 2 workspace web
-      defi list-workspaces --json
-      defi list-windows --json
-      defi focus-window-id 1234
-      defi subscribe --json
-      defi --monitor 1 set-reserved-area top 36
-      defi status
-      defi trace
-    """
-
   let socketURL: URL
   let monitorIndex: Int?
+  let windowID: UInt64?
+  let json: Bool
+  let wait: Bool
+  let timeout: Double?
+  let showHelp: Bool
   let command: [String]
   let service: String?
   let purge: Bool
   let triage: Bool
   let triageAgent: String?
 
-  init(arguments: [String]) throws {
-    var socketURL = SocketPath.defaultURL
+  /// Options come before the command; `--json` and `--wait` may also follow a daemon command.
+  init(arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+    var socketURL = environment["DEFI_SOCKET"].map { URL(filePath: $0) } ?? SocketPath.defaultURL
     var monitorIndex: Int?
-    var remaining: [String] = []
+    var windowID: UInt64?
+    var json = false
+    var wait = false
+    var timeout: Double?
+    var showHelp = false
+    var showVersion = false
     var index = 0
-    while index < arguments.count {
-      if arguments[index] == "--socket" {
-        index += 1
-        guard arguments.indices.contains(index) else { throw CLIError.usage }
-        socketURL = URL(filePath: arguments[index])
-      } else if arguments[index] == "--monitor" {
-        index += 1
-        guard arguments.indices.contains(index),
-          let parsed = Int(arguments[index]), parsed > 0
-        else {
+    func value() throws -> String {
+      index += 1
+      guard arguments.indices.contains(index) else { throw CLIError.usage }
+      return arguments[index]
+    }
+    parsing: while index < arguments.count {
+      switch arguments[index] {
+      case "--socket": socketURL = URL(filePath: try value())
+      case "--monitor":
+        guard let parsed = Int(try value()), parsed > 0 else { throw CLIError.usage }
+        monitorIndex = parsed
+      case "--window":
+        guard let parsed = UInt64(try value()) else { throw CLIError.usage }
+        windowID = parsed
+      case "--timeout":
+        guard let parsed = Double(try value()), parsed > 0, parsed <= maximumWaitIdleSeconds else {
           throw CLIError.usage
         }
-        monitorIndex = parsed
-      } else {
-        remaining.append(arguments[index])
+        timeout = parsed
+      case "--json": json = true
+      case "--wait": wait = true
+      case "-h", "--help": showHelp = true
+      case "--version": showVersion = true
+      default: break parsing
       }
       index += 1
     }
+    var remaining = Array(arguments[min(index, arguments.count)...])
+    if showVersion { remaining = ["version"] }
+    // Trailing `--json`, `--wait`, and `--help` after a command, never inside a shell command.
+    if let name = remaining.first, verbSpec(named: name) != nil, name != "spawn-sh", name != "on-window" {
+      if remaining.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) {
+        showHelp = true
+        remaining = [name]
+      }
+      if remaining.dropFirst().contains("--wait") {
+        wait = true
+        remaining.removeAll { $0 == "--wait" }
+      }
+      if remaining.dropFirst().contains("--json") { json = true }
+    }
+    if showHelp { remaining = ["help"] + remaining }
+
     var triage = false
     var triageAgent: String?
     if remaining == ["uninstall", "--purge"] {
@@ -126,11 +246,16 @@ struct Options {
     self.triageAgent = triageAgent
     self.socketURL = socketURL
     self.monitorIndex = monitorIndex
+    self.windowID = windowID
+    self.json = json
+    self.wait = wait
+    self.timeout = timeout
+    self.showHelp = showHelp
   }
 }
 
 enum CLIError: Error, Equatable, CustomStringConvertible {
   case usage
 
-  var description: String { Options.usage }
+  var description: String { Help.overview }
 }

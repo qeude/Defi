@@ -92,6 +92,42 @@ public func applyOverviewLayoutCommand(
   return floatingFrames
 }
 
+/// Applies a layout edit to `windowID` as if it were selected, then hands the selection back
+/// to the window that held it, so neither focus nor the active workspace changes.
+@discardableResult
+public func applyLayoutCommand(
+  _ command: Command,
+  toWindow windowID: WindowID,
+  viewports: [MonitorID: Rect],
+  state: inout RuntimeState
+) throws -> [WindowID: Rect] {
+  guard let window = state.windows[windowID], let location = state.location(containing: windowID),
+    let source = state.workspaceLocation(for: location.workspaceID)
+  else { throw OverviewRuntimeError.staleWindow(windowID) }
+  let previous = state.monitors[source.monitorIndex].workspaces[source.workspaceIndex]
+  let frames = try applyOverviewLayoutCommand(command, intent: OverviewWindowIntent(
+    windowID: windowID, expectedAppID: window.appID,
+    sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID
+  ), viewports: viewports, state: &state)
+  guard let selected = previous.selectedWindowID, selected != windowID,
+    let edited = state.workspaceLocation(for: location.workspaceID)
+  else { return frames }
+  var workspace = state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex]
+  if let floatingIndex = workspace.floatingWindows.firstIndex(of: selected) {
+    workspace.focusedLayer = .floating
+    workspace.focusedFloatingWindow = floatingIndex
+  } else if let column = workspace.columns.firstIndex(where: { $0.windows.contains(selected) }),
+    let row = workspace.columns[column].windows.firstIndex(of: selected)
+  {
+    workspace.focusedLayer = .tiled
+    workspace.focusedColumn = column
+    workspace.columns[column].focusedWindow = row
+  }
+  workspace.scrollFocus = previous.scrollFocus
+  state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex] = workspace
+  return frames
+}
+
 @discardableResult
 public func focusOverviewWindow(
   _ intent: OverviewWindowIntent,

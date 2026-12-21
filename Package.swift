@@ -100,7 +100,7 @@ let package = Package(
     ),
     .executableTarget(
       name: "DefiCLI",
-      dependencies: ["DefiModel", "DefiIPC"]
+      dependencies: ["DefiModel", "DefiIPC", "DefiConfig"]
     ),
     .testTarget(
       name: "DefiModelTests",
