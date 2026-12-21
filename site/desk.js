@@ -860,7 +860,8 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   }
 
   // Dragging a card in the Overview, as OverviewView does: past 5 pt it follows the pointer; the
-  // edges of a card make a new column beside it, its central half joins its stack.
+  // edges of a card make a new column beside it, its central half joins its stack, and the gap
+  // above, between or below the rows makes a new workspace there.
   let drag = null;
   const indicator = document.createElement('i');
   indicator.className = 'ov-drop';
@@ -873,7 +874,10 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     return { x: (px - (W * (1 - s)) / 2) / s, y: (py - ty) / s };
   }
   function dropTarget(point) {
-    const index = Math.min(spaces.length - 1, Math.max(0, Math.round((point.y - H / 2) / OVERVIEW_ROW)));
+    // A row shows its wallpaper from under the menu bar to the Dock; the gaps lie between.
+    const row = Math.floor((point.y - MENU) / OVERVIEW_ROW);
+    if (row < 0 || row >= spaces.length || point.y - MENU - row * OVERVIEW_ROW > H - MENU - DOCK) return { insert: Math.min(Math.max(row + 1, 0), spaces.length) };
+    const index = row;
     const space = spaces[index];
     const frames = layout(space);
     const x = point.x + shownScroll(space, frames) - stripX();
@@ -888,6 +892,16 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     return { space, column: stack, slot, frames, i };
   }
   function showIndicator(target) {
+    if (target.insert !== undefined) {
+      // Niri's insertion hint: a band across three quarters of the strip, centered in the gap.
+      const below = spaces[target.insert];
+      const gap = OVERVIEW_ROW - (H - MENU - DOCK);
+      const row = rows.get(below ?? spaces.at(-1));
+      if (indicator.parentElement !== row) row.append(indicator);
+      indicator.style.cssText = `left:${W / 8}px;top:${(below ? MENU - gap : H - DOCK) + gap * 0.1}px;width:${W * 0.75}px;height:${gap * 0.8}px`;
+      indicator.className = 'ov-drop workspace';
+      return;
+    }
     const row = rows.get(target.space);
     const scroll = shownScroll(target.space, target.frames) - stripX();
     if (indicator.parentElement !== row) row.append(indicator);
@@ -936,9 +950,21 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     const from = space => space.cols.find(c => c.wins.includes(win));
     const alone = from(source).wins.length === 1;
     // Dropping a lone window beside its own column, or onto itself, changes nothing.
-    const noop = target.column ? target.column === from(source) && alone : alone && [target.space.cols[target.at - 1], target.space.cols[target.at]].includes(from(source));
+    // So does moving the only window of a workspace into a gap beside it.
+    // Below the last row, the empty trailing workspace takes the window.
+    if (target.insert === spaces.length) Object.assign(target, { insert: undefined, space: spaces.at(-1), at: 0 });
+    const inserting = target.insert !== undefined;
+    const noop = inserting ? alone && source.cols.length === 1 && !source.floats.length && [spaces.indexOf(source), spaces.indexOf(source) + 1].includes(target.insert)
+      : target.column ? target.column === from(source) && alone : alone && [target.space.cols[target.at - 1], target.space.cols[target.at]].includes(from(source));
     // Start the move from where the card was let go, in the row it lands in.
-    const rowShift = (spaces.indexOf(source) - spaces.indexOf(noop ? source : target.space)) * OVERVIEW_ROW;
+    const rowShift = (spaces.indexOf(source) - (noop ? spaces.indexOf(source) : inserting ? target.insert : spaces.indexOf(target.space))) * OVERVIEW_ROW;
+    if (inserting && !noop) {
+      // The new row opens where the drop was; render moves the rows under it down at once.
+      const space = workspace([]);
+      spaces.splice(target.insert, 0, space);
+      rowFor(space).style.transform = `translate3d(0,${target.insert * OVERVIEW_ROW}px,0)`;
+      Object.assign(target, { space, at: 0 });
+    }
     el.style.transition = 'none';
     el.style.translate = '';
     el.style.transform = `translate3d(${win.frame.x + point.x - start.x}px,${win.frame.y + point.y - start.y + rowShift}px,0)`;

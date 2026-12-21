@@ -1,0 +1,146 @@
+import DefiConfig
+import DefiIPC
+import Foundation
+import Testing
+
+@testable import DefiCLI
+
+struct ScriptingTests {
+  @Test
+  func `Global options precede the command and --json and --wait may follow it`() throws {
+    let options = try Options(
+      arguments: ["--window", "42", "--timeout", "2", "set-column-width", "50%", "--wait", "--json"],
+      environment: [:])
+    #expect(options.windowID == 42 && options.timeout == 2 && options.wait && options.json)
+    #expect(options.command == ["set-column-width", "50%"])
+    #expect(try Options(arguments: ["list-windows", "--json"], environment: [:]).command == ["list-windows", "--json"])
+    let onWindow = try Options(arguments: ["on-window", "42", "set-column-width", "50%", "--wait"], environment: [:])
+    #expect(onWindow.wait && onWindow.command == ["on-window", "42", "set-column-width", "50%"])
+    let doctor = try Options(arguments: ["doctor", "--json"], environment: [:])
+    #expect(doctor.json && doctor.command == ["doctor"])
+    let config = try Options(arguments: ["config", "get", "layout.gaps", "--json"], environment: [:])
+    #expect(config.json && config.command == ["config", "get", "layout.gaps"])
+  }
+
+  @Test
+  func `A shell command keeps its own flags`() throws {
+    let options = try Options(arguments: ["spawn-sh", "ls", "--json"], environment: [:])
+    #expect(!options.json && options.command == ["spawn-sh", "ls", "--json"])
+  }
+
+  @Test
+  func `Help and version forms route to their commands`() throws {
+    #expect(try Options(arguments: ["--help"], environment: [:]).command == ["help"])
+    #expect(try Options(arguments: ["focus-column", "--help"], environment: [:]).command == ["help", "focus-column"])
+    #expect(try Options(arguments: ["--version"], environment: [:]).command == ["version"])
+    #expect(try Options(arguments: [], environment: ["DEFI_SOCKET": "/tmp/s.sock"]).socketURL.path == "/tmp/s.sock")
+  }
+
+  @Test(arguments: [["--window", "abc", "quit"], ["--timeout", "0", "wait-idle"], ["--timeout", "90", "wait-idle"]])
+  func `Rejects malformed option values`(arguments: [String]) {
+    #expect(throws: CLIError.usage) { try Options(arguments: arguments, environment: [:]) }
+  }
+
+  @Test
+  func `Failures map to stable exit codes`() {
+    #expect(CLIFailure.from(IPCError.systemCall("connect", ENOENT)).exitCode == 3)
+    #expect(CLIFailure.from(IPCError.readTimeout).exitCode == 4)
+    #expect(CLIFailure.daemon(.failure("busy", code: "timeout")).exitCode == 4)
+    #expect(CLIFailure.daemon(.failure("no")).exitCode == 1)
+    #expect(CLIFailure.daemon(CommandResponse(ok: false, message: "old daemon")).code == "failed")
+    #expect(CLIFailure.parse(.unknownCommand("wokspace"), command: "wokspace").suggestions.first == "workspace")
+    #expect(CLIFailure.parse(.invalidDirection("up"), command: "focus-column").exitCode == 2)
+  }
+
+  @Test
+  func `Config set quotes bare words and keeps TOML values`() throws {
+    #expect(ConfigCommand.tomlValue("ctrl+alt") == "\"ctrl+alt\"")
+    #expect(ConfigCommand.tomlValue("12") == "12")
+    #expect(ConfigCommand.tomlValue("false") == "false")
+    #expect(ConfigCommand.tomlValue("[\"a\", \"b\"]") == "[\"a\", \"b\"]")
+    #expect(try ConfigCommand.split("layout.gaps") == .init(table: "layout", key: "gaps"))
+    #expect(try ConfigCommand.split("mod") == .init(table: "", key: "mod"))
+    #expect(try ConfigCommand.split("keys.\"mod-.\"") == .init(table: "keys", key: "mod-."))
+    #expect(try ConfigCommand.split("layout.monitors.\"A.B\".gaps") == .init(table: "layout.monitors.\"A.B\"", key: "gaps"))
+    #expect(try ConfigCommand.split("rules.2.app_id") == .init(table: "rules", key: "app_id", occurrence: 1))
+    #expect(throws: CLIFailure.self) { try ConfigCommand.split("rules.0.app_id") }
+    #expect(throws: CLIFailure.self) { try ConfigCommand.split("keys.\"open") }
+  }
+
+  @Test
+  func `Config writes only a file Defi accepts`() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "defi-cli-\(UUID().uuidString).toml")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try "# mine\n[layout]\ngaps = 8 # spacing\n".write(to: url, atomically: true, encoding: .utf8)
+
+    try ConfigCommand.write(url, key: "layout.gaps", value: "12")
+    #expect(try String(contentsOf: url, encoding: .utf8) == "# mine\n[layout]\ngaps = 12 # spacing\n")
+    #expect(throws: CLIFailure.self) { try ConfigCommand.write(url, key: "layout.gaps", value: "\"wide\"") }
+    #expect(try String(contentsOf: url, encoding: .utf8).contains("gaps = 12"))
+    try ConfigCommand.write(url, key: "layout.gaps", value: nil)
+    #expect(try !String(contentsOf: url, encoding: .utf8).contains("gaps"))
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: url.path)
+    #expect(throws: CLIFailure.self) { try ConfigCommand.write(url, key: "mod", value: "\"ctrl\"") }
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    #expect(try String(contentsOf: url, encoding: .utf8).hasPrefix("# mine"))
+
+    try ConfigCommand.write(url, key: "keys.\"mod-.\"", value: "\"focus-column right\"")
+    try ConfigCommand.write(url, key: "rules.1.app_id", value: "\"com.apple.Safari\"")
+    try ConfigCommand.write(url, key: "rules.1.window", value: "\"force-floating\"")
+    try ConfigCommand.write(url, key: "rules.2.app_id", value: "\"com.apple.Notes\"")
+    #expect(throws: CLIFailure.self) { try ConfigCommand.write(url, key: "rules.4.app_id", value: "\"x\"") }
+    var config = try Config.load(from: url)
+    #expect(config.keyOverrides["mod-."] == "focus-column right")
+    #expect(config.rules.map(\.appID) == ["com.apple.Safari", "com.apple.Notes"])
+    try ConfigCommand.write(url, key: "rules.1", value: nil)
+    config = try Config.load(from: url)
+    #expect(config.rules.map(\.appID) == ["com.apple.Notes"])
+  }
+
+  @Test
+  func `Config renames and removes a workspace everywhere it is named`() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "defi-cli-\(UUID().uuidString).toml")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try """
+      [workspaces]
+      names = ["dev", "web"]
+      icons = { dev = "hammer" }
+
+      [keys]
+      "mod-1" = "workspace dev"
+      "mod-2" = "move-column-to-workspace web"
+
+      [[rules]]
+      app_id = "com.apple.dt.Xcode"
+      workspace = "dev"
+      """.write(to: url, atomically: true, encoding: .utf8)
+
+    #expect(try ConfigCommand.workspace(url, ["rename", "dev", "code"]) == "renamed workspace dev to code")
+    var config = try Config.load(from: url)
+    #expect(config.workspaces.names == ["code", "web"])
+    #expect(config.workspaces.icons == ["code": "hammer"])
+    #expect(config.keyOverrides["mod-1"] == "workspace code")
+    #expect(config.rules.first?.workspace == "code")
+
+    try ConfigCommand.workspace(url, ["rename", "web", "up"])
+    #expect(try Config.load(from: url).keyOverrides["mod-2"] == "move-column-to-workspace-name up")
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["rename", "up", "code"]) }
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["add", "two words"]) }
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"]) }
+    try ConfigCommand.write(url, key: "keys.mod-1", value: nil)
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code"]) }
+    try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"])
+    try ConfigCommand.workspace(url, ["add", "chat"])
+    config = try Config.load(from: url)
+    #expect(config.workspaces.names == ["up", "chat"])
+    #expect(config.workspaces.icons.isEmpty && config.rules.isEmpty)
+  }
+
+  @Test(arguments: ["zsh", "bash", "fish"])
+  func `Completions name every command once`(shell: String) throws {
+    let script = try Completions.script(for: shell)
+    #expect(script.contains("place-window") && script.contains("doctor"))
+    if shell != "fish" { #expect(script.components(separatedBy: " wait-idle ").count == 3) }
+  }
+}

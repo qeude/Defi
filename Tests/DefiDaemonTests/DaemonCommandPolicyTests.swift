@@ -340,7 +340,7 @@ struct DaemonCommandPolicyTests {
 
     let timedOut = DeferredCommandReply()
     timedOut.deferResponse()
-    #expect(!timedOut.wait(timeout: .now()).ok)
+    #expect(timedOut.wait(timeout: .now()).code == "timeout")
     timedOut.perform { ran = true; return .success() }
     #expect(!ran)
 

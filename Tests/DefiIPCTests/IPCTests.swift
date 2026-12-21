@@ -98,6 +98,19 @@ struct IPCCompletionTests {
   }
 
   @Test
+  func responsesFromOlderDaemonsDecodeWithoutACode() throws {
+    let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(#"{"ok":false,"message":"no"}"#.utf8))
+    #expect(decoded == CommandResponse(ok: false, message: "no"))
+    #expect(CommandResponse.failure("gone", code: "not-found").code == "not-found")
+  }
+
+  @Test
+  func waitingVerbsGetALongerReplyBudget() {
+    #expect(replyTimeoutSeconds(for: "wait-idle 10") == 11)
+    #expect(replyTimeoutSeconds(for: "focus-column left") == ipcResponseTimeoutSeconds)
+  }
+
+  @Test
   func oversizedResponseFailsWithinTheProtocolLimit() throws {
     let original = CommandResponse.success(
       String(repeating: "trace \\\"value\\\"\n", count: 300_000)

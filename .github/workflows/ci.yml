@@ -83,6 +83,7 @@ jobs:
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
           bash Tests/Release/test_homebrew_release.sh
           bash Tests/Release/test_install_script.sh
+          bash Tests/Release/test_release_notes.sh
           bash Tests/Verification/test_perf_report.sh
           bash Tests/Verification/test_fluidity_probe.sh
           bash Tests/Verification/test_glitch_table.sh

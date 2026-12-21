@@ -8,7 +8,7 @@
 
 <h1 align="center">Defi</h1>
 
-<p align="center">A scrolling window manager for macOS.</p>
+<p align="center">A scrolling tiling window manager for macOS, inspired by Niri.</p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
@@ -164,7 +164,11 @@ The `defi` CLI ships inside the app:
 /Applications/Defi.app/Contents/MacOS/defi status
 /Applications/Defi.app/Contents/MacOS/defi focus-column right
 /Applications/Defi.app/Contents/MacOS/defi workspace dev  # needs a workspace named dev
+/Applications/Defi.app/Contents/MacOS/defi doctor
 ```
+
+`defi help` lists the commands and options, and `defi doctor` checks
+permissions, versions, and the config.
 
 Source builds, and installs where `/Applications` is not writable, use
 `~/Applications` instead. See the

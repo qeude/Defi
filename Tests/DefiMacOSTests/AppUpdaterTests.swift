@@ -43,6 +43,34 @@ struct AppUpdaterTests {
   }
 
   @Test
+  func readsTheHighlightsAReleasePageOpensWith() throws {
+    let body = """
+      **v0.17.0** · 5 changes from 3 contributors
+
+      - **Display priority.** Workspaces follow a list of `monitor_ids`. <!-- #497 -->
+      - **Swipe to focus.** Swipe down in the Overview.
+
+      ### Plus 2 more bug fixes.
+
+      ### Configuration changes
+
+      - New `workspaces.monitor_ids` list.
+
+      <details>
+      """
+    let highlights = try #require(ReleaseHighlights(version: "0.17.0", body: body))
+    #expect(highlights.bullets.map { String($0.characters) } == [
+      "Display priority. Workspaces follow a list of monitor_ids.", "Swipe to focus. Swipe down in the Overview.",
+    ])
+    #expect(highlights.more == "Plus 2 more bug fixes.")
+    // GitHub stores a page edited in the browser with CRLF line endings.
+    let edited = body.replacing("\n", with: "\r\n")
+    #expect(ReleaseHighlights(version: "0.17.0", body: edited) == highlights)
+    // Pages from before highlights open with GitHub's list.
+    #expect(ReleaseHighlights(version: "0.16.0", body: "## What's Changed\n* fix: a by @a in https://x/pull/1") == nil)
+  }
+
+  @Test
   func stagesOnlyASignedAppWithTheAnnouncedVersion() throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

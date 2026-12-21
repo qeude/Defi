@@ -72,7 +72,7 @@ final class LatestWinsThrottle<Value> {
 
 @NavigationActor
 extension Daemon {
-  func currentWorkspaceState() -> WorkspaceStateSnapshot {
+  func currentWorkspaceState(geometry: WorkspaceGeometry? = nil) -> WorkspaceStateSnapshot {
     makeWorkspaceStateSnapshot(
       monitors: state.monitors,
       windows: state.windows,
@@ -81,11 +81,12 @@ extension Daemon {
       workspaceIcons: config.workspaces.icons,
       nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
       scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
-      overviewOpen: overviewState.isOpen
+      overviewOpen: overviewState.isOpen,
+      geometry: geometry
     )
   }
 
-  func currentWindowList() -> WindowListSnapshot {
+  func currentWindowList(geometry: ((WindowID) -> WindowGeometry)? = nil) -> WindowListSnapshot {
     makeWindowListSnapshot(
       monitors: state.monitors,
       windows: state.windows,
@@ -99,7 +100,8 @@ extension Daemon {
         let name = NSRunningApplication(processIdentifier: processID)?.localizedName
         applicationNames[processID] = name
         return name
-      }
+      },
+      geometry: geometry
     )
   }
 
@@ -177,22 +179,25 @@ extension Daemon {
     case .listWorkspaces(let json):
       guard json else { return .success(handleListWorkspaces()) }
       do {
-        return .success(try workspaceStateJSON())
+        return .success(try sortedJSON(currentWorkspaceState(geometry: workspaceGeometry())))
       } catch {
         return .failure(String(describing: error))
       }
     case .listWindows(let json):
       guard json else { return .success(handleListWindows()) }
       do {
-        return .success(try sortedJSON(currentWindowList()))
+        return .success(try sortedJSON(currentWindowList(geometry: windowGeometry())))
       } catch {
         return .failure(String(describing: error))
       }
+    case .version, .status(json: true), .waitIdle, .onWindow, .placeWindow, .checkForUpdates, .installUpdate,
+      .quitConflictingWindowManagers:
+      return handleScriptingVerb(verb, monitorIndex: monitorIndex, deferredResponse: deferredResponse)
     case .setReservedArea(let edge, let points):
       return applyReservedArea(.set(edge, points), monitorIndex: monitorIndex)
     case .clearReservedArea:
       return applyReservedArea(.clear, monitorIndex: monitorIndex)
-    case .status:
+    case .status(json: false):
       return .success(status())
     case .trace:
       return .success(platform.frameCoordinatorTrace)

@@ -433,6 +433,12 @@ extension MacOSPlatform {
     focusWriter.performance
   }
 
+  /// The frame each window was last asked to take, the frame macOS last reported, and the
+  /// windows parked off screen, for `list-windows --json`.
+  public var windowFrameState: (targets: [WindowID: Rect], observed: [WindowID: Rect], hidden: Set<WindowID>) {
+    (targetFrames, latestObservedFrames, lastHiddenWindowIDs)
+  }
+
   public var hasPendingFrameWrites: Bool {
     frameCoordinator.isBusy
   }

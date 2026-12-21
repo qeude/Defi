@@ -60,6 +60,11 @@ mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$BIN_DIR/$PROCESS_NAME" "$APP_BINARY"
 cp "$BIN_DIR/defi" "$CLI_BINARY"
 cp "$INFO_PLIST_SOURCE" "$APP_CONTENTS/Info.plist"
+# `defi version` and `defi doctor` compare this to tell two builds of one version apart.
+if GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null)"; then
+  git -C "$ROOT_DIR" diff --quiet HEAD -- 2>/dev/null || GIT_COMMIT="$GIT_COMMIT-dirty"
+  /usr/bin/plutil -insert DefiGitCommit -string "$GIT_COMMIT" "$APP_CONTENTS/Info.plist"
+fi
 cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
 # The English keys are the source text, so only translations compile to files; en.lproj keeps

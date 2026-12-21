@@ -21,8 +21,8 @@ host or repository subpath. Pushes to `main` that touch `site/` are published to
 GitHub Pages by `.github/workflows/site.yml`.
 
 - `index.html` holds the whole page as plain HTML, so it paints before any
-  script runs. The version beside the wordmark is written by hand; bump it with
-  each release.
+  script runs. The version beside the wordmark is written by hand; the release workflow
+  refuses a stable tag until it matches the major and minor version.
 - `main.js` mounts the desk, fills the illustrations of the bento cards, runs
   the feature tabs, the copy buttons, the FAQ's spring, the headline's entrance
   and the reveals on scroll.
@@ -43,7 +43,8 @@ GitHub Pages by `.github/workflows/site.yml`.
   previews), widths, workspaces and 1–9; Command moves. The monitor shortcuts
   do nothing, as on a single display.
   In the Overview, plain arrows put the selected column at the row's left edge,
-  the pills page a row by one column, cards drag into a stack or a new column,
+  the pills page a row by one column, cards drag into a stack, a new column,
+  or a new workspace in the gap between rows,
   and Return or Escape close it.
 - The preview opens on an ordinary crowded desktop; Defi then opens from
   Spotlight and the windows leave the pile for their columns and workspaces.
