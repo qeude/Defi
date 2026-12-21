@@ -43,6 +43,10 @@ jobs:
               echo "::error::Run script/perf_release.sh and commit perf/releases/v$version.{json,md}"
               exit 1
             }
+            [[ -s "release-notes/v$version.md" ]] || {
+              echo "::error::Write the highlights in release-notes/v$version.md"
+              exit 1
+            }
           else
             [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
@@ -106,7 +110,9 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" == true ]] || exit 1
           else
-            gh release create "v$VERSION" --verify-tag --draft --generate-notes --title "Defi v$VERSION"
+            ./script/release_notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+            gh release create "v$VERSION" --verify-tag --draft --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --title "Defi v$VERSION"
           fi
           gh release upload "v$VERSION" "dist/Defi-v$VERSION.zip" "dist/Defi-v$VERSION.zip.sha256" \
             "dist/Defi-v$VERSION.dmg" "dist/Defi-v$VERSION.dmg.sha256" --clobber

@@ -267,7 +267,8 @@ still sets the old key instead of silently ignoring it:
 1. List the old key in `removedConfigKeys` in
    `Sources/DefiConfig/RemovedConfigKeys.swift` with a one-line replacement hint.
    A path through an array of tables matches any of its entries.
-2. List the old and new keys under **Configuration changes** in the release notes.
+2. List the old and new keys under `### Configuration changes` in the
+   [release highlights](#release-highlights).
 
 A file that still sets a removed key fails to load with that hint. Defi never
 rewrites the file itself. Empty `removedConfigKeys` at the first stable release.
@@ -294,8 +295,9 @@ may only live in a protected GitHub Actions secret for automated signing.
 1. On the branch that bumps the version and build number in
    `Support/Defi-Info.plist`, run `script/dev.sh perf-release` and commit the
    `perf/releases/v<version>.json` and `.md` it writes (see
-   [Release performance check](PERFORMANCE.md#release-performance-check)). The
-   Release workflow refuses a tag without them.
+   [Release performance check](PERFORMANCE.md#release-performance-check)), and
+   write `release-notes/v<version>.md` (see [Release highlights](#release-highlights)).
+   The Release workflow refuses a tag without them.
 2. After merging, push a matching tag from `main`, such as `v0.2.2`. The workflow
    checks the version and ancestry, builds, runs the tests, and waits for
    approval of the `release` environment.
@@ -374,6 +376,30 @@ stanza, remove `com.apple.quarantine` in `postflight`, and zap:
 > `Sources/DefiUI/Chrome/AppUpdater.swift`. Rotating the release certificate strands
 > every installed copy: change that requirement, the pin in `release.yml`, and
 > the one in `script/install.sh` together, and expect users to reinstall by hand.
+
+### Release highlights
+
+The release page opens with a summary written by hand, as T3 Code does.
+`script/release_notes.sh <version>` prints the page: a change count, the bullets
+from `release-notes/v<version>.md`, a line such as "Plus 3 more bug fixes", and
+GitHub's generated list folded under **Full changelog**. Run it to preview the page
+before tagging. After a major update, Defi shows the same bullets and the fix count
+in its post-update panel.
+
+Write at most seven bullets, often fewer:
+
+- One bullet per change that lets people do something new, removes a limit they
+  hit in normal use, or saves steps in a common task. A new option, a large diff,
+  or one more edge case is not enough.
+- A fix gets a bullet only when it lost work or blocked a core workflow; other
+  fixes stay in the count. Skip docs, tests, CI, and dependency bumps.
+- Write `- **Short name.** One sentence of at most 20 words.` Say what now works,
+  in the words of the app, without implementation details, PR numbers, or hype.
+- End each bullet with the pull requests it covers, such as `<!-- #497 #502 -->`,
+  including fixes to that change made before the release: they fix nothing
+  users had, so they leave the fix count.
+
+Put any further section, such as `### Configuration changes`, after the bullets.
 
 ## Development scripts
 
