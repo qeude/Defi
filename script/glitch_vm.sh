@@ -68,9 +68,9 @@ INSTALLED=/Users/admin/Applications/Defi.app/Contents/MacOS/defi-daemon
 cleanup() {
   [[ -z "${sampler:-}" ]] || kill "$sampler" 2>/dev/null || true
   vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c 'for b in $G/*/Defi.app; do \"\$b/Contents/MacOS/defi\" service stop >/dev/null 2>&1; done'; pkill -x defi-daemon; pkill -f $G/tools; pkill -f PerformanceFixture; pkill -f DefiVirtualDisplay; true" || true
-  vm "sudo -n sqlite3 '$TCC' \"delete from access where client like '$G/%';\"; sudo -n pkill tccd; true" || true
+  vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"delete from access where client like '$G/%';\"; sudo -n pkill tccd; true" || true
   # Put the installed app's Screen Recording row back as it was before the run.
-  vm "if [ -f ~/.glitch-capture.orig ]; then v=\$(cat ~/.glitch-capture.orig); [ -z \"\$v\" ] || sudo -n sqlite3 '$TCC' \"update access set auth_value=\$v where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\"; rm -f ~/.glitch-capture.orig; sudo -n pkill tccd; fi; true" || true
+  vm "if [ -f ~/.glitch-capture.orig ]; then v=\$(cat ~/.glitch-capture.orig); [ -z \"\$v\" ] || sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"update access set auth_value=\$v where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\"; rm -f ~/.glitch-capture.orig; sudo -n pkill tccd; fi; true" || true
   vm "[ ! -f ~/.glitch-approvals.orig ] || mv ~/.glitch-approvals.orig '/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'" || true
   # Only a config the bench created is removed; any other stays as found.
   vm "if [ -f ~/.glitch-config.orig ]; then mv ~/.glitch-config.orig ~/.config/defi/config.toml; elif [ -f ~/.glitch-config-created ]; then rm -f ~/.config/defi/config.toml; fi; rm -f ~/.glitch-config-created; rm -rf $G; sync" || true
@@ -91,10 +91,17 @@ done
 grant() { # grant CLIENT SERVICE...: copies the installed daemon's row shape for a path client
   local client="$1"; shift
   for service in "$@"; do
-    vm "sudo -n sqlite3 '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', '$client', 1, 2, 4, 1, 0);\""
+    vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', '$client', 1, 2, 4, 1, 0);\""
+  done
+}
+# macOS 27 also asks per-target rows for these services, and a daemon reads them only from its second launch.
+grant_targets() { # grant_targets CLIENT [CLIENT_TYPE]
+  for service in kTCCServiceAccessibilityPerTarget kTCCServicePostEventPerTarget kTCCServiceListenEventPerTarget; do
+    vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) values ('$service', '$1', ${2:-1}, 2, 4, 1, 0, '*', 0);\""
   done
 }
 grant "$G/tools/GlitchCamera" kTCCServiceScreenCapture kTCCServicePostEvent kTCCServiceAccessibility
+grant_targets "$G/tools/GlitchCamera"
 for entry in "${BUNDLES[@]}"; do
   label="${entry%%=*}" bundle="${entry#*=}"
   vm "mkdir -p $G/$label"
@@ -104,15 +111,21 @@ for entry in "${BUNDLES[@]}"; do
   else
     grant "$G/$label/Defi.app/Contents/MacOS/defi-daemon" kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServicePostEvent
   fi
+  grant_targets "$G/$label/Defi.app/Contents/MacOS/defi-daemon"
 done
 # macOS's monthly "bypass the private window picker" alert would cover the windows the camera reads.
 APPROVALS='/Users/admin/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist'
-vm "[ -f ~/.glitch-approvals.orig ] || cp '$APPROVALS' ~/.glitch-approvals.orig; $G/tools/defi-dev glitch-bench approve-capture '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
-# A staged daemon opened by its bundle also needs the bundle-id row for Screen Recording.
+vm "[ -f ~/.glitch-approvals.orig ] || [ ! -f '$APPROVALS' ] || cp '$APPROVALS' ~/.glitch-approvals.orig; $G/tools/defi-dev glitch-bench approve-capture '$APPROVALS' com.qeude.defi $G/tools/GlitchCamera $(for e in "${BUNDLES[@]}"; do printf "file://$G/%s/Defi.app/ $G/%s/Defi.app/Contents/MacOS/defi-daemon " "${e%%=*}" "${e%%=*}"; done); killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
+# A staged daemon started as a service is known by its bundle id, which the image may not have granted yet.
 CAPTURE=2; [[ "${DEFI_GLITCH_NO_CAPTURE:-0}" != 1 ]] || CAPTURE=0
 # Saved once, so a killed run keeps the first copy; cleanup restores it.
-vm "[ -f ~/.glitch-capture.orig ] || sudo -n sqlite3 '$TCC' \"select auth_value from access where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\" > ~/.glitch-capture.orig"
-vm "sudo -n sqlite3 '$TCC' \"update access set auth_value=$CAPTURE where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\"; sudo -n pkill tccd"
+vm "[ -f ~/.glitch-capture.orig ] || sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"select auth_value from access where client='com.qeude.defi' and service='kTCCServiceScreenCapture';\" > ~/.glitch-capture.orig"
+for service in kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceScreenCapture; do
+  value=2; [[ $service != kTCCServiceScreenCapture ]] || value=$CAPTURE
+  vm "sudo -n sqlite3 -cmd '.timeout 10000' '$TCC' \"insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, flags) values ('$service', 'com.qeude.defi', 0, $value, 4, 1, 0);\""
+done
+grant_targets com.qeude.defi 0
+vm "sudo -n pkill tccd; true"
 
 if [[ "${DEFI_VM_SECOND_DISPLAY:-0}" == 1 ]]; then
   vm "cat > $G/tools/DefiVirtualDisplay && chmod +x $G/tools/DefiVirtualDisplay" < .build/glitch/DefiVirtualDisplay
@@ -129,7 +142,8 @@ for entry in "${BUNDLES[@]}"; do
   ( while :; do sysctl -n vm.loadavg | awk '{print $2}'; sleep 5; done ) > "$OUT/$label/hostload.txt" &
   sampler=$!
   label_failed=0
-  vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c '\"$app/Contents/MacOS/defi\" service start >/dev/null; for i in \$(seq 60); do \"$app/Contents/MacOS/defi\" status 2>/dev/null | grep -q ^running && break; sleep 0.5; done; \"$app/Contents/MacOS/defi\" status | tr \" \" \"\\n\" | grep -E \"^(running|windows|overviewPermission|displayHz)\"'"
+  vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c '\"$app/Contents/MacOS/defi\" service start >/dev/null 2>&1; sleep 2; \"$app/Contents/MacOS/defi\" service stop >/dev/null 2>&1'; pkill -x defi-daemon; sleep 1; true"
+  vm "sudo -n launchctl asuser 501 sudo -n -u admin sh -c '\"$app/Contents/MacOS/defi\" service start >/dev/null; for i in \$(seq 60); do \"$app/Contents/MacOS/defi\" status 2>/dev/null | grep -q ^running && break; sleep 0.5; done; \"$app/Contents/MacOS/defi\" status | tr \" \" \"\\n\" | grep -E \"^(running|windows|overviewPermission|displayHz|accessibility)\"'"
   vm "killall UserNotificationCenter NotificationCenter 2>/dev/null; true"
   vm "sudo -n launchctl asuser 501 sudo -n -u admin $G/tools/defi-dev glitch-bench $app $G/out-$label ${BENCH_ARGS[*]:-}" 2>&1 | tee "$OUT/$label.log" || label_failed=1
   kill "$sampler" 2>/dev/null || true

@@ -72,6 +72,11 @@ struct LayoutSettingsView: View {
         SpacingEditor(model: model)
           .settingsEdgeToEdge()
           .settingsSearchTarget(.screenMargins)
+        Toggle(isOn: boolBinding(model, table: "layout", key: "hide_parked_edges", value: model.config.layout.hideParkedEdges)) {
+          SettingsInfoLabel(SettingsOption.hideParkedEdges.title,
+            "A thin black line on each side of the screen covers the edge of hidden windows.")
+        }
+          .settingsSearchTarget(.hideParkedEdges)
       }
     }
     .formStyle(.settingsCards)

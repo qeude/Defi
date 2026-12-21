@@ -295,6 +295,16 @@
         }
       }
     },
+    "A thin black line on each side of the screen covers the edge of hidden windows." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕两侧的一条细黑线会遮住隐藏窗口的边缘。"
+          }
+        }
+      }
+    },
     "A workspace named ‘%@’ already exists." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2633,6 +2643,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏高级设置"
+          }
+        }
+      }
+    },
+    "Hide parked window edges" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏停放窗口的边缘"
           }
         }
       }

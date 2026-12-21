@@ -90,6 +90,7 @@ extension MacOSPlatform {
 
   public var frontmostProcessID: pid_t? { presentationStatus.frontmostProcessID }
   public var reduceMotion: Bool { presentationStatus.reduceMotion }
+  @MainActor public func presentParkingEdgeLines(_ enabled: Bool) { ParkingEdgeLineManager.shared.enabled = enabled }
   public nonisolated func enqueuePresentation(
     _ effect: @escaping @MainActor @Sendable (MacOSPlatform) -> Void
   ) {

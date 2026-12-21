@@ -388,6 +388,8 @@ final class Daemon {
     if !suppressInitialPermissionPrompts {
       Task.detached(priority: .utility) { requestDefiScreenRecordingIfNeeded() }
     }
+    let hideParkedEdges = config.layout.hideParkedEdges
+    platform.enqueuePresentation { $0.presentParkingEdgeLines(hideParkedEdges) }
     platform.enqueuePresentation { [weak self] platform in
       platform.presentStartObserving(
         { [weak self] in
