@@ -111,6 +111,10 @@ struct ScriptingTests {
       "mod-1" = "workspace dev"
       "mod-2" = "move-column-to-workspace web"
 
+      [input.mouse_buttons]
+      button4 = "focus-workspace-name dev"
+      button5 = "move-column-to-workspace web"
+
       [[rules]]
       app_id = "com.apple.dt.Xcode"
       workspace = "dev"
@@ -121,14 +125,19 @@ struct ScriptingTests {
     #expect(config.workspaces.names == ["code", "web"])
     #expect(config.workspaces.icons == ["code": "hammer"])
     #expect(config.keyOverrides["mod-1"] == "workspace code")
+    #expect(config.input.mouseButtons["button4"] == "focus-workspace-name code")
     #expect(config.rules.first?.workspace == "code")
 
     try ConfigCommand.workspace(url, ["rename", "web", "up"])
     #expect(try Config.load(from: url).keyOverrides["mod-2"] == "move-column-to-workspace-name up")
+    #expect(try Config.load(from: url).input.mouseButtons["button5"] == "move-column-to-workspace-name up")
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["rename", "up", "code"]) }
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["add", "two words"]) }
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"]) }
     try ConfigCommand.write(url, key: "keys.mod-1", value: nil)
+    #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"]) }
+    #expect(try Config.load(from: url).input.mouseButtons["button4"] == "focus-workspace-name code")
+    try ConfigCommand.write(url, key: "input.mouse_buttons.button4", value: nil)
     #expect(throws: CLIFailure.self) { try ConfigCommand.workspace(url, ["remove", "code"]) }
     try ConfigCommand.workspace(url, ["remove", "code", "--clear-rules"])
     try ConfigCommand.workspace(url, ["add", "chat"])

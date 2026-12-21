@@ -4,6 +4,39 @@ import Foundation
 import Testing
 
 struct ConfigTests {
+  @Test(arguments: ["code", "up", "down"])
+  func workspaceEditsPreserveMouseBindingReferences(name: String) throws {
+    let source = """
+      [workspaces]
+      names = ["dev", "web"]
+      [keys]
+      mod-x = "workspace dev"
+      [input.mouse_buttons]
+      button3 = "focus-column left"
+      button4 = "focus-workspace-name dev"
+      button5 = "move-column-to-workspace dev"
+      button6 = "focus-workspace up"
+      button7 = "focus-workspace-name web"
+      """
+    var document = LosslessTOMLDocument(source)
+    try document.renameWorkspace("dev", to: name, in: Config.decode(Data(source.utf8)))
+    let renamed = try Config.decode(Data(document.render().utf8))
+    #expect(renamed.keyOverrides["mod-x"] == "workspace \(name)")
+    #expect(renamed.input.mouseButtons["button4"] == "focus-workspace-name \(name)")
+    let move = ["up", "down"].contains(name) ? "move-column-to-workspace-name" : "move-column-to-workspace"
+    #expect(renamed.input.mouseButtons["button5"] == "\(move) \(name)")
+    #expect(renamed.input.mouseButtons["button3"] == "focus-column left")
+    #expect(renamed.input.mouseButtons["button6"] == "focus-workspace up")
+    #expect(renamed.input.mouseButtons["button7"] == "focus-workspace-name web")
+    let references = ["button4", "button5", "mod-x"]
+    #expect(renamed.shortcutsReferencingWorkspace(name) == references)
+    let beforeRemoval = document.render()
+    #expect(throws: WorkspaceEditError.referencedByShortcuts(references)) {
+      try document.removeWorkspace(name, in: renamed, clearingRules: true)
+    }
+    #expect(document.render() == beforeRemoval)
+  }
+
   @Test
   func mouseBindingsDecodeWithoutAddingDefaultsOrChangingKeyboardBindings() throws {
     #expect(Config().input.mouseButtons.isEmpty)

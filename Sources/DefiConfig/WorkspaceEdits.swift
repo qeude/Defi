@@ -24,7 +24,9 @@ extension Config {
   }
 
   package func shortcutsReferencingWorkspace(_ name: String) -> [String] {
-    keyOverrides.filter { commandByRenamingWorkspace($0.value, from: name, to: "") != nil }.map(\.key).sorted()
+    [keyOverrides, input.mouseButtons].flatMap { bindings in
+      bindings.filter { commandByRenamingWorkspace($0.value, from: name, to: "") != nil }.map(\.key)
+    }.sorted()
   }
 }
 
@@ -45,7 +47,7 @@ extension LosslessTOMLDocument {
   }
 
   /// Renames a named workspace and every place `config` refers to it: icons, displays,
-  /// the default, rules, and shortcuts. Returns the trimmed new name.
+  /// the default, rules, and keyboard and mouse bindings. Returns the trimmed new name.
   @discardableResult
   package mutating func renameWorkspace(_ oldName: String, to rawName: String, in config: Config)
     throws(WorkspaceEditError) -> String
@@ -73,6 +75,11 @@ extension LosslessTOMLDocument {
     for (accelerator, command) in config.keyOverrides {
       if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
         set(table: "keys", key: accelerator, value: tomlString(rewritten))
+      }
+    }
+    for (accelerator, command) in config.input.mouseButtons {
+      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
+        set(table: "input.mouse_buttons", key: accelerator, value: tomlString(rewritten))
       }
     }
     return name

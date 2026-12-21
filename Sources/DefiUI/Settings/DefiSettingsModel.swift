@@ -544,39 +544,10 @@ public final class DefiSettingsModel {
   }
 
   public func renameWorkspace(_ oldName: String, to rawName: String) {
-    guard let name = validatedNewWorkspaceName(rawName, unchangedFrom: oldName) else { return }
-    var names = config.workspaces.names
-    guard let index = names.firstIndex(of: oldName) else { return }
-    names[index] = name
-    var ids = config.workspaces.monitorIDs
-    if let value = ids.removeValue(forKey: oldName) { ids[name] = value }
-    var positions = config.workspaces.monitors
-    if let value = positions.removeValue(forKey: oldName) { positions[name] = value }
-    var icons = config.workspaces.icons
-    if let value = icons.removeValue(forKey: oldName) { icons[name] = value }
-    var operations: [SettingsTOMLOperation] = [
-      .set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons)),
-      .set(table: "workspaces", key: "names", value: tomlStrings(names)),
-      .set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlMonitorIDMap(ids)),
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-    ]
-    if config.workspaces.defaultName == oldName {
-      operations.append(.set(table: "workspaces", key: "default", value: tomlString(name)))
-    }
-    for (ruleIndex, rule) in config.rules.enumerated() where rule.workspace == oldName {
-      operations.append(.set(table: "rules", key: "workspace", value: tomlString(name), occurrence: ruleIndex))
-    }
-    for (accelerator, command) in config.keyOverrides {
-      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
-        operations.append(.set(table: "keys", key: accelerator, value: tomlString(rewritten)))
-      }
-    }
-    for (accelerator, command) in config.input.mouseButtons {
-      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
-        operations.append(.set(table: "input.mouse_buttons", key: accelerator, value: tomlString(rewritten)))
-      }
-    }
-    save(operations)
+    guard config.workspaces.names.contains(oldName),
+      let name = validatedNewWorkspaceName(rawName, unchangedFrom: oldName)
+    else { return }
+    save([.renameWorkspace(from: oldName, to: name)])
   }
 
   public func moveWorkspace(from source: Int, to destination: Int) {
@@ -696,9 +667,7 @@ public final class DefiSettingsModel {
       message = String(localized: "Deleting ‘\(name)’ will remove its workspace assignment from: \(references.joined(separator: ", ")).")
       return
     }
-    let shortcutReferences = (Array(config.keyOverrides) + Array(config.input.mouseButtons)).filter {
-      commandByRenamingWorkspace($0.value, from: name, to: "") != nil
-    }.map(\.key)
+    let shortcutReferences = config.shortcutsReferencingWorkspace(name)
     guard shortcutReferences.isEmpty else {
       message = String(localized: "These shortcuts still refer to ‘\(name)’: \(shortcutReferences.joined(separator: ", ")). Change them before deleting the workspace.")
       return
