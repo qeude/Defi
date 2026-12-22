@@ -247,6 +247,11 @@ struct SimulatedDaemonJourneyTests {
       try desktop.modDrag(floating, to: CGPoint(x: 2_100, y: 5))
       #expect(desktop.frame(of: floating)?.y == 25 && desktop.monitorID(containing: floating) == right.id)
 
+      // Nor below the last place macOS accepts: the overlay would wait for a window that never gets there.
+      let grabbed = try #require(desktop.frame(of: floating))
+      try desktop.modDrag(floating, from: CGPoint(x: grabbed.midX, y: grabbed.y + 5), to: CGPoint(x: grabbed.midX, y: right.frame.y + right.frame.height - 2))
+      #expect(desktop.frame(of: floating)?.y == right.frame.y + right.frame.height - 32)
+
       // The shown scratchpad is a floating window.
       try desktop.run("focus-window-id \(tiled.rawValue)")
       try desktop.run("toggle-scratchpad-window")

@@ -733,11 +733,21 @@ final class DesktopE2ETests: XCTestCase {
       modDragHandler: { event in events.withLock { $0.append(event) } }) { _ in } }
     try startHotKeys(manager)
     defer { onNavigation { manager.stop() } }
-    let seen = DesktopValue<[NSEvent.EventType]>([])
-    let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
-      MainActor.assumeIsolated { seen.value.append(event.type) }
+    // After every session tap: what is left here goes to the app.
+    let seen = DesktopValue<[CGEventType]>([])
+    let port = try XCTUnwrap(CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
+      options: .listenOnly, eventsOfInterest: 1 << CGEventType.leftMouseDown.rawValue
+        | 1 << CGEventType.leftMouseDragged.rawValue | 1 << CGEventType.leftMouseUp.rawValue,
+      callback: { _, type, event, info in
+        if let info { Unmanaged<DesktopValue<[CGEventType]>>.fromOpaque(info).takeUnretainedValue().value.append(type) }
+        return Unmanaged.passUnretained(event)
+      }, userInfo: Unmanaged.passUnretained(seen).toOpaque()))
+    let source = try XCTUnwrap(CFMachPortCreateRunLoopSource(nil, port, 0))
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    defer {
+      CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+      CFMachPortInvalidate(port)
     }
-    defer { monitor.map(NSEvent.removeMonitor) }
     func post(_ type: CGEventType, x: Double, flags: CGEventFlags) throws {
       let event = try XCTUnwrap(CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
         mouseCursorPosition: CGPoint(x: frame.x + x, y: frame.y + frame.height / 2), mouseButton: .left))

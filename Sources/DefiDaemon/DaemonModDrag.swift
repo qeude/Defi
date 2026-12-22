@@ -11,8 +11,8 @@ struct ModDrag {
   let frame: Rect
   var moving = false
 
-  func frame(at pointer: (x: Double, y: Double), top: Double) -> Rect {
-    Rect(x: frame.x + pointer.x - start.x, y: max(frame.y + pointer.y - start.y, top),
+  func frame(at pointer: (x: Double, y: Double)) -> Rect {
+    Rect(x: frame.x + pointer.x - start.x, y: frame.y + pointer.y - start.y,
       width: frame.width, height: frame.height)
   }
 }
@@ -132,9 +132,12 @@ extension Daemon {
   /// has no landing zone, so the hint is empty.
   @discardableResult
   private func presentFloatingDrag(_ drag: ModDrag, at pointer: (x: Double, y: Double)) -> Rect {
-    let free = drag.frame(at: pointer, top: -.infinity)
-    let top = monitorID(showing: free, pointer: pointer).flatMap { id in latestMonitors.first { $0.id == id }?.frame.y }
-    let frame = drag.frame(at: pointer, top: top ?? free.y)
+    let free = drag.frame(at: pointer)
+    var frame = free
+    if let screen = latestMonitors.first(where: { $0.id == monitorID(showing: free, pointer: pointer) })?.frame {
+      // macOS keeps the title bar between the menu bar and the visible bottom, as `parkedFrame` does.
+      frame.y = max(min(free.y, screen.y + screen.height - 32), screen.y)
+    }
     platform.presentWindowProxyPreview([drag.windowID: frame], heldWindowID: drag.windowID, rejectedFrame: nil,
       hint: Rect(x: 0, y: 0, width: 0, height: 0))
     return frame
