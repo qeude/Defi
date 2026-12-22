@@ -689,10 +689,10 @@ extension MacOSPlatform {
       }
       let owned = monitor.windowIDs
       let presenter = RibbonProxyPresenter.on(display)
-      let released = windowProxyDroppedWindowID.map { !owned.contains($0) && presenter.release($0) } ?? false
+      let released = windowProxyDroppedWindowID.flatMap { !owned.contains($0) && presenter.release($0) ? $0 : nil }
       // Its windows are absent from this layout's ribbon, not leaving it.
       guard monitor.laidOut else {
-        if released { presenter.landDrop() }
+        if let released { presenter.landDrop(after: released, reaches: assignments.first { $0.windowID == released }?.frame) }
         if monitor.workspaceShift != nil { slid = false }
         continue
       }
@@ -714,7 +714,7 @@ extension MacOSPlatform {
           hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
             || windowProxyDroppedWindowID.map(owned.contains) == true,
           workspaceShift: monitor.workspaceShift))
-      if released, !shown { presenter.landDrop() }
+      if let released, !shown { presenter.landDrop(after: released, reaches: assignments.first { $0.windowID == released }?.frame) }
       if monitor.workspaceShift != nil, !shown { slid = false }
     }
     return slid

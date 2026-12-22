@@ -1769,6 +1769,23 @@ final class RibbonProxyPresenter {
     land(generation, timedOut: false)
   }
 
+  /// The window this display released goes to another one, but its native frame may not have
+  /// moved yet: the overlay stays until it has, or the window would show at its old place.
+  /// `endDrag` bounds the wait.
+  func landDrop(after id: WindowID, reaches target: Rect?) {
+    guard let target else { return landDrop() }
+    let token = generation
+    Task { [weak self] in
+      while let self, generation == token {
+        let native = await MainActor.run { ribbonProxyNativeFrames([id]) }
+        if native[id] == nil || ribbonProxyPositioned(native: native, targets: [id: target], starts: [:]) { break }
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      guard let self, generation == token else { return }
+      landDrop()
+    }
+  }
+
   /// The pointer track belongs to the display holding the window; a hosting display
   /// only lets go of its copy.
   private func releasePointerTrack() {
