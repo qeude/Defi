@@ -174,9 +174,10 @@ func requireFixture(_ app: NSRunningApplication?) {
 
 func application(at point: CGPoint) -> NSRunningApplication? {
   let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-  for info in infos where info[kCGWindowLayer as String] as? Int == 0 {
-    // Defi's border panels ignore the mouse.
-    guard info[kCGWindowOwnerName as String] as? String != "Defi", let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+  for info in infos {
+    let name = info[kCGWindowOwnerName as String] as? String
+    // Defi's border panels ignore the mouse; a permission alert floats above every window and takes the click.
+    guard info[kCGWindowLayer as String] as? Int == 0 && name != "Defi" || name == "UserNotificationCenter", let bounds = info[kCGWindowBounds as String] as? NSDictionary,
       CGRect(dictionaryRepresentation: bounds)?.contains(point) == true, let pid = info[kCGWindowOwnerPID as String] as? pid_t
     else { continue }
     return NSRunningApplication(processIdentifier: pid)
@@ -207,7 +208,7 @@ guard arguments.count == 3, FileManager.default.createFile(atPath: arguments[1],
 let palette = Palette(hues: arguments[2].split(separator: ",").compactMap { Double($0) })
 var streams: [SCStream] = []
 var recorders: [Recorder] = []
-@MainActor func start(_ display: SCDisplay, _ recorder: Recorder) async throws {
+@MainActor func start(_ display: SCDisplay, _ recorder: Recorder, excluding alerts: [SCRunningApplication]) async throws {
   let configuration = SCStreamConfiguration()
   // Half resolution leaves the CPU to Defi; runs are scaled back to points.
   configuration.width = display.width / 2
@@ -217,7 +218,7 @@ var recorders: [Recorder] = []
   configuration.colorSpaceName = CGColorSpace.sRGB
   configuration.showsCursor = false
   configuration.queueDepth = 4
-  let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration, delegate: recorder)
+  let stream = SCStream(filter: SCContentFilter(display: display, excludingApplications: alerts, exceptingWindows: []), configuration: configuration, delegate: recorder)
   try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.queue)
   try await stream.startCapture()
   streams.append(stream)
@@ -226,17 +227,19 @@ var recorders: [Recorder] = []
 Task {
   do {
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    // An alert waiting for the maintainer, or a notification, would hide the windows under it.
+    let alerts = content.applications.filter { ["com.apple.notificationcenterui", "com.apple.UserNotificationCenter"].contains($0.bundleIdentifier) }
     for display in content.displays {
       let recorder = Recorder(palette: palette, out: out, display: display)
       recorder.restart = {
         Task { @MainActor in
-          do { try await start(display, recorder) } catch {
+          do { try await start(display, recorder, excluding: alerts) } catch {
             recorder.write(["t": ProcessInfo.processInfo.systemUptime, "error": "restart: \(error)", "d": display.displayID])
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { recorder.restart?() }
           }
         }
       }
-      try await start(display, recorder)
+      try await start(display, recorder, excluding: alerts)
       recorders.append(recorder)
       recorder.write(["t": ProcessInfo.processInfo.systemUptime, "display": display.displayID,
                       "frame": [display.frame.minX, display.frame.minY, display.frame.width, display.frame.height]])

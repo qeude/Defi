@@ -115,7 +115,6 @@ let scenarioNames = scenarios.map(\.0)
 
 func runBench(_ options: Options) throws {
   guard let app = options.app, let outPath = options.out else { throw BenchError("APP and OUT are required") }
-  try refuseAlerts()  // before the setup holds the desktop for nothing
   let out = URL(fileURLWithPath: outPath).standardizedFileURL
   try FileManager.default.createDirectory(at: out.appendingPathComponent("fixtures"), withIntermediateDirectories: true)
   let tools = URL(fileURLWithPath: options.tools).standardizedFileURL
@@ -147,7 +146,6 @@ func runBench(_ options: Options) throws {
     for name in options.scenarios.split(separator: ",", omittingEmptySubsequences: false).map(String.init) {
       bench.scenario = name
       print("scenario", name)
-      try refuseAlerts()
       do {
         guard let scenario = scenarios.first(where: { $0.0 == name })?.1 else { throw BenchError("KeyError('\(name)')") }
         try scenario(bench, &rng, options.rounds)
