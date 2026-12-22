@@ -373,6 +373,20 @@ struct SimulatedDaemonJourneyTests {
         [mismatch], previous: [mismatch], observedSince: [stubborn: 0], now: 10)
       #expect(desktop.daemon.floatingWindowFrames[stubborn]?.width == 550)
       #expect(try desktop.run("set-column-width 200") == ResizeRefusal.windowWidth.rawValue)
+
+      // A refusal of a few points settles too, and the next step starts from the real width.
+      try desktop.run("set-column-width 600")
+      try desktop.run("set-column-width 550")
+      #expect(try desktop.run("set-column-width 540") == "ok")
+      let near = FrameMismatch(
+        windowID: stubborn, actual: try #require(desktop.frame(of: stubborn)),
+        target: try #require(desktop.daemon.floatingWindowFrames[stubborn]))
+      desktop.daemon.learnPersistentWidthConstraints(
+        [near], previous: [near], observedSince: [stubborn: 0], now: 10)
+      #expect(desktop.daemon.floatingWindowFrames[stubborn]?.width == 550)
+      #expect(try desktop.run("set-column-width -10") == ResizeRefusal.windowWidth.rawValue)
+      #expect(try desktop.run("set-column-width +20") == "ok")
+      #expect(desktop.frame(of: stubborn)?.width == 570)
     }
   }
 

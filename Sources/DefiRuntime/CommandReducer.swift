@@ -546,7 +546,7 @@ private func scrollToResizedColumn(
 /// A floating window as a column without gaps: as in Niri's floating layer, its widths count
 /// in the whole working area, outer gaps included.
 private func floatingWidthColumn(
-  _ windowID: WindowID, areaWidth: Double, state: inout RuntimeState
+  _ windowID: WindowID, for command: Command, areaWidth: Double, state: inout RuntimeState
 ) -> (column: Column, minimum: Double?, maximum: Double?)? {
   guard let window = state.windows[windowID], areaWidth > 0 else { return nil }
   var column = Column(window: windowID, width: .pixels(window.frame.width))
@@ -555,8 +555,8 @@ private func floatingWidthColumn(
     abs(accepted - window.frame.width) < 1
   {
     if abs(accepted - request.requested) <= tiledWidthRoundingLimit {
-      // Step from the width asked for, so an app that snaps its size does not hold up the presets.
-      column.width = .pixels(request.requested)
+      // Presets step from the width asked for, so an app that snaps its size does not hold them up.
+      if case .cycleWidth = command { column.width = .pixels(request.requested) }
     } else if accepted > request.requested {
       minimum = max(minimum ?? 0, accepted / areaWidth)
     } else {
@@ -569,18 +569,12 @@ private func floatingWidthColumn(
 private func resizeFloatingWindow(
   _ windowID: WindowID, _ command: Command, viewport: Rect, presets: [Double], state: inout RuntimeState
 ) {
-  guard let floating = floatingWidthColumn(windowID, areaWidth: viewport.width, state: &state),
+  guard let floating = floatingWidthColumn(windowID, for: command, areaWidth: viewport.width, state: &state),
     var frame = state.windows[windowID]?.frame
   else { return }
   var column = floating.column
   let (minimum, maximum) = (floating.minimum, floating.maximum)
-  func points(_ width: ColumnWidth) -> Double {
-    switch width {
-    case .fraction(let fraction): fraction * viewport.width
-    case .pixels(let points): points
-    }
-  }
-  let current = points(column.width)
+  let current = points(column.width, of: viewport.width)
   switch command {
   case .setColumnWidth(let change):
     setWidth(of: &column, change, stripWidth: viewport.width, gaps: 0,
@@ -590,14 +584,29 @@ private func resizeFloatingWindow(
       minimumFraction: minimum, maximumFraction: maximum, viewportWidth: viewport.width)
   default: return
   }
-  let bounded = max(min(points(column.width), (maximum ?? 1) * viewport.width), (minimum ?? 0) * viewport.width)
+  let bounded = max(min(points(column.width, of: viewport.width), (maximum ?? 1) * viewport.width), (minimum ?? 0) * viewport.width)
   let width = bounded.rounded()
-  guard abs(width - current) >= 1 else { return }
+  guard abs(width - current) >= 1, !appKeptWidth(windowID, asked: width, state: state) else { return }
   frame.width = width
   // The left edge stays, as in Niri, unless the window would leave its display.
   frame.x = max(min(frame.x, viewport.x + viewport.width - width), viewport.x)
   state.windows[windowID]?.frame = frame
   state.windows[windowID]?.floatingWidthRequest = FloatingWidthRequest(requested: width)
+}
+
+private func points(_ width: ColumnWidth, of areaWidth: Double) -> Double {
+  switch width {
+  case .fraction(let fraction): fraction * areaWidth
+  case .pixels(let points): points
+  }
+}
+
+/// Whether the app already answered this same width by keeping the one it has now.
+private func appKeptWidth(_ windowID: WindowID, asked width: Double, state: RuntimeState) -> Bool {
+  guard let window = state.windows[windowID], let request = window.floatingWidthRequest,
+    let accepted = request.accepted
+  else { return false }
+  return abs(accepted - window.frame.width) < 1 && abs(request.requested - width) < 1
 }
 
 /// Why a width command left the focused column or floating window unchanged.
@@ -629,7 +638,7 @@ public func resizeRefusal(
   var column: Column
   let stripWidth: Double, gaps: Double, minimum: Double?, maximum: Double?
   if let windowID = effectiveSelectedFloatingWindowID(in: workspace) {
-    guard let floating = floatingWidthColumn(windowID, areaWidth: viewport.width, state: &scratch) else { return nil }
+    guard let floating = floatingWidthColumn(windowID, for: command, areaWidth: viewport.width, state: &scratch) else { return nil }
     (column, minimum, maximum) = floating
     (stripWidth, gaps) = (viewport.width, 0)
   } else {
@@ -649,7 +658,12 @@ public func resizeRefusal(
       if column.pin != nil, maximum == maximumPinnedColumnFraction { return .pinnedWidth }
       return (maximum ?? 1) < 1 ? .windowWidth : .fullWidth
     case .lower: return (minimum ?? 0) > 0.05 ? .windowWidth : .minimumWidth
-    case nil: return nil
+    case nil:
+      guard case .adjust = change,
+        let windowID = effectiveSelectedFloatingWindowID(in: workspace),
+        appKeptWidth(windowID, asked: points(column.width, of: stripWidth).rounded(), state: state)
+      else { return nil }
+      return .windowWidth
     }
   case .cycleWidth:
     // Presets only collapse onto one width when the window's own bounds pin it.

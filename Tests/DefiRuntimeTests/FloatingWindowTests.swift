@@ -427,6 +427,10 @@ struct FloatingWindowTests {
     try reduce(.cycleWidth(.next), on: monitorID, state: &state, viewports: viewports)
     state.windows[wid(85)]?.frame.width = 652
     state.settleFloatingWidth(of: wid(85), at: 652, userResized: false)
+    // A relative width counts from the window, as in Niri, not from the preset it missed.
+    let stepped = try changedState(
+      after: .setColumnWidth(.adjust(.pixels(20))), on: monitorID, from: state, viewports: viewports)
+    #expect(stepped?.windows[wid(85)]?.frame.width == 672)
     try reduce(.cycleWidth(.next), on: monitorID, state: &state, viewports: viewports)
     #expect(state.windows[wid(85)]?.frame.width == 800)
   }
