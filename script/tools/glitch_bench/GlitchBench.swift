@@ -115,6 +115,7 @@ let scenarioNames = scenarios.map(\.0)
 
 func runBench(_ options: Options) throws {
   guard let app = options.app, let outPath = options.out else { throw BenchError("APP and OUT are required") }
+  try refuseAlerts()  // before the setup holds the desktop for nothing
   let out = URL(fileURLWithPath: outPath).standardizedFileURL
   try FileManager.default.createDirectory(at: out.appendingPathComponent("fixtures"), withIntermediateDirectories: true)
   let tools = URL(fileURLWithPath: options.tools).standardizedFileURL
