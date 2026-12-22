@@ -567,7 +567,10 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     if (outside === 'scratch' && command.startsWith('move-')) return render();
     if (onPin && space.floats.length && /^(activate-floating|focus-floating)/.test(command)) { outside = null; tiled(); }
     // From the scratchpad, as from any floating window, activate-floating goes back to the columns.
-    if (outside === 'scratch' && command === 'activate-floating') { outside = null; tiled(); return render(); }
+    if (outside === 'scratch' && command === 'activate-floating') {
+      if (space.cols.length) { outside = null; tiled(); }
+      return render();
+    }
     // Any other command on the strip takes the focus back from the scratchpad.
     if (outside === 'scratch' && !/^(focus-workspace|reorder-workspace|toggle-scratchpad|toggle-overview)/.test(command)) outside = null;
     const moveTo = to => {
