@@ -100,6 +100,10 @@ public struct Config: Equatable, Sendable {
 
   public var modifierAliases: [String: String] { ["mod": mod] }
 
+  public var mouseBindings: [String: String] {
+    keys.filter { normalizedMouseAccelerator($0.key, aliases: modifierAliases) != nil }
+  }
+
   /// The modifier held for scroll gestures.
   public var scrollGestureModifier: String { input.scrollGestureModifier ?? mod }
 
@@ -271,6 +275,13 @@ public struct Config: Equatable, Sendable {
 
     var overrideAccelerators: [String: String] = [:]
     for accelerator in keyOverrides.keys {
+      let parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false)
+      if let key = parts.last,
+        let name = ["mouse3": "mousemiddle", "mouse4": "mouseback", "mouse5": "mouseforward"][String(key)]
+      {
+        let suggestion = (parts.dropLast().map(String.init) + [name]).joined(separator: "-")
+        throw ConfigError.invalidValue("keys.\(accelerator) (use \(suggestion) instead)")
+      }
       guard let normalized = normalizedAccelerator(accelerator, aliases: modifierAliases) else {
         throw ConfigError.invalidValue("keys.\(accelerator)")
       }
@@ -292,21 +303,6 @@ public struct Config: Equatable, Sendable {
       guard normalizedAccelerator(accelerator, aliases: modifierAliases) != nil else {
         throw ConfigError.invalidValue("keys.\(accelerator)")
       }
-      if isClientVerb(command) { continue }
-      do {
-        _ = try parseCommand(command)
-        try validateCommandWorkspace(command)
-      } catch let error as ConfigError {
-        throw error
-      } catch {
-        throw ConfigError.invalidCommand(command)
-      }
-    }
-    var mouseAccelerators = Set<String>()
-    for (accelerator, command) in input.mouseButtons {
-      guard let normalized = normalizedMouseAccelerator(accelerator, aliases: modifierAliases),
-        mouseAccelerators.insert(normalized).inserted
-      else { throw ConfigError.invalidValue("input.mouse_buttons.\(accelerator)") }
       if isClientVerb(command) { continue }
       do {
         _ = try parseCommand(command)

@@ -460,7 +460,7 @@ struct SettingsShortcutEditor: View {
       }
     }
     .onAppear {
-      if let mouseBinding, let command = model.config.input.mouseButtons[mouseBinding] {
+      if let mouseBinding, let command = model.config.mouseBindings[mouseBinding] {
         accelerator = mouseBinding
         customCommand = command
         let parts = command.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)

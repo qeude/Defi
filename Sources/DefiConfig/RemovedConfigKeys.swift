@@ -6,6 +6,7 @@ import TOMLDecoder
 public let removedConfigKeys: [String: String] = [
   "default_key_modifier": "set mod instead",
   "modifier_combinations": "set mod and spell other modifiers out in each shortcut",
+  "input.mouse_buttons": "move mouse bindings to [keys] and use mousemiddle, mouseback, mouseforward, or mouse6 to mouse32",
   "rules.floating": "use window = \"force-floating\"",
   "rules.force_tiling": "use window = \"force-tiled\"",
 ]

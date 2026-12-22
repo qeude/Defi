@@ -237,10 +237,19 @@
     "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
 
     },
+    "Mouse Back" : {
+
+    },
     "Mouse Button Binding" : {
 
     },
     "Mouse Buttons" : {
+
+    },
+    "Mouse Forward" : {
+
+    },
+    "Mouse Middle" : {
 
     },
     "Press mouse button…" : {

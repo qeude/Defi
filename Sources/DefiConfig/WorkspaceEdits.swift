@@ -24,9 +24,7 @@ extension Config {
   }
 
   package func shortcutsReferencingWorkspace(_ name: String) -> [String] {
-    [keyOverrides, input.mouseButtons].flatMap { bindings in
-      bindings.filter { commandByRenamingWorkspace($0.value, from: name, to: "") != nil }.map(\.key)
-    }.sorted()
+    keyOverrides.filter { commandByRenamingWorkspace($0.value, from: name, to: "") != nil }.map(\.key).sorted()
   }
 }
 
@@ -75,11 +73,6 @@ extension LosslessTOMLDocument {
     for (accelerator, command) in config.keyOverrides {
       if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
         set(table: "keys", key: accelerator, value: tomlString(rewritten))
-      }
-    }
-    for (accelerator, command) in config.input.mouseButtons {
-      if let rewritten = commandByRenamingWorkspace(command, from: oldName, to: name) {
-        set(table: "input.mouse_buttons", key: accelerator, value: tomlString(rewritten))
       }
     }
     return name

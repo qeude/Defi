@@ -141,7 +141,7 @@ public final class HotKeyManager {
     self.pointerMotionTracker = pointerMotionTracker
     self.displayPointerRouter = displayPointerRouter
     var bindings: [Key: (accelerator: String, command: String)] = [:]
-    mouseBindings = Dictionary(uniqueKeysWithValues: config.input.mouseButtons.compactMap { accelerator, command in
+    mouseBindings = Dictionary(uniqueKeysWithValues: config.mouseBindings.compactMap { accelerator, command in
       MouseButtonKey(accelerator: accelerator, aliases: config.modifierAliases).map { ($0, command) }
     })
     var bindingError: HotKeyError?

@@ -29,12 +29,14 @@ public func canonicalKeyName(_ character: String) -> String {
 }
 
 /// Shared by default merging and native hotkey parsing so aliases collide consistently.
-/// The key is a table name or one other character, which the keyboard layout may or may not have.
+/// The key is a mouse button, a table name or one other character, which the keyboard layout may or may not have.
 public func normalizedAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
   var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-  guard parts.count > 1, !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
+  guard !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
   key = canonicalKeyName(key.precomposedStringWithCanonicalMapping)
-  guard acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
+  let mouse = mouseButtonNumber(key) != nil
+  guard !parts.isEmpty || mouse else { return nil }
+  guard mouse || acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
     return nil
   }
   let modifiers = parts.flatMap { part in
@@ -53,14 +55,33 @@ public func normalizedAccelerator(_ accelerator: String, aliases: [String: Strin
 }
 
 public func normalizedMouseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
-  var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-  guard let button = parts.popLast(), button.hasPrefix("button"),
-    let number = Int(button.dropFirst(6)), (3...32).contains(number), button == "button\(number)"
+  guard let normalized = normalizedAccelerator(accelerator, aliases: aliases),
+    let key = normalized.split(separator: "-").last, mouseButtonNumber(String(key)) != nil
   else { return nil }
-  guard !parts.isEmpty else { return button }
-  guard let normalized = normalizedAccelerator((parts + ["a"]).joined(separator: "-"), aliases: aliases)
-  else { return nil }
-  return String(normalized.dropLast()) + button
+  return normalized
+}
+
+public func mouseButtonName(_ number: Int) -> String? {
+  switch number {
+  case 3: "mousemiddle"
+  case 4: "mouseback"
+  case 5: "mouseforward"
+  case 6...32: "mouse\(number)"
+  default: nil
+  }
+}
+
+public func mouseButtonNumber(_ name: String) -> Int? {
+  switch name {
+  case "mousemiddle": return 3
+  case "mouseback": return 4
+  case "mouseforward": return 5
+  default:
+    guard name.hasPrefix("mouse"), let number = Int(name.dropFirst(5)),
+      (6...32).contains(number), name == "mouse\(number)"
+    else { return nil }
+    return number
+  }
 }
 
 func mergingKeyBindings(

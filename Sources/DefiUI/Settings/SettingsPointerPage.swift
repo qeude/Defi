@@ -45,13 +45,13 @@ struct PointerSettingsView: View {
           .settingsSearchTarget(.pointerFollowsFocus)
       }
       Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
-        ForEach(input.mouseButtons.keys.sorted(), id: \.self) { accelerator in
+        ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in
           HStack {
             Button {
               mouseBindingSheet = MouseBindingSheet(accelerator: accelerator)
             } label: {
               LabeledContent {
-                Text(SettingsSearchCatalog.commandTitle(input.mouseButtons[accelerator] ?? ""))
+                Text(SettingsSearchCatalog.commandTitle(model.config.mouseBindings[accelerator] ?? ""))
               } label: {
                 Text(mouseButtonLabel(accelerator, aliases: model.config.modifierAliases))
               }

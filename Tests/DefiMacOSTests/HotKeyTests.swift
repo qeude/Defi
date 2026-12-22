@@ -68,6 +68,13 @@ private func keyEvent(
 
 @Suite(.serialized)
 struct MouseButtonHotKeyTests {
+  @Test(arguments: [("mousemiddle", 2), ("mouseback", 3), ("mouseforward", 4), ("mouse6", 5), ("mouse32", 31)])
+  func canonicalMouseNamesMatchCoreGraphicsButtons(name: String, number: Int) throws {
+    let key = try #require(MouseButtonKey(accelerator: name, aliases: [:]))
+    #expect(key.buttonNumber == number)
+    #expect(key.modifierBits == 0)
+  }
+
   private func event(_ button: Int = 3, down: Bool = true, flags: CGEventFlags = []) throws -> CGEvent {
     let event = try #require(CGEvent(source: nil))
     event.type = down ? .otherMouseDown : .otherMouseUp
@@ -81,7 +88,7 @@ struct MouseButtonHotKeyTests {
   @Test
   func boundPressRunsOnceConsumesItsReleaseAndNeverTargetsThePointerWindow() throws {
     let invocations = HotKeyInvocationRecorder(), tracker = UserInputTracker()
-    let key = try #require(MouseButtonKey(accelerator: "ctrl-button4", aliases: [:]))
+    let key = try #require(MouseButtonKey(accelerator: "ctrl-mouseback", aliases: [:]))
     let context = makeInputMonitor(mouseBindings: [key: "focus-column left"], tracker: tracker,
       deliver: { invocations.append($0) })
     let press = try event(flags: [.maskControl, .maskAlphaShift])
@@ -103,7 +110,7 @@ struct MouseButtonHotKeyTests {
   @Test
   func unboundModifiersAndButtonsPassThroughAndCaptureSuspendsCommands() throws {
     let invocations = HotKeyInvocationRecorder(), captured = Mutex(false)
-    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
+    let key = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
     let context = makeInputMonitor(mouseBindings: [key: "focus-column left"],
       deliver: { invocations.append($0) }, keyboardCaptured: { captured.withLock { $0 } })
     for event in [try event(4), try event(4, down: false), try event(flags: .maskShift)] {
@@ -118,8 +125,8 @@ struct MouseButtonHotKeyTests {
   @Test
   func overviewRoutesSupportedMouseCommandsAndRefusesOthers() throws {
     let invocations = HotKeyInvocationRecorder(), actions = Mutex<[OverviewKeyAction]>([])
-    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
-    let other = try #require(MouseButtonKey(accelerator: "button5", aliases: [:]))
+    let key = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
+    let other = try #require(MouseButtonKey(accelerator: "mouseforward", aliases: [:]))
     let context = makeInputMonitor(mouseBindings: [key: "focus-column right", other: "spawn-sh true"],
       deliver: { invocations.append($0) }, deliverOverview: { action in actions.withLock { $0.append(action) } })
     context.setOverviewModeEnabled(true)
@@ -137,7 +144,7 @@ struct MouseButtonHotKeyTests {
       handler = { button, _ in seen.withLock { $0.append(button) } }
     }
     defer { MouseButtonCapture.captureHandler.withLock { $0 = nil } }
-    let key = try #require(MouseButtonKey(accelerator: "button4", aliases: [:]))
+    let key = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
     let context = makeInputMonitor(mouseBindings: [key: "focus-column left"], deliver: { invocations.append($0) })
     let press = try event(), release = try event(down: false)
     #expect(context.intercept(type: press.type, event: press) == nil)

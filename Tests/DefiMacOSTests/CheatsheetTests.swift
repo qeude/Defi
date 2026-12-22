@@ -8,6 +8,25 @@ import Testing
 @testable import DefiUI
 
 struct CheatsheetHotKeyTests {
+  @Test(arguments: [false, true])
+  func helpShowsMouseBindingsAlongsideKeyboardBindings(displayMod: Bool) {
+    let config = Config(keys: [
+      "mouseback": "focus-column left", "mouseforward": "focus-column right",
+      "mod-mousemiddle": "toggle-overview", "mod-mouse6": "toggle-overview", "mouse32": "center-column",
+    ])
+    let rows = shortcutGroups(config: config, displayMod: displayMod).flatMap(\.rows)
+    let modifiers = displayMod ? "✧" : "⌃⌥"
+    #expect(rows.contains(ShortcutRow(modifiers: "", key: "Mouse Back", action: "Column left", shifted: nil)))
+    #expect(rows.contains(ShortcutRow(modifiers: "", key: "Mouse Forward", action: "Column right", shifted: nil)))
+    for key in ["O", "Mouse Middle", "Button 6"] {
+      #expect(rows.contains(ShortcutRow(modifiers: modifiers, key: key, action: "Overview", shifted: nil)))
+    }
+    #expect(rows.contains(ShortcutRow(modifiers: "", key: "Button 32", action: "Center column", shifted: nil)))
+    let resolution = ShortcutResolution(config: config, layout: nil)
+    #expect(shortcutKeyLabel("mod-mousemiddle", aliases: config.modifierAliases,
+      displayMod: displayMod, resolved: resolution) == modifiers + "Mouse Middle")
+  }
+
   @Test
   func `Tap normalizes modifier aliases and captures Escape only while help is visible`() throws {
     let flags: CGEventFlags = [.maskAlternate, .maskCommand, .maskControl]

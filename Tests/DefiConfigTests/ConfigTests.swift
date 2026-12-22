@@ -11,24 +11,23 @@ struct ConfigTests {
       names = ["dev", "web"]
       [keys]
       mod-x = "workspace dev"
-      [input.mouse_buttons]
-      button3 = "focus-column left"
-      button4 = "focus-workspace-name dev"
-      button5 = "move-column-to-workspace dev"
-      button6 = "focus-workspace up"
-      button7 = "focus-workspace-name web"
+      mousemiddle = "focus-column left"
+      mouseback = "focus-workspace-name dev"
+      mouseforward = "move-column-to-workspace dev"
+      mouse6 = "focus-workspace up"
+      mouse7 = "focus-workspace-name web"
       """
     var document = LosslessTOMLDocument(source)
     try document.renameWorkspace("dev", to: name, in: Config.decode(Data(source.utf8)))
     let renamed = try Config.decode(Data(document.render().utf8))
     #expect(renamed.keyOverrides["mod-x"] == "workspace \(name)")
-    #expect(renamed.input.mouseButtons["button4"] == "focus-workspace-name \(name)")
+    #expect(renamed.mouseBindings["mouseback"] == "focus-workspace-name \(name)")
     let move = ["up", "down"].contains(name) ? "move-column-to-workspace-name" : "move-column-to-workspace"
-    #expect(renamed.input.mouseButtons["button5"] == "\(move) \(name)")
-    #expect(renamed.input.mouseButtons["button3"] == "focus-column left")
-    #expect(renamed.input.mouseButtons["button6"] == "focus-workspace up")
-    #expect(renamed.input.mouseButtons["button7"] == "focus-workspace-name web")
-    let references = ["button4", "button5", "mod-x"]
+    #expect(renamed.mouseBindings["mouseforward"] == "\(move) \(name)")
+    #expect(renamed.mouseBindings["mousemiddle"] == "focus-column left")
+    #expect(renamed.mouseBindings["mouse6"] == "focus-workspace up")
+    #expect(renamed.mouseBindings["mouse7"] == "focus-workspace-name web")
+    let references = ["mod-x", "mouseback", "mouseforward"]
     #expect(renamed.shortcutsReferencingWorkspace(name) == references)
     let beforeRemoval = document.render()
     #expect(throws: WorkspaceEditError.referencedByShortcuts(references)) {
@@ -39,38 +38,62 @@ struct ConfigTests {
 
   @Test
   func mouseBindingsDecodeWithoutAddingDefaultsOrChangingKeyboardBindings() throws {
-    #expect(Config().input.mouseButtons.isEmpty)
+    #expect(Config().mouseBindings.isEmpty)
     let config = try Config.decode(Data("""
-      [input.mouse_buttons]
-      button4 = "focus-column left"
-      button5 = "focus-column right"
-      mod-button3 = "toggle-overview"
+      [keys]
+      mouseback = "focus-column left"
+      mouseforward = "focus-column right"
+      mod-mousemiddle = "toggle-overview"
       """.utf8))
-    #expect(config.input.mouseButtons == ["button4": "focus-column left", "button5": "focus-column right",
-      "mod-button3": "toggle-overview"])
-    #expect(config.keys == Config().keys)
-    #expect(normalizedMouseAccelerator("mod-shift-button3", aliases: config.modifierAliases) == "alt-ctrl-shift-button3")
-    #expect(normalizedMouseAccelerator("option-control-button4", aliases: [:]) == "alt-ctrl-button4")
-    try Config(input: InputConfig(mouseButtons: ["button32": "diagnostic-mark"])).validate()
+    #expect(config.mouseBindings == ["mouseback": "focus-column left", "mouseforward": "focus-column right",
+      "mod-mousemiddle": "toggle-overview"])
+    #expect(config.keyOverrides == config.mouseBindings)
+    #expect(config.keys.filter { config.mouseBindings[$0.key] == nil } == Config().keys)
+    #expect(normalizedMouseAccelerator("mod-shift-mousemiddle", aliases: config.modifierAliases) == "alt-ctrl-shift-mousemiddle")
+    #expect(normalizedMouseAccelerator("option-control-mouseback", aliases: [:]) == "alt-ctrl-mouseback")
+    try Config(keys: ["mouse32": "diagnostic-mark"]).validate()
   }
 
-  @Test(arguments: ["button1", "button2", "button33", "button0", "button04", "button-4", "button", "alt--button4", "fn-button4"])
+  @Test(arguments: ["mouse1", "mouse2", "mouse33", "mouse0", "mouse06", "mouse-6", "mouse", "alt--mouseback", "fn-mouseback", "button4", "space", "return"])
   func invalidMouseBindingsAreRejected(accelerator: String) {
-    #expect(throws: ConfigError.invalidValue("input.mouse_buttons.\(accelerator)")) {
-      try Config(input: InputConfig(mouseButtons: [accelerator: "focus-column left"])).validate()
+    #expect(throws: ConfigError.invalidValue("keys.\(accelerator)")) {
+      try Config(keys: [accelerator: "focus-column left"]).validate()
     }
   }
 
   @Test
   func mouseBindingsRejectAliasCollisionsInvalidCommandsAndUnknownWorkspaces() {
     #expect(throws: (any Error).self) {
-      try Config(input: InputConfig(mouseButtons: ["mod-button4": "focus-column left", "ctrl-alt-button4": "focus-column right"])).validate()
+      try Config(keys: ["mod-mouseback": "focus-column left", "ctrl-alt-mouseback": "focus-column right"]).validate()
     }
     #expect(throws: ConfigError.invalidCommand("not-a-command")) {
-      try Config(input: InputConfig(mouseButtons: ["button4": "not-a-command"])).validate()
+      try Config(keys: ["mouseback": "not-a-command"]).validate()
     }
     #expect(throws: ConfigError.unknownWorkspace("missing")) {
-      try Config(input: InputConfig(mouseButtons: ["button4": "workspace missing"])).validate()
+      try Config(keys: ["mouseback": "workspace missing"]).validate()
+    }
+  }
+
+  @Test(arguments: [("mouse3", "mousemiddle"), ("mouse4", "mouseback"), ("mouse5", "mouseforward")])
+  func numberedMouseNamesSuggestTheirCanonicalNames(name: String, suggestion: String) {
+    for prefix in ["", "mod-"] {
+      #expect(throws: ConfigError.invalidValue("keys.\(prefix)\(name) (use \(prefix)\(suggestion) instead)")) {
+        try Config(keys: [prefix + name: "toggle-overview"]).validate()
+      }
+    }
+  }
+
+  @Test(arguments: Array(6...32).map { "mouse\($0)" } + ["mousemiddle", "mouseback", "mouseforward"])
+  func mouseBindingsAllowUnmodifiedButtonsButNotUnmodifiedKeyboardKeys(name: String) throws {
+    try Config(keys: [name: "toggle-overview", "mod-space": "toggle-overview"]).validate()
+    #expect(normalizedAccelerator(name, aliases: [:]) == name)
+    #expect(normalizedMouseAccelerator("mod-space", aliases: Config().modifierAliases) == nil)
+  }
+
+  @Test
+  func obsoleteMouseTablePointsToTheSharedShortcutTable() {
+    #expect(throws: ConfigError.removedKey("input.mouse_buttons", replacement: removedConfigKeys["input.mouse_buttons"]!)) {
+      try Config.decode(Data("[input.mouse_buttons]\nbutton4 = \"focus-column left\"\n".utf8))
     }
   }
 

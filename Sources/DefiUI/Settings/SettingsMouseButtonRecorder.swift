@@ -9,16 +9,23 @@ func recordedMouseAccelerator(buttonNumber: Int, modifiers: NSEvent.ModifierFlag
   if modifiers.contains(.option) { parts.append("alt") }
   if modifiers.contains(.shift) { parts.append("shift") }
   if modifiers.contains(.command) { parts.append("cmd") }
-  parts.append("button\(buttonNumber + 1)")
+  guard let button = mouseButtonName(buttonNumber + 1) else { return nil }
+  parts.append(button)
   return normalizedMouseAccelerator(parts.joined(separator: "-"), aliases: [:])
 }
 
 func mouseButtonLabel(_ accelerator: String, aliases: [String: String]) -> String {
   guard let normalized = normalizedMouseAccelerator(accelerator, aliases: aliases) else { return accelerator }
   let parts = normalized.split(separator: "-").map(String.init)
-  guard let last = parts.last, let number = Int(last.dropFirst(6)) else { return accelerator }
+  guard let last = parts.last, let number = mouseButtonNumber(last) else { return accelerator }
   let modifiers = modifierOrder.filter { parts.dropLast().contains($0.name) }.map(\.symbol).joined()
-  return modifiers + String(localized: "Button \(number)")
+  let name = switch last {
+  case "mousemiddle": String(localized: "Mouse Middle")
+  case "mouseback": String(localized: "Mouse Back")
+  case "mouseforward": String(localized: "Mouse Forward")
+  default: String(localized: "Button \(number)")
+  }
+  return modifiers + name
 }
 
 struct SettingsMouseButtonRecorder: NSViewRepresentable {

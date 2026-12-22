@@ -487,6 +487,7 @@ alert.
 Write a shortcut as `<modifier>-<modifier>-<key>`, such as `alt-left`,
 `cmd-shift-p`, or `mod-backslash`. Modifiers are the names in the [`mod`](#mod)
 table, or `mod` itself. Order and capitals do not matter.
+Only mouse buttons can be bound without a modifier.
 
 The key is one of these names, or any other single character, such as `é`:
 
@@ -497,6 +498,7 @@ The key is one of these names, or any other single character, such as `é`:
 | Arrows | `left`, `right`, `up`, `down` |
 | Navigation | `return`, `tab`, `space`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
+| Mouse buttons | `mousemiddle`, `mouseback`, `mouseforward`, `mouse6` to `mouse32` |
 
 macOS uses `cmd-space` for Spotlight and, with several input sources,
 `ctrl-space` and `ctrl-alt-space` to switch between them. Turn the macOS shortcut
@@ -528,6 +530,44 @@ shortcut is off.
   still follows the previous layout.
 
 </details>
+
+### Mouse button bindings
+
+Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or alongside
+keyboard shortcuts in `[keys]`. No mouse buttons are bound by default.
+
+```toml
+[keys]
+mouseback = "focus-column left"
+mouseforward = "focus-column right"
+mod-mousemiddle = "toggle-overview"
+```
+
+Use `mousemiddle` for the wheel click, `mouseback` and `mouseforward` for the
+back and forward buttons, and `mouse6` through `mouse32` for other buttons.
+`mouse3`, `mouse4`, and `mouse5` are rejected with the correct name to use.
+Left and right clicks cannot be rebound. Use the recorder in Settings to
+identify the buttons your mouse reports. If mouse software translates a button
+to a keyboard shortcut, configure it to send a mouse button instead, or bind
+that shortcut under Keyboard.
+
+The optional modifiers are the same as for keyboard shortcuts, including `mod`.
+Modifiers must match exactly; an unmodified binding does not capture a
+modified click. Each press runs one command on the active monitor, without
+focusing the window under the pointer. Holding a button does not repeat the
+command. Bound presses and releases are consumed so the application does not
+also perform its normal action, such as browser history navigation. Unbound
+buttons keep their normal behavior, and suspending shortcuts also suspends
+mouse bindings. Mouse bindings appear in the cheatsheet but are not registered
+as keyboard hotkeys.
+
+In the Overview, supported commands use the same navigation and layout actions
+as keyboard bindings. Other bound commands are consumed without running until
+the Overview closes. The mouse recorder takes priority over existing bindings;
+Escape, switching away from Settings, or closing its window cancels recording.
+Changes reload live.
+Mouse bindings do not introduce new commands: scrolling the strip without
+changing focus is not provided by `focus-column`.
 
 ### Commands
 
@@ -706,7 +746,6 @@ overview_gesture = true
 | `focus_follows_mouse_max_scroll_amount` | `0` | `0` to `1` | How far the strip may scroll for this, as a share of the display's width. `0` only focuses windows fully in view. |
 | `focus_follows_mouse_delay_ms` | `50` | `0` to `1000` | How long the pointer must rest first, in milliseconds. |
 | `mouse_follows_focus` | `false` | boolean | Moves the pointer to the window you focus with the keyboard. |
-| `mouse_buttons` | `{}` | button-to-command table | Commands bound to middle and additional mouse buttons; see [Mouse button bindings](#mouse-button-bindings). |
 
 You can turn on both. Only shortcuts move the pointer: clicks, the Dock,
 Command-Tab, and `defi` commands do not.
@@ -729,42 +768,6 @@ Command-Tab, and `defi` commands do not.
 | `overview_gesture` | `false` | boolean | Opens the Overview with a swipe up and closes it with one down. [Free the swipe in macOS](#overview-gesture) first. |
 | `overview_gesture_fingers` | `4` | `3`, `4` | Fingers that swipe the Overview open and closed. |
 | `overview_gesture_focuses_hovered` | `false` | boolean | Swiping the Overview closed goes to the window under the pointer, as in Mission Control. |
-
-### Mouse button bindings
-
-Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or in
-`[input.mouse_buttons]`. No mouse buttons are bound by default.
-
-```toml
-[input.mouse_buttons]
-button4 = "focus-column left"
-button5 = "focus-column right"
-"mod-button3" = "toggle-overview"
-```
-
-Buttons use one-based numbers: `button3` is the middle button, and `button4`
-through `button32` are additional buttons. Left and right clicks cannot be
-rebound. Use the recorder in Settings to identify the numbers your mouse
-reports; side buttons are not named by their physical position or vendor.
-If mouse software translates a button to a keyboard shortcut, configure it to
-send a mouse button instead, or bind that shortcut under Keyboard.
-
-The optional modifiers are the same as for `[keys]`, including `mod`.
-Modifiers must match exactly; an unmodified binding does not capture a
-modified click. Each press runs one command through the keyboard command
-path, on the active monitor, without focusing the window under the pointer.
-Holding a button does not repeat the command. Bound presses and releases are
-consumed so the application does not also perform its normal action, such as
-browser history navigation. Unbound buttons keep their normal behavior, and
-suspending shortcuts also suspends mouse bindings.
-
-In the Overview, supported commands use the same navigation and layout actions
-as keyboard bindings. Other bound commands are consumed without running until
-the Overview closes. The mouse recorder takes priority over existing bindings;
-Escape, switching away from Settings, or closing its window cancels recording.
-Changes reload live.
-Mouse bindings do not introduce new commands: scrolling the strip without
-changing focus is not provided by `focus-column`.
 
 ### Scroll gestures
 

@@ -243,7 +243,6 @@ extension Daemon {
       || previous.showCheatsheetOnModifierHold != next.showCheatsheetOnModifierHold
       || previous.input.focusFollowsMouse != next.input.focusFollowsMouse
       || previous.input.mouseFollowsFocus != next.input.mouseFollowsFocus
-      || previous.input.mouseButtons != next.input.mouseButtons
       || previous.input.scrollGestures != next.input.scrollGestures
       || previous.scrollGestureModifier != next.scrollGestureModifier
       || previous.input.scrollGestureFingers != next.input.scrollGestureFingers

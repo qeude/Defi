@@ -35,7 +35,7 @@ struct SimulatedDaemonJourneyTests {
   @Test @NavigationActor
   func mouseButtonsNavigateTheActiveMonitorThroughTheHotKeyCommandPath() async throws {
     let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
-    try await withDesktop(config: "[input.mouse_buttons]\nbutton4 = \"focus-column left\"\nbutton5 = \"focus-column right\"\n",
+    try await withDesktop(config: "[keys]\nmouseback = \"focus-column left\"\nmouseforward = \"focus-column right\"\n",
       monitors: displays) { desktop in
       let a = desktop.openWindow(on: displays[0].id)
       let b = desktop.openWindow(on: displays[0].id)
@@ -43,7 +43,7 @@ struct SimulatedDaemonJourneyTests {
       desktop.daemon.activeMonitorID = displays[0].id
       try desktop.run("focus-column first")
       #expect(desktop.selectedWindowID() == a)
-      let bindings = Dictionary(uniqueKeysWithValues: desktop.daemon.config.input.mouseButtons.compactMap { accelerator, command in
+      let bindings = Dictionary(uniqueKeysWithValues: desktop.daemon.config.mouseBindings.compactMap { accelerator, command in
         MouseButtonKey(accelerator: accelerator, aliases: [:]).map { ($0, command) }
       })
       let input = InputMonitor(bindings: [:], mouseBindings: bindings,

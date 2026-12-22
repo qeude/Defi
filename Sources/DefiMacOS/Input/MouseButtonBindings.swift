@@ -13,7 +13,7 @@ struct MouseButtonKey: Hashable, Sendable {
   init?(accelerator: String, aliases: [String: String]) {
     guard let normalized = normalizedMouseAccelerator(accelerator, aliases: aliases) else { return nil }
     let parts = normalized.split(separator: "-").map(String.init)
-    guard let last = parts.last, let number = Int(last.dropFirst(6)) else { return nil }
+    guard let last = parts.last, let number = mouseButtonNumber(last) else { return nil }
     buttonNumber = number - 1
     if parts.count == 1 {
       modifierBits = 0
