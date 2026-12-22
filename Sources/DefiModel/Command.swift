@@ -135,6 +135,13 @@ public enum Command: Equatable, Codable, Sendable {
   }
 
   public var editsSelectedLayout: Bool { effects.editsSelectedLayout }
+  /// The layout edits that move a selected floating window in place.
+  public var movesFloatingWindow: Bool {
+    switch self {
+    case .moveColumn, .moveWindow: true
+    default: false
+    }
+  }
   public var animatesManagedLayout: Bool { effects.editsSelectedLayout || effects.resizesManagedLayout }
   public var activatesWorkspace: Bool { effects.activatesWorkspace }
   public var movesWindowBetweenWorkspaces: Bool { effects.movesWindowBetweenWorkspaces }

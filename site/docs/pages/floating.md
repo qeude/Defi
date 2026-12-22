@@ -8,7 +8,9 @@ description: Some windows are better off the strip. Float them, or keep a few in
 
 Dialogs, sheets and fixed-size windows float on their own.
 
-{mod-shift-v} goes to the floating windows, and {mod-shift-comma} and {mod-shift-period} from one to the next. {mod-left} or {mod-right} takes you back to the strip.
+{mod-shift-v} goes to the floating windows, and {mod-shift-comma} and {mod-shift-period} from one to the next. {mod-left}, {mod-right}, {mod-up} or {mod-down} goes to the nearest one on that side.
+
+Hold {cmd} as well to move the window a little, and press {mod-c} to center it.
 
 <!-- search: always float, float a window by default, float calculator -->
 

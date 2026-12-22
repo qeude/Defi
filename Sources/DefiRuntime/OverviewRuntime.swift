@@ -56,6 +56,7 @@ public func applyOverviewLayoutCommand(
   _ command: Command,
   intent: OverviewWindowIntent,
   viewports: [MonitorID: Rect],
+  displays: [MonitorID: Rect] = [:],
   state: inout RuntimeState
 ) throws -> [WindowID: Rect] {
   guard command.editsSelectedLayout else { throw OverviewRuntimeError.invalidDropTarget }
@@ -66,18 +67,24 @@ public func applyOverviewLayoutCommand(
   guard !state.nativeFullscreenWindowIDs.contains(intent.windowID) else {
     throw OverviewRuntimeError.nativeFullscreen(intent.windowID)
   }
-  guard state.windows[intent.windowID]?.floating != true || command == .toggleFloating else {
+  guard state.windows[intent.windowID]?.floating != true || command == .toggleFloating || command.movesFloatingWindow
+  else {
     throw OverviewRuntimeError.invalidDropTarget
   }
   var next = state
   _ = focusWindow(intent.windowID, state: &next)
-  try reduce(command, on: intent.sourceMonitorID, state: &next, viewports: viewports)
+  try reduce(command, on: intent.sourceMonitorID, state: &next, viewports: viewports, displays: displays)
   guard let source = state.workspaceLocation(for: intent.sourceWorkspaceID),
     let destination = next.workspaceLocation(for: intent.sourceWorkspaceID)
   else { throw OverviewRuntimeError.unknownWorkspace(intent.sourceWorkspaceID) }
   var floatingFrames: [WindowID: Rect] = [:]
   if command == .toggleFloating, state.windows[intent.windowID]?.floating == false,
     let frame = next.windows[intent.windowID]?.frame
+  {
+    floatingFrames[intent.windowID] = frame
+  }
+  if command.movesFloatingWindow, let window = state.windows[intent.windowID], window.floating,
+    let frame = next.windows[intent.windowID]?.frame, frame != window.frame
   {
     floatingFrames[intent.windowID] = frame
   }
@@ -111,6 +118,7 @@ public func applyLayoutCommand(
   _ command: Command,
   toWindow windowID: WindowID,
   viewports: [MonitorID: Rect],
+  displays: [MonitorID: Rect] = [:],
   state: inout RuntimeState
 ) throws -> [WindowID: Rect] {
   guard let window = state.windows[windowID], let location = state.location(containing: windowID),
@@ -120,7 +128,7 @@ public func applyLayoutCommand(
   let frames = try applyOverviewLayoutCommand(command, intent: OverviewWindowIntent(
     windowID: windowID, expectedAppID: window.appID,
     sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID
-  ), viewports: viewports, state: &state)
+  ), viewports: viewports, displays: displays, state: &state)
   guard let selected = previous.selectedWindowID, selected != windowID,
     let edited = state.workspaceLocation(for: location.workspaceID)
   else { return frames }

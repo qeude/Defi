@@ -338,8 +338,9 @@ extension Daemon {
     do {
       let wasFloating = state.windows[intent.windowID]?.floating == true
       let previousFloatingFrame = floatingWindowFrames[intent.windowID]
+      adoptFloatingTargets([intent.windowID])
       let floatingUpdates = try applyOverviewLayoutCommand(command, intent: intent,
-        viewports: viewportsByMonitor, state: &state)
+        viewports: viewportsByMonitor, displays: physicalMonitorFrames, state: &state)
       if command == .toggleFloating, wasFloating, let previousFloatingFrame {
         state.lastFloatingFrames[intent.windowID] = previousFloatingFrame
       }

@@ -445,6 +445,12 @@ extension Daemon {
       } else {
         commandMonitorID = activeMonitorID ?? state.monitors.first?.id
       }
+      if let commandMonitorID,
+        state.selectedWindowID(on: commandMonitorID).map({ state.windows[$0]?.floating == true }) != false
+      {
+        adoptFloatingTargets(
+          floatingWindowIDsForWorkspaceMutation(monitors: state.monitors, monitorID: commandMonitorID))
+      }
       let command = resolvedCommand(
         parsedCommand, on: commandMonitorID, state: state, monitorFrames: routingMonitorFrames)
       if !floatingFramesRefreshed, platform.hasPendingMouseResizeGesture,
@@ -534,7 +540,7 @@ extension Daemon {
       let verticalTransitionIntent = workspaceTransitionIntent(targetWorkspaceID: intendedWorkspaceID, state: state)
       let validationState = try changedState(
         after: command, on: commandMonitorID, from: state,
-        monitorFrames: routingMonitorFrames, viewports: commandViewports
+        monitorFrames: routingMonitorFrames, viewports: commandViewports, displays: physicalMonitorFrames
       )
       let workspaceFocusMonitorID = intendedWorkspaceID.flatMap { id in
         state.workspaceLocation(for: id).map { state.monitors[$0.monitorIndex].id }
@@ -597,7 +603,13 @@ extension Daemon {
       let switchesWorkspace = commandActivatesWorkspace(command, state: state)
       let mutatesWorkspaceWindows = command.movesWindowBetweenWorkspaces
       let movesAcrossMonitors = command.movesWindowsAcrossMonitors
-      let animatesManagedLayout = command.animatesManagedLayout
+      // A floating window the command moved in place; one that changed display moves with the display rules.
+      let steppedFloatingWindowIDs = Set(state.windows.compactMap { id, window in
+        validationState?.windows[id].flatMap { next in
+          window.floating && next.floating && next.frame != window.frame ? id : nil
+        }
+      })
+      let animatesManagedLayout = command.animatesManagedLayout || !steppedFloatingWindowIDs.isEmpty
       let speculativeRibbonNavigation = isSpeculativeRibbonNavigation(command)
       if switchesWorkspace || mutatesWorkspaceWindows || movesAcrossMonitors
         || animatesManagedLayout || speculativeRibbonNavigation
@@ -685,7 +697,13 @@ extension Daemon {
           state.updateWindowFrame(frame, for: windowID)
         }
       }
+      for windowID in steppedFloatingWindowIDs { floatingWindowFrames[windowID] = state.windows[windowID]?.frame }
+      if overviewState.isOpen {
+        overviewFloatingFrameWriteIDs.formUnion(steppedFloatingWindowIDs)
+        if let commandMonitorID, !steppedFloatingWindowIDs.isEmpty { overviewEditedMonitorIDs.insert(commandMonitorID) }
+      }
       let forcedFloatingWindowIDs = movedFloatingWindowIDs
+        .union(steppedFloatingWindowIDs)
         .union(joinedScratchpadWindowIDs)
         .union(newlyFloatingWindowIDs)
       let commandTransfersFocus: Bool

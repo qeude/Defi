@@ -44,7 +44,7 @@ struct ScratchpadRuntimeTests {
     var state = try makeState(windowCount: 3)
     try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
     try reduce(.toggleScratchpad, on: monitorID, state: &state)
-    try reduce(.focusColumn(.last), on: monitorID, state: &state)
+    try reduce(.focusWindowID(terminal), on: monitorID, state: &state)
     try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
     var workspace = state.monitors[0].workspaces[0]
     #expect(state.scratchpadWindowIDs == [notes, terminal])
@@ -79,7 +79,7 @@ struct ScratchpadRuntimeTests {
     #expect(state.monitors[0].workspaces[1].columns.flatMap(\.windows) == [terminal])
     #expect(state.selectedWindowID(on: monitorID) == notes)
 
-    try reduce(.focusColumn(.first), on: monitorID, state: &state)
+    try reduce(.focusWindowID(terminal), on: monitorID, state: &state)
     #expect(state.selectedWindowID(on: monitorID) == terminal)
     try reduce(.toggleScratchpad, on: monitorID, state: &state)
     #expect(state.monitors[0].workspaces[1].floatingWindows == [notes])

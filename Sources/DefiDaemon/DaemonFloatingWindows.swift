@@ -119,6 +119,13 @@ func updateFloatingWindowFrames(
     }
   }
 
+  /// Commands build on the frames asked for, not on ones the apps have yet to reach or are parked at.
+  func adoptFloatingTargets(_ windowIDs: Set<WindowID>) {
+    for windowID in windowIDs {
+      if let frame = floatingWindowFrames[windowID] { state.updateWindowFrame(frame, for: windowID) }
+    }
+  }
+
   func cancelPendingCommandFrameRead() {
     commandFrameReadTask?.cancel()
     commandFrameReadTask = nil

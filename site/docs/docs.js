@@ -205,6 +205,8 @@ const did = {
   'cycle-width next': width, 'cycle-width previous': width, 'maximize-column': s => (s.width === 1 ? 'Full width' : 'Back to the old width'),
   'consume-or-expel-window left': join('left'), 'consume-or-expel-window right': join('right'), 'pin-column left': pin, 'pin-column right': pin,
   'toggle-column-tabbed-display': s => (s.tabbed ? 'Turn the stack into tabs' : 'Stack the tabs again'), 'toggle-overview': s => (s.overview ? 'Open the Overview' : 'Close the Overview'),
+  ...Object.fromEntries(['left', 'right'].flatMap(side => [[`focus-column ${side}`, s => (s.floating ? `Go to the floating window on the ${side}` : does[`focus-column ${side}`])], [`move-column ${side}`, s => (s.floating ? `Move the window ${side}` : does[`move-column ${side}`])]])),
+  'center-column': s => (s.floating ? 'Center the window' : does['center-column']),
   'toggle-floating': s => (s.floating ? 'Float the window' : 'Put it back in a column'), 'toggle-scratchpad': s => (s.shown ? 'Show the scratchpad' : 'Hide the scratchpad'),
   'toggle-scratchpad-window': s => (s.floating ? 'Take it out of the scratchpad' : 'Add it to the scratchpad'),
 };

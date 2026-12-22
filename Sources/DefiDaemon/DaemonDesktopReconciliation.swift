@@ -242,6 +242,10 @@ extension Daemon {
     // reported mismatch rather than the previous snapshot's.
     for mismatch in mismatches {
       let previous = lastTiledSizeMismatches.updateValue(mismatch, forKey: mismatch.windowID)
+      if floatingWindowFrames[mismatch.windowID] != nil {
+        if mismatch == previous { acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID) }
+        continue
+      }
       guard !tiledSizeAcceptanceCoversTarget(
         state.windows[mismatch.windowID]?.tiledSizeAcceptance, target: mismatch.target),
         settledTiledSizeClamp(mismatch, previous: previous)
@@ -250,6 +254,14 @@ extension Daemon {
         mismatch.actual, requested: mismatch.target, for: mismatch.windowID, settled: true)
     }
     lastTiledSizeMismatches = lastTiledSizeMismatches.filter { state.windows[$0.key] != nil }
+  }
+
+  /// The next move or center starts from where macOS left a floating window, not from the frame asked for.
+  private func acceptSettledFloatingFrame(_ frame: Rect, for windowID: WindowID) {
+    guard !platform.isWindowHidden(windowID) else { return }
+    floatingWindowFrames[windowID] = frame
+    state.updateWindowFrame(frame, for: windowID)
+    platform.acceptObservedFrame(frame, for: windowID)
   }
 
   func learnPersistentWidthConstraints(
