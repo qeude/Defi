@@ -485,6 +485,164 @@ struct OverviewNavigationTests {
     controller.handleKey(.moveToMonitor(.left))
     #expect(drops == [.newColumn(monitorID: MonitorID(rawValue: 2), workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2)])
   }
+
+  /// An Overview with one window in each of its workspaces, laid out off screen, whose frames the test draws one by one.
+  @MainActor
+  private final class OffscreenOverview {
+    private(set) var time = 0.0
+    private(set) var focused: [WindowID] = []
+    private(set) var controller: OverviewController!
+    private let screen: NSScreen
+    private let monitorID: MonitorID
+    private let windows: [Window]
+
+    init(windowCount: Int, on screen: NSScreen) throws {
+      self.screen = screen
+      let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+      monitorID = MonitorID(rawValue: number.uint64Value)
+      windows = (0..<windowCount).map { index in
+        Window(id: WindowID(rawValue: UInt64(index + 1)), appID: "test", title: "Offscreen window \(index)",
+          frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
+      }
+      controller = OverviewController(focusWindow: { [weak self] id, _, _, _ in self?.focused.append(id) },
+        focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
+        openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+      controller.offscreenClock = { [weak self] in self?.time ?? 0 }
+    }
+
+    func open(active: Int) {
+      controller.open(snapshot: snapshot(active), layout: LayoutSettings(), windowPreviewsEnabled: false)
+    }
+    func activate(_ index: Int) { controller.update(snapshot: snapshot(index), layout: LayoutSettings()) }
+
+    /// Draws every refresh of a 120 Hz display for `seconds`.
+    func play(_ seconds: Double) {
+      for _ in 0..<Int((seconds * 120).rounded(.up)) {
+        time += 1.0 / 120
+        controller.renderFrame(on: monitorID, at: time, interval: 1.0 / 120)
+      }
+    }
+
+    func view() throws -> OverviewView {
+      func find(_ view: NSView) -> OverviewView? { (view as? OverviewView) ?? view.subviews.lazy.compactMap(find).first }
+      return try #require(NSApplication.shared.windows.compactMap { $0.contentView.flatMap(find) }
+        .first { cards($0).contains { $0.accessibilityLabel()?.hasPrefix("Offscreen window") == true } })
+    }
+    func cards(_ view: OverviewView) -> [NSAccessibilityElement] {
+      (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }.filter { $0.accessibilityRole() == .button }
+    }
+    func minY(_ index: Int) throws -> CGFloat {
+      try #require(cards(try view()).first { $0.accessibilityLabel() == "Offscreen window \(index)" }).accessibilityFrame().minY
+    }
+    func filterField() throws -> OverviewFilterField {
+      try #require((try view().accessibilityChildren() ?? []).compactMap { $0 as? OverviewFilterField }.first)
+    }
+    func query() throws -> String? { try filterField().accessibilityValue() as? String }
+
+    /// Where the window's card rests once workspace `active` is shown.
+    func restingMinY(_ index: Int, active: Int) throws -> CGFloat {
+      let view = try view(), bounds = view.projectionBounds
+      let target = projectOverview(snapshot: snapshot(active), monitorID: monitorID,
+        bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
+        viewport: OverviewViewport(), layout: LayoutSettings(), zoom: 0.5)
+      let card = try #require(target.workspaces.flatMap(\.windows).first { $0.windowID == windows[index].id }).frame
+      return try #require(view.window).convertToScreen(view.convert(
+        NSRect(x: card.x, y: card.y, width: card.width, height: card.height), to: nil)).minY
+    }
+
+    private func snapshot(_ active: Int) -> OverviewSnapshot {
+      let workspaces = windows.enumerated().map { index, window in
+        Workspace(id: WorkspaceID(rawValue: "offscreen-\(index)"),
+          columns: [Column(window: window.id, width: .fraction(0.5))])
+      }
+      return OverviewSnapshot(
+        monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: workspaces[active].id)],
+        monitorFrames: [monitorID: Rect(x: 0, y: 0, width: screen.frame.width, height: screen.visibleFrame.height)],
+        windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), activeMonitorID: monitorID)
+    }
+  }
+
+  @Test func stripSwipeScrollsTheOverviewUnderThePointer() throws {
+    let screen = try #require(NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
+    let overview = try OffscreenOverview(windowCount: 3, on: screen), controller = overview.controller!
+    overview.open(active: 1)
+    defer { controller.close(); controller.close() }
+    let view = try overview.view()
+    #expect(view.window?.isVisible == false, "This test must stay off screen")
+    let before = try overview.minY(1)
+    // One workspace of travel upward: the workspace below comes into view.
+    controller.handleSwipe(.scrolled(dx: 0, dy: -scrollPanWorkspaceTravel))
+    overview.play(1)
+    let stride = overviewWorkspaceStride(boundsHeight: view.projectionBounds.height, zoom: 0.5)
+    #expect(abs(try overview.minY(1) - before - stride) <= 1, "A workspace of travel must scroll one workspace")
+  }
+
+  @Test func navigationResumesFromTheDisplayedPosition() throws {
+    let overview = try OffscreenOverview(windowCount: 5, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 2)
+    defer { controller.close(); controller.close() }
+    let before = try overview.minY(2)
+    controller.handleKey(.down)
+    overview.play(0.05)
+    let awaitingActivation = try overview.minY(2)
+    #expect(abs(awaitingActivation - before) > 1, "Navigation must animate before native activation completes")
+    #expect(overview.focused.isEmpty, "Overview arrows must not move native windows")
+    overview.activate(2)
+    #expect(abs(try overview.minY(2) - awaitingActivation) <= 1, "An unchanged runtime snapshot must preserve deferred navigation")
+    overview.activate(3)
+    #expect(abs(try overview.minY(2) - awaitingActivation) <= 1, "Activating the workspace must preserve the displayed position")
+    overview.play(0.03)
+    let intermediate = try overview.minY(2)
+    #expect(abs(intermediate - awaitingActivation) > 1, "Activation must preserve the ongoing animation")
+    #expect(abs(intermediate - (try overview.restingMinY(2, active: 3))) > 1, "The animation must still be running")
+    controller.handleKey(.up)
+    overview.activate(2)
+    #expect(abs(try overview.minY(2) - intermediate) <= 1, "Repeated arrows must resume from the displayed position")
+    for _ in 0..<60 { overview.activate(2); overview.play(1.0 / 120) }
+    #expect(abs(try overview.minY(2) - before) <= 1, "Snapshot refreshes must not prevent the transition from finishing")
+
+    controller.handleKey(.down)
+    controller.handleKey(.up)
+    overview.activate(2)
+    for _ in 0..<60 {
+      overview.play(1.0 / 120)
+      #expect(abs(try overview.minY(2) - before) <= 1, "A reversal before the first refresh must cancel the superseded destination")
+    }
+    controller.handleKey(.down)
+    overview.play(0.05)
+    #expect(abs(try overview.minY(2) - before) > 1)
+    overview.activate(1)
+    overview.play(1)
+    #expect(abs(try overview.minY(2) - (try overview.restingMinY(2, active: 1))) <= 1,
+      "An unrelated workspace activation must supersede the predicted destination")
+  }
+
+  @Test func filterFieldShowsTheQueryAndDimsOtherCards() throws {
+    let overview = try OffscreenOverview(windowCount: 5, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 2)
+    defer { controller.close(); controller.close() }
+    #expect(try overview.query() == "", "The filter field must invite typing before the first key")
+    let view = try overview.view()
+    #expect(try overview.filterField().frame.maxY <= view.projectionBounds.minY, "The field must sit in the band above the cards")
+    controller.handleKey(.filter(.text("window")))
+    controller.handleKey(.filter(.text(" 4")))
+    overview.play(1)
+    #expect(try overview.query() == "window 4")
+    let cards = overview.cards(view)
+    #expect(cards.first { $0.isAccessibilitySelected() }?.accessibilityLabel() == "Offscreen window 4",
+      "The selection must glide to the only card matching every word")
+    #expect(cards.filter { $0.accessibilityHelp()?.contains("does not match") == true }.count == cards.count - 1,
+      "Every other card must dim")
+    controller.handleKey(.escape)
+    #expect(try overview.query() == "" && controller.isOpen, "The first Escape must clear the filter and keep the Overview open")
+    #expect(overview.focused.isEmpty, "Filtering must not move native windows")
+
+    controller.handleKey(.filter(.text("window")))
+    #expect(try overview.query() == "window")
+    controller.close()
+    overview.open(active: 2)
+    #expect(try overview.query() == "", "A new Overview session must not show the last session's filter")
+  }
 }
 
 private final class Box<Value> {
