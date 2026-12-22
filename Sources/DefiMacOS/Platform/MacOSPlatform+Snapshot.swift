@@ -1126,6 +1126,8 @@ extension SnapshotEngine {
       mouseFocusIntentWindowID: mouseFocusIntentWindowID,
       mouseFocusIntentTimestamp: mouseFocusIntentTimestamp,
       mousePressedOtherApplication: mousePressedOtherApplication,
+      mousePressedDock: mousePressLandedInDock(
+        pressedWindowID: mouseFocusIntentWindowID, windows: currentCGWindows ?? lastCGWindowInventory ?? []),
       keyboardFocusIntentTimestamp: keyboardFocusIntentTimestamp,
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
       targetMismatches: targetMismatches,
@@ -1149,4 +1151,10 @@ func mousePressLandedInOtherApplication(
     let owner = windows.first(where: { UInt64($0.id) == pressedWindowID.rawValue })?.processID
   else { return false }
   return owner != focusedProcessID
+}
+
+/// A menu the Dock opens, as for Quit, sits at the menu level instead.
+func mousePressLandedInDock(pressedWindowID: WindowID?, windows: [CGWindowRecord]) -> Bool {
+  guard let pressedWindowID else { return false }
+  return windows.contains { UInt64($0.id) == pressedWindowID.rawValue && $0.layer == CGWindowLevelForKey(.dockWindow) }
 }

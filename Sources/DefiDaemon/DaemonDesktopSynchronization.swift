@@ -76,6 +76,17 @@ func validatedNativeActivationTimestamp(
   return resolvedActivation.timestamp
 }
 
+/// The last press asked for another app: Command-Tab, the Dock, or a click on its window. A press
+/// after the switch gesture, such as Command-Q or a menu's Quit, ends it.
+func lastPressSwitchesApplication(
+  to processID: pid_t?, snapshot: DesktopSnapshot, input: UserInputTracker.Snapshot, state: RuntimeState
+) -> Bool {
+  guard let intent = input.latestFocusIntent, intent.timestamp >= input.latestPress else { return false }
+  guard case .mouse(let windowID) = intent.source else { return true }
+  return snapshot.mousePressedDock
+    || processID != nil && windowID.flatMap { state.windows[$0]?.processID } == processID
+}
+
 func shouldCloseOverviewAfterNativeFocusChange(
   nativeFocusChanged: Bool, overviewOpenedAt: TimeInterval?,
   mouseFocusIntentTimestamp: TimeInterval?, keyboardFocusIntentTimestamp: TimeInterval?
@@ -201,6 +212,7 @@ extension Daemon {
     let previousSelectedWindowID = previousActiveMonitorID.flatMap {
       state.selectedWindowID(on: $0)
     }.map { snapshot.windowIDReplacements[$0] ?? $0 }
+    let previousSelectedProcessID = previousSelectedWindowID.flatMap { state.windows[$0]?.processID }
     // A settling release already ended: later snapshots advance its settlement.
     let mouseGestureEnded = !snapshot.leftMouseButtonDown && mouseGestureSettlement == nil
       && (snapshot.mouseResizeGestureObserved || mouseGestureChangedWindowFrame)
@@ -457,10 +469,15 @@ extension Daemon {
       activeMonitorID = reassignedMonitorID
       nativelyFocusedMonitorID = reassignedMonitorID
     }
+    let removalInput = platform.userInputTracker.snapshot
+    let switchesApplication = lastPressSwitchesApplication(
+      to: snapshot.frontmostProcessID, snapshot: snapshot, input: removalInput, state: state)
+    // Typing, or the click on a menu's Quit, after the windows went is no request to leave.
+    let removedByQuit = !switchesApplication && previousSelectedProcessID.map(processIsExiting) == true
     let newRemovalFocusGuard = displayGeometryChanged ? nil : windowRemovalFocusGuard(
       previousMonitorID: previousActiveMonitorID, previousWorkspaceID: previousActiveWorkspaceID,
       previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
-      userInputAfterWindowTopology: snapshot.userInputAfterWindowTopology,
+      userInputAfterWindowTopology: snapshot.userInputAfterWindowTopology && !removedByQuit,
       latestUserInputTimestamp: snapshot.latestUserInputTimestamp
     )
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
@@ -496,6 +513,31 @@ extension Daemon {
       }
     }
     var acceptedNativeFocusMonitorID: MonitorID?
+    var refusedQuitFocusWindowID: WindowID?
+    if snapshot.nativeFocusChanged, !switchesApplication,
+      let focusedWindowID = snapshot.focusedWindowID,
+      let location = state.location(containing: focusedWindowID),
+      location.monitorID != previousActiveMonitorID || location.workspaceID != previousActiveWorkspaceID,
+      // A press since the next app took over is meant for that app.
+      snapshot.nativeFocusIsApplicationActivation || removalInput.latestPress <= removalInput.replacedAt,
+      removalInput.replacedProcessID.map(processIsExiting) == true
+    {
+      preservesSelectionOverNativeFocus = true
+      platform.recordPerformanceTrace("quit-focus-refused target=\(focusedWindowID.rawValue)")
+      if guardedRemovalFocus == nil, let selected = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
+        state.windows[selected]?.processID.map(processIsExiting) != true
+      {
+        refusedQuitFocusWindowID = selected
+      }
+    }
+    if preservesSelectionOverNativeFocus {
+      // Refused for good: the next snapshot must not read the same activation or press again.
+      if let activation = removalInput.applicationActivation {
+        platform.userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
+      }
+      if let intent = removalInput.latestFocusIntent { platform.userInputTracker.consumeFocusIntent(at: intent.timestamp) }
+      consumeDeferredMouseFocusIntent()
+    }
     // The app's own focus on a window a rule opened unfocused returns to the previous selection.
     var refusedOpeningFocusWindowID: WindowID?
     if let focusedWindowID = snapshot.focusedWindowID,
@@ -1055,7 +1097,7 @@ extension Daemon {
         restoresPreviousFocusOnFailure: false
       )
     }
-    if let windowID = refusedOpeningFocusWindowID ?? forcedOpeningFocusWindowID {
+    if let windowID = refusedOpeningFocusWindowID ?? refusedQuitFocusWindowID ?? forcedOpeningFocusWindowID {
       platform.recordPerformanceTrace("opening-focus window=\(windowID.rawValue)")
       platform.focus(
         windowID, unlessUserInputAfter: snapshot.latestUserInputTimestamp, restoresPreviousFocusOnFailure: false)

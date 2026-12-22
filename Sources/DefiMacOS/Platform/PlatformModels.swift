@@ -80,6 +80,7 @@ public struct DesktopSnapshot: Sendable {
   public let mouseFocusIntentTimestamp: TimeInterval?
   /// The latest press landed on a window of another app than the focused window's.
   public let mousePressedOtherApplication: Bool
+  public let mousePressedDock: Bool
   public let keyboardFocusIntentTimestamp: TimeInterval?
   public let freshFrameObservationIDs: Set<WindowID>
   public let targetMismatches: [FrameMismatch]
@@ -109,6 +110,7 @@ public struct DesktopSnapshot: Sendable {
     mouseFocusIntentWindowID: WindowID? = nil,
     mouseFocusIntentTimestamp: TimeInterval? = nil,
     mousePressedOtherApplication: Bool = false,
+    mousePressedDock: Bool = false,
     keyboardFocusIntentTimestamp: TimeInterval? = nil,
     freshFrameObservationIDs: Set<WindowID>? = nil,
     targetMismatches: [FrameMismatch] = [],
@@ -137,6 +139,7 @@ public struct DesktopSnapshot: Sendable {
     self.mouseFocusIntentWindowID = mouseFocusIntentWindowID
     self.mouseFocusIntentTimestamp = mouseFocusIntentTimestamp
     self.mousePressedOtherApplication = mousePressedOtherApplication
+    self.mousePressedDock = mousePressedDock
     self.keyboardFocusIntentTimestamp = keyboardFocusIntentTimestamp
     self.freshFrameObservationIDs =
       freshFrameObservationIDs ?? Set(windows.map(\.id))
