@@ -541,6 +541,8 @@ More Gestures.
   four-finger swipes follow the scrolling direction too. macOS also scrolls with fingers its swipes leave free;
   Defi keeps that scroll, momentum included, so the app under the pointer does
   not scroll during the swipe. The same holds for the Overview swipe.
+  A scroll the strip's swipe leaves as the fingers lift, begun during it or within 0.25 s, does not
+  cancel the focus the swipe asked for.
 - Moving the pointer uses a CoreGraphics API that emits no mouse-moved event.
   Defi drops a delayed pointer move when you moved the pointer after the
   keyboard command.
