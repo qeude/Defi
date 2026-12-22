@@ -216,9 +216,7 @@ struct FingerSwipe {
   /// would cancel the focus the swipe asked for. A wheel step, which has no phase, never is.
   mutating func leftScroll(scrollPhase: Int64, momentumPhase: Int64, time: TimeInterval) -> Bool {
     guard scrollPhase != 0 || momentumPhase != 0 else { return false }
-    if touches != nil {
-      leavesScroll = true
-    } else if scrollPhase == 1 || scrollPhase == 128 {
+    if scrollPhase == 1 || scrollPhase == 128 {
       leavesScroll = liftedAt.map { time - $0 < Self.leftoverScroll } ?? false
     }
     return leavesScroll
@@ -229,6 +227,8 @@ struct FingerSwipe {
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
     if touches != nil {
       takesMomentum = true
+      // Fingers that stay down past the slip scroll on: the active tap took this scroll's start.
+      leavesScroll = true
       return true
     }
     // The scroll's own end may come after the lift reaches Defi; a new scroll or a wheel step ends the taking.

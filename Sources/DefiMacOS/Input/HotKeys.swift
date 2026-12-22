@@ -977,7 +977,7 @@ final class InputMonitor: @unchecked Sendable {
     return route(input) ? nil : Unmanaged.passUnretained(event)
   }
 
-  private func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
+  func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
       natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)

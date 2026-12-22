@@ -222,19 +222,65 @@ struct ScrollGestureTests {
   @Test func aScrollLeftByLiftingFingersIsNotNewerInput() {
     let at = { (count: Int) in (1...count).map { (id: $0, position: CGPoint(x: 0.5, y: 0.5)) } }
     var swipe = FingerSwipe(fingers: 3)
-    func left(_ phase: Int64, _ time: TimeInterval) -> Bool {
-      swipe.leftScroll(scrollPhase: phase, momentumPhase: 0, time: time)
+    // As the taps do: a scroll the active one takes never reaches the passive one, which counts input.
+    func isInput(_ phase: Int64, _ time: TimeInterval) -> Bool {
+      !swipe.takesScroll(scrollPhase: phase, momentumPhase: 0)
+        && !swipe.leftScroll(scrollPhase: phase, momentumPhase: 0, time: time)
     }
-    #expect(!left(1, 0))
+    #expect(isInput(1, 0))
     _ = swipe.update(at(3), time: 1)
-    #expect(left(2, 1.05))
+    #expect(!isInput(2, 1.05))
     _ = swipe.update([], time: 1.1)
-    #expect(left(1, 1.12))
-    #expect(left(4, 1.5))
+    #expect(!isInput(1, 1.12))
+    #expect(!isInput(4, 1.5))
     // A wheel step, and a scroll begun later, are the user's.
-    #expect(!left(0, 1.12))
-    #expect(!left(1, 1.6))
-    #expect(!left(2, 1.7))
+    #expect(isInput(0, 1.12))
+    #expect(isInput(1, 1.6))
+    #expect(isInput(2, 1.7))
+    // Two fingers stay after the third lifts: their scroll begins within the slip and outlasts it.
+    _ = swipe.update(at(3), time: 2)
+    _ = swipe.update(at(2), time: 2.1)
+    #expect(!isInput(1, 2.15))
+    #expect(swipe.update(at(2), time: 2.23)?.phase == 4)
+    #expect(!isInput(2, 2.24))
+    #expect(!isInput(2, 2.6))
+    #expect(isInput(1, 2.7))
+  }
+
+  /// The same scroll through both taps, in the order they run: only the wheel step is newer input.
+  @Test
+  func `The scroll of fingers lifting one at a time is no user input`() throws {
+    let tracker = UserInputTracker()
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: tracker, pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
+      deliverScrollGesture: { _ in }, deliver: { _ in }, deliverOverview: { _ in },
+      deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+    let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    let stamp = { (milliseconds: UInt64) in start + milliseconds * 1_000_000 }
+    func touch(_ fingers: Int, at milliseconds: UInt64) throws {
+      let event = try #require(CGEvent(source: nil))
+      event.timestamp = stamp(milliseconds)
+      monitor.swipe(event, touches: (1...fingers).map { (id: $0, position: CGPoint(x: 0.5, y: 0.5)) },
+        aspect: 1, modifierBits: 0, announcedModifierBits: 0)
+    }
+    /// Whether the active tap let the scroll through to the passive one.
+    func scroll(phase: Int64, at milliseconds: UInt64) throws -> Bool {
+      let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 1, wheel2: 0, wheel3: 0))
+      event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+      event.timestamp = stamp(milliseconds)
+      guard monitor.intercept(type: .scrollWheel, event: event) != nil else { return false }
+      _ = monitor.handle(type: .scrollWheel, event: event)
+      return true
+    }
+    try touch(3, at: 0)
+    try touch(2, at: 100)
+    #expect(try !scroll(phase: 1, at: 150))
+    try touch(2, at: 230)
+    #expect(try scroll(phase: 2, at: 240))
+    #expect(tracker.latestEventTimestamp == 0)
+    #expect(try scroll(phase: 0, at: 250))
+    #expect(tracker.latestEventTimestamp > 0)
   }
 
   @Test
