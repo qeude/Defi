@@ -677,7 +677,8 @@ public final class DefiSettingsModel {
   }
 
   public func saveMouseBinding(_ original: String?, accelerator: String, command: String) {
-    guard let normalized = normalizedMouseAccelerator(accelerator, aliases: config.modifierAliases) else {
+    let written = accelerator.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let normalized = normalizedMouseAccelerator(written, aliases: config.modifierAliases) else {
       message = String(localized: "Record a middle or additional mouse button.")
       return
     }
@@ -688,8 +689,8 @@ public final class DefiSettingsModel {
       return
     }
     var operations: [SettingsTOMLOperation] = []
-    if let original { operations.append(.set(table: "keys", key: original, value: nil)) }
-    operations.append(.set(table: "keys", key: normalized,
+    if let original, original != written { operations.append(.set(table: "keys", key: original, value: nil)) }
+    operations.append(.set(table: "keys", key: written,
       value: tomlString(command.trimmingCharacters(in: .whitespacesAndNewlines))))
     save(operations)
   }

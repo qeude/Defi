@@ -561,6 +561,10 @@ buttons keep their normal behavior, and suspending shortcuts also suspends
 mouse bindings. Mouse bindings appear in the cheatsheet but are not registered
 as keyboard hotkeys.
 
+With `recent-windows next` or `recent-windows previous`, releasing the held
+modifiers confirms the selected window. Without modifiers, releasing the mouse
+button confirms instead. Escape cancels the switcher.
+
 In the Overview, supported commands use the same navigation and layout actions
 as keyboard bindings. Other bound commands are consumed without running until
 the Overview closes. The mouse recorder takes priority over existing bindings;

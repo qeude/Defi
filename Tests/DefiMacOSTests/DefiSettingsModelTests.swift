@@ -423,7 +423,7 @@ struct DefiSettingsModelTests {
       model.saveMouseBinding(nil, accelerator: "mod-mouseforward", command: "focus-column right")
       #expect(model.message == nil)
       #expect(model.config.keyOverrides["mouseback"] == "focus-column left")
-      #expect(model.config.keyOverrides["alt-ctrl-mouseforward"] == "focus-column right")
+      #expect(model.config.keyOverrides["mod-mouseforward"] == "focus-column right")
       let saved = try Data(contentsOf: url)
       model.saveMouseBinding(nil, accelerator: "ctrl-alt-mouseforward", command: "toggle-overview")
       #expect(model.message != nil)
@@ -449,6 +449,27 @@ struct DefiSettingsModelTests {
     #expect(recordedMouseAccelerator(buttonNumber: 5, modifiers: []) == "mouse6")
     #expect(recordedMouseAccelerator(buttonNumber: 31, modifiers: []) == "mouse32")
     #expect(recordedMouseAccelerator(buttonNumber: 1, modifiers: []) == nil)
+  }
+
+  @Test(arguments: [("mod-mousemiddle", "cmd-mousemiddle"),
+    ("mod-shift-mouseback", "cmd-shift-mouseback"), ("ctrl-alt-mousemiddle", "alt-ctrl-mousemiddle")])
+  func editingMouseActionPreservesWrittenModifiersAndFollowsMod(accelerator: String, resolved: String) throws {
+    let source = """
+      mod = "ctrl+alt"
+      [keys]
+      \(accelerator) = "toggle-overview"
+      """
+    try withConfig(source) { url, model in
+      model.saveMouseBinding(accelerator, accelerator: accelerator, command: "focus-column left")
+      #expect(model.message == nil)
+      #expect(model.config.keyOverrides == [accelerator: "focus-column left"])
+      model.set(table: "", key: "mod", value: "\"cmd\"")
+      #expect(model.message == nil)
+      let config = try Config.load(from: url)
+      #expect(config.keyOverrides == [accelerator: "focus-column left"])
+      let written = try #require(config.mouseBindings.keys.first)
+      #expect(normalizedMouseAccelerator(written, aliases: config.modifierAliases) == resolved)
+    }
   }
 
   @Test

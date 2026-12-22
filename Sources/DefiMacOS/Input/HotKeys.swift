@@ -166,14 +166,13 @@ public final class HotKeyManager {
     // Read here, on the main thread, so the tap thread never synchronizes preferences.
     _ = SystemTrackpadSettings.shared
     bindingError = configurationError
+    let mouseMask = CGEventMask((1 << CGEventType.otherMouseDown.rawValue) | (1 << CGEventType.otherMouseUp.rawValue))
     var mask = CGEventMask(
       (1 << CGEventType.keyDown.rawValue)
         | (1 << CGEventType.leftMouseDown.rawValue)
         | (1 << CGEventType.rightMouseDown.rawValue)
-        | (1 << CGEventType.otherMouseDown.rawValue)
-        | (1 << CGEventType.otherMouseUp.rawValue)
         | (1 << CGEventType.scrollWheel.rawValue)
-    )
+    ) | mouseMask
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
     // Swipes with three or four fingers arrive only as gesture events, with their touches;
     // the passive tap reads them, so no touch on the trackpad waits for Defi.
@@ -254,6 +253,7 @@ public final class HotKeyManager {
       | (1 << CGEventMask(CGEventType.rightMouseDown.rawValue))
       | (1 << CGEventMask(gestureEventType))
       | (scrollIntercepted ? 0 : 1 << CGEventMask(CGEventType.scrollWheel.rawValue))
+      | (mouseBindings.isEmpty ? mouseMask : 0)
     let interceptorMask = mask & ~passive & ~pointerMask
     let interceptorCallback: CGEventTapCallBack = { _, type, event, userInfo in
       guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -400,6 +400,7 @@ final class InputMonitor: @unchecked Sendable {
   private var recentWindowsOpen = false
   /// Modifiers that keep a switcher opened by a shortcut open; tap thread only.
   private var recentWindowsHoldBits: UInt64?
+  private var recentWindowsMouseButton: Int?
   private let cheatsheetModifierBits: UInt64?
   private let deliverCheatsheet: @Sendable (CheatsheetInput) -> Void
   /// Nil when scroll gestures are off; the recognizer lives on the tap thread.
@@ -575,7 +576,10 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   func setMouseButtonsEnabled(_ enabled: Bool) {
-    lock.withLock { mouseButtonsEnabled = enabled }
+    lock.withLock {
+      mouseButtonsEnabled = enabled
+      if !enabled { recentWindowsMouseButton = nil }
+    }
   }
 
   func waitUntilReady() -> Bool {
@@ -648,8 +652,9 @@ final class InputMonitor: @unchecked Sendable {
       for tap in taps { CGEvent.tapEnable(tap: tap.port, enable: true) }
       deliverCheatsheet(.dismiss)
       // The release that would confirm may have been missed: nothing changes.
-      if recentWindowsHoldBits != nil {
+      if recentWindowsHoldBits != nil || lock.withLock({ recentWindowsMouseButton != nil }) {
         recentWindowsHoldBits = nil
+        lock.withLock { recentWindowsMouseButton = nil }
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
       }
       overviewSlipWatchdog?.cancel()
@@ -660,6 +665,12 @@ final class InputMonitor: @unchecked Sendable {
         deliverOverviewSwipe(ended)
       }
       tapReenabled(timestamp)
+      return Unmanaged.passUnretained(event)
+    }
+    // The first binding can be recorded while mouse events are still observed passively.
+    if type == .otherMouseDown, mouseBindings.isEmpty,
+      let record = MouseButtonCapture.captureHandler.withLock({ $0 }) {
+      record(Int(event.getIntegerValueField(.mouseEventButtonNumber)), event.flags.rawValue)
       return Unmanaged.passUnretained(event)
     }
     let timestamp = Double(event.timestamp) / 1_000_000_000
@@ -771,7 +782,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     // Under Secure Event Input the Carbon hot key delivers instead, since the tap may never see the key.
     guard !secureInputEnabled() else { return Unmanaged.passUnretained(event) }
-    dispatch(command, key: key, timestamp: timestamp,
+    dispatch(command, modifierBits: key.modifierBits, timestamp: timestamp,
       sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
         .flatMap { $0 == 0 ? nil : $0 })
     return Unmanaged.passUnretained(event)
@@ -814,19 +825,26 @@ final class InputMonitor: @unchecked Sendable {
       return
     }
     guard hasRegisteredHotKeys, let command = bindings[key], !keyboardCaptured() else { return }
-    dispatch(command, key: key, timestamp: timestamp, sourceProcessID: nil)
+    dispatch(command, modifierBits: key.modifierBits, timestamp: timestamp, sourceProcessID: nil)
     // As the tap records a key-down once its shortcut is resolved.
     userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
   }
 
-  private func dispatch(_ command: String, key: Key, timestamp: TimeInterval, sourceProcessID: Int32?) {
+  private func dispatch(_ command: String, modifierBits: UInt64, timestamp: TimeInterval,
+    sourceProcessID: Int32?, mouseButton: Int? = nil) {
     lock.withLock { captured += 1 }
-    capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
-    if recentWindowsHoldBits == nil, case .recentWindows(let action) = try? parseCommand(command),
-      action == .next || action == .previous {
-      recentWindowsHoldBits = recentWindowsHoldModifiers(key.modifierBits)
+    capturedModifierReleaseState.capture(modifierBits: modifierBits)
+    if case .recentWindows(let action) = try? parseCommand(command) {
+      if action == .confirm || action == .cancel {
+        recentWindowsHoldBits = nil
+        lock.withLock { recentWindowsMouseButton = nil }
+      } else if recentWindowsHoldBits == nil, lock.withLock({ recentWindowsMouseButton == nil }) {
+        recentWindowsHoldBits = recentWindowsHoldModifiers(modifierBits)
+        if recentWindowsHoldBits == nil { lock.withLock { recentWindowsMouseButton = mouseButton } }
+      }
     }
     userInputTracker.recordCapturedCommand(at: timestamp)
+    if mouseButton != nil { userInputTracker.record(timestamp: timestamp, press: true) }
     deliver(HotKeyInvocation(command: command, timestamp: timestamp, sourceProcessID: sourceProcessID))
   }
 
@@ -918,7 +936,10 @@ final class InputMonitor: @unchecked Sendable {
       default: nil
       }
       if let action {
-        if code == 53 { recentWindowsHoldBits = nil }
+        if code == 53 {
+          recentWindowsHoldBits = nil
+          lock.withLock { recentWindowsMouseButton = nil }
+        }
         capturedModifierReleaseState.reset()
         recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
         deliver(HotKeyInvocation(command: "recent-windows \(action)", timestamp: Double(event.timestamp) / 1_000_000_000))
@@ -966,7 +987,16 @@ final class InputMonitor: @unchecked Sendable {
   private func interceptMouseButton(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
     let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
     if type == .otherMouseUp {
-      return lock.withLock { capturedMouseButtons.remove(button) != nil } ? nil : Unmanaged.passUnretained(event)
+      let (captured, confirm) = lock.withLock {
+        let captured = capturedMouseButtons.remove(button) != nil
+        let confirm = captured && recentWindowsMouseButton == button
+        if confirm { recentWindowsMouseButton = nil }
+        return (captured, confirm)
+      }
+      if confirm {
+        deliver(HotKeyInvocation(command: "recent-windows confirm", timestamp: Double(event.timestamp) / 1_000_000_000))
+      }
+      return captured ? nil : Unmanaged.passUnretained(event)
     }
     if lock.withLock({ capturedMouseButtons.contains(button) }) { return nil }
     guard (2...31).contains(button) else { return Unmanaged.passUnretained(event) }
@@ -981,21 +1011,19 @@ final class InputMonitor: @unchecked Sendable {
     _ = lock.withLock { capturedMouseButtons.insert(button) }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
-    userInputTracker.recordCapturedCommand(at: timestamp)
-    userInputTracker.record(timestamp: timestamp, press: true)
-    capturedModifierReleaseState.capture(modifierBits: hotKeyModifierBits(event.flags))
-    lock.withLock { captured += 1 }
-    deliverCheatsheet(.dismiss)
+    let modifierBits = hotKeyModifierBits(event.flags)
     if lock.withLock({ overviewModeEnabled }) {
+      userInputTracker.recordCapturedCommand(at: timestamp)
+      userInputTracker.record(timestamp: timestamp, press: true)
+      capturedModifierReleaseState.capture(modifierBits: modifierBits)
+      lock.withLock { captured += 1 }
       if let action = overviewBoundKeyAction(keyCode: .max, modifierBits: 0, configuredCommand: command) {
         deliverOverview(action)
       }
     } else {
-      deliver(HotKeyInvocation(
-        command: command, timestamp: timestamp,
+      dispatch(command, modifierBits: modifierBits, timestamp: timestamp,
         sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
-          .flatMap { $0 == 0 ? nil : $0 }
-      ))
+          .flatMap { $0 == 0 ? nil : $0 }, mouseButton: button)
     }
     return nil
   }
@@ -1121,8 +1149,18 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   func setCheatsheetVisible(_ visible: Bool) { lock.withLock { cheatsheetVisible = visible } }
-  func setRecentWindowsOpen(_ open: Bool) { lock.withLock { recentWindowsOpen = open } }
-  func setOverviewModeEnabled(_ enabled: Bool) { lock.withLock { overviewModeEnabled = enabled } }
+  func setRecentWindowsOpen(_ open: Bool) {
+    lock.withLock {
+      recentWindowsOpen = open
+      if !open { recentWindowsMouseButton = nil }
+    }
+  }
+  func setOverviewModeEnabled(_ enabled: Bool) {
+    lock.withLock {
+      overviewModeEnabled = enabled
+      if enabled { recentWindowsMouseButton = nil }
+    }
+  }
 
   private func enqueuePointerMotionIfNeeded(_ invocation: PointerMotionInvocation, rawWindowID: Int64) {
     let (schedulesDelivery, deliveryDelay, deliveryGeneration) = lock.withLock {
