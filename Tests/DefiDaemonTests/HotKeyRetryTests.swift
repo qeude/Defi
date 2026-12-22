@@ -39,6 +39,8 @@ private final class FakeEventTap {
   }
 }
 
+// The tests share the process-wide keyboard status that Settings shows.
+@Suite(.serialized)
 struct HotKeyRetryTests {
   @NavigationActor
   private func withTap(
