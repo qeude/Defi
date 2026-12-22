@@ -440,6 +440,17 @@ struct DefiSettingsModelTests {
     }
   }
 
+  @Test(arguments: [("focus-column left", true), ("toggle-overview", true), ("focus-workspace-name dev", true),
+    ("recent-windows cancel", false), ("focus-monitor prev", false), ("focus-workspace-name gone", false)])
+  func editorShowsOnlyCommandsItsPickersKeepAsWritten(command: String, shown: Bool) throws {
+    #expect(throws: Never.self) { try parseCommand(command) }
+    let picked = SettingsShortcutActions.picked(command, workspaces: ["dev"])
+    #expect((picked != nil) == shown)
+    if let picked {
+      #expect([picked.action, picked.argument].filter { !$0.isEmpty }.joined(separator: " ") == command)
+    }
+  }
+
   @Test
   func mouseRecorderUsesCanonicalNamesAndOptionalModifiers() {
     #expect(recordedMouseAccelerator(buttonNumber: 2, modifiers: []) == "mousemiddle")

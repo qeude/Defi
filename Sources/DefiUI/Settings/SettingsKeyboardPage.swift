@@ -463,10 +463,8 @@ struct SettingsShortcutEditor: View {
       if let mouseBinding, let command = model.config.mouseBindings[mouseBinding] {
         accelerator = mouseBinding
         customCommand = command
-        let parts = command.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
-        if let name = parts.first, SettingsShortcutActions.isKnown(name) {
-          action = name
-          argument = parts.count > 1 ? parts[1] : ""
+        if let picked = SettingsShortcutActions.picked(command, workspaces: model.config.workspaces.names) {
+          (action, argument) = picked
         } else {
           usesCustomCommand = true
         }
