@@ -16,7 +16,7 @@ GitHub Pages hosts this site: GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Fr
 
 <!-- search: gdpr, rgpd, cookies, tracking, analytics, personal data -->
 
-This site has no cookies, no analytics and no forms that send your data. The documentation remembers how far you scrolled its menu, in your browser only, until you close the tab.
+This site has no cookies, no analytics, and no sign-up or contact forms. The documentation remembers how far you scrolled its menu, in your browser only, until you close the tab.
 
 GitHub [logs the IP address of every visitor](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) for security. Its [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) says how it uses that data and how to exercise your rights.
 
