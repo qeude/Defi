@@ -400,7 +400,11 @@ one; the strip then stays put while the next selection is fully in view.
 `center-visible-columns` holds while the selected column stays in view. See
 [Focused column centering](../../CONFIGURATION.md#focused-column-centering).
 
-**Floating windows.** `activate-floating` selects the floating layer.
+**Floating windows.** `activate-floating` goes to the floating window
+focused last, shown scratchpad windows included. From a floating window it returns
+to the column, and the window in its stack, focused before; the strip scrolls only
+if that column is out of view. It does nothing when the workspace has no floating
+window or no column, and fails while the Overview is open.
 `toggle-floating` centers a window leaving the strip on its display, or returns it
 to its last floating position. `close-window` works on tiled, stacked, and
 floating windows; an app that asks to save first keeps the window, and Defi keeps

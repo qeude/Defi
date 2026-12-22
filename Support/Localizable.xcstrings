@@ -2207,6 +2207,16 @@
         }
       }
     },
+    "Floating windows or columns" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动窗口或列"
+          }
+        }
+      }
+    },
     "Focus column" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5659,16 +5669,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在菜单栏中显示 Defi"
-          }
-        }
-      }
-    },
-    "Show floating layer" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示浮动层"
           }
         }
       }

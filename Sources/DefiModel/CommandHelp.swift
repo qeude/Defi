@@ -125,7 +125,7 @@ private let commandSummaries: [String: (summary: String, usage: String?)] = [
   "toggle-floating": ("Float the focused window, or tile it again.", nil),
   "toggle-scratchpad": ("Show or hide the scratchpad.", nil),
   "toggle-scratchpad-window": ("Put the focused window in the scratchpad, or take it out.", nil),
-  "activate-floating": ("Show the floating layer and focus it.", nil),
+  "activate-floating": ("Go to the floating windows, or back to the column you left.", nil),
   "activate-window": ("Activate the selected window, or switch to its fullscreen Space.", nil),
   "join-window": ("Stack the focused window into the column to the left or right.", nil),
   "unjoin-windows": ("Split the focused column into one column per window.", nil),
