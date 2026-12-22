@@ -41,23 +41,23 @@ extension Daemon {
     return true
   }
 
-  /// Answers a width command that changed nothing: true when the app is being asked, and
-  /// `answer` then reports what it said. False means refuse now.
+  /// Answers a width command that changed nothing: true when the app is asked, and `answer`
+  /// then reports what it said. False means refuse now.
   func retriesRefusedWidth(
     _ retry: WidthRetry, at now: TimeInterval, answer: @escaping @NavigationActor (Bool) -> Void
   ) -> Bool {
     let repeats = now - lastRefusedWidthCommandAt < Self.widthRetryDelay
     lastRefusedWidthCommandAt = now
-    if scheduledWidthRetry != nil {
-      scheduleWidthRetry(retry)
-      return false
+    if scheduledWidthRetry == nil {
+      guard !repeats, activeWidthRetry == nil else { return false }
+      if canAskWidth(retry) {
+        startWidthRetry(retry, answer: answer)
+        return true
+      }
     }
-    guard !repeats, activeWidthRetry == nil else { return false }
-    guard canAskWidth(retry) else {
-      scheduleWidthRetry(retry)
-      return false
-    }
-    startWidthRetry(retry, answer: answer)
+    // Windows may move for longer than `defi` waits, so it does not claim a refusal.
+    scheduleWidthRetry(retry)
+    answer(true)
     return true
   }
 

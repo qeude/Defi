@@ -29,7 +29,7 @@ struct WidthAnswer {
     }
     if let narrowerSince {
       // Still resizing at the deadline: a bounded wait for it to stop.
-      return now - narrowerSince >= Self.stillness || now >= deadline + 0.5
+      return now - narrowerSince >= Self.stillness || now >= deadline + 0.25
     }
     return now >= deadline
   }

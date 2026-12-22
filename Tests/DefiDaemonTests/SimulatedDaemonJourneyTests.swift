@@ -229,6 +229,23 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A width command given while windows move claims no refusal and asks once they rest`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      desktop.daemon.activelyResizedWindowID = column.neighbour
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      #expect(reply.wait(timeout: .now()) == .success("ok"))
+      #expect(desktop.widthRequests.isEmpty && !desktop.daemon.runScheduledWidthRetry())
+      desktop.daemon.activelyResizedWindowID = nil
+      #expect(desktop.daemon.runScheduledWidthRetry())
+      desktop.answerWidthRequests()
+      try expectNarrowed(column, in: desktop)
+    }
+  }
+
+  @Test @NavigationActor
   func `Only a width command below a width the app never declared asks again`() async throws {
     try await withDesktop { desktop in
       _ = try openRefusingWindow(in: desktop)
