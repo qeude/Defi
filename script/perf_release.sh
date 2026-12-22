@@ -50,6 +50,7 @@ if [[ "${1:-}" != --locked ]]; then
     '{builds: $builds, host: $host, rounds: $rounds, navigations: $navigations, windows: $windows}' \
     > "$run/meta.json"
   script/dev.sh --build >/dev/null
+  desk_build
   script/desktop_lock.sh --idle --retry "$ROOT_DIR/script/perf_release.sh" --locked "$run" "${labels[@]}"
   meta="$(jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {measured_at: $at}' "$run/meta.json")"
   printf '%s\n' "$meta" > "$run/meta.json"

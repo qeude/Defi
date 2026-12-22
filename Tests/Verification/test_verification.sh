@@ -117,6 +117,19 @@ touch \"\$5\"; kill -TERM \"\$4\""
   check "a signal ends the wait to start over" equal "$?" 143
 }
 
+test_staged_run_keeps_a_stopped_sessions_layout() {
+  local dir
+  case_dir stopped-session
+  mkdir -p "$dir/state"
+  echo saved > "$dir/state/workspace-topology.json"
+  fake "$dir/bin" pgrep "exit 1"
+  fake "$dir/bin" defaults "exit 0"
+  HOME="$dir" PATH="$dir/bin:$PATH" DEFI_STATE_DIR="$dir/state" \
+    bash -c "source \"$ROOT/script/with_build.sh\"; desk_open; echo test > \"$dir/state/workspace-topology.json\"; exit 5" > "$dir/run.out" 2>&1
+  check "the run keeps its status" equal "$?" 5
+  check "the saved layout is back" equal "$(cat "$dir/state/workspace-topology.json")" saved
+}
+
 test_glitch_label_stays_in_its_output() {
   local entry
   case_dir glitch-label
