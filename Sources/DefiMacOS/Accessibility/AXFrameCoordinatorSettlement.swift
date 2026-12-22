@@ -360,6 +360,9 @@ extension AXFrameCoordinator {
       let now = ProcessInfo.processInfo.systemUptime
       borderGeometryWrittenAt[windowID] = now
       if positionWasReadBack, let geometry = borderGeometries[windowID] {
+        if abs(geometry.frame.x - point.x) >= 1 || abs(geometry.frame.y - point.y) >= 1 {
+          positionsBeforeWrite[windowID] = CGPoint(x: geometry.frame.x, y: geometry.frame.y)
+        }
         borderGeometries[windowID] = (
           Rect(x: point.x, y: point.y, width: geometry.frame.width, height: geometry.frame.height),
           now

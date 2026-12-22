@@ -145,6 +145,7 @@ extension AXFrameCoordinator {
         borderReadFreshness[windowID] = nil
         borderGeometries[windowID] = nil
         borderGeometryWrittenAt[windowID] = nil
+        positionsBeforeWrite[windowID] = nil
         completedPositions[windowID] = nil
         unconfirmedPositions[windowID] = nil
         completedSizes[windowID] = nil
@@ -167,12 +168,17 @@ extension AXFrameCoordinator {
   func observationContradictsRecentWriteLocked(
     _ frame: Rect, windowID: WindowID, sampledAt: TimeInterval, within seconds: TimeInterval = borderWriteFreshnessWindow
   ) -> Bool {
-    // Read-back writes store geometry at writtenAt; only an unverified written point qualifies.
     guard let writtenAt = borderGeometryWrittenAt[windowID], sampledAt - writtenAt < seconds,
-      (borderGeometries[windowID]?.sampledAt ?? -.infinity) < writtenAt,
       let point = completedPositions[windowID]
     else { return false }
-    return abs(frame.x - point.x) >= 1 || abs(frame.y - point.y) >= 1
+    func isAway(from place: CGPoint) -> Bool { abs(frame.x - place.x) >= 1 || abs(frame.y - place.y) >= 1 }
+    let observedAt = borderGeometries[windowID]?.sampledAt ?? -.infinity
+    // Read-back writes store geometry at writtenAt: only the place they moved the window from is
+    // lag, any other is a real move.
+    if observedAt == writtenAt {
+      return positionsBeforeWrite[windowID].map { !isAway(from: $0) && isAway(from: point) } ?? false
+    }
+    return observedAt < writtenAt && isAway(from: point)
   }
 
   func acceptBorderObservationLocked(_ observation: BorderGeometryObservation,
