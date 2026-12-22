@@ -66,7 +66,7 @@ struct FocusMutationTests {
   }
 
   private func request(
-    _ pid: pid_t, foreground: Bool = false, input: UserInputTracker? = nil
+    _ pid: pid_t, foreground: Bool = false, input: UserInputTracker? = nil, onlyRequestsCancel: Bool = false
   ) -> AsyncFocusRequest {
     let element = AXUIElementCreateApplication(pid)
     return AsyncFocusRequest(
@@ -74,7 +74,7 @@ struct FocusMutationTests {
       selectsSpecificWindow: true, validatesSpecificWindowFocus: true,
       activatesApplication: true,
       foregroundWindowElements: foreground ? [AXUIElementCreateApplication(-73)] : [],
-      inputGuard: input.map { FocusInputGuard(tracker: $0, maximumTimestamp: 1) },
+      inputGuard: input.map { FocusInputGuard(tracker: $0, maximumTimestamp: 1, onlyRequestsCancel: onlyRequestsCancel) },
       recoveryRequest: NativeFocusRecoveryRequest(
         timestamp: 1, excludingWindowID: WindowID(rawValue: 71), excludingProcessID: -71,
         fallback: NativeFocusRecoveryFallback(windowID: WindowID(rawValue: 70), processID: -70)
@@ -83,7 +83,7 @@ struct FocusMutationTests {
   }
 
   private func race(
-    _ gap: Gap, newerInput: Bool = false, failTarget: Bool = false,
+    _ gap: Gap, newerInput: Bool = false, onlyRequestsCancel: Bool = false, typing: Bool = false, failTarget: Bool = false,
     explicitCancellation: Bool = false
   ) throws -> Proof {
     let state = Mutex(State())
@@ -153,7 +153,8 @@ struct FocusMutationTests {
       }
     )
     let writer = AXFocusWriter(operations: operations)
-    let oldID = writer.submit(request(-71, foreground: true, input: newerInput ? tracker : nil)) {
+    let oldID = writer.submit(request(-71, foreground: true, input: newerInput ? tracker : nil,
+      onlyRequestsCancel: onlyRequestsCancel)) {
       completion in
       state.withLock { $0.completions[71, default: []].append(completion) }
       done.signal()
@@ -161,7 +162,8 @@ struct FocusMutationTests {
     let admission = entered.wait(timeout: .now() + 5)
     defer { resume.signal() }
     try #require(admission == .success)
-    if newerInput { tracker.recordCapturedCommand(at: 2) }
+    if typing { tracker.record(timestamp: 2, typing: true, press: true) }
+    else if newerInput { tracker.recordCapturedCommand(at: 2) }
     if explicitCancellation {
       #expect(writer.cancel(oldID, recoveryFallback:
         NativeFocusRecoveryFallback(windowID: WindowID(rawValue: 69), processID: -69)))
@@ -214,6 +216,13 @@ struct FocusMutationTests {
       if gap == .activationPreparation {
         #expect(proof.old.first?.recoveryRequest?.fallback?.windowID == WindowID(rawValue: 70))
       }
+    }
+  }
+
+  @Test func typingDuringTheWriteCancelsUnlessOnlyRequestsDo() throws {
+    for (onlyRequestsCancel, typing) in [(false, true), (true, false), (true, true)] {
+      let proof = try race(.mainAdmission, newerInput: true, onlyRequestsCancel: onlyRequestsCancel, typing: typing)
+      #expect(proof.old.map(\.result) == [onlyRequestsCancel && typing ? .completed : .cancelled])
     }
   }
 
