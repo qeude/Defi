@@ -2,7 +2,7 @@
 # Reserve this user's desktop across Defi worktrees and child commands.
 # Usage: desktop_lock.sh [--wait] COMMAND...   run COMMAND holding the reservation (exit 75 when busy)
 #        desktop_lock.sh --idle [--wait] COMMAND...
-#          only while nobody uses this Mac: no human input for DEFI_DESKTOP_IDLE seconds (120), screen unlocked.
+#          only while nobody uses this Mac: no human input for DEFI_DESKTOP_IDLE seconds (30), screen unlocked.
 #          Input during the run stops COMMAND, which restores the session, and exits 75. DEFI_DESKTOP_NOW=1
 #          skips both, once the person at the Mac agreed to lend it now.
 #          With --retry instead of --wait, COMMAND starts over once the Mac is idle again.
@@ -25,7 +25,7 @@ held() { [[ "${DEFI_DESKTOP_LOCK:-}" == "$LOCK" ]] && busy; }
 idle_now() {
   local seconds state
   read -r seconds state <<< "$("$1" desktop-presence)"
-  [[ "$state" == free && "$seconds" -ge "${DEFI_DESKTOP_IDLE:-120}" ]]
+  [[ "$state" == free && "$seconds" -ge "${DEFI_DESKTOP_IDLE:-30}" ]]
 }
 
 case "${1:-}" in

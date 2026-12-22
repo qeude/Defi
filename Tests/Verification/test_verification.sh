@@ -81,7 +81,7 @@ until [ -e \"$dir/started\" ]; do sleep 0.05; done
 touch \"\$5\"; kill -TERM \"\$4\""
   idle() { DEFI_DESKTOP_NOW=0 DEFI_DESKTOP_LOCK_PATH="$dir/lock" DEFI_DESKTOP_PRESENCE="$dir/presence" "$lock" --idle "$@" 2>&1; }
   local state
-  for state in "119 free" "9999 locked"; do
+  for state in "29 free" "9999 locked"; do
     echo "$state" > "$dir/idle"
     out="$(idle touch "$dir/ran")"
     check "$state is refused" equal "$?" 75
@@ -92,7 +92,7 @@ touch \"\$5\"; kill -TERM \"\$4\""
   check "a lent Mac runs at once" test -e "$dir/lent"
   DEFI_DESKTOP_NOW=1 DEFI_DESKTOP_LOCK_PATH="$dir/lock" "$lock" --idle --retry sh -c "exit 4"
   check "a lent retried run keeps its status" equal "$?" 4
-  echo "120 free" > "$dir/idle"
+  echo "30 free" > "$dir/idle"
   idle sh -c 'exit 3' > /dev/null
   check "an idle Mac runs the command and keeps its status" equal "$?" 3
   idle sh -c "echo run >> \"$dir/runs\"; exit 76" > /dev/null
@@ -394,6 +394,21 @@ test_session_start_retries_a_refused_launch() {
   in_session "$dir" "$ROOT/script/desktop_session.sh" start > "$dir/run.out" 2>&1
   check "start succeeds" equal "$?" 0
   check "launches twice, never with a daemon running" equal "$(tr '\n' ' ' < "$dir/events")" "start start "
+}
+
+test_session_checkpoint_stops_a_relaunched_daemon() {
+  local dir
+  case_dir session-relaunch
+  session_fakes "$dir"
+  touch "$dir/running" "$dir/relaunch" "$dir/state/workspace-topology.json"
+  # The daemon looks gone once, then is back.
+  fake "$dir/bin" pgrep "[ -f \"$dir/running\" ] && { echo 123; exit 0; }
+[ -f \"$dir/relaunch\" ] && { rm \"$dir/relaunch\"; touch \"$dir/running\"; }
+exit 1"
+  in_session "$dir" "$ROOT/script/desktop_session.sh" checkpoint "$dir/saved" > "$dir/run.out" 2>&1
+  check "checkpoint succeeds" equal "$?" 0
+  check "the relaunched daemon is stopped too" equal "$(tr '\n' ' ' < "$dir/events")" "stop stop "
+  check "no daemon is left" test ! -e "$dir/running"
 }
 
 test_failed_install_recovers_old_bundle_and_service() {

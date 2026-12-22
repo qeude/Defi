@@ -34,17 +34,25 @@ desk_open() {
   fi
   DESK_OPEN=1
   if [[ "${DEFI_SECOND_DISPLAY:-0}" == 1 ]]; then
-    "$DESK_DISPLAY_BINARY" & DESK_DISPLAY=$!
-    sleep 2
+    "$DESK_DISPLAY_BINARY" > "$DESK_DIR/display" & DESK_DISPLAY=$!
+    until [[ -s "$DESK_DIR/display" ]]; do
+      kill -0 "$DESK_DISPLAY" 2>/dev/null || { echo "The virtual display did not start" >&2; return 1; }
+      sleep 0.05
+    done
   fi
 }
 
 desk_stop() {
-  local bundle
-  bundle="$(ps -o comm= -p "$(pgrep -u "$(id -u)" -x defi-daemon | head -1)" 2>/dev/null)" || return 0
-  "${bundle%/defi-daemon}/defi" service stop >/dev/null 2>&1 || true
+  local bundle quiet=0
   for _ in {1..50}; do
-    pgrep -u "$(id -u)" -x defi-daemon >/dev/null || return 0
+    bundle="$(ps -o comm= -p "$(pgrep -u "$(id -u)" -x defi-daemon | head -1)" 2>/dev/null)" || bundle=""
+    # macOS's menu bar relaunches an app that quits a second after its launch: wait until it stays gone.
+    if [[ -z "$bundle" ]]; then
+      (( ++quiet < 3 )) || return 0
+    else
+      quiet=0
+      "${bundle%/defi-daemon}/defi" service stop >/dev/null 2>&1 || true
+    fi
     sleep 0.1
   done
   echo "The running daemon did not stop: $bundle" >&2
@@ -90,7 +98,6 @@ desk_close() { # desk_close [CODE]
   if [[ -n "$DESK_DISPLAY" ]]; then
     kill "$DESK_DISPLAY" 2>/dev/null || true
     wait "$DESK_DISPLAY" 2>/dev/null || true
-    sleep 1
   fi
   # Opening com.qeude.defi by identifier must never find the staged copy.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$DESK_APP" 2>/dev/null || true

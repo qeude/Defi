@@ -31,12 +31,16 @@ fi
 FILTER="${1:-DesktopE2ETests}"
 [[ "$FILTER" == DesktopE2ETests* ]] || { echo "Filter must start with DesktopE2ETests" >&2; exit 2; }
 
-desk_open
-
+# xctest directly: swift test also starts every other test bundle.
 if [[ -z "${DEFI_TEST_PRODUCTS:-}" ]]; then
-  DEFI_E2E=1 swift test --skip-build --disable-swift-testing --no-parallel --filter "$FILTER"
-  exit
+  PRODUCTS="$ROOT_DIR/.build/debug"
+  # A pattern such as DesktopE2ETests/(testA|testB)$ becomes the exact names xctest takes.
+  FILTER="$(sed -nE "s#^ +func (test[A-Za-z0-9_]+)\(.*#DesktopE2ETests/\1#p" Tests/DefiMacOSTests/DesktopE2ETests.swift |
+    grep -E "^$FILTER" | sort | paste -sd, - || true)"
+  [[ -n "$FILTER" ]] || { echo "No test matched ${1:-}" >&2; exit 1; }
 fi
+
+desk_open
 developer="$(xcode-select -p)"
 platform="$developer/Platforms/MacOSX.platform/Developer"
 output="$(mktemp)"

@@ -158,7 +158,7 @@ then rechecks source and bundle hashes; changes during the wait invalidate the
 run. Waiting is not first-in, first-out. Cancel with Ctrl-C.
 
 Desktop tests and benches move real windows, so they start only once nobody has
-touched the Mac for 2 minutes (`DEFI_DESKTOP_IDLE` seconds) and its screen is
+touched the Mac for 30 seconds (`DEFI_DESKTOP_IDLE` seconds) and its screen is
 unlocked. Without `--wait` they exit 75 instead. Your first key press, click,
 scroll or real pointer move stops the run, which restores your session. Benches
 started with `--wait`, `prove` and `test_desktop.sh` start over by themselves

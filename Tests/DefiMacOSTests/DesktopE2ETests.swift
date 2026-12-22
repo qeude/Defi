@@ -131,6 +131,9 @@ final class DesktopE2ETests: XCTestCase {
     window.title = "Defi fullscreen fixture"
     application.activate()
     window.makeKeyAndOrderFront(nil)
+    // macOS can open it on the main display instead.
+    window.setFrameOrigin(CGPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.minY + 40))
+    XCTAssertTrue(pumpApplicationEvents(until: { window.screen == screen }, timeout: 2), "The fixture must open on its display")
     defer {
       if window.styleMask.contains(.fullScreen) {
         window.toggleFullScreen(nil)
@@ -150,6 +153,9 @@ final class DesktopE2ETests: XCTestCase {
       ], selectedWindowID: windowID, stackingWindowID: nil, suppressedMonitorIDs: suppressed,
         fullscreenWindows: [windowID: getpid()], accentColor: 0xffc0_99ff)
     }
+    // The slide out of an earlier fullscreen Space outlasts its window, and no desktop anchor is placed meanwhile.
+    XCTAssertTrue(pumpApplicationEvents(until: { monitorsShowingFullscreenSpace([:]).isEmpty }, timeout: 5),
+      "The display must show its desktop")
     if placeholderShownFirst {
       sync(suppressed: [])
     } else {

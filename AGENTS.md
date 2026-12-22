@@ -323,7 +323,7 @@ continue local work. Do not take over the maintainer's desktop with Computer Use
 unless the maintainer explicitly asks for it.
 
 Desktop tests, benches and repros run on this Mac only while nobody uses it: no
-human input for 2 minutes and an unlocked screen. Input during a run stops it
+human input for 30 seconds and an unlocked screen. Input during a run stops it
 and restores the session; benches run with `--wait` then start over. When a
 script exits 75 because the Mac is in use, ask the maintainer: now
 (`DEFI_DESKTOP_NOW=1`) or once it is idle (`--wait`, as a background task). The
