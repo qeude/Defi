@@ -423,8 +423,16 @@ width when the display changes; a point width follows the display like a width
 set by a native resize. It ends a maximized state, so `maximize-column` then
 maximizes again.
 
-When `set-column-width` or `cycle-width` changes nothing because the column is
-already at one of those limits, the side edges of the focused border flash red,
+On a focused floating window, `set-column-width` and `cycle-width` resize that
+window, and the other width commands do nothing, as in Niri. Shares count in the
+whole working area, without subtracting outer gaps. The window keeps its center,
+where Niri keeps its left edge, and moves only to stay on its display. Niri lets
+it hang off the edge; on a Mac it would spill onto the next display. When the app
+chooses another width than the one asked for, Defi centers the window again once
+that width has settled.
+
+When `set-column-width` or `cycle-width` changes nothing because the column or
+floating window is already at one of those limits, the side edges of the focused border flash red,
 and `defi` prints the reason, such as `window keeps its width`. With borders
 off, the red edges show alone, just inside the window, as wide as `width` or 4
 points when it is `0`.
