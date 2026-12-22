@@ -128,13 +128,7 @@ func moveFocusedSelection(
   } else {
     primaryWindowIDs = [rootWindowID]
     if let rootColumnIndex {
-      let sourceColumn = sourceWorkspace.columns[rootColumnIndex]
-      transferredColumn = Column(
-        window: rootWindowID,
-        width: sourceColumn.width,
-        preMaximizedWidth: sourceColumn.preMaximizedWidth,
-        display: sourceColumn.windows.count == 1 ? sourceColumn.display : state.layout(on: targetMonitorID).newColumnDisplay
-      )
+      transferredColumn = sourceWorkspace.columns[rootColumnIndex].splittingOff(rootWindowID, settings: targetSettings)
     }
   }
   let ownerWindowIDs = Set(
@@ -150,7 +144,9 @@ func moveFocusedSelection(
   let auxiliaryTiledColumns = groupedTiledColumns(
     moving: movedWindowIDs,
     excluding: primaryWindowIDs,
-    from: sourceWorkspace
+    to: targetMonitorID,
+    viewports: viewports.merging(monitorFrames) { viewport, _ in viewport },
+    state: state
   )
   let topologyWindowIDs = state.monitors.flatMap(\.workspaces).flatMap {
     $0.columns.flatMap(\.windows) + $0.floatingWindows
@@ -230,8 +226,7 @@ func moveFocusedSelection(
     {
       state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .floatingWindows.append(windowID)
-    } else if var column = auxiliaryTiledColumns.byFirstWindowID[windowID] {
-      widthScale.apply(to: &column)
+    } else if let column = auxiliaryTiledColumns.byFirstWindowID[windowID] {
       let insertionIndex = min(
         auxiliaryColumnInsertionIndex
           ?? state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]

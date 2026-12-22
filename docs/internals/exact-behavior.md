@@ -398,6 +398,12 @@ it in place.
 **Swapping.** `swap-window` takes the window at the same row of the adjacent
 column, or its last window when that column is shorter. Columns keep their widths.
 
+**Leaving a column.** A window taken out of a stack or tabs, by a command, a move,
+or a drag, gets a column as wide as the one it leaves, as in Niri. From a
+maximized column the new one is maximized too, and `maximize-column` gives back
+the earlier width. A window coming back from floating has no column to match, so
+it gets the default width.
+
 **Wrapping.** `cycle-width`, `switch-preset-window-height`, `focus-floating`,
 `recent-windows`, and `focus-monitor next|previous` wrap around. `focus-workspace`
 and workspace positions do not. `move-workspace-to-monitor` remembers the display.

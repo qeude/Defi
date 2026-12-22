@@ -211,6 +211,35 @@ struct MonitorMoveFocusTests {
     #expect(state.monitors[1].workspaces[0].floatingWindows.contains(transientID) == false)
   }
 
+  @Test(arguments: [false, true])
+  func `An owner takes its tiled dialog from another workspace at its width`(inOverview: Bool) throws {
+    var state = makeTwoMonitorState(sourceID: sourceID, targetID: targetID)
+    state.windows = [
+      wid(1): testWindow(1, monitorID: sourceID),
+      wid(2): testWindow(2, transientOwnerID: wid(1), monitorID: sourceID, forceTiling: true),
+      wid(3): testWindow(3, monitorID: sourceID),
+    ]
+    state.monitors[0].workspaces[0].columns = [Column(window: wid(1), width: .fraction(0.5))]
+    state.monitors[0].workspaces[1].columns = [
+      Column(windows: [wid(2), wid(3)], focusedWindow: 0, width: .fraction(1), preMaximizedWidth: .pixels(400))
+    ]
+    let frames = [sourceID: Rect(x: 0, y: 0, width: 1_000, height: 800), targetID: Rect(x: 1_000, y: 0, width: 2_000, height: 800)]
+    if inOverview {
+      _ = try applyOverviewDrop(
+        OverviewWindowIntent(
+          windowID: wid(1), expectedAppID: "app", sourceMonitorID: sourceID,
+          sourceWorkspaceID: state.monitors[0].workspaces[0].id),
+        target: .newColumn(monitorID: targetID, workspaceID: state.monitors[1].activeWorkspace, columnIndex: 0),
+        viewports: frames, state: &state)
+    } else {
+      try reduce(.moveColumnToMonitor(.right), on: sourceID, state: &state, monitorFrames: frames, viewports: frames)
+    }
+    #expect(state.monitors[1].workspaces[0].columns == [
+      Column(window: wid(1), width: .fraction(0.5)),
+      Column(window: wid(2), width: .fraction(1), preMaximizedWidth: .pixels(800)),
+    ])
+  }
+
   @Test
   func movingOwnerPreservesStackedForceTiledTransients() throws {
     let ownerID = WindowID(rawValue: 1)
