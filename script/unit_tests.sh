@@ -54,8 +54,6 @@ if grep -rnIE 'csrutil|csr_check|csr_get|TCC\.db|DYLD_|task_for_pid|mach_inject|
 fi
 workflow=()
 stale workflow "$(files_digest script Tests/Verification Support .agents AGENTS.md)" && workflow=(workflow)
-# The workflow tests run the developer tools; compiling them is not test time.
-[[ ${#workflow[@]} -eq 0 ]] || "$ROOT/script/dev.sh" --build > /dev/null || exit 1
 
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs" "$PASSED"/*.next.$$' EXIT
