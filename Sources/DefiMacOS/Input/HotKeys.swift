@@ -276,15 +276,14 @@ public final class HotKeyManager {
           role: .pointerRouting)
         displayPointerRouter.onRoutingChange { [weak context] in context?.setPointerRouting($0) }
       }
-      if modDragHandler != nil {
-        let buttonMask = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-          .reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
-        try context.installTap(options: .defaultTap, mask: buttonMask, callback: { _, type, event, userInfo in
-          guard let userInfo else { return Unmanaged.passUnretained(event) }
-          return Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-            .interceptModDrag(type: type, event: event)
-        }, role: .modDrag)
-      }
+      // Installed with the option off too: a reload may have to keep a held press's release from the app.
+      let buttonMask = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        .reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
+      try context.installTap(options: .defaultTap, mask: buttonMask, callback: { _, type, event, userInfo in
+        guard let userInfo else { return Unmanaged.passUnretained(event) }
+        return Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+          .interceptModDrag(type: type, event: event)
+      }, role: .modDrag)
       try context.installTap(options: inputMonitorTapOptions, mask: mask, callback: callback)
     } catch {
       context.stop()

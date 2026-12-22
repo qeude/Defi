@@ -787,6 +787,24 @@ final class DesktopE2ETests: XCTestCase {
     try post(.leftMouseUp, x: 60, flags: [])
     XCTAssertTrue(pumpRunLoop(until: { seen.value == [.leftMouseDown, .leftMouseUp] }, timeout: 1), "seen=\(seen.value)")
     XCTAssertEqual(events.withLock { $0.count }, 3)
+
+    // A reload that turns the option off while the press is held.
+    seen.value = []
+    try hold(mod)
+    try post(.leftMouseDown, x: 60, flags: mod)
+    onNavigation { manager.stop() }
+    let disabled = onNavigation { HotKeyManager(config: Config(input: InputConfig(modDragMovesWindows: false)),
+      modDragHandler: { _ in XCTFail("The option is off") }) { _ in } }
+    try startHotKeys(disabled)
+    defer { onNavigation { disabled.stop() } }
+    onNavigation { disabled.swallowHeldPress() }
+    try hold([])
+    try post(.leftMouseDragged, x: 80, flags: [])
+    try post(.leftMouseUp, x: 80, flags: [])
+    XCTAssertEqual(seen.value, [], "The app never saw the press, so it must not see its release")
+    try post(.leftMouseDown, x: 60, flags: mod)
+    try post(.leftMouseUp, x: 60, flags: mod)
+    XCTAssertTrue(pumpRunLoop(until: { seen.value == [.leftMouseDown, .leftMouseUp] }, timeout: 1), "seen=\(seen.value)")
   }
 
   /// Moonlight and other SDL apps capture the keyboard with this exact call.
