@@ -911,7 +911,8 @@ final class InputMonitor: @unchecked Sendable {
     if let action = recentWindowsAction(keyCode: code) {
       if action == .cancel { recentWindowsHoldBits = nil }
       capturedModifierReleaseState.reset()
-      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+      // Swallowed, so Command-W here closes no window.
+      recordGeneralUserInput(type: type, event: event, isDefiTextInput: true)
       deliver(HotKeyInvocation(command: "recent-windows \(action.rawValue)", timestamp: Double(event.timestamp) / 1_000_000_000))
       return nil
     }

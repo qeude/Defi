@@ -188,6 +188,28 @@ struct WindowFocusHistoryTests {
   }
 
   @Test
+  func `A selected window that left the scope keeps the list instead of an app with none`() {
+    var state = makeScopedState(), switcher = RecentWindowsSwitcher()
+    switcher.step(forward: true, scope: .workspace, on: mid(1), in: state)
+    #expect(switcher.windowIDs == [a, b] && switcher.selectedWindowID == b)
+    let sent = state.monitors[0].workspaces[0].columns.removeLast()
+    state.monitors[0].workspaces[1].columns.append(sent)
+    switcher.step(forward: true, sameApp: true, on: mid(1), in: state)
+    #expect(switcher.windowIDs == [a, b] && switcher.selectedWindowID == b)
+    switcher.step(forward: true, on: mid(1), in: state)
+    #expect(switcher.selectedWindowID == a)
+  }
+
+  @Test
+  func `A focus committed while the switcher is open keeps the selection`() {
+    var state = makeScopedState(), switcher = RecentWindowsSwitcher()
+    switcher.step(forward: true, on: mid(1), in: state)
+    state.recordCommittedFocus(b)
+    switcher.setScope(.monitor, in: state)
+    #expect(switcher.windowIDs == [b, a, c] && switcher.selectedWindowID == b)
+  }
+
+  @Test
   func `An open switcher changes scope and app, keeping the selection or the one before it`() {
     var state = makeScopedState()
     var switcher = RecentWindowsSwitcher()

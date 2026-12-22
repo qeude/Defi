@@ -38,8 +38,11 @@ public struct RecentWindowsSwitcher: Equatable, Sendable {
       return
     }
     if sameApp, appID == nil, let appID = selectedWindowID.flatMap({ state.windows[$0]?.appID }) {
+      let listed = state.recentWindowCandidates(scope: self.scope, on: self.monitorID, appID: appID)
+      // The selected window can leave the scope while the switcher is open.
+      guard !listed.isEmpty else { return }
       self.appID = appID
-      relist(state.recentWindowCandidates(scope: self.scope, on: self.monitorID, appID: appID))
+      relist(listed)
     }
     selection = (selection + (forward ? 1 : windowIDs.count - 1)) % windowIDs.count
   }
@@ -59,8 +62,8 @@ public struct RecentWindowsSwitcher: Equatable, Sendable {
 
   /// Like Niri, keeps the selected window, else the closest one before it.
   private mutating func relist(_ listed: [WindowID]) {
-    let before = windowIDs[...selection]
-    selection = listed.lastIndex(where: before.contains) ?? 0
+    let kept = windowIDs[...selection].last(where: listed.contains)
+    selection = kept.flatMap(listed.firstIndex(of:)) ?? 0
     windowIDs = listed
   }
 

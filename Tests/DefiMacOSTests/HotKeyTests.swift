@@ -570,6 +570,21 @@ struct HotKeyTests {
       .map { "recent-windows \($0)" })
   }
 
+  @Test
+  func `Command W as a scope key closes nothing`() throws {
+    let next = try Key(accelerator: "cmd-alt-tab", aliases: aliases), closes = Mutex(0)
+    let (context, invocations) = makeContext(
+      bindings: [next: "recent-windows next"], closeIntent: { _, _ in closes.withLock { $0 += 1 } })
+    let open = try #require(CGEvent(keyboardEventSource: nil, virtualKey: next.code, keyDown: true))
+    open.flags = [.maskCommand, .maskAlternate]
+    _ = context.handle(type: .keyDown, event: open)
+    context.setRecentWindowsOpen(true)
+    let scope = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 13, keyDown: true))
+    scope.flags = open.flags
+    #expect(context.intercept(type: .keyDown, event: scope) == nil)
+    #expect(invocations.commands.last == "recent-windows scope workspace" && closes.withLock { $0 } == 0)
+  }
+
   @Test(arguments: [pid_t(0), 4242])
   func `Command W forwards the event and reports close intent`(rawProcessID: pid_t) throws {
     let intents = Mutex<[(timestamp: TimeInterval, processID: pid_t?)]>([])
