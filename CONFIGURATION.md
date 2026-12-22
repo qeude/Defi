@@ -76,7 +76,7 @@ Defi keeps the last valid configuration. To see the problem, run
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
-| `default_column_width` | `0.80` | `0.05` to `1.0` | Width of each new column, as a share of the display's width: `0.5` is half. |
+| `default_column_width` | `0.80` | `0.05` to `1.0` | Width of the column a window opens in, as a share of the display's width: `0.5` is half. |
 | `preset_column_widths` | `[0.33, 0.50, 0.66, 0.80]` | non-empty list, `0.05` to `1.0` | Widths that `cycle-width` goes through, in a loop. |
 | `preset_window_heights` | `[0.33, 0.50, 0.66]` | non-empty list, `0.05` to `0.95` | Heights that `switch-preset-window-height` goes through, as shares of the column. |
 | `center_focused_column` | `"never"` | `"never"`, `"always"`, `"on-overflow"` | Where the focused column lands. See [Focused column centering](#focused-column-centering). |
@@ -114,7 +114,7 @@ outer_right_gap = 64
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
-| `default_column_width` | `layout.default_column_width` | `0.05` to `1.0` | Width of each new column on this display. |
+| `default_column_width` | `layout.default_column_width` | `0.05` to `1.0` | Width of the column a window opens in on this display. |
 | `preset_column_widths` | `layout.preset_column_widths` | non-empty list, `0.05` to `1.0` | Widths that `cycle-width` steps through on this display. |
 | `outer_top_gap`, `outer_right_gap`, `outer_bottom_gap`, `outer_left_gap` | `[layout]` | `0` to `256` | Override the outer gap on one edge of this display. |
 
@@ -647,7 +647,7 @@ that window alone.
 | `pin-column left\|right` | [Pin](#pinned-columns) the column to that edge, or return it to the strip. | `mod-p` / `mod-shift-p` |
 | `toggle-column-tabbed-display` | Show the column's windows as [tabs](#tabbed-columns), or stack them again. | `mod-w` |
 | `join-window left\|right` | Add the window to the column on the left or right. | `mod-semicolon` / `mod-quote` |
-| `unjoin-windows` | Take the window out of its stack, into a column of its own. | `mod-period` |
+| `unjoin-windows` | Take the window out of its stack, into a column of its own at the same width. | `mod-period` |
 | `consume-or-expel-window left\|right` | Stack a lone window with the column on that side, or take a stacked one out. | `mod-leftbracket` / `mod-rightbracket` |
 | `swap-window left\|right` | Swap the window with the one beside it in the next column. | unset |
 | `close-window` | Close the window, as its close button does. | unset |

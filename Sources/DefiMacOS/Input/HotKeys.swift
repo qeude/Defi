@@ -721,7 +721,7 @@ final class InputMonitor: @unchecked Sendable {
         scrollMomentumPhase: type == .scrollWheel
           ? event.getIntegerValueField(.scrollWheelEventMomentumPhase)
           : nil
-      )
+      ) && !(type == .scrollWheel && swipeLeftScroll(event))
       if tracksGeneralUserInput {
         capturedModifierReleaseState.reset()
       }
@@ -1042,6 +1042,15 @@ final class InputMonitor: @unchecked Sendable {
     return (bits == 0 || stripSwipeHeld || overview) && fingerSwipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
   }
 
+  /// Whether the scroll is what a strip swipe's fingers leave behind as they lift.
+  private func swipeLeftScroll(_ event: CGEvent) -> Bool {
+    guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits, bits == 0 || stripSwipeHeld else { return false }
+    return fingerSwipe.leftScroll(
+      scrollPhase: event.getIntegerValueField(.scrollWheelEventScrollPhase),
+      momentumPhase: event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+      time: eventSeconds(event.timestamp))
+  }
+
   /// Runs on the tap thread for every scroll: it must stay cheap.
   private func interceptScroll(_ event: CGEvent, modifierBits: UInt64) -> Unmanaged<CGEvent>? {
     let announced = lock.withLock { announcedModifierBits }
@@ -1053,7 +1062,7 @@ final class InputMonitor: @unchecked Sendable {
     return route(input) ? nil : Unmanaged.passUnretained(event)
   }
 
-  private func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
+  func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
       natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)

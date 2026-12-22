@@ -66,6 +66,9 @@ if GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null)"; then
   /usr/bin/plutil -insert DefiGitCommit -string "$GIT_COMMIT" "$APP_CONTENTS/Info.plist"
 fi
 cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
+# Both MIT licenses require their notice in every copy.
+cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\nTOMLDecoder\n\n') "$ROOT_DIR/.build/checkouts/TOMLDecoder/LICENSE.md" \
+  > "$APP_RESOURCES/LICENSES.txt"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
 # The English keys are the source text, so only translations compile to files; en.lproj keeps
 # English the match for users whose first language Defi does not ship.

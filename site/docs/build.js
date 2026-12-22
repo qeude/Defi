@@ -15,7 +15,7 @@ export const NAV = [
   ['Using Defi', ['columns', 'workspaces', 'overview', 'floating', 'mouse-and-trackpad', 'displays']],
   ['Configuration', ['config-file', 'layout', 'app-rules', 'keyboard', 'appearance', 'menu-bar', 'defaults']],
   ['Automation', ['commands', 'cli', 'event-stream', 'sketchybar']],
-  ['Help', ['troubleshooting']],
+  ['Help', ['troubleshooting', 'legal']],
 ];
 const slugs = NAV.flatMap(([, pages]) => pages);
 const pathOf = slug => (slug === 'index' ? '/docs/' : `/docs/${slug}/`);
@@ -222,7 +222,7 @@ export function buildDocs() {
     const tokens = marked.lexer(page.markdown.replace(/^<!-- cards -->\n((?:- .+\n)+)/m, (_, list) => `<div class="d-cards">\n${list.replace(/^- \[(.+?)\]\((.+?)\): (.+)$/gm, '<a href="$2"><b>$1</b>$3</a>')}</div>\n`));
     // The first `defi` command of a page tells how to make it work in a new terminal.
     let depth = 0;
-    const bare = ['cli', 'troubleshooting'].includes(page.slug) ? -1 : tokens.findIndex(t => {
+    const bare = ['cli', 'troubleshooting', 'legal'].includes(page.slug) ? -1 : tokens.findIndex(t => {
       if (t.type === 'html') depth += (t.raw.match(/<details/g) ?? []).length - (t.raw.match(/<\/details/g) ?? []).length;
       return !depth && (t.type === 'code' ? t.lang?.startsWith('sh') && /^defi /m.test(t.text) : ['paragraph', 'list', 'table'].includes(t.type) && /`defi [a-z]/.test(t.raw));
     });
