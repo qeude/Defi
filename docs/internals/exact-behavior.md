@@ -423,6 +423,18 @@ and `defi` prints the reason, such as `window keeps its width`. With borders
 off, the red edges show alone, just inside the window, as wide as `width` or 4
 points when it is `0`.
 
+An app can accept a width it once refused, as Finder does after its sidebar
+closes. When only such a learned minimum stops `set-column-width` or
+`cycle-width`, Defi asks that one window for the narrower width, once, with the
+column and its neighbours left in place. The column narrows only after the app
+does, so a refusal moves nothing. Dropping the bound and laying out first
+would slide the neighbours in and back, because a refusal takes half a second
+to learn. If the command itself resized the column, the question waits for
+that motion to land. A minimum the app declares is never asked again, nor is a
+learned maximum: macOS also clamps growth at the display's edge, so its answer
+would prove nothing. In a stack only the window with the largest minimum is
+asked.
+
 `expand-column-to-available-width` resizes no other column. The fully visible
 columns stay in view, the ones after it sliding over by its growth, and partly
 visible columns move out of view. It does nothing when the focused column is not

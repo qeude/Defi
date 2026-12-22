@@ -293,6 +293,8 @@ public func reconcileWindows(
           updated.minimumTiledWidth = existing.minimumTiledWidth
           updated.maximumTiledWidth = existing.maximumTiledWidth
         }
+        // A snapshot without constraints says nothing of the declared minimum.
+        updated.declaredMinimumTiledWidth = window.minimumTiledWidth ?? existing.declaredMinimumTiledWidth
         if !fullscreenWindowIDs.contains(window.id) {
           // A height the app refused stays learned, as widths do.
           updated.minimumTiledHeight = [window.minimumTiledHeight, existing.minimumTiledHeight]
@@ -492,6 +494,7 @@ private func applyWindowIDReplacements(
     replacement.forceTiling = previous.forceTiling
     replacement.intrinsicSize = previous.intrinsicSize
     replacement.minimumTiledWidth = previous.minimumTiledWidth
+    replacement.declaredMinimumTiledWidth = previous.declaredMinimumTiledWidth
     replacement.maximumTiledWidth = previous.maximumTiledWidth
     if previous.intrinsicSize {
       replacement.frame.width = previous.frame.width

@@ -956,7 +956,7 @@ public struct RuntimeState: Equatable, Sendable {
     return locations
   }
 
-  private func activeWorkspace(on monitorID: MonitorID) -> Workspace? {
+  func activeWorkspace(on monitorID: MonitorID) -> Workspace? {
     monitors.first(where: { $0.id == monitorID }).flatMap { monitor in
       monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
     }

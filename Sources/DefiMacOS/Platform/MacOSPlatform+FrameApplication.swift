@@ -953,6 +953,44 @@ extension MacOSPlatform {
     if opensColumn { RibbonProxyPresenter.extendHolds() } else { RibbonProxyPresenter.releaseHolds() }
   }
 
+  /// Asks one window for a narrower width, outside any layout, and reports the frame it
+  /// settles at. Nil when the app could not be asked.
+  public func askWidth(
+    _ width: Double, refusedWidth: Double, for windowID: WindowID,
+    completion: @escaping @NavigationActor @Sendable (Rect?) -> Void
+  ) {
+    if let simulatedBackend {
+      return simulatedBackend.askWidth(width, for: windowID, completion: completion)
+    }
+    guard let binding = snapshotEngine.borderGeometryTargets(for: [windowID]).first else { return completion(nil) }
+    frameCoordinator.askWidth(
+      width, refusedWidth: refusedWidth, binding: binding,
+      enhancedUIWasEnabled: snapshotEngine.enhancedUIByProcess[binding.processID] == true
+    ) { [weak self] frame in
+      NavigationActor.enqueue {
+        if let self, let frame, frame.width < refusedWidth - 0.5 {
+          // The next layout writes from where the window is, not from its last target.
+          self.snapshotEngine.withLockedStorage {
+            $0.latestObservedFrames[windowID] = frame
+            $0.pendingFrameCorrections[windowID] = frame
+          }
+        }
+        completion(frame)
+      }
+    }
+  }
+
+  /// The window already took its new width: the next motion draws it from there, with fresh
+  /// pixels, instead of showing its old width again.
+  public func startNextMotion(of windowID: WindowID, at frame: Rect) {
+    previousLogicalRibbonFrames[windowID]?.width = frame.width
+    guard windowProxiesEnabled, let window = lastSnapshotWindows.first(where: { $0.id == windowID }),
+      let processID = window.processID
+    else { return }
+    captureSpawnedWindows([RibbonProxyRefresh(id: windowID, appID: window.appID, processID: processID,
+      frame: frame, distance: 0)], forceRefresh: true)
+  }
+
   @discardableResult
   private func captureSpawnedWindows(
     _ windows: [RibbonProxyRefresh],

@@ -105,6 +105,148 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  private struct RefusedColumn {
+    let window: WindowID
+    let neighbour: WindowID
+    /// The window's width at 30%, before its app refused it.
+    let narrow: Double
+    let gap: Double
+  }
+
+  /// A focused column at the 700 pt its app enforces and Defi learned, with a neighbour on its right.
+  @NavigationActor
+  private func openRefusingWindow(in desktop: SimulatedDesktop, declaredMinimum: Double? = 316) throws -> RefusedColumn {
+    let window = desktop.openWindow(minimumWidth: declaredMinimum)
+    let neighbour = desktop.openWindow()
+    try desktop.run("focus-column left")
+    try desktop.run("set-column-width 30%")
+    let narrow = try #require(desktop.frame(of: window))
+    let gap = try #require(desktop.frame(of: neighbour)).x - narrow.maxX
+    desktop.windows[window]?.enforcedMinimumWidth = 700
+    var refused = try #require(desktop.frame(of: window))
+    refused.width = 700
+    _ = learnTiledWindowWidthConstraint(
+      window, actualFrame: refused, state: &desktop.daemon.state, viewports: desktop.daemon.viewportsByMonitor)
+    desktop.daemon.applyCurrentLayout()
+    desktop.sync()
+    // The column now rests at the refused width, so a narrower one changes nothing.
+    try desktop.run("set-column-width 30%")
+    desktop.daemon.cancelWidthRetry()
+    #expect(desktop.frame(of: window)?.width == 700)
+    return RefusedColumn(window: window, neighbour: neighbour, narrow: narrow.width, gap: gap)
+  }
+
+  @NavigationActor
+  private func expectNarrowed(_ column: RefusedColumn, in desktop: SimulatedDesktop) throws {
+    let frame = try #require(desktop.frame(of: column.window))
+    #expect(frame.width == column.narrow)
+    #expect(desktop.frame(of: column.neighbour)?.x == frame.maxX + column.gap)
+    #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 316)
+  }
+
+  @Test @NavigationActor
+  func `A width command below a refused width narrows a window that now accepts it`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      #expect(reply.wasDeferred && desktop.frame(of: column.window)?.width == 700)
+      desktop.answerWidthRequests()
+      #expect(reply.wait(timeout: .now()) == .success("ok"))
+      try expectNarrowed(column, in: desktop)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A window that still refuses is asked once and nothing in the strip moves`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      let state = desktop.daemon.state, writes = desktop.writes.count
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      desktop.sync()
+      desktop.answerWidthRequests()
+      #expect(reply.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+      #expect(desktop.widthRequests.map(\.windowID) == [column.window])
+      #expect(desktop.writes.count == writes)
+      #expect(desktop.daemon.state.monitors == state.monitors)
+      #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 700)
+    }
+  }
+
+  @Test @NavigationActor
+  func `An app still answering keeps its width until it does, and another command calls the question off`() async throws {
+    for superseded in [false, true] {
+      try await withDesktop { desktop in
+        let column = try openRefusingWindow(in: desktop)
+        desktop.windows[column.window]?.enforcedMinimumWidth = nil
+        let reply = DeferredCommandReply()
+        _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+        // The app has taken the width, but its answer has not arrived: a layout must not undo it.
+        desktop.windows[column.window]?.frame.width = column.narrow
+        desktop.daemon.applyCurrentLayout()
+        #expect(desktop.frame(of: column.window)?.width == column.narrow)
+        if superseded { try desktop.run("focus-column right") }
+        desktop.answerWidthRequests()
+        guard superseded else { return try expectNarrowed(column, in: desktop) }
+        #expect(reply.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+        #expect(desktop.frame(of: column.window)?.width == 700)
+        #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 700)
+      }
+    }
+  }
+
+  @Test @NavigationActor
+  func `A held width key asks the window once`() async throws {
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop)
+      let writes = desktop.writes.count
+      for _ in 0..<20 {
+        _ = desktop.send("set-column-width -10%")
+        desktop.answerWidthRequests()
+      }
+      #expect(desktop.widthRequests.count == 1 && desktop.writes.count == writes)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A resize stopped halfway by a refused width asks once it has landed`() async throws {
+    for cancelled in [false, true] {
+      try await withDesktop { desktop in
+        let column = try openRefusingWindow(in: desktop)
+        desktop.windows[column.window]?.enforcedMinimumWidth = nil
+        try desktop.run("set-column-width 80%")
+        try desktop.run("set-column-width 30%")
+        #expect(desktop.frame(of: column.window)?.width == 700 && desktop.widthRequests.isEmpty)
+        if cancelled { try desktop.run("focus-column right") }
+        #expect(desktop.daemon.runScheduledWidthRetry())
+        desktop.answerWidthRequests()
+        guard cancelled else { return try expectNarrowed(column, in: desktop) }
+        #expect(desktop.widthRequests.isEmpty && desktop.frame(of: column.window)?.width == 700)
+      }
+    }
+  }
+
+  @Test @NavigationActor
+  func `Only a width command below a width the app never declared asks again`() async throws {
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop)
+      for command in ["focus-column right", "focus-column left", "focus-workspace down", "focus-workspace up", "center-column",
+        "set-column-width 80%", "set-column-width 60%"]
+      {
+        try desktop.run(command)
+      }
+      desktop.sync()
+      #expect(desktop.widthRequests.isEmpty && desktop.daemon.scheduledWidthRetry == nil)
+    }
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop, declaredMinimum: 700)
+      #expect(try desktop.run("set-column-width 30%") == ResizeRefusal.windowWidth.rawValue)
+      #expect(desktop.widthRequests.isEmpty)
+    }
+  }
+
   @Test @NavigationActor
   func `Scroll gesture taps once per column it would land on and respects haptics config`() async throws {
     for haptics in [true, false] {

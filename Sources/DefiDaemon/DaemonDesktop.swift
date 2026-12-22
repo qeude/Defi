@@ -204,6 +204,8 @@ extension Daemon {
     let skipped = additionalSkippedWindowIDs.union(outOfScopeWindowIDs)
       .union(state.nativeFullscreenWindowIDs)
       .union(activelyResizedWindowID.map { Set([$0]) } ?? [])
+      // Its app is choosing a width: writing the column's back would undo the answer.
+      .union(activeWidthRetry.map { Set([$0.retry.windowID]) } ?? [])
     // A tab switch, from a command or from Command-Tab: the new tab lands before the old one parks.
     // Only what this layout writes counts: a tab skipped here, as on another monitor, waits for its own.
     let tabs = Set(state.monitors.flatMap(\.workspaces).flatMap { $0.columns.filter(\.isTabbed).flatMap(\.windows) })
