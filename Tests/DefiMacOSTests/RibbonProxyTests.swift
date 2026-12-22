@@ -224,6 +224,26 @@ struct RibbonProxyTests {
       previous: [a: slot, b: side], monitors: [external, laidOut]) == [a: next])
   }
 
+  @Test func `A floating window a command resizes travels from where it is`() {
+    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2), parked = WindowID(rawValue: 3)
+    let viewport = Rect(x: 0, y: 25, width: 1_440, height: 875)
+    let from = Rect(x: 440, y: 42, width: 560, height: 700), to = Rect(x: 360, y: 42, width: 720, height: 700)
+    let column = Rect(x: 0, y: 40, width: 700, height: 800), sliver = Rect(x: 1_439, y: 42, width: 560, height: 700)
+    let observed = [a: from, b: column, parked: sliver]
+    let targets = [a: to, b: column, parked: to]
+    let moved = windowProxyMovedFloats(targets, floating: [a, parked], observed: observed,
+      previousRibbon: [b: column], viewport: viewport)
+    // One coming back from parking is no resize.
+    #expect(moved == [a])
+    let plan = windowProxyMotion(ribbonTargets: [b: column], otherTargets: [a: to], previousLogical: [b: column],
+      observed: observed, movedFloats: moved, viewport: viewport).first { $0.id == a }
+    #expect(plan?.from == from && plan?.to == to)
+    // Its display moves even when its strip holds still or is empty.
+    let monitor = WindowProxyMonitor(viewport: viewport, windowIDs: [a, b])
+    #expect(windowProxyDisplayMoves(monitor, displayCount: 2, ribbonTargets: [:], previousRibbonFrames: [:],
+      opened: [], dropped: nil, movedFloats: moved))
+  }
+
   @Test func enteringWindowTravelsWithTheSharedNavigationMotion() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let plan = windowProxyMotion(

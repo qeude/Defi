@@ -28,6 +28,8 @@ struct SimulatedWindow: Sendable {
   var maximumSize: CGSize?
   var refusesClose: Bool
   var isHidden: Bool = false
+  /// Off for an app that enforces a size its window metadata does not declare.
+  var declaresSizeLimits = true
 
   func clamped(_ requested: Rect) -> Rect {
     var width = requested.width
@@ -44,7 +46,9 @@ struct SimulatedWindow: Sendable {
   }
 
   func asModelWindow(monitorID: MonitorID) -> Window {
-    Window(
+    let minimumSize = declaresSizeLimits ? minimumSize : nil
+    let maximumSize = declaresSizeLimits ? maximumSize : nil
+    return Window(
       id: id,
       appID: appID,
       title: title,
