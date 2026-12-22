@@ -39,7 +39,7 @@ extension Daemon {
       beginMouseGesture()
       guard movableWindowIDs.contains(windowID),
         let frame = platform.windowServerFrame(windowID) ?? state.windows[windowID]?.frame else { return }
-      platform.noteModDragPress()
+      platform.fadeWindowProxies()
       modDrag = ModDrag(windowID: windowID, start: start, frame: frame)
       focusClickedWindow(windowID)
       // The app never sees the press, so macOS does not focus it.

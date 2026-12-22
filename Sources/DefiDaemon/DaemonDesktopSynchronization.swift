@@ -759,7 +759,10 @@ extension Daemon {
       if state.windows[modDrag.windowID] == nil {
         platform.releaseCarriedWindow()
         platform.endWindowProxyPreview()
+        // No drop layout follows, and the picture is of a window that is gone.
+        platform.fadeWindowProxies()
         finishMouseGestureTracking()
+        mouseGesturePreempted = true
       }
     } else if !displayGeometryChanged && mouseResizeGestureActive {
       let physicalMonitorFrames = self.physicalMonitorFrames

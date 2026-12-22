@@ -219,8 +219,8 @@ public final class MacOSPlatform {
     presentPendingWindowProxyPreview()
   }
 
-  /// A press or release the mouse monitor never sees: what it does to the overlay.
-  public func noteModDragPress() { RibbonProxyPresenter.cancelAllFading() }
+  /// What a click does to the overlay, for a press or an ending the mouse monitor never sees.
+  public func fadeWindowProxies() { RibbonProxyPresenter.cancelAllFading() }
   public func releaseCarriedWindow() { RibbonProxyPresenter.endDrag() }
 
   /// Puts the windows of the display showing `viewport` on the overlay, following scroll

@@ -386,12 +386,20 @@ struct WindowBorderTests {
   }
 
   /// macOS confirmed Calculator at its new place; a WindowServer sample 51 µs later still had the old one.
-  @Test func aLateSampleDoesNotUndoAConfirmedPosition() {
+  @Test(arguments: [true, false]) func aLateSampleDoesNotUndoAConfirmedPosition(readBackByTheWrite: Bool) {
     let coordinator = AXFrameCoordinator()
     let windowID = WindowID(rawValue: 1)
     let before = Rect(x: 640, y: 303, width: 230, height: 408), after = Rect(x: 215, y: 126, width: 230, height: 408)
     coordinator.recordObservedBorderFrame(before, windowID: windowID, sampledAt: 0)
-    coordinator.recordCompletedPosition(CGPoint(x: after.x, y: after.y), windowID: windowID)
+    coordinator.recordCompletedPosition(CGPoint(x: after.x, y: after.y), windowID: windowID, positionWasReadBack: readBackByTheWrite)
+    if !readBackByTheWrite {
+      let element = AXUIElementCreateApplication(getpid())
+      let target = BorderGeometryReadTarget(windowID: windowID, processID: getpid(), application: element, element: element,
+        bindingRevision: 0)
+      let readBack = BorderGeometryObservation(ticket: BorderGeometryReadTicket(target: target, generation: 0),
+        sampledAt: ProcessInfo.processInfo.systemUptime, frame: after)
+      #expect(coordinator.lock.withLock { coordinator.acceptBorderObservationLocked(readBack, completingWrite: true) })
+    }
     let now = ProcessInfo.processInfo.systemUptime
     coordinator.recordObservedBorderFrame(before, windowID: windowID, sampledAt: now)
     #expect(coordinator.latestDisplayedBorderFrame(for: windowID) == after)

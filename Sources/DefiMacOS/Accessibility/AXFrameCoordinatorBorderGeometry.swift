@@ -181,6 +181,12 @@ extension AXFrameCoordinator {
     return observedAt < writtenAt && isAway(from: point)
   }
 
+  func notePositionBeforeWriteLocked(_ windowID: WindowID, movedTo point: CGPoint) {
+    guard let frame = borderGeometries[windowID]?.frame,
+      abs(frame.x - point.x) >= 1 || abs(frame.y - point.y) >= 1 else { return }
+    positionsBeforeWrite[windowID] = CGPoint(x: frame.x, y: frame.y)
+  }
+
   func acceptBorderObservationLocked(_ observation: BorderGeometryObservation,
     completingWrite: Bool = false) -> Bool {
     guard observationIsCurrentLocked(observation),
@@ -188,6 +194,7 @@ extension AXFrameCoordinator {
         observation.frame, windowID: observation.windowID, sampledAt: observation.sampledAt)
     else { return false }
     let windowID = observation.windowID
+    if completingWrite { notePositionBeforeWriteLocked(windowID, movedTo: CGPoint(x: observation.frame.x, y: observation.frame.y)) }
     borderGeometries[windowID] = (observation.frame, observation.sampledAt)
     if completingWrite {
       completedPositions[windowID] = CGPoint(x: observation.frame.x, y: observation.frame.y)

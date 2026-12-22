@@ -1751,9 +1751,11 @@ final class RibbonProxyPresenter {
 
   /// The window dropped from this display now belongs to another one: its picture and
   /// landing zone leave at once instead of gliding back to its old slot as a ghost.
-  /// Returns whether this display was holding it.
-  func release(_ id: WindowID) -> Bool {
+  /// Its native frame may still be here when a reflow of its neighbours lands: that landing waits
+  /// for it as for any window leaving view. Returns whether this display was holding it.
+  func release(_ id: WindowID, to target: Rect?) -> Bool {
     guard drag == .dropping(id) else { return false }
+    if let target, let area = layers?.area, windowProxyVisibleOverlap(target, area) <= 2 { unsettledLeaving.insert(id) }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     windowLayers.removeValue(forKey: id)?.removeFromSuperlayer()
     CATransaction.commit()
@@ -1782,6 +1784,7 @@ final class RibbonProxyPresenter {
         try? await Task.sleep(for: .milliseconds(16))
       }
       guard let self, generation == token else { return }
+      unsettledLeaving.remove(id)
       landDrop()
     }
   }
