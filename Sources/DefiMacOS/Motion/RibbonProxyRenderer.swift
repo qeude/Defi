@@ -830,6 +830,7 @@ final class RibbonProxyPresenter {
         let commitDeadline = waitStart + 0.13
         let resizingSet = Set(deferredResizing.map(\.id))
         var painted = Set<WindowID>()
+        var resizedAt: [WindowID: CFTimeInterval] = [:]
         let capture = windowCaptureService.direct
         while CACurrentMediaTime() < commitDeadline, painted.count < deferredResizing.count {
           guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
@@ -842,9 +843,12 @@ final class RibbonProxyPresenter {
             if let capture, let number = CGWindowID(exactly: window.id.rawValue),
               let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
               let images = capture([number]), let image = images.first {
+              let now = CACurrentMediaTime()
+              let resized = resizedAt[window.id] ?? now
+              resizedAt[window.id] = resized
               let ready = ribbonProxyResizeCommitReady(image,
                 from: CGSize(width: window.from.width, height: window.from.height),
-                to: CGSize(width: window.to.width, height: window.to.height), scale: scale)
+                to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - resized)
               if ready {
                 let result = windowCaptureService.capture(number: number, id: window.id,
                   processID: window.processID, fallbackFrame: frame)
@@ -2039,9 +2043,12 @@ func ribbonProxyEdgeFill(_ picture: WindowPicture, covering size: CGSize) -> CGC
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
 /// when a window grows, AppKit resizes its backing store ~30 ms before Chromium/Electron
 /// paints the newly exposed strip, leaving that strip a flat solid colour.
-func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double) -> Bool {
+/// Flat for twice that long is content: an empty margin must not hold the motion, then be recaptured during it.
+func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double,
+  resizedFor: CFTimeInterval = 0) -> Bool {
   let width = Double(image.width) / scale, height = Double(image.height) / scale
   guard abs(width - from.width) >= 2 || abs(height - from.height) >= 2 else { return false }
+  if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool {
     let clamped = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
     guard clamped.width >= 4, clamped.height >= 4, let cropped = image.cropping(to: clamped) else { return true }
