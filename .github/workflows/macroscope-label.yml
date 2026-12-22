@@ -28,4 +28,4 @@ jobs:
       - if: github.event_name == 'schedule'
         run: |
           gh pr list --limit 100 --search 'draft:false -label:macroscope-review' --json number,isCrossRepository \
-            --jq '.[] | select(.isCrossRepository) | .number' | xargs -r gh pr edit --add-label macroscope-review
+            --jq '.[] | select(.isCrossRepository) | .number' | xargs -r -n 1 gh pr edit --add-label macroscope-review
