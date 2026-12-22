@@ -54,8 +54,8 @@ jobs:
         run: |
           git ls-files -sz | perl -0ne 'chomp; /^\d+ (\w{7})\w* \d\t(.*)/s and utime((1e9 + hex $1) x 2, $2)'
 
-      # Pull requests start from main's build. Main always builds from nothing, so a fault in an
-      # incremental build cannot outlive the merge.
+      # Pull requests start from main's build, and unit_tests.sh skips a test bundle whose binary and inputs
+      # passed there. Main builds from nothing and runs every test, so a miss cannot outlive the merge.
       - name: Restore main's build
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@v6
@@ -63,6 +63,7 @@ jobs:
           path: |
             .build
             script/tools/.build
+            dist/verification/passed
           key: ${{ steps.toolchain.outputs.key }}-${{ github.event.pull_request.base.sha }}
           restore-keys: ${{ steps.toolchain.outputs.key }}-
 
@@ -77,7 +78,7 @@ jobs:
         # macOS picks window chrome from LC_BUILD_VERSION; the daemon must record the SDK it linked.
         run: |
           expected="$(xcrun --sdk macosx --show-sdk-version)"
-          recorded="$(xcrun vtool -show-build "$(swift build --show-bin-path)/defi-daemon" \
+          recorded="$(xcrun vtool -show-build .build/debug/defi-daemon \
             | awk '$1 == "sdk" { print $2 }')"
           [[ "$recorded" == "$expected" ]] || {
             echo "::error::defi-daemon records SDK $recorded, expected $expected"
@@ -116,4 +117,5 @@ jobs:
           path: |
             .build
             script/tools/.build
+            dist/verification/passed
           key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
