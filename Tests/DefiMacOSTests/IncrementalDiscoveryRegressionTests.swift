@@ -200,6 +200,49 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(reads.state.withLock { $0.relationshipCalls } == 0)
   }
 
+  @MainActor @Test(arguments: [false, true])
+  func minimizedAndHiddenApplicationWindowsAreReportedUntilTheyReturnOrClose(hidesApplication: Bool) {
+    let (platform, reads, window, _) = fixture()
+    let engine = platform.snapshotEngine
+    defer { withExtendedLifetime(platform) {} }
+    var away = false
+    let minimizes = Mutex(false)
+    let records = Mutex([CGWindowRecord.test(id: 4101, processID: 41, title: window.title, frame: window.frame)])
+    var access = reads.access()
+    access.windowAttributes = { _, _ in
+      AXWindowAttributes(minimized: minimizes.withLock { $0 }, frame: window.frame, title: window.title,
+        role: kAXWindowRole, subrole: kAXStandardWindowSubrole)
+    }
+    access.snapshotCGWindows = { records.withLock { $0 } }
+    access.nativeFocus = { _ in nil }
+    engine.discoveryMeasurementAccess = access
+    engine.readApplicationFacts = { _, _ in
+      RunningApplicationFacts(terminated: false, regular: true, hidden: hidesApplication && away,
+        bundleIdentifier: "measurement", localizedName: "Measurement")
+    }
+    func snapshot(away isAway: Bool) -> DesktopSnapshot {
+      away = isAway
+      minimizes.withLock { $0 = isAway && !hidesApplication }
+      engine.recordObservation(.applicationVisibility, processID: 41)
+      return engine.snapshot(config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
+        forceFullWindowRefresh: false, forceWindowListRefresh: true, forceApplicationInventoryRefresh: false)
+    }
+
+    #expect(snapshot(away: false).hiddenWindowIDs.isEmpty)
+    for _ in 1...2 {
+      let hidden = snapshot(away: true)
+      #expect(hidden.windows.isEmpty && hidden.hiddenWindowIDs == [window.id])
+    }
+    let returned = snapshot(away: false)
+    #expect(returned.windows.map(\.id) == [window.id] && returned.hiddenWindowIDs.isEmpty)
+
+    #expect(snapshot(away: true).hiddenWindowIDs == [window.id])
+    records.withLock { $0 = [] }
+    #expect(snapshot(away: true).hiddenWindowIDs.isEmpty, "WindowServer no longer lists it: it closed")
+    onNavigationActor { platform.restoreHiddenWindows([window.id]) }
+    #expect(snapshot(away: true).hiddenWindowIDs.isEmpty, "It closed while Defi was stopped")
+  }
+
   @MainActor @Test func inventoryRefreshReadsCachedProcessOnce() {
     let processID: pid_t = 61_003
     let platform = makeTestPlatform()

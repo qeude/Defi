@@ -18,6 +18,21 @@ default and monitor affinity. Built-in defaults declare none. Removing a
 configured name converts an occupied workspace to ordinary and drops it only
 when empty. Renaming at runtime is not supported.
 
+## Hidden windows
+
+A minimized window, or a window of a hidden app, leaves its column, so the strip
+has no gap and navigation never brings the app back. `RuntimeState.hiddenWindows`
+keeps its place until it closes, and reconciliation puts it back without moving
+the view. Only the focus macOS gives a returning window moves the view, so
+several windows of one app can go home at once. The place names its neighbours
+instead of an index, because columns, stacks, and workspaces change while the
+window is away, and windows return in any order.
+
+Absence from discovery does not tell hidden from closed: WindowServer can keep
+the surface of a closed window. A window is hidden only once Accessibility reports it
+minimized or its app hidden, and `DesktopSnapshot.hiddenWindowIDs` then lists it
+until it shows or closes.
+
 ## Monitors
 
 Each workspace has a monitor affinity distinct from its current owner. Display

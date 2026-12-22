@@ -180,6 +180,7 @@ public func reconcileWindows(
   nativeFullscreenWindowIDs: Set<WindowID> = [],
   explicitlyRemovedWindowIDs: Set<WindowID> = [],
   pendingWindowIDs: Set<WindowID> = [],
+  hiddenWindowIDs: Set<WindowID> = [],
   viewports: [MonitorID: Rect] = [:],
   nativeFocusedWindowID: WindowID? = nil,
   frontmostProcessID: pid_t? = nil,
@@ -206,21 +207,34 @@ public func reconcileWindows(
   )
   // WindowServer still shows these and discovery is retrying their app: they are not closed.
   let unreadWindowIDs = pendingWindowIDs.subtracting(explicitlyRemovedWindowIDs)
+  let hiddenWindowIDs = hiddenWindowIDs.subtracting(explicitlyRemovedWindowIDs)
+  for closed in state.hiddenWindows.map(\.window.id)
+  where !hiddenWindowIDs.contains(closed) && !discoveredIDs.contains(closed) {
+    state.hiddenWindows.removeAll { $0.window.id == closed }
+    state.suspendedTiledPlacements[closed] = nil
+    state.lastFloatingFrames[closed] = nil
+  }
   let fullscreenSpaceHidesOtherWindows =
     !fullscreenWindowIDs.isEmpty || !state.nativeFullscreenWindowIDs.isEmpty
-  for existingID in Array(state.windows.keys)
+  // Sorted, so the places recorded for windows hidden together do not depend on hashing.
+  for existingID in state.windows.keys.sorted(by: { $0.rawValue < $1.rawValue })
   where !discoveredIDs.contains(existingID)
     && !unreadWindowIDs.contains(existingID)
     && (!fullscreenSpaceHidesOtherWindows || explicitlyRemovedWindowIDs.contains(existingID))
   {
+    let hides = hiddenWindowIDs.contains(existingID)
+    if hides { state.rememberHiddenWindow(existingID, viewports: viewports) }
     removeClosedWindow(existingID, viewports: viewports, state: &state)
     state.windows[existingID] = nil
     state.nativeFullscreenFloatingWindowIDs.remove(existingID)
     state.nativeFullscreenTiledPlacements[existingID] = nil
     state.pendingNativeFullscreenWidthResetWindowIDs.remove(existingID)
-    state.suspendedTiledPlacements[existingID] = nil
-    state.lastFloatingFrames[existingID] = nil
+    if !hides {
+      state.suspendedTiledPlacements[existingID] = nil
+      state.lastFloatingFrames[existingID] = nil
+    }
   }
+  state.restoreHiddenWindows(from: discovered, viewports: viewports)
   // Native fullscreen saves a placement that a late rule would not update, so it ends the candidate.
   state.lateTitleRuleCandidates = state.lateTitleRuleCandidates.filter {
     state.windows[$0.key] != nil && now <= $0.value.expiresAt && !fullscreenWindowIDs.contains($0.key)
@@ -521,6 +535,9 @@ private func applyWindowIDReplacements(
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
     if let frame = state.lastFloatingFrames.removeValue(forKey: previousID) {
       state.lastFloatingFrames[replacementID] = frame
+    }
+    for index in state.hiddenWindows.indices {
+      state.hiddenWindows[index].replaceWindowID(previousID, with: replacementID)
     }
     for windowID in state.windows.keys where state.windows[windowID]?.transientOwnerID == previousID {
       state.windows[windowID]?.transientOwnerID = replacementID

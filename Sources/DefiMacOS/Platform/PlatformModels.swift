@@ -85,6 +85,8 @@ public struct DesktopSnapshot: Sendable {
   public let targetMismatches: [FrameMismatch]
   /// Windows WindowServer shows whose app discovery is still retrying.
   public let pendingWindowIDs: Set<WindowID>
+  /// Known windows the user minimized or whose app is hidden: absent from `windows`, but not closed.
+  public let hiddenWindowIDs: Set<WindowID>
   public let frontmostProcessID: pid_t?
 
   public init(
@@ -113,6 +115,7 @@ public struct DesktopSnapshot: Sendable {
     freshFrameObservationIDs: Set<WindowID>? = nil,
     targetMismatches: [FrameMismatch] = [],
     pendingWindowIDs: Set<WindowID> = [],
+    hiddenWindowIDs: Set<WindowID> = [],
     frontmostProcessID: pid_t? = nil
   ) {
     self.monitors = monitors
@@ -142,6 +145,7 @@ public struct DesktopSnapshot: Sendable {
       freshFrameObservationIDs ?? Set(windows.map(\.id))
     self.targetMismatches = targetMismatches
     self.pendingWindowIDs = pendingWindowIDs
+    self.hiddenWindowIDs = hiddenWindowIDs
     self.frontmostProcessID = frontmostProcessID
   }
 }

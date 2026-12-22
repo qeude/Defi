@@ -253,6 +253,8 @@ Numbers count the workspaces of the display you are on, named ones first. Here,
 - New windows open on the active workspace, unless a rule says otherwise.
 - A dialog stays with the window that opened it. Other floating windows open on
   the display you are on.
+- A window you minimize, or hide with its app, returns to its workspace, place,
+  and width.
 - Workspaces, focus, widths, and scroll positions survive a restart of Defi, until
   you log out.
 - A name cannot contain a space, or start with `__defi_dynamic_`.

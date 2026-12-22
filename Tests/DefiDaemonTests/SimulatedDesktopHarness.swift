@@ -90,6 +90,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var monitors: [MonitorSnapshot]
   var windows: [WindowID: SimulatedWindow] = [:]
   var windowOrder: [WindowID] = []
+  /// Minimized windows and those of hidden apps: alive, but left out of discovery.
+  var hiddenWindowIDs: Set<WindowID> = []
   var focusedWindowID: WindowID?
 
   var writes: [SimulatedFrameWrite] = []
@@ -326,6 +328,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   @discardableResult
   func openWindow(
     appID: String? = nil,
+    processID: pid_t? = nil,
     title: String? = nil,
     frame: Rect? = nil,
     minimumHeight: Double? = nil,
@@ -338,8 +341,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   ) -> WindowID {
     let id = WindowID(rawValue: nextWindowRawID)
     nextWindowRawID &+= 1
-    let pid = nextProcessID
-    nextProcessID += 1
+    let pid = processID ?? nextProcessID
+    if processID == nil { nextProcessID += 1 }
     let targetMonitor = monitors.first { $0.id == (monitorID ?? daemon.activeMonitorID) } ?? monitors[0]
     let minSize: CGSize? = (minimumWidth != nil || minimumHeight != nil)
       ? CGSize(width: minimumWidth ?? 0, height: minimumHeight ?? 0) : nil
@@ -377,6 +380,22 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     sync(nativeFocusChanged: true)
   }
 
+  /// Command-M on a window, or Command-H on the app owning it.
+  func hide(_ ids: WindowID...) {
+    hiddenWindowIDs.formUnion(ids)
+    if let focusedWindowID, ids.contains(focusedWindowID) {
+      self.focusedWindowID = windowOrder.last { !hiddenWindowIDs.contains($0) }
+    }
+    sync(nativeFocusChanged: true)
+  }
+
+  /// Brings hidden windows back from the Dock; macOS focuses `focus`.
+  func unhide(_ ids: WindowID..., focus: WindowID) {
+    hiddenWindowIDs.subtract(ids)
+    focusedWindowID = focus
+    sync(nativeFocusChanged: true)
+  }
+
   @discardableResult
   func send(_ command: String, monitorIndex: Int? = nil) -> CommandResponse {
     clock += 0.05
@@ -401,7 +420,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   ) {
     clock += 0.01
     let modelWindows = windowOrder.compactMap { id -> Window? in
-      guard let sim = windows[id] else { return nil }
+      guard let sim = windows[id], !hiddenWindowIDs.contains(id) else { return nil }
       let ownerMonitor = daemon.state.monitorID(containing: id)
         ?? monitorContaining(sim.frame)
         ?? monitors[0].id
@@ -417,7 +436,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         leftMouseButtonDown: leftMouseButtonDown,
         mouseResizeGestureObserved: mouseResizeGestureObserved,
         mouseFocusIntentWindowID: mouseFocusIntentWindowID,
-        keyboardFocusIntentTimestamp: nativeFocusChanged ? clock : nil
+        keyboardFocusIntentTimestamp: nativeFocusChanged ? clock : nil,
+        hiddenWindowIDs: hiddenWindowIDs.intersection(windows.keys)
       ),
       nativeFocusWasPending: nativeFocusChanged
     )

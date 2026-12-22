@@ -293,6 +293,7 @@ final class Daemon {
     windowsClosedWhileStopped = platform.closedWindowIDs(among: Set(state.windows.keys))
     platform.restoreNativeFullscreenWindows(Dictionary(uniqueKeysWithValues:
       state.nativeFullscreenWindowIDs.subtracting(windowsClosedWhileStopped).compactMap { id in state.windows[id]?.processID.map { (id, $0) } }))
+    platform.restoreHiddenWindows(Set(state.hiddenWindows.map(\.window.id)))
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }

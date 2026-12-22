@@ -36,6 +36,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var floatingWindowFrames: [WindowID: Rect]?
   // A new key: stores written before the scratchpad decode and start without one.
   public var scratchpadWindowIDs: [WindowID]?
+  // A new key: stores written before hidden windows kept their place start with none.
+  public var hiddenWindows: [HiddenWindow]?
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
 
@@ -58,6 +60,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     case latestWindowID
     case floatingWindowFrames
     case scratchpadWindowIDs
+    case hiddenWindows
     case keyedNativeFullscreenWindowID
   }
 
@@ -96,6 +99,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
       [WindowID: Rect].self, forKey: .floatingWindowFrames)
     scratchpadWindowIDs = try values.decodeIfPresent(
       [WindowID].self, forKey: .scratchpadWindowIDs)
+    hiddenWindows = try values.decodeIfPresent(
+      [HiddenWindow].self, forKey: .hiddenWindows)
     keyedNativeFullscreenWindowID = try values.decodeIfPresent(
       WindowID.self, forKey: .keyedNativeFullscreenWindowID)
   }
@@ -119,6 +124,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     recentWindowIDs = state.recentWindowIDs
     latestWindowID = state.latestWindowID
     scratchpadWindowIDs = state.scratchpadWindowIDs
+    hiddenWindows = state.hiddenWindows
   }
 }
 
@@ -170,6 +176,8 @@ public struct RuntimeState: Equatable, Sendable {
   public var latestWindowID: WindowID?
   /// The scratchpad's windows, shown as floating windows or parked in `Workspace.scratchpadWindows`.
   public var scratchpadWindowIDs: [WindowID] = []
+  /// Minimized windows and those of hidden apps, oldest first, with the place each returns to.
+  public var hiddenWindows: [HiddenWindow] = []
 
   public init(config: Config) {
     self.monitors = []
@@ -223,6 +231,7 @@ public struct RuntimeState: Equatable, Sendable {
     recentWindowIDs = topology.recentWindowIDs ?? []
     latestWindowID = topology.latestWindowID
     scratchpadWindowIDs = topology.scratchpadWindowIDs ?? []
+    hiddenWindows = topology.hiddenWindows ?? []
     clearChangedWorkspaceAffinities(
       previousIDs: topology.workspaceMonitorIDs ?? workspaceMonitorIDs,
       nextIDs: workspaceMonitorIDs,

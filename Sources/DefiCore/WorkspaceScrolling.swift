@@ -233,6 +233,12 @@ func columnWidthsInViewports(
   return columns.indices.map { pinned.contains($0) ? 0 : widths.next()! / stripWidth }
 }
 
+/// The scroll offset one column takes, as `removeWindow` measures the one it removes.
+public func columnViewportWidth(at index: Int, in columns: [Column], settings: LayoutSettings) -> Double {
+  columnWidthsInViewports(
+    columns, viewport: Rect(x: 0, y: 0, width: 1_000, height: 1), windowsByID: [:], settings: settings)[index]
+}
+
 public func repairWorkspaceScroll(
   _ workspace: inout Workspace,
   settings: LayoutSettings

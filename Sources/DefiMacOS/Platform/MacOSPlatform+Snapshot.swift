@@ -311,7 +311,7 @@ extension SnapshotEngine {
       } else if usesOnScreenOnlyCGWindows {
         copied = copyOnScreenAndKnownCGWindows(
           knownWindowIDs: incrementalCGWindowKnownIDs(
-            managedWindowIDs: Set(elements.keys),
+            managedWindowIDs: Set(elements.keys).union(self.hiddenWindowIDs),
             fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
               .union(self.companionFullscreenHostByCompanionID.keys),
             hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
@@ -374,6 +374,7 @@ extension SnapshotEngine {
       )
       : (attributes: [:], owners: [:], applications: [:])
     let previousElements = elements
+    let previousProcessIDs = processIDs
     let discovery = discoverSnapshotWindows(
       monitors: monitors,
       config: config,
@@ -431,6 +432,7 @@ extension SnapshotEngine {
     let discoveredWindowIDs = Set(windows.map(\.id))
     let windowServerClosedWindowIDs = missingWindowIDs(
       Set(previousElements.keys)
+        .union(self.hiddenWindowIDs)
         .union(self.nativeFullscreenProcessIDsByWindowID.keys)
         .subtracting(discoveredWindowIDs)
         .subtracting(discovery.windowIDReplacements.keys),
@@ -654,6 +656,13 @@ extension SnapshotEngine {
     let removedWindowIDs = Set(previousElements.keys)
       .subtracting(nextWindowIDs)
       .subtracting(windowIDReplacements.keys)
+    // WindowServer keeps the surface of some closed windows, so only a minimized window or a
+    // hidden app counts, not mere absence.
+    self.hiddenWindowIDs.formUnion(removedWindowIDs.filter { id in
+      discovery.minimizedWindowIDs.contains(id)
+        || previousProcessIDs[id].flatMap { discovery.ignoredProcessReasonsByProcess[$0] } == applicationHiddenReason
+    })
+    self.hiddenWindowIDs.subtract(nextWindowIDs.union(confirmedRemovedWindowIDs))
     if windowIDReplacements.isEmpty == false {
       let replacements = windowIDReplacements.sorted {
         $0.key.rawValue < $1.key.rawValue
@@ -1130,6 +1139,7 @@ extension SnapshotEngine {
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
       targetMismatches: targetMismatches,
       pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs,
+      hiddenWindowIDs: self.hiddenWindowIDs,
       frontmostProcessID: frontmostProcessID
     )
   }

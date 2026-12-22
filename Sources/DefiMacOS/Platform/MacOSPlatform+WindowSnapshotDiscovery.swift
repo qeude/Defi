@@ -355,7 +355,7 @@ extension SnapshotEngine {
         nextApplications[processID] = appElement
         nextApplicationIDs[processID] = appID
         if facts?.hidden == true {
-          ignoredProcessReasonsByProcess[processID] = "application-hidden"
+          ignoredProcessReasonsByProcess[processID] = applicationHiddenReason
           refreshedProcessIDs.insert(processID)
           applicationWindows[processID] = []
           self.unmatchedWindowElementsByProcess[processID] = nil
