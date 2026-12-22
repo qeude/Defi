@@ -667,6 +667,8 @@ struct RibbonProxyTests {
     let shrunk = makeImage(width: 120, height: 200, paintRightStrip: false)
     #expect(!ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(paintedWiden, from: from, to: wider, scale: 1))
+    #expect(ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1, resizedFor: 0.06))
+    #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
   }
