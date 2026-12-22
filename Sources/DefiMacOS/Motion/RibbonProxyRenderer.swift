@@ -504,7 +504,8 @@ final class RibbonProxyPresenter {
         ribbonProxySpringSizeVelocity(
           from: $0.from.size, to: $0.to.size, elapsed: now - $0.start, velocity: $0.sizeVelocity, spring: previousSpring)
       } ?? .zero
-      return (window.id, (local(window.from, area), current, velocity, sizeVelocity, window.pinned || window.floats))
+      return (window.id, (local(window.from, area), current, velocity, sizeVelocity,
+        window.pinned || window.floats || Self.floatingWindowIDs.contains(window.id)))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
     // The active column travels above the windows it crosses, as in Niri.
