@@ -182,6 +182,7 @@ extension Daemon {
       hotKeys = nil
       pendingHotKeyCommands.removeAll(keepingCapacity: true)
       installHotKeys()
+      hotKeys?.overviewModeSetter(overviewState.isOpen)
     }
     if previousConfig.menuBar != nextConfig.menuBar {
       updateMenuBarAvailability()
@@ -251,8 +252,7 @@ extension Daemon {
   }
 
   func installHotKeys(retryDelays: ArraySlice<Duration> = [.seconds(1), .seconds(3), .seconds(10)]) {
-    cancelHotKeyRetry?()
-    cancelHotKeyRetry = nil
+    hotKeyRetryTask?.cancel()
     guard windowManagementStarted, !shouldShutdown else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
@@ -333,9 +333,6 @@ extension Daemon {
       }
       try startHotKeys(manager)
       hotKeys = manager
-      manager.overviewModeSetter(overviewState.isOpen)
-      manager.setCheatsheetVisible(cheatsheetState.isVisible)
-      manager.setRecentWindowsOpen(recentWindows.isOpen)
       // Registration finishes asynchronously and reports through registrationHandler; saying
       // "unavailable" before then flashes a false alarm on every reload.
       let keyboardMessage = manager.bindingError.map {
@@ -369,8 +366,9 @@ extension Daemon {
         DefiSettingsRuntimeStatus.shared.updateKeyboardStatus(keyboardMessage)
       }
       guard desktopSessionActive, let delay = retryDelays.first else { return }
-      cancelHotKeyRetry = scheduleHotKeyRetry(delay) { [weak self] in
-        guard let self else { return }
+      hotKeyRetryTask = Task { [weak self, hotKeyRetrySleep] in
+        await hotKeyRetrySleep(delay)
+        guard !Task.isCancelled, let self else { return }
         installHotKeys(retryDelays: retryDelays.dropFirst())
         guard hotKeys != nil else { return }
         // Display reconciliation waits for the tap.

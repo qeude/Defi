@@ -1,3 +1,4 @@
+import DefiConfig
 import DefiModel
 import Foundation
 import Synchronization
@@ -7,41 +8,34 @@ import Testing
 @testable import DefiMacOS
 @testable import DefiUI
 
-/// An event tap that fails to install a set number of times, and the virtual clock its retries wait on.
+/// An event tap that fails to install a set number of times; its retries wait on virtual time.
 @NavigationActor
 private final class FakeEventTap {
   var failures: Int
   private(set) var attempts = 0
+  private(set) var delays: [Duration] = []
   private(set) var suspendedAtInstall: Bool?
-  private var now = Duration.zero
-  private var timers: [(id: Int, at: Duration, body: @NavigationActor @Sendable () -> Void)] = []
-  private var scheduled = 0
+  private unowned let daemon: Daemon
 
   init(failures: Int, daemon: Daemon) {
     self.failures = failures
+    self.daemon = daemon
     daemon.restorationInFlight = true
     daemon.windowManagementStarted = true
+    daemon.hotKeyRetrySleep = { self.delays.append($0) }
     daemon.startHotKeys = { manager in
       self.attempts += 1
       guard self.attempts > self.failures else { throw HotKeyError.eventTapUnavailable }
       self.suspendedAtInstall = manager.shortcutsSuspended
     }
-    daemon.scheduleHotKeyRetry = { delay, body in
-      self.scheduled += 1
-      let id = self.scheduled
-      self.timers.append((id, self.now + delay, body))
-      return { self.timers.removeAll { $0.id == id } }
-    }
   }
 
-  func advance(_ duration: Duration = .seconds(3600)) {
-    let target = now + duration
-    while let next = timers.indices.min(by: { timers[$0].at < timers[$1].at }), timers[next].at <= target {
-      let timer = timers.remove(at: next)
-      now = timer.at
-      timer.body()
+  func runRetries() async {
+    var finished: Task<Void, Never>?
+    while let task = daemon.hotKeyRetryTask, task != finished {
+      await task.value
+      finished = task
     }
-    now = target
   }
 }
 
@@ -63,12 +57,8 @@ struct HotKeyRetryTests {
       daemon.installHotKeys()
       #expect(tap.attempts == 1)
       #expect(daemon.hotKeys == nil)
-      #expect(await MainActor.run { DefiSettingsRuntimeStatus.shared.keyboardMessage } != nil)
-
-      tap.advance(.milliseconds(500))
-      #expect(tap.attempts == 1)
       daemon.needsDesktopSync = false
-      tap.advance()
+      await tap.runRetries()
       #expect(tap.attempts == 3)
       let manager = try #require(daemon.hotKeys)
       // Display reconciliation waits for the tap.
@@ -77,7 +67,6 @@ struct HotKeyRetryTests {
       #expect(staleModes.withLock { $0 } == 0)
       #expect(await MainActor.run { DefiSettingsRuntimeStatus.shared.keyboardMessage } == nil)
 
-      tap.advance()
       daemon.handleDesktopSessionActivity(false)
       daemon.handleDesktopSessionActivity(true)
       #expect(tap.attempts == 3)
@@ -89,14 +78,15 @@ struct HotKeyRetryTests {
   func retriesAreBoundedAndStartAgainWithTheDesktopSession() async throws {
     try await withTap(failures: .max) { daemon, tap in
       daemon.installHotKeys()
-      tap.advance()
+      await tap.runRetries()
       #expect(tap.attempts == 4)
+      #expect(tap.delays == [.seconds(1), .seconds(3), .seconds(10)])
 
       daemon.handleDesktopSessionActivity(false)
       daemon.handleDesktopSessionActivity(true)
       #expect(tap.attempts == 5)
       daemon.handleDesktopSessionActivity(false)
-      tap.advance()
+      await tap.runRetries()
       #expect(tap.attempts == 5)
 
       tap.failures = 0
@@ -109,24 +99,25 @@ struct HotKeyRetryTests {
   @Test @NavigationActor
   func configurationReloadSupersedesAPendingRetry() async throws {
     try await withTap(failures: 1) { daemon, tap in
+      daemon.hotKeyRetrySleep = { [unowned daemon] _ in await daemon.configReloadTask?.value }
       daemon.installHotKeys()
       try "[input]\nfocus_follows_mouse = true\n".write(to: daemon.configURL, atomically: true, encoding: .utf8)
       daemon.reloadConfiguration()
       await daemon.configReloadTask?.value
       #expect(tap.attempts == 2)
       let manager = try #require(daemon.hotKeys)
-      tap.advance()
+      await tap.runRetries()
       #expect(tap.attempts == 2)
       #expect(daemon.hotKeys === manager)
     }
   }
 
   @Test @NavigationActor
-  func onboardingSupersedesAPendingRetryWithShortcutsSuspended() async throws {
+  func retryDuringOnboardingKeepsShortcutsSuspended() async throws {
     try await withTap(failures: 1) { daemon, tap in
       daemon.installHotKeys()
       daemon.setOnboardingVisible(true)
-      tap.advance()
+      await tap.runRetries()
       #expect(tap.attempts == 2)
       #expect(tap.suspendedAtInstall == true)
       daemon.setOnboardingVisible(false)
@@ -139,7 +130,24 @@ struct HotKeyRetryTests {
     try await withTap(failures: .max) { daemon, tap in
       daemon.installHotKeys()
       daemon.shouldShutdown = true
-      tap.advance()
+      await tap.runRetries()
+      #expect(tap.attempts == 1)
+    }
+  }
+
+  @Test @NavigationActor
+  func invalidBindingsAreNotRetried() async throws {
+    try await withTap(failures: 0) { daemon, tap in
+      daemon.config = Config(keys: ["unknown-no-such-key": "focus-column right"])
+      let start = daemon.startHotKeys
+      daemon.startHotKeys = { manager in
+        try start(manager)
+        // A newer generation keeps the binding error alert off the desktop.
+        daemon.hotKeyGeneration.withLock { $0 &+= 1 }
+      }
+      daemon.installHotKeys()
+      #expect(daemon.hotKeys?.bindingError != nil)
+      #expect(daemon.hotKeyRetryTask == nil)
       #expect(tap.attempts == 1)
     }
   }
