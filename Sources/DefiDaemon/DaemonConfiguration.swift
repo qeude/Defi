@@ -182,7 +182,6 @@ extension Daemon {
       hotKeys = nil
       pendingHotKeyCommands.removeAll(keepingCapacity: true)
       installHotKeys()
-      hotKeys?.overviewModeSetter(overviewState.isOpen)
     }
     if previousConfig.menuBar != nextConfig.menuBar {
       updateMenuBarAvailability()
@@ -251,8 +250,10 @@ extension Daemon {
       || previous.overview.pinchZoom != next.overview.pinchZoom
   }
 
-  func installHotKeys() {
-    guard windowManagementStarted else { return }
+  func installHotKeys(retryDelays: ArraySlice<Duration> = [.seconds(1), .seconds(3), .seconds(10)]) {
+    cancelHotKeyRetry?()
+    cancelHotKeyRetry = nil
+    guard windowManagementStarted, !shouldShutdown else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
     let generation = hotKeyGeneration.withLock { value in
@@ -330,8 +331,11 @@ extension Daemon {
       if onboardingVisible {
         manager.setShortcutsSuspended(true)
       }
-      try manager.start()
+      try startHotKeys(manager)
       hotKeys = manager
+      manager.overviewModeSetter(overviewState.isOpen)
+      manager.setCheatsheetVisible(cheatsheetState.isVisible)
+      manager.setRecentWindowsOpen(recentWindows.isOpen)
       // Registration finishes asynchronously and reports through registrationHandler; saying
       // "unavailable" before then flashes a false alarm on every reload.
       let keyboardMessage = manager.bindingError.map {
@@ -363,6 +367,15 @@ extension Daemon {
       Task { @MainActor [weak self] in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
         DefiSettingsRuntimeStatus.shared.updateKeyboardStatus(keyboardMessage)
+      }
+      guard desktopSessionActive, let delay = retryDelays.first else { return }
+      cancelHotKeyRetry = scheduleHotKeyRetry(delay) { [weak self] in
+        guard let self else { return }
+        installHotKeys(retryDelays: retryDelays.dropFirst())
+        guard hotKeys != nil else { return }
+        // Display reconciliation waits for the tap.
+        needsDesktopSync = true
+        scheduleTick()
       }
     }
   }

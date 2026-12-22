@@ -62,7 +62,7 @@ public final class HotKeyManager {
   private var context: InputMonitor?
   private var thread: Thread?
   private var registration: HotKeyRegistration?
-  private var shortcutsSuspended = false
+  private(set) var shortcutsSuspended = false
   private let registrationHandler: @NavigationActor @Sendable (Bool, HotKeyError?, [String]) -> Void
 
   private let resolveBindings: (@MainActor () -> HotKeyResolution?)?

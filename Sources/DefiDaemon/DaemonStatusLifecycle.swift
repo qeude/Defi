@@ -453,6 +453,7 @@ extension Daemon {
     handleCheatsheetInput(.dismiss)
     closeRecentWindows()
     configReloadTask?.cancel()
+    cancelHotKeyRetry?()
     configWatcher?.stop()
     timer?.cancel()
     ipcSource?.cancel()

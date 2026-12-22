@@ -124,6 +124,18 @@ final class Daemon {
   var pointerResumeTask: Task<Void, Never>?
   @MainActor var overviewInputMode: @Sendable (Bool) -> Void = { _ in }
   var hotKeys: HotKeyManager?
+  var startHotKeys: @NavigationActor (HotKeyManager) throws -> Void = { try $0.start() }
+  /// Runs the body after the delay unless the returned closure cancels it.
+  var scheduleHotKeyRetry: @NavigationActor (
+    Duration, @escaping @NavigationActor @Sendable () -> Void
+  ) -> @NavigationActor () -> Void = { delay, body in
+    let task = Task {
+      try? await Task.sleep(for: delay)
+      if !Task.isCancelled { body() }
+    }
+    return { task.cancel() }
+  }
+  var cancelHotKeyRetry: (@NavigationActor () -> Void)?
   var overviewState = OverviewPresentationState()
   @MainActor var overviewController: OverviewController?
   var cheatsheetState = CheatsheetState()
@@ -381,6 +393,7 @@ final class Daemon {
       handleCheatsheetInput(.dismiss)
     }
     hotKeys?.setShortcutsSuspended(visible)
+    if cancelHotKeyRetry != nil { installHotKeys() }
   }
 
   private func startWindowManagement() {
@@ -459,6 +472,8 @@ final class Daemon {
     if !active { handleCheatsheetInput(.dismiss); closeRecentWindows(); cancelScrollPan() }
     desktopSessionGeneration &+= 1
     guard active else {
+      cancelHotKeyRetry?()
+      cancelHotKeyRetry = nil
       cancelPendingCommandFrameRead()
       pointerHitTestTask?.cancel()
       pointerHitTestTask = nil
@@ -490,6 +505,7 @@ final class Daemon {
     // Wake may arrive before AX services are ready. Do not reuse references
     // obtained while the desktop was unavailable.
     platform.invalidateStateForDesktopSessionChange()
+    if hotKeys == nil { installHotKeys() }
     replaceTimer(frequencyHz: 2)
     needsDesktopSync = true
     synchronizeDesktop(
