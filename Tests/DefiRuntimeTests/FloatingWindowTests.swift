@@ -161,6 +161,10 @@ struct FloatingWindowTests {
     // Dragged across by hand: the first move brings it back whole.
     let across = Rect(x: 800, y: 100, width: 400, height: 300)
     #expect(try moved(.moveWindow(.down), from: across, beside: right)?.x == 600)
+    // One wider than its display clears the neighbor too, leaves by the free side, and does not come back.
+    let wide = Rect(x: 0, y: 100, width: 1_200, height: 300)
+    #expect(try moved(.moveColumn(.left), from: wide, beside: right)?.x == -1_125)
+    #expect(try moved(.moveColumn(.right), from: Rect(x: -200, y: 100, width: 1_200, height: 300), beside: right)?.x == -200)
   }
 
   @Test

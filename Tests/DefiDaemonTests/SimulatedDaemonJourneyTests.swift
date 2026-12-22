@@ -257,6 +257,11 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("move-column right")
       #expect(desktop.daemon.floatingWindowFrames[right]?.x == 570 && desktop.selectedWindowID() == right)
       #expect(desktop.daemon.overviewFloatingFrameWriteIDs == [right])
+      // A late report about the frame asked for before the move leaves the move alone.
+      let late = FrameMismatch(windowID: right, actual: mismatch.actual,
+        target: try #require(desktop.frame(of: right)))
+      for _ in 0..<3 { desktop.sync(targetMismatches: [late]) }
+      #expect(desktop.daemon.floatingWindowFrames[right]?.x == 570)
     }
   }
 

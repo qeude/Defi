@@ -64,7 +64,9 @@ public func movedFloatingFrame(
   func stop(_ from: Double, _ edge: Double, _ step: Double) -> Double { step > 0 ? max(from, edge) : min(from, edge) }
   let stopped = step.x != 0
     ? placed(stop(frame.x, inside.x, step.x), target.y) : placed(target.x, stop(frame.y, inside.y, step.y))
-  return [target, stopped, frame].first { candidate in
+  let fallback = placed(inside.x, inside.y)
+  // A window wider than its display clears a neighbor on the right only by its right edge.
+  return [target, stopped, frame, fallback, placed(right - frame.width, inside.y)].first { candidate in
     otherDisplays.allSatisfy { intersectionArea(candidate, $0) == 0 }
-  } ?? placed(inside.x, inside.y)
+  } ?? fallback
 }

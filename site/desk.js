@@ -571,7 +571,9 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     } else {
       const outermost = /first|last/.test(side), center = f => f.frame[at] + f.frame[size] / 2;
       const distance = f => (outermost ? -step * f.frame[at] : step * (center(f) - center(held)));
-      const [next] = [...space.floats, ...(scratch.shown ? scratch.wins : [])].filter(f => outermost || distance(f) > 0).sort((a, b) => distance(a) - distance(b));
+      const age = f => (recent.includes(f.win) ? recent.indexOf(f.win) : recent.length);
+      const [next] = [...space.floats, ...(scratch.shown ? scratch.wins : [])]
+        .filter(f => outermost || distance(f) > 0).sort((a, b) => distance(a) - distance(b) || age(a) - age(b));
       const kept = scratch.wins.indexOf(next);
       if (kept >= 0) { outside = 'scratch'; scratch.focus = kept; }
       else if (next) { outside = null; Object.assign(space, { floatFocus: space.floats.indexOf(next), layer: 'floating' }); }

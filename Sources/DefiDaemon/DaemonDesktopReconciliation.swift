@@ -42,6 +42,11 @@ func tiledSizeAcceptanceCoversTarget(_ acceptance: TiledSizeAcceptance?, target:
     && abs(acceptance.requested.height - target.height) < 1
 }
 
+private func roundsTo(_ target: Rect, _ requested: Rect) -> Bool {
+  abs(target.x - requested.x) < 1 && abs(target.y - requested.y) < 1
+    && abs(target.width - requested.width) < 1 && abs(target.height - requested.height) < 1
+}
+
 func settledTiledSizeClamp(_ current: FrameMismatch, previous: FrameMismatch?) -> Bool {
   guard let previous, previous.windowID == current.windowID,
     previous.target == current.target,
@@ -242,8 +247,11 @@ extension Daemon {
     // reported mismatch rather than the previous snapshot's.
     for mismatch in mismatches {
       let previous = lastTiledSizeMismatches.updateValue(mismatch, forKey: mismatch.windowID)
-      if floatingWindowFrames[mismatch.windowID] != nil {
-        if mismatch == previous { acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID) }
+      if let requested = floatingWindowFrames[mismatch.windowID] {
+        // A report about an older target must not undo a newer move, such as one waiting for the Overview to close.
+        if mismatch == previous, roundsTo(mismatch.target, requested) {
+          acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID)
+        }
         continue
       }
       guard !tiledSizeAcceptanceCoversTarget(
