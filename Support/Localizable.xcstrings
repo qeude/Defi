@@ -1966,12 +1966,33 @@
         }
       }
     },
+    "Drag" : {
+      "comment" : "The key cap for dragging a window with the mouse",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖移"
+          }
+        }
+      }
+    },
     "Drag to reorder" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖移以重新排序"
+          }
+        }
+      }
+    },
+    "Drag windows with the modifier" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住修饰键拖移窗口"
           }
         }
       }
@@ -2742,6 +2763,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住以打开快捷键速查表"
+          }
+        }
+      }
+    },
+    "Hold your shortcut modifier and drag anywhere in a window. Apps then no longer get clicks made with exactly that modifier: if it is only Option or only Command, turn this off to keep their Option-click or Command-click." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住快捷键修饰键，即可在窗口内任意位置拖移窗口。此后，App 不再收到仅按住该修饰键的点按：如果修饰键仅为 Option 或 Command，请关闭此选项，以保留 App 的 Option 点按或 Command 点按。"
           }
         }
       }
@@ -3815,6 +3846,9 @@
           }
         }
       }
+    },
+    "Move window" : {
+
     },
     "Move window down" : {
       "localizations" : {

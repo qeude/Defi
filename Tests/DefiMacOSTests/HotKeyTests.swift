@@ -43,12 +43,16 @@ private func makeInputMonitor(
   secureInputEnabled: @escaping @Sendable () -> Bool = { false },
   pointer: PointerMotionTracker = PointerMotionTracker(),
   uptime: @escaping @Sendable () -> TimeInterval = { 0 },
+  modDragModifierBits: UInt64? = nil,
+  deliverModDrag: @escaping @Sendable (ModDragEvent) -> Void = { _ in },
   registered: Bool = false
 ) -> InputMonitor {
   let monitor = InputMonitor(
     bindings: bindings, mouseBindings: mouseBindings, userInputTracker: tracker, pointerMotionTracker: pointer,
     displayPointerRouter: router, tracksPointerWindowTransitions: tracksPointer,
     cheatsheetModifierBits: cheatsheetModifierBits, deliverCheatsheet: deliverCheatsheet,
+    modDragModifierBits: modDragModifierBits, deliverModDrag: deliverModDrag,
+    modDragWindow: { $0.y == 7 ? WindowID(rawValue: 7) : nil },
     deliver: deliver, deliverOverview: deliverOverview, deliverPointerMotion: deliverPointerMotion,
     tapReenabled: { _ in }, closeIntent: closeIntent, textInputFocused: textInputFocused,
     overviewTextInputFocused: overviewTextInputFocused, keyboardCaptured: keyboardCaptured,
@@ -831,6 +835,104 @@ struct HotKeyTests {
     #expect(intents.withLock { $0.map(\.processID) } == [rawProcessID > 0 ? rawProcessID : nil])
   }
 
+}
+
+/// The app under the pointer gets a whole click or none of it.
+struct ModDragTapTests {
+  private static let mod: CGEventFlags = [.maskControl, .maskAlternate]
+  private final class Fixture: @unchecked Sendable {
+    let events = Mutex<[ModDragEvent]>([])
+    let tracker = UserInputTracker()
+    let captured = Mutex(false)
+    lazy var monitor = makeInputMonitor(tracker: tracker, keyboardCaptured: { [unowned self] in captured.withLock { $0 } },
+      modDragModifierBits: hotKeyModifierBits(ModDragTapTests.mod),
+      deliverModDrag: { [unowned self] event in events.withLock { $0.append(event) } }, registered: true)
+
+    /// Whether Defi took the event from the app.
+    func takes(_ type: CGEventType, x: Double = 100, flags: CGEventFlags = mod, window: Int64 = 7) throws -> Bool {
+      let event = try #require(CGEvent(mouseEventSource: nil, mouseType: type,
+        mouseCursorPosition: CGPoint(x: x, y: Double(window)), mouseButton: .left))
+      event.flags = flags
+      return monitor.interceptModDrag(type: type, event: event) == nil
+    }
+    var names: [String] {
+      events.withLock { $0 }.map { String(describing: $0).prefix { $0 != "(" } }.map(String.init)
+    }
+  }
+
+  @Test
+  func `A held modifier takes the press, its drags and its release, even once the modifier is up`() throws {
+    let fixture = Fixture()
+    #expect(try fixture.takes(.leftMouseDown))
+    #expect(fixture.tracker.snapshot.latestFocusIntent?.source == .mouse(windowID: WindowID(rawValue: 7)))
+    #expect(try fixture.takes(.leftMouseDragged, x: 104))
+    #expect(fixture.names == ["pressed"], "A click's jitter moves nothing")
+    #expect(try fixture.takes(.leftMouseDragged, x: 120, flags: []))
+    #expect(try fixture.takes(.leftMouseDragged, x: 140, flags: []))
+    #expect(try fixture.takes(.leftMouseUp, x: 140, flags: []))
+    #expect(fixture.names == ["pressed", "began", "ended"])
+    #expect(try !fixture.takes(.leftMouseDown, flags: []))
+    #expect(try !fixture.takes(.leftMouseUp, flags: []))
+  }
+
+  @Test
+  func `A press left to the app keeps its drags and its release`() throws {
+    let fixture = Fixture()
+    func passes(flags: CGEventFlags = Self.mod, window: Int64 = 7, _ label: String) throws {
+      #expect(try !fixture.takes(.leftMouseDown, flags: flags, window: window), "\(label)")
+      // The modifier pressed during the drag changes nothing.
+      #expect(try !fixture.takes(.leftMouseDragged, x: 160), "\(label)")
+      #expect(try !fixture.takes(.leftMouseUp, x: 160), "\(label)")
+    }
+    try passes(flags: [], "no modifier")
+    try passes(flags: [.maskControl], "part of the modifier")
+    try passes(flags: [.maskControl, .maskAlternate, .maskShift], "one more modifier")
+    try passes(window: 8, "a window Defi does not place")
+    try passes(window: 0, "no window")
+    fixture.captured.withLock { $0 = true }
+    try passes("a virtual machine holds the keyboard")
+    fixture.captured.withLock { $0 = false }
+    fixture.monitor.setOverviewModeEnabled(true)
+    try passes("the Overview is open")
+    fixture.monitor.setOverviewModeEnabled(false)
+    fixture.monitor.setHotKeysRegistered(false)
+    try passes("shortcuts are suspended")
+    #expect(fixture.names.isEmpty)
+  }
+
+  @Test
+  func `Escape and a lost session cancel the move and still keep the release from the app`() throws {
+    let fixture = Fixture()
+    func escape() throws -> Bool {
+      fixture.monitor.intercept(type: .keyDown, event: try keyEvent(53, flags: Self.mod)) == nil
+    }
+    #expect(try !escape())
+    #expect(try fixture.takes(.leftMouseDown))
+    #expect(try !escape(), "Nothing moves yet")
+    #expect(try fixture.takes(.leftMouseDragged, x: 140))
+    #expect(try escape())
+    #expect(try !escape(), "Escape is the app's again")
+    #expect(try fixture.takes(.leftMouseDragged, x: 300))
+    #expect(try fixture.takes(.leftMouseUp, x: 300))
+    #expect(fixture.names == ["pressed", "began", "cancelled"])
+
+    #expect(try fixture.takes(.leftMouseDown))
+    fixture.monitor.forgetHeldModifiers()
+    #expect(try fixture.takes(.leftMouseUp))
+    #expect(fixture.names.suffix(2) == ["pressed", "cancelled"])
+  }
+
+  @Test
+  func `A monitor replacing one that holds a press swallows only that release`() throws {
+    let old = Fixture(), new = Fixture()
+    #expect(try old.takes(.leftMouseDown))
+    #expect(old.monitor.holdsModDrag && !new.monitor.holdsModDrag)
+    new.monitor.swallowHeldPress()
+    #expect(try new.takes(.leftMouseDragged, x: 200, flags: []))
+    #expect(try new.takes(.leftMouseUp, x: 200, flags: []))
+    #expect(try !new.takes(.leftMouseUp, x: 200, flags: []))
+    #expect(new.names.isEmpty)
+  }
 }
 
 struct HotKeyModifierReleaseTests {

@@ -282,6 +282,7 @@ extension Daemon {
     platform.pinnedWindowIDs = Set(state.monitors.flatMap { monitor in
       monitor.workspaces.filter { $0.id == monitor.activeWorkspace }.flatMap { pinnedWindowIDs($0.columns) }
     })
+    modDraggableWindowIDs.withLock { $0 = movableWindowIDs }
     platform.apply(
       platformAssignments,
       ribbonFrames: ribbonFrames,

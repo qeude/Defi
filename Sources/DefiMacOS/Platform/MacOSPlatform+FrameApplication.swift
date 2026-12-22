@@ -711,7 +711,8 @@ extension MacOSPlatform {
         toggledScratchpad: toggled, movedFloats: movedFloats, isLifecycle: source == "window-lifecycle-animation",
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
-          hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan,
+          hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
+            || windowProxyDroppedWindowID.map(owned.contains) == true,
           workspaceShift: monitor.workspaceShift))
       if released, !shown { presenter.landDrop() }
       if monitor.workspaceShift != nil, !shown { slid = false }

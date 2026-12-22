@@ -1464,7 +1464,8 @@ final class RibbonProxyPresenter {
   /// A tiled window started moving under the pointer: from here its proxy follows the
   /// pointer on the overlay, lifted, while the native window moves unseen below.
   func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity, haptics: Bool = false,
-    windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, generation submission: UInt64) {
+    windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, grab: (x: Double, y: Double)? = nil,
+    generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
       keepsOffscreen: true, held: true, carriedWindowID: id)
@@ -1520,7 +1521,9 @@ final class RibbonProxyPresenter {
     ownSlot = slot; previewSlot = nil; previewHint = nil
     showSlot(in: layers)
     ribbonProxyCommit(#line)
-    RibbonProxyPointerTrack.shared.set(.carry(id: id, layer: layer, area: layers.area, grab: nil), display: display)
+    // The overlay's y grows upward.
+    RibbonProxyPointerTrack.shared.set(.carry(id: id, layer: layer, area: layers.area,
+      grab: grab.map { CGPoint(x: $0.x, y: -$0.y) }), display: display)
   }
 
   /// Hands this display's ribbon to a scroll gesture: it follows the fingers on the

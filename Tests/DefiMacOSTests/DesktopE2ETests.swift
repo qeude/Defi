@@ -718,6 +718,67 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertEqual(passed.count, 11, "A modified wheel notch must not scroll the app")
   }
 
+  /// The app under the pointer sees a whole click or none, and the pointer still moves.
+  func testModDragTakesTheWholeClickFromTheApp() throws {
+    let platform = try preflight()
+    let fixtures = try openFixtures(platform)
+    defer { closeFixtures(fixtures) }
+    let id = fixtures.tiledWindowID
+    try activate(fixtures.tiledProcess, focusing: id, platform)
+    let frame = try XCTUnwrap(onNavigation { platform.windowServerFrame(id) })
+    modDraggableWindowIDs.withLock { $0 = [id] }
+    defer { modDraggableWindowIDs.withLock { $0 = [] } }
+    let events = Mutex<[ModDragEvent]>([])
+    let manager = onNavigation { HotKeyManager(config: Config(),
+      modDragHandler: { event in events.withLock { $0.append(event) } }) { _ in } }
+    try startHotKeys(manager)
+    defer { onNavigation { manager.stop() } }
+    let seen = DesktopValue<[NSEvent.EventType]>([])
+    let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
+      MainActor.assumeIsolated { seen.value.append(event.type) }
+    }
+    defer { monitor.map(NSEvent.removeMonitor) }
+    func post(_ type: CGEventType, x: Double, flags: CGEventFlags) throws {
+      let event = try XCTUnwrap(CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
+        mouseCursorPosition: CGPoint(x: frame.x + x, y: frame.y + frame.height / 2), mouseButton: .left))
+      event.flags = flags
+      event.post(tap: .cghidEventTap)
+      pumpRunLoop(for: 0.03)
+    }
+    func hold(_ flags: CGEventFlags) throws {
+      for code in [CGKeyCode(59), 58] {
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+          virtualKey: code, keyDown: !flags.isEmpty))
+        event.type = .flagsChanged
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+      }
+      pumpRunLoop(for: 0.05)
+    }
+    let mod: CGEventFlags = [.maskControl, .maskAlternate]
+    try post(.mouseMoved, x: 60, flags: [])
+    try hold(mod)
+    defer { try? hold([]) }
+    try post(.leftMouseDown, x: 60, flags: mod)
+    XCTAssertTrue(platform.isLeftMouseButtonDown, "The snapshot reads the held button even though the app never sees it")
+    try post(.leftMouseDragged, x: 80, flags: mod)
+    try hold([])
+    try post(.leftMouseDragged, x: 120, flags: [])
+    XCTAssertEqual(NSEvent.mouseLocation.x, frame.x + 120, accuracy: 1, "The overlay follows the pointer")
+    try post(.leftMouseUp, x: 120, flags: [])
+    XCTAssertTrue(pumpRunLoop(until: { events.withLock { $0.count } == 3 }, timeout: 1))
+    guard case .pressed(id, _, _)? = events.withLock({ $0.first }), case .ended? = events.withLock({ $0.last }) else {
+      return XCTFail("events=\(events.withLock { $0 })")
+    }
+    XCTAssertFalse(platform.isLeftMouseButtonDown)
+    XCTAssertEqual(seen.value, [], "No part of a modified click may reach the app")
+
+    try post(.leftMouseDown, x: 60, flags: [])
+    try post(.leftMouseUp, x: 60, flags: [])
+    XCTAssertTrue(pumpRunLoop(until: { seen.value == [.leftMouseDown, .leftMouseUp] }, timeout: 1), "seen=\(seen.value)")
+    XCTAssertEqual(events.withLock { $0.count }, 3)
+  }
+
   /// Moonlight and other SDL apps capture the keyboard with this exact call.
   func testKeyboardCaptureByAnotherAppSilencesShortcuts() throws {
     _ = try preflight()

@@ -761,8 +761,9 @@ use it to borrow those permissions.
 
 ## `[input]`
 
-What the pointer, the trackpad, and the mouse wheel do. Everything here except
-`haptics` is off until you turn it on.
+What the pointer, the trackpad, and the mouse wheel do. Only
+`mod_drag_moves_windows` and `haptics` are on by default. The rest is off until
+you turn it on.
 
 ```toml
 [input]
@@ -779,8 +780,10 @@ overview_gesture = true
 | `focus_follows_mouse_max_scroll_amount` | `0` | `0` to `1` | How far the strip may scroll for this, as a share of the display's width. `0` only focuses windows fully in view. |
 | `focus_follows_mouse_delay_ms` | `50` | `0` to `1000` | How long the pointer must rest first, in milliseconds. |
 | `mouse_follows_focus` | `false` | boolean | Moves the pointer to the window you focus with the keyboard. |
+| `mod_drag_moves_windows` | `true` | boolean | [Moves a window](#mouse-reordering) when you hold `mod` and drag anywhere in it. |
 
-You can turn on both. Only shortcuts move the pointer: clicks, the Dock,
+You can turn on both `focus_follows_mouse` and `mouse_follows_focus`. Only
+shortcuts move the pointer: clicks, the Dock,
 Command-Tab, and `defi` commands do not.
 
 **Swipes along the strip**
@@ -882,15 +885,16 @@ its key, the Dock, or a hot corner.
 
 ## Mouse reordering
 
-Drag a tiled window by its title bar. A band shows where it will land: between two
-columns, or inside a stack. If the stack turns red, the window does not fit there.
+Hold Control and Option (`mod`) and drag a window from anywhere inside it,
+or drag it by its title bar. A band shows where it will land: between two columns,
+or inside a stack. If the stack turns red, the window does not fit there.
 
 To reach a column off screen, hold the window near the left or right edge of the
 display, and the strip scrolls.
 
 > [!TIP]
-> macOS also tiles windows you drag to an edge, so a window may fill the screen
-> for a moment before Defi places it. Turn that off in System Settings › Desktop &
+> macOS also tiles windows you drag by the title bar to an edge, so a window may
+> fill the screen for a moment before Defi places it. Turn that off in System Settings › Desktop &
 > Dock › Windows.
 
 <details>
@@ -902,6 +906,28 @@ display, and the strip scrolls.
 - Resizing a window never changes the order.
 - Without Screen Recording, there is no preview and no scrolling at the edge, but
   dropping works the same.
+
+</details>
+
+<details>
+<summary>Dragging with the modifier</summary>
+
+- Floating windows and the scratchpad move the same way, and stay where you drop
+  them. A pinned column dropped into the strip is no longer pinned.
+- You can release the modifier once the drag has started. Escape cancels it.
+- A click with the modifier and no drag focuses the window. The app never sees it.
+- The app keeps its clicks in native full screen. The Overview has its own drag.
+- Without Screen Recording, or with animations off, the window moves when you
+  release the button.
+
+If your `mod` is Option or Command alone, apps lose Option-click or Command-click.
+To give it back to them, turn off **Drag windows with the modifier** in Settings ›
+Mouse & Trackpad, or in the config file:
+
+```toml
+[input]
+mod_drag_moves_windows = false
+```
 
 </details>
 
@@ -1494,6 +1520,7 @@ focus_follows_mouse = false
 focus_follows_mouse_max_scroll_amount = 0.0
 focus_follows_mouse_delay_ms = 50
 mouse_follows_focus = false
+mod_drag_moves_windows = true
 scroll_gestures = false
 scroll_gesture_modifier = "ctrl+alt"   # follows mod when unset
 scroll_gesture_fingers = 2

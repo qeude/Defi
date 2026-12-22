@@ -175,7 +175,7 @@ const cheatsheet = [
     ['Displays', [['⌃⌥⇧', '←↑↓→', 'Focus display', '⌃⌥⇧⌘', 'Move column to display']]],
     ['Size', [['⌃⌥', '−', 'Narrower'], ['⌃⌥', '=', 'Wider'], ['⌃⌥', 'F', 'Maximize column']]],
     ['Floating', [['⌃⌥', 'V', 'Float or tile window', '⌃⌥⇧', 'Floating windows or columns'], ['⌃⌥⇧', ',', 'Previous floating'], ['⌃⌥⇧', '.', 'Next floating'], ['⌃⌥', 'S', 'Show or hide scratchpad', '⌃⌥⇧', 'Add to or take out of scratchpad']]],
-    ['Other', [['⌃⌥⇧', '/', 'Shortcuts']]],
+    ['Other', [['⌃⌥⇧', '/', 'Shortcuts'], ['⌃⌥', 'Drag', 'Move window']]],
   ],
 ];
 const chord = (mods, key) => `<span class="chord"><kbd>${mods}</kbd><kbd>${key}</kbd></span>`;

@@ -75,10 +75,7 @@ extension AXFrameCoordinator {
   }
 
   func verifyInitialSettlementTarget(windowID: WindowID) {
-    let leftMouseButtonDown = CGEventSource.buttonState(
-      .combinedSessionState,
-      button: .left
-    )
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     guard let settlementTarget: InitialSettlementTarget = lock.withLock({
       guard let target = initialSettlementTargets[windowID],
         ProcessInfo.processInfo.systemUptime < target.deadline,
@@ -225,7 +222,7 @@ extension AXFrameCoordinator {
     windowID: WindowID,
     generation: UInt64
   ) -> Bool {
-    let leftMouseButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     return lock.withLock {
       guard let currentTarget = initialSettlementTargets[windowID],
         ProcessInfo.processInfo.systemUptime < currentTarget.deadline

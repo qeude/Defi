@@ -283,7 +283,9 @@ all, shortcuts are disabled and the failure appears in Settings and in an app
 alert; input observation stays active. Defi also retries a held shortcut when the
 keyboard layout changes. Shortcuts stay silent while another app captures the
 keyboard. A separate filtering tap handles Overview
-navigation, shortcut recording, help dismissal, and pointer routing.
+navigation, shortcut recording, help dismissal, and pointer routing. A second one
+takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
+is held or a press it took is still down, so other clicks never wait on Defi.
 
 ## Keyboard layouts
 
@@ -635,6 +637,10 @@ add `overview_gesture_focuses_hovered = true`.
   [pinned column](../../CONFIGURATION.md#pinned-columns) into the strip unpins it. When you press on a
   neighboring column, the strip waits for the release before scrolling, so it
   stays still while Defi tells a click from a drag.
+- A drag with `mod` takes the press, the drag, and the release from the app. macOS
+  moves nothing, so the overlay carries the picture and the window gets one
+  Accessibility move, on the drop. Defi never replays a taken click, because that
+  would post synthetic input.
 
 - Scrolling starts after a quarter second within 48 points of the left or right
   edge, and stops at the strip's end or when the pointer moves away. The zone

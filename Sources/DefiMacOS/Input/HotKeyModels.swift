@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import DefiConfig
 import DefiModel
@@ -5,6 +6,10 @@ import Foundation
 import Synchronization
 
 package let settingsTextInputFocused = Mutex(false)
+/// Windows a held modifier and a drag may move; the tap thread leaves every other window's click alone.
+public let modDraggableWindowIDs = Mutex<Set<WindowID>>([])
+/// macOS reports the button up while a tap keeps its press from the app.
+let modDragHoldsLeftButton = Atomic<Bool>(false)
 package let overviewTextInputFocused = Mutex(false)
 /// A display shows a native fullscreen Space, where activating Defi would switch to the desktop.
 package let nativeFullscreenSpaceShown = Mutex(false)
@@ -178,6 +183,30 @@ func overviewKeyAction(
   case closeWindowKeyCode where modifierBits == hotKeyModifierBits(.maskCommand): .layout(.closeWindow(nil))
   default: nil
   }
+}
+
+@objc private protocol WindowServerHitTest {
+  @objc(windowNumberAtPoint:belowWindowWithWindowNumber:)
+  static func windowNumber(at point: CGPoint, below window: Int) -> Int
+}
+
+/// A session tap's mouse events name no window yet. AppKit isolates this query to the main actor,
+/// but it only asks the WindowServer, and the tap thread cannot wait for the main one.
+func modDraggableWindow(at location: CGPoint) -> WindowID? {
+  let hitTest = unsafeBitCast(NSWindow.self as AnyClass, to: WindowServerHitTest.Type.self)
+  let point = CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
+  guard let id = mouseFocusIntentWindowID(rawWindowID: Int64(hitTest.windowNumber(at: point, below: 0))),
+    modDraggableWindowIDs.withLock({ $0.contains(id) }) else { return nil }
+  return id
+}
+
+/// A left press Defi took from the app because the modifier was held.
+public enum ModDragEvent: Equatable, Sendable {
+  case pressed(WindowID, at: CGPoint, timestamp: TimeInterval)
+  /// The pointer travelled past a click's jitter.
+  case began
+  case ended(at: CGPoint)
+  case cancelled
 }
 
 public struct PointerMotionInvocation: Equatable, Sendable {

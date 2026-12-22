@@ -220,6 +220,8 @@ extension Daemon {
   }
 
   func beginMouseGesture() {
+    // Its release was missed.
+    cancelModDrag()
     mouseGestureGeneration &+= 1
     mouseGestureDroppedOnOverlay = false
     mouseGestureSettlement = nil
@@ -234,6 +236,7 @@ extension Daemon {
   }
 
   func preemptMouseGesture() {
+    cancelModDrag()
     mouseGestureGeneration &+= 1
     mouseGesturePreempted = true
     finishMouseGestureTracking()
@@ -242,6 +245,7 @@ extension Daemon {
   func finishMouseGestureTracking(
     preservingScrollAnchor: Bool = false
   ) {
+    modDrag = nil
     mouseGestureSettlement = nil
     activelyResizedWindowID = nil
     mouseGestureInitialFrame = nil
