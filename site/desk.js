@@ -174,7 +174,7 @@ const cheatsheet = [
     ['Workspaces', [['⌃⌥', 'I', 'Workspace up', '⌃⌥⌘', 'Move column to workspace up'], ['⌃⌥', 'U', 'Workspace down', '⌃⌥⌘', 'Move column to workspace down'], ['⌃⌥', '⇥', 'Recent windows', '⌃⌥⇧', 'Recent windows, backward'], ['⌃⌥', '1–9', 'Workspace 1–9', '⌃⌥⌘', 'Move column to workspace 1–9'], ['⌃⌥', 'O', 'Overview'], ['⌃⌥⇧', 'I', 'Reorder workspace up'], ['⌃⌥⇧', 'U', 'Reorder workspace down'], ['⌃⌥', '↩', 'Activate window']]],
     ['Displays', [['⌃⌥⇧', '←↑↓→', 'Focus display', '⌃⌥⇧⌘', 'Move column to display']]],
     ['Size', [['⌃⌥', '−', 'Narrower'], ['⌃⌥', '=', 'Wider'], ['⌃⌥', 'F', 'Maximize column']]],
-    ['Floating', [['⌃⌥', 'V', 'Float or tile window', '⌃⌥⇧', 'Show floating layer'], ['⌃⌥⇧', ',', 'Previous floating'], ['⌃⌥⇧', '.', 'Next floating'], ['⌃⌥', 'S', 'Show or hide scratchpad', '⌃⌥⇧', 'Add to or take out of scratchpad']]],
+    ['Floating', [['⌃⌥', 'V', 'Float or tile window', '⌃⌥⇧', 'Floating windows or columns'], ['⌃⌥⇧', ',', 'Previous floating'], ['⌃⌥⇧', '.', 'Next floating'], ['⌃⌥', 'S', 'Show or hide scratchpad', '⌃⌥⇧', 'Add to or take out of scratchpad']]],
     ['Other', [['⌃⌥⇧', '/', 'Shortcuts']]],
   ],
 ];
@@ -565,7 +565,9 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     // The pinned column cannot move, join, float or be maximized; a scratchpad window cannot change workspace.
     if (onPin && /^(move-column|join-window|consume-or-expel|unjoin|toggle-floating|maximize|center-column|toggle-scratchpad-window)/.test(command)) return render();
     if (outside === 'scratch' && command.startsWith('move-')) return render();
-    if (onPin && space.floats.length && /^(activate-floating|focus-floating)/.test(command)) outside = null;
+    if (onPin && space.floats.length && /^(activate-floating|focus-floating)/.test(command)) { outside = null; tiled(); }
+    // From the scratchpad, as from any floating window, activate-floating goes back to the columns.
+    if (outside === 'scratch' && command === 'activate-floating') { outside = null; tiled(); return render(); }
     // Any other command on the strip takes the focus back from the scratchpad.
     if (outside === 'scratch' && !/^(focus-workspace|reorder-workspace|toggle-scratchpad|toggle-overview)/.test(command)) outside = null;
     const moveTo = to => {
@@ -729,7 +731,10 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
         }
         break;
       }
-      case 'activate-floating': if (space.floats.length) space.layer = 'floating'; break;
+      case 'activate-floating':
+        if (space.layer === 'floating' && space.cols.length) tiled();
+        else if (space.floats.length) space.layer = 'floating';
+        break;
       case 'focus-floating previous':
       case 'focus-floating next': {
         const n = space.floats.length;
