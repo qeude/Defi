@@ -208,8 +208,9 @@ public func reconcileWindows(
   // WindowServer still shows these and discovery is retrying their app: they are not closed.
   let unreadWindowIDs = pendingWindowIDs.subtracting(explicitlyRemovedWindowIDs)
   let hiddenWindowIDs = hiddenWindowIDs.subtracting(explicitlyRemovedWindowIDs)
+  let returningIDs = Set(discovered.filter(state.isReturningHiddenWindow).map(\.id))
   for closed in state.hiddenWindows.map(\.window.id)
-  where !hiddenWindowIDs.contains(closed) && !discoveredIDs.contains(closed) {
+  where !hiddenWindowIDs.contains(closed) && !returningIDs.contains(closed) {
     state.hiddenWindows.removeAll { $0.window.id == closed }
     state.suspendedTiledPlacements[closed] = nil
     state.lastFloatingFrames[closed] = nil

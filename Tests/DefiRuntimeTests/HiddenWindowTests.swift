@@ -221,11 +221,13 @@ struct HiddenWindowTests {
     #expect(desk.home(of: 2) == "b")
 
     // The ID comes back in another app before the close was seen.
+    desk.state.lastFloatingFrames[wid(2)] = Rect(x: 5, y: 5, width: 300, height: 200)
     desk.hide(2)
     try desk.run(focus("a"))
     desk.windows[1] = testWindow(2, appID: "other", processID: 9)
     desk.restore(2)
     #expect(desk.home(of: 2) == "a" && desk.state.hiddenWindows.isEmpty)
+    #expect(desk.state.lastFloatingFrames[wid(2)] == nil)
   }
 
   @Test

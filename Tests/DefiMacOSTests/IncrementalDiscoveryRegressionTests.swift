@@ -200,8 +200,10 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(reads.state.withLock { $0.relationshipCalls } == 0)
   }
 
-  @MainActor @Test(arguments: [false, true])
-  func minimizedAndHiddenApplicationWindowsAreReportedUntilTheyReturnOrClose(hidesApplication: Bool) {
+  enum Departure: CaseIterable { case minimized, minimizedAndUnlisted, applicationHidden }
+
+  @MainActor @Test(arguments: Departure.allCases)
+  func minimizedAndHiddenApplicationWindowsAreReportedUntilTheyReturnOrClose(departure: Departure) {
     let (platform, reads, window, _) = fixture()
     let engine = platform.snapshotEngine
     defer { withExtendedLifetime(platform) {} }
@@ -209,6 +211,11 @@ struct IncrementalDiscoveryRegressionTests {
     let minimizes = Mutex(false)
     let records = Mutex([CGWindowRecord.test(id: 4101, processID: 41, title: window.title, frame: window.frame)])
     var access = reads.access()
+    let listed = access.applicationWindows
+    access.applicationWindows = { element, pid in
+      departure == .minimizedAndUnlisted && minimizes.withLock { $0 } ? [] : listed(element, pid)
+    }
+    access.cachedWindowState = { _ in (.success, minimizes.withLock { $0 }) }
     access.windowAttributes = { _, _ in
       AXWindowAttributes(minimized: minimizes.withLock { $0 }, frame: window.frame, title: window.title,
         role: kAXWindowRole, subrole: kAXStandardWindowSubrole)
@@ -217,12 +224,12 @@ struct IncrementalDiscoveryRegressionTests {
     access.nativeFocus = { _ in nil }
     engine.discoveryMeasurementAccess = access
     engine.readApplicationFacts = { _, _ in
-      RunningApplicationFacts(terminated: false, regular: true, hidden: hidesApplication && away,
+      RunningApplicationFacts(terminated: false, regular: true, hidden: departure == .applicationHidden && away,
         bundleIdentifier: "measurement", localizedName: "Measurement")
     }
     func snapshot(away isAway: Bool) -> DesktopSnapshot {
       away = isAway
-      minimizes.withLock { $0 = isAway && !hidesApplication }
+      minimizes.withLock { $0 = isAway && departure != .applicationHidden }
       engine.recordObservation(.applicationVisibility, processID: 41)
       return engine.snapshot(config: Config(rules: [Rule(appID: "measurement", window: .forceFloating)]),
         forceFullWindowRefresh: false, forceWindowListRefresh: true, forceApplicationInventoryRefresh: false)
