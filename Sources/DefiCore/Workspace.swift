@@ -437,6 +437,16 @@ public func joinFocusedWindow(
   repairWorkspaceScroll(&workspace, settings: settings)
 }
 
+extension Column {
+  /// The column a window gets when it leaves this one, as in Niri: the same width and, when
+  /// maximized, the same width to return to. `settings` are those of the display it lands on.
+  public func splittingOff(_ windowID: WindowID, settings: LayoutSettings) -> Column {
+    Column(
+      window: windowID, width: width, preMaximizedWidth: preMaximizedWidth,
+      display: windows.count == 1 ? display : settings.newColumnDisplay)
+  }
+}
+
 public func unjoinFocusedWindow(
   toward direction: Direction = .right,
   in workspace: inout Workspace,
@@ -467,16 +477,15 @@ public func unjoinFocusedWindow(
   guard workspace.columns[columnIndex].windows.indices.contains(windowIndex) else {
     throw LayoutError.emptyWorkspace
   }
-  let windowID = workspace.columns[columnIndex].windows.remove(at: windowIndex)
+  let windowID = workspace.columns[columnIndex].windows[windowIndex]
+  let column = workspace.columns[columnIndex].splittingOff(windowID, settings: settings)
+  workspace.columns[columnIndex].windows.remove(at: windowIndex)
   workspace.columns[columnIndex].windowHeights?[windowID] = nil
   workspace.columns[columnIndex].focusedWindow = min(
     workspace.columns[columnIndex].focusedWindow,
     workspace.columns[columnIndex].windows.count - 1
   )
-  workspace.columns.insert(
-    Column(window: windowID, width: .fraction(settings.defaultColumnWidth), display: settings.newColumnDisplay),
-    at: insertionIndex
-  )
+  workspace.columns.insert(column, at: insertionIndex)
   workspace.focusedColumn = insertionIndex
   repairWorkspaceScroll(&workspace, settings: settings)
 }

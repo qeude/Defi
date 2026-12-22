@@ -768,31 +768,41 @@ func transientDescendants(
   }
 }
 
+/// The columns the moved windows take to `targetMonitorID`, from any workspace, at the widths they get there.
 func groupedTiledColumns(
   moving movedWindowIDs: Set<WindowID>,
-  excluding excludedWindowIDs: Set<WindowID> = [],
-  from workspace: Workspace
+  excluding excludedWindowIDs: Set<WindowID>,
+  to targetMonitorID: MonitorID,
+  viewports: [MonitorID: Rect],
+  state: RuntimeState
 ) -> (byFirstWindowID: [WindowID: Column], windowIDs: Set<WindowID>) {
   var columns: [WindowID: Column] = [:]
   var tiledWindowIDs = Set<WindowID>()
-  for column in workspace.columns {
-    let windows = column.windows.filter {
-      movedWindowIDs.contains($0) && !excludedWindowIDs.contains($0)
+  for monitor in state.monitors {
+    let widthScale = state.displayWidthScale(
+      from: monitor.id, to: targetMonitorID,
+      sourceViewport: viewports[monitor.id], targetViewport: viewports[targetMonitorID])
+    for column in monitor.workspaces.flatMap(\.columns) {
+      let windows = column.windows.filter {
+        movedWindowIDs.contains($0) && !excludedWindowIDs.contains($0)
+      }
+      guard let firstWindowID = windows.first else { continue }
+      let focusedWindowID =
+        column.windows.indices.contains(column.focusedWindow)
+          ? column.windows[column.focusedWindow]
+          : nil
+      var grouped = Column(
+        windows: windows,
+        focusedWindow: focusedWindowID.flatMap(windows.firstIndex(of:))
+          ?? min(column.focusedWindow, windows.count - 1),
+        width: column.width,
+        preMaximizedWidth: column.preMaximizedWidth,
+        display: column.display
+      )
+      widthScale.apply(to: &grouped)
+      columns[firstWindowID] = grouped
+      tiledWindowIDs.formUnion(windows)
     }
-    guard let firstWindowID = windows.first else { continue }
-    let focusedWindowID =
-      column.windows.indices.contains(column.focusedWindow)
-        ? column.windows[column.focusedWindow]
-        : nil
-    columns[firstWindowID] = Column(
-      windows: windows,
-      focusedWindow: focusedWindowID.flatMap(windows.firstIndex(of:))
-        ?? min(column.focusedWindow, windows.count - 1),
-      width: column.width,
-      preMaximizedWidth: column.preMaximizedWidth,
-      display: column.display
-    )
-    tiledWindowIDs.formUnion(windows)
   }
   return (columns, tiledWindowIDs)
 }

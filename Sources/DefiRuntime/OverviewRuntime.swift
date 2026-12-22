@@ -255,7 +255,9 @@ public func applyOverviewDrop(
   let movedTiledColumns = groupedTiledColumns(
     moving: movedWindowIDs,
     excluding: [intent.windowID],
-    from: sourceWorkspace
+    to: destination.monitorID,
+    viewports: viewports,
+    state: state
   )
 
   for windowID in orderedMovedWindowIDs {
@@ -387,19 +389,9 @@ public func applyOverviewDrop(
         next.windows[windowID]?.frame = frame
         floatingFrameUpdates[windowID] = frame
       }
-    } else if var column = movedTiledColumns.byFirstWindowID[windowID] {
-      widthScale.apply(to: &column)
+    } else if let column = movedTiledColumns.byFirstWindowID[windowID] {
       next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .columns.insert(column, at: auxiliaryColumnInsertionIndex)
-      auxiliaryColumnInsertionIndex += 1
-    } else if !movedTiledColumns.windowIDs.contains(windowID) {
-      next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
-        .columns.insert(
-          Column(
-            window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
-            display: next.layout(on: destination.monitorID).newColumnDisplay),
-          at: auxiliaryColumnInsertionIndex
-        )
       auxiliaryColumnInsertionIndex += 1
     }
   }
