@@ -426,8 +426,11 @@ points when it is `0`.
 An app can accept a width it once refused, as Finder does after its sidebar
 closes. When only such a learned minimum stops `set-column-width` or
 `cycle-width`, Defi asks that one window for the narrower width, once, with the
-column and its neighbours left in place. The column narrows only after the app
-does, so a refusal moves nothing. Dropping the bound and laying out first
+column and its neighbours left in place. While the app answers, the display is
+drawn still from pictures, for at most half a second, so a width it takes shows
+as one motion with the neighbours. A later answer, or one without Screen
+Recording, shows the window narrow at once and the neighbours follow. A refusal
+moves nothing. Dropping the bound and laying out first
 would slide the neighbours in and back, because a refusal takes half a second
 to learn. If the command itself resized the column, the question waits for
 that motion to land. A minimum the app declares is never asked again, nor is a

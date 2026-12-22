@@ -874,13 +874,17 @@ extension MacOSPlatform {
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
   func holdWindowProxiesForOpening(_ processID: pid_t) {
-    let all = Dictionary(lastSnapshotWindows.map { ($0.id, $0) }) { first, _ in first }
     // shortcut: an app rule sending the window to another display or floating it holds
     // the screen still for 0.5 s; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
-    }) ?? windowProxyMonitors.first,
-      let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else { return }
+    }) ?? windowProxyMonitors.first else { return }
+    holdWindowProxies(on: monitor, for: processID)
+  }
+
+  private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t) {
+    let all = Dictionary(lastSnapshotWindows.map { ($0.id, $0) }) { first, _ in first }
+    guard let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else { return }
     let shown = all.compactMap { id, window -> RibbonProxyWindow? in
       let frame = latestObservedFrames[id] ?? window.frame
       guard monitor.windowIDs.contains(id), let owner = window.processID,
@@ -963,12 +967,18 @@ extension MacOSPlatform {
       return simulatedBackend.askWidth(width, for: windowID, completion: completion)
     }
     guard let binding = snapshotEngine.borderGeometryTargets(for: [windowID]).first else { return completion(nil) }
+    holdWindowProxies(asking: windowID)
     frameCoordinator.askWidth(
       width, refusedWidth: refusedWidth, binding: binding,
       enhancedUIWasEnabled: snapshotEngine.enhancedUIByProcess[binding.processID] == true
     ) { [weak self] frame in
       NavigationActor.enqueue {
-        if let self, let frame, frame.width < refusedWidth - 0.5 {
+        guard let frame, frame.width < refusedWidth - 0.5 else {
+          // First, so the refusal flashes on a ring already back.
+          RibbonProxyPresenter.releaseHolds()
+          return completion(frame)
+        }
+        if let self {
           // The next layout writes from where the window is, not from its last target.
           self.snapshotEngine.withLockedStorage {
             $0.latestObservedFrames[windowID] = frame
@@ -976,13 +986,36 @@ extension MacOSPlatform {
           }
         }
         completion(frame)
+        // A layout that started a motion took the hold over: this then does nothing.
+        RibbonProxyPresenter.releaseHolds()
       }
     }
   }
 
-  /// The window already took its new width: the next motion draws it from there, with fresh
-  /// pixels, instead of showing its old width again.
+  /// Draws the display still while an app answers: a width it takes shows only once its
+  /// neighbours move with it. An answer after the hold ends shows at once.
+  private func holdWindowProxies(asking windowID: WindowID) {
+    guard windowProxiesEnabled, let window = lastSnapshotWindows.first(where: { $0.id == windowID }),
+      let processID = window.processID,
+      let monitor = windowProxyMonitors.first(where: { $0.windowIDs.contains(windowID) })
+    else { return }
+    // Captured before the write: a later picture could already show the new width.
+    let frame = latestObservedFrames[windowID] ?? window.frame
+    guard captureSpawnedWindows([RibbonProxyRefresh(id: windowID, appID: window.appID, processID: processID,
+      frame: frame, distance: 0)], forceRefresh: true).contains(windowID) else { return }
+    holdWindowProxies(on: monitor, for: processID)
+  }
+
+  /// The window already took its new width. Under a hold the next motion resizes it from the
+  /// old one, still drawn; otherwise it starts from the new width, with fresh pixels.
   public func startNextMotion(of windowID: WindowID, at frame: Rect) {
+    if let monitor = windowProxyMonitors.first(where: { $0.windowIDs.contains(windowID) }),
+      let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID {
+      let presenter = RibbonProxyPresenter.on(display)
+      if presenter.isHolding { return }
+      // A hold still lifting would start the motion from the old width.
+      presenter.cancel("late-answer")
+    }
     previousLogicalRibbonFrames[windowID]?.width = frame.width
     guard windowProxiesEnabled, let window = lastSnapshotWindows.first(where: { $0.id == windowID }),
       let processID = window.processID
