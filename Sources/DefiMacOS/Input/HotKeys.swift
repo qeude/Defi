@@ -1012,6 +1012,9 @@ final class InputMonitor: @unchecked Sendable {
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
     let modifierBits = hotKeyModifierBits(event.flags)
+    if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
+      deliverCheatsheet(.keyDown(modifiersHeld: modifierBits != 0))
+    }
     if lock.withLock({ overviewModeEnabled }) {
       userInputTracker.recordCapturedCommand(at: timestamp)
       userInputTracker.record(timestamp: timestamp, press: true)
@@ -1158,12 +1161,7 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   func setCheatsheetVisible(_ visible: Bool) { lock.withLock { cheatsheetVisible = visible } }
-  func setRecentWindowsOpen(_ open: Bool) {
-    lock.withLock {
-      recentWindowsOpen = open
-      if !open { recentWindowsMouseButton = nil }
-    }
-  }
+  func setRecentWindowsOpen(_ open: Bool) { lock.withLock { recentWindowsOpen = open } }
   func setOverviewModeEnabled(_ enabled: Bool) {
     lock.withLock {
       overviewModeEnabled = enabled

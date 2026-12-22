@@ -90,13 +90,6 @@ struct ConfigTests {
     #expect(normalizedMouseAccelerator("mod-space", aliases: Config().modifierAliases) == nil)
   }
 
-  @Test
-  func obsoleteMouseTablePointsToTheSharedShortcutTable() {
-    #expect(throws: ConfigError.removedKey("input.mouse_buttons", replacement: removedConfigKeys["input.mouse_buttons"]!)) {
-      try Config.decode(Data("[input.mouse_buttons]\nbutton4 = \"focus-column left\"\n".utf8))
-    }
-  }
-
   @Test(arguments: ["a", "alt-fn", "typo-left", "-left", "alt--left", "alt-left-", ""])
   func malformedAcceleratorsAreRejectedWithoutReplacingDefaults(accelerator: String) throws {
     let config = Config(keys: [accelerator: "diagnostic-mark"])

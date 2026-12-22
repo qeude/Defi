@@ -107,6 +107,37 @@ struct MouseButtonHotKeyTests {
   }
 
   @Test
+  func mouseShortcutCancelsThePendingCheatsheetHold() throws {
+    let state = Mutex(CheatsheetState())
+    let key = try #require(MouseButtonKey(accelerator: "ctrl-alt-mouseback", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "focus-column left"],
+      deliverCheatsheet: { input in state.withLock { $0.handle(input, holdEnabled: true) } })
+    state.withLock { $0.handle(.modifiersChanged(matches: true, released: false), holdEnabled: true) }
+    #expect(state.withLock { $0.holdPending })
+    let press = try event(flags: [.maskControl, .maskAlternate])
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    state.withLock { $0.handle(.holdElapsed, holdEnabled: true) }
+    #expect(!state.withLock { $0.isVisible })
+  }
+
+  @Test
+  func secondQuickClickConfirmsWhenTheFirstSwitcherClosesLate() throws {
+    let invocations = HotKeyInvocationRecorder()
+    let key = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
+    let context = makeInputMonitor(mouseBindings: [key: "recent-windows next"],
+      deliver: { invocations.append($0) })
+    let press = try event(), release = try event(down: false)
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    context.setRecentWindowsOpen(true)
+    #expect(context.intercept(type: release.type, event: release) == nil)
+    #expect(context.intercept(type: press.type, event: press) == nil)
+    context.setRecentWindowsOpen(false)
+    #expect(context.intercept(type: release.type, event: release) == nil)
+    let click = ["recent-windows next", "recent-windows confirm"]
+    #expect(invocations.commands == click + click)
+  }
+
+  @Test
   func mouseSwitcherConfirmsOnModifierReleaseButNotOnShiftOrButtonRelease() throws {
     let invocations = HotKeyInvocationRecorder()
     let next = try #require(MouseButtonKey(accelerator: "alt-mouseback", aliases: [:]))
@@ -147,7 +178,7 @@ struct MouseButtonHotKeyTests {
     #expect(context.capturedKeyCount == 1)
   }
 
-  @Test(arguments: ["escape", "closed", "command", "suspended", "overview"])
+  @Test(arguments: ["escape", "command", "suspended", "overview"])
   func cancellingMouseSwitcherDoesNotConfirmOnLaterButtonRelease(reason: String) throws {
     let invocations = HotKeyInvocationRecorder()
     let next = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
@@ -166,10 +197,8 @@ struct MouseButtonHotKeyTests {
       #expect(context.intercept(type: release.type, event: release) == nil)
     } else if reason == "suspended" {
       context.setMouseButtonsEnabled(false)
-    } else if reason == "overview" {
-      context.setOverviewModeEnabled(true)
     } else {
-      context.setRecentWindowsOpen(false)
+      context.setOverviewModeEnabled(true)
     }
     #expect(context.intercept(type: release.type, event: release) == nil)
     let expected = ["escape", "command"].contains(reason)

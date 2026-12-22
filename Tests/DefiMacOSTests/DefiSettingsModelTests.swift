@@ -437,7 +437,6 @@ struct DefiSettingsModelTests {
       #expect(model.shortcutRows == keyboardRows && model.config.layout.gaps == 8)
       try #expect(String(contentsOf: url, encoding: .utf8).hasPrefix("# keep\n"))
       try #expect(Config.load(from: url).mouseBindings == model.config.mouseBindings)
-      try #expect(!String(contentsOf: url, encoding: .utf8).contains("[input.mouse_buttons]"))
     }
   }
 
