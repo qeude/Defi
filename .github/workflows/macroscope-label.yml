@@ -1,24 +1,31 @@
 name: Macroscope label
 
 # Correctness runs on manual invocation only, and the macroscope-review label invokes it. A fork's
-# PR gets the label once it is ready for review, so drafts cost nothing.
+# pull_request token is read-only and GitHub blocks pull_request_target on public repositories, so an
+# hourly run labels the forks' PRs that are ready for review.
 on:
-  # A fork's pull_request token is read-only. This job never checks out or runs the PR's code.
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
+  pull_request:
+    types: [opened, reopened]
+  schedule:
+    - cron: '17 * * * *'
 
 permissions:
   pull-requests: write
 
 jobs:
   label:
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository
-      || !github.event.pull_request.draft
+    if: github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - run: gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label macroscope-review
+      - if: github.event_name == 'pull_request'
+        run: gh pr edit "$PR" --add-label macroscope-review
         env:
-          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+      - if: github.event_name == 'schedule'
+        run: |
+          gh pr list --limit 100 --search 'draft:false -label:macroscope-review' --json number,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository) | .number' | xargs -r gh pr edit --add-label macroscope-review
