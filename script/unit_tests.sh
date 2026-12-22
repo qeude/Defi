@@ -94,7 +94,7 @@ swift_code=0 workflow_code=0
 for pid in ${lanes[@]+"${lanes[@]}"}; do wait "$pid" || swift_code=1; done
 [[ -z "$workflow_pid" ]] || { wait "$workflow_pid"; workflow_code=$?; }
 { kill_tree "$watchdog"; wait "$watchdog"; } 2>/dev/null
-cat "$logs"/*
+cat "$logs"/* < /dev/null # with nothing to run there is no log, and cat would wait on the terminal
 elapsed=$(perl -MTime::HiRes=time -e "printf '%.1f', time - $start")
 if perl -e "exit !($elapsed >= $CEILING)"; then
   echo "tests stopped at the ${CEILING}s ceiling; find the slow one with swift test --no-parallel" >&2
