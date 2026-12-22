@@ -136,31 +136,27 @@ Commit them on the version-bump branch. The Release workflow refuses a tag
 without them. It never fails on the numbers: an unexplained regression blocks
 promotion by a maintainer, as above.
 
-It runs in the `defi-e2e` Tart VM. The other places were rejected:
+It runs on the maintainer's Mac while nobody uses it (`desktop_lock.sh --idle`),
+with both builds staged beside the installed app, which stays in place.
+GitHub-hosted macOS runners grant no Accessibility to a signed daemon and run on
+varying hardware, so they cannot compare two releases. Input during the run
+stops it and restores the session; it resumes with the interrupted round.
 
-- GitHub-hosted macOS runners grant no Accessibility to a signed daemon and
-  run on varying hardware, so results from two releases are not comparable.
-- The user's Mac needs the desktop reservation, interrupts the user, and
-  measures whatever else is open.
-- The VM can run the real daemon: SIP is off, its TCC rows grant
-  `~/Applications/Defi.app`, and nothing on the host desktop moves.
+The numbers describe that Mac, with its overlay, its display and whatever apps
+are open. Their value is the comparison: both builds are built from clean
+worktrees and measured in one session, so host and macOS changes between
+releases cancel out. Stored results of older releases are a history, not a
+baseline; those up to v0.18.0 come from a virtual machine without the overlay
+and compare with nothing measured since.
 
-The VM has no overlay drawing (`overviewPermission=disabled`), one 60 Hz
-display, and 4 slow virtual CPUs. Its absolute numbers exceed the budgets and
-describe the Accessibility path, not hardware results; the report shows the
-budgets for reference. Its value is the comparison. Both builds are built from
-clean worktrees and measured in one VM session, so host, guest, and macOS
-changes between releases cancel out. Stored results of older releases are a
-history, not a baseline.
-
-Each round installs one build, starts its daemon with a fixed config, opens six
-fixture windows, sends 120 `focus-column` commands at a 250 ms pace sweeping
-across the strip, and records `defi status` and idle CPU over 10 s. Five rounds
-per build alternate which build goes first. Input time is IPC receipt, not a
+Each round starts one build's daemon with a fixed config, opens six fixture
+windows on an empty workspace, sends 120 `focus-column` commands at a 250 ms
+pace sweeping across the strip, and records `defi status` and idle CPU over
+10 s. Five rounds per build alternate which build goes first. Input time is IPC receipt, not a
 hardware event; that is a consistent offset for both builds. Window motion is
 timed by the fixture: each window logs its own `windowDidMove`, and the report
 pairs those times with each command's input time from the daemon's diagnostics
-log, both on the guest's uptime clock. The first and last move before the next
+log, both on the Mac's uptime clock. The first and last move before the next
 command give input to first and last window move; a command that moves no
 window gives no sample. The daemon's own observed and converged metrics are
 not used here: they wait for a later Accessibility read, so they follow the

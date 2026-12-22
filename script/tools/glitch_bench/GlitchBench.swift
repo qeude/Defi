@@ -1,11 +1,9 @@
 // Glitch bench: counts visible glitches, focus errors and incoherent states per scenario.
-// Runs inside the defi-e2e guest's GUI session (script/glitch_vm.sh copies and starts it), never on a user's Mac.
-// Usage: glitch_bench APP OUT [--scenarios a,b] [--rounds N] [--seed S] [--instant] [--tools DIR]
+// script/glitch.sh starts it under the desktop reservation, with the build under test as the only daemon.
+// Usage: glitch_bench APP OUT --config FILE [--scenarios a,b] [--rounds N] [--seed S] [--instant] [--tools DIR]
 // APP is a Defi.app whose bundle identifier holds Accessibility and Screen Recording grants; OUT gets
 // events.jsonl, camera.jsonl, checks.jsonl and summary.json. Analysis needs only those files:
 // glitch_bench --analyze OUT re-scores a finished run.
-//        glitch_bench approve-capture PLIST KEY...   marks each client as recently alerted in
-//        replayd's ScreenCaptureApprovals.plist (used by script/glitch_vm.sh)
 // Build: script/dev.sh --build
 import Foundation
 
@@ -78,6 +76,7 @@ struct Options {
   var analyze = false
   // Without Screen Recording the overlay is off and windows move at once: no motion to judge.
   var instant = false
+  var config = ""
 
   init(_ arguments: [String]) throws {
     var rest = arguments[...]
@@ -92,13 +91,14 @@ struct Options {
       let flag = parts[0], inline = parts.count > 1 ? parts[1] : nil
       switch flag {
       case "--tools": tools = try value(flag, inline)
+      case "--config": config = try value(flag, inline)
       case "--scenarios": scenarios = try value(flag, inline)
       case "--rounds": rounds = try Int(value(flag, inline)) ?? { throw BenchError("argument --rounds: invalid int value") }()
       case "--seed": seed = try Int(value(flag, inline)) ?? { throw BenchError("argument --seed: invalid int value") }()
       case "--analyze": analyze = true
       case "--instant": instant = true
       case "-h", "--help":
-        print("usage: glitch_bench [--tools TOOLS] [--scenarios SCENARIOS] [--rounds ROUNDS] [--seed SEED] [--analyze] [--instant] [app] [out]")
+        print("usage: glitch_bench [--config CONFIG] [--tools TOOLS] [--scenarios SCENARIOS] [--rounds ROUNDS] [--seed SEED] [--analyze] [--instant] [app] [out]")
         exit(0)
       default:
         guard !argument.hasPrefix("--") else { throw BenchError("unrecognized arguments: \(argument)") }
@@ -130,7 +130,7 @@ func runBench(_ options: Options) throws {
   if LineReader(cameraOutput.fileHandleForReading).readLine()?.trimmingCharacters(in: .whitespaces) != "ready" {
     throw Abort("camera failed: " + ((try? String(contentsOf: cameraErr, encoding: .utf8)) ?? ""))
   }
-  let bench = try Bench(app: app, out: out, tools: tools)
+  let bench = try Bench(app: app, out: out, tools: tools, config: options.config)
   bench.instant = options.instant
   bench.logEvent("mode", ["instant": JSON(options.instant)])
   var rng = SeededRandom(seed: options.seed)
@@ -146,7 +146,7 @@ func runBench(_ options: Options) throws {
     for name in options.scenarios.split(separator: ",", omittingEmptySubsequences: false).map(String.init) {
       bench.scenario = name
       print("scenario", name)
-      try dismissAlerts(bench)
+      try refuseAlerts()
       do {
         guard let scenario = scenarios.first(where: { $0.0 == name })?.1 else { throw BenchError("KeyError('\(name)')") }
         try scenario(bench, &rng, options.rounds)
@@ -164,32 +164,11 @@ func runBench(_ options: Options) throws {
         "camera errors", summary["camera_errors"].encoded())
 }
 
-/// The monthly "bypass the private window picker" alert would cover the windows the camera reads:
-/// each client is marked as alerted now and hinted again in 30 days.
-func approveCapture(_ path: String, _ clients: [String]) throws {
-  let url = URL(fileURLWithPath: path)
-  var format = PropertyListSerialization.PropertyListFormat.binary
-  var data = (try? PropertyListSerialization.propertyList(from: (try? Data(contentsOf: url)) ?? Data(), options: .mutableContainersAndLeaves,
-                                                        format: &format)) as? [String: Any] ?? [:]
-  let date = Date()
-  for client in clients {
-    data[client] = ["kScreenCaptureAlertableUsageCount": 1, "kScreenCaptureApprovalLastAlerted": date,
-                    "kScreenCaptureApprovalLastUsed": date, "kScreenCapturePrivacyHintDate": date.addingTimeInterval(30 * 86400),
-                    "kScreenCapturePrivacyHintPolicy": 2_592_000] as [String: Any]
-  }
-  try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try PropertyListSerialization.data(fromPropertyList: data, format: format, options: 0).write(to: url)
-}
-
 public enum GlitchBench {
   public static func main(_ arguments: [String]) {
     setvbuf(stdout, nil, _IOLBF, 0)
     signal(SIGPIPE, SIG_IGN)  // a fixture that died must fail its scenario, not the bench
     do {
-      if arguments.first == "approve-capture", arguments.count >= 2 {
-        try approveCapture(arguments[1], Array(arguments.dropFirst(2)))
-        return
-      }
       let options = try Options(arguments)
       if options.analyze {
         guard let path = options.out ?? options.app else { throw BenchError("--analyze needs OUT") }

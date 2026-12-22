@@ -23,7 +23,7 @@ sign-off before breaking it.
 
 1. **Showing things on their desktop.** `script/dev.sh verify` must stay invisible: a
    test that orders a real window or panel on screen runs only in CI or with
-   `DEFI_E2E=1`. Run repros in the `defi-e2e` VM, or under the desktop
+   `DEFI_E2E=1`. Run repros, benches and films through the idle desktop
    reservation described under Verification.
 2. **Typing into the frontmost app.** Synthetic key events posted to the global
    HID tap reach whatever app is frontmost, with any modifier still held: a
@@ -35,7 +35,7 @@ sign-off before breaking it.
    macOS prompts again for Accessibility and Screen Recording.
 4. **Filling the disk.** Every `xctrace record` leaves a 3-7 GB
    `instruments*.ktrace` in `$TMPDIR`, even after the `.trace` is deleted. Delete
-   traces, recordings, and VM artifacts as soon as you have read them.
+   traces and recordings as soon as you have read them.
 5. **Editing their configuration.** Never change the maintainer's
    `~/.config/defi/config.toml`; point the daemon at a scratch config instead.
 
@@ -272,7 +272,7 @@ Choose verification by the changed behavior:
   `script/dev.sh verify`, also while iterating. It builds, then runs the
   non-desktop Swift tests (including `SimulatedDaemonJourneyTests` against
   `SimulatedDesktop`) and the workflow tests side by side under a 30-second
-  ceiling. It never touches the maintainer's desktop and requires no VM.
+  ceiling. It never touches the maintainer's desktop.
   Prefer testing every new daemon or layout behavior in `DefiRuntimeTests` or
   `SimulatedDaemonJourneyTests` rather than adding desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
@@ -318,11 +318,17 @@ and managed-frame convergence. An incomplete restoration fails the run; inspect
 the checkpoint artifacts before further desktop work.
 
 All installation and real-desktop tests share the per-user desktop reservation.
-Scripts acquire it automatically and exit 75 when busy. Use
-`verify.sh desktop <run-directory> --wait` to resume automatically when
-available; sources and the bundle are rechecked after acquiring the reservation.
-Other agents can continue local work. Do not take over the maintainer's desktop
-with Computer Use unless the maintainer explicitly asks for it.
+Scripts acquire it automatically and exit 75 when busy. Other agents can
+continue local work. Do not take over the maintainer's desktop with Computer Use
+unless the maintainer explicitly asks for it.
+
+Desktop tests, benches and repros run on this Mac only while nobody uses it: no
+human input for 2 minutes and an unlocked screen. Input during a run stops it
+and restores the session; benches run with `--wait` then start over. When a
+script exits 75 because the Mac is in use, ask the maintainer: now
+(`DEFI_DESKTOP_NOW=1`) or once it is idle (`--wait`, as a background task). The
+first needs their answer, each time. Build first, and run only the tests or
+scenarios the change reaches.
 
 Platform smoke tests must report whether Accessibility permission was available.
 Run real-desktop tests with `./script/test_desktop.sh`; it temporarily stops the
@@ -351,10 +357,6 @@ rejects any `.py` file.
 
 Before calling an animation, overlay, parking, gesture or glitch fix smooth,
 or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
-
-### VM
-
-Before any work in the `defi-e2e` VM, follow `.agents/skills/defi-vm/SKILL.md`.
 
 ### Issue tracker
 

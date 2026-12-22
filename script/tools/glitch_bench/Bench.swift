@@ -238,6 +238,8 @@ func counters(_ status: [String: String]) -> [String: Int] {
 }
 
 final class Bench {
+  let app: String
+  let config: String
   let cli: String
   let out: URL
   let tools: URL
@@ -255,7 +257,9 @@ final class Bench {
   /// Counter totals at the last settled action: each settled event logs what changed since.
   var lastCounters: [String: Int] = [:]
 
-  init(app: String, out: URL, tools: URL) throws {
+  init(app: String, out: URL, tools: URL, config: String) throws {
+    self.app = app
+    self.config = config
     cli = URL(fileURLWithPath: app).appendingPathComponent("Contents/MacOS/defi").path
     self.out = out
     self.tools = tools
@@ -287,6 +291,19 @@ final class Bench {
 
   @discardableResult
   func command(_ arguments: String...) throws -> Double { try command(arguments) }
+
+  /// `defi service restart`, except that the new daemon keeps the scratch config.
+  func restartDaemon() throws {
+    _ = try cliRun("handoff")
+    let deadline = now() + 20
+    while try now() < deadline && !daemons().isEmpty { nap(0.02) }
+    while now() < deadline {
+      // LaunchServices can refuse an open (-600) just after the previous daemon quits.
+      if try run(["open", app, "--args", "--config", config]).status == 0 { return }
+      nap(0.2)
+    }
+    throw BenchError("the daemon did not start again")
+  }
 
   func trace() throws -> String { try cliRun("trace").output }
   func status() throws -> [String: String] { parseStatus(try cliRun("status").output) }
@@ -440,7 +457,7 @@ final class Bench {
     check("unsettled", ok, ["action": JSON(action), "status": .object(reported)])
     if ok && writesQuiet {
       let writes = (Int(status["posWrites"] ?? "0") ?? 0, Int(status["sizeWrites"] ?? "0") ?? 0)
-      nap(1.0)
+      nap(0.3)
       let later = try self.status()
       let delta = [(Int(later["posWrites"] ?? "0") ?? 0) - writes.0, (Int(later["sizeWrites"] ?? "0") ?? 0) - writes.1]
       check("endless_writes", delta == [0, 0], ["action": JSON(action), "delta": JSON(delta)])

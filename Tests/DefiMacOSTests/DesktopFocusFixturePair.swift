@@ -51,7 +51,7 @@ final class DesktopFocusFixturePair {
         try processes[index].run()
       }
       var discovered: [Window] = []
-      // A loaded VM launches apps slowly; this budget covers setup, not Defi's behavior.
+      // A loaded Mac launches apps slowly; this budget covers setup, not Defi's behavior.
       let discoveryBudget = ProcessInfo.processInfo.environment["DEFI_E2E_FIXTURE_DISCOVERY_SECONDS"]
         .flatMap(TimeInterval.init) ?? 2
       let ready = pump({

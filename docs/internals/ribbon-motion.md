@@ -15,7 +15,7 @@ overlay did not help; the windows below still flipped to occluded at every step.
 
 The overlay stays ordered between motions. Ordered at rest, the full-screen
 panel makes WindowServer route every pointer move to Defi, even with
-`ignoresMouseEvents`: about 5% of a core in the VM while the pointer moves.
+`ignoresMouseEvents`: about 5% of a core in a virtual machine while the pointer moves.
 Ordering it out a second after each motion and back through `SLSOrderWindow`
 before the next first commit cut that to 0.5%, but on a 120 Hz display it
 delayed 8 of 32 motion starts past the slowest start of the always-ordered

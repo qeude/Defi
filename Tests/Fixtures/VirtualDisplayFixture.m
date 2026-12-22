@@ -1,4 +1,4 @@
-// Test-only: holds one extra virtual display in the VM until killed, for the two-display tests.
+// Test-only: holds one extra virtual display until killed, for the two-display tests.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>

@@ -1,4 +1,4 @@
-// Test-only observer for the glitch bench (script/tools/glitch_bench), run in the defi-e2e VM: logs what the screen shows.
+// Test-only observer for the glitch bench (script/tools/glitch_bench), run under the desktop reservation: logs what the screen shows.
 // Usage: GlitchCamera OUT.jsonl HUE,HUE,...   records until stdin closes
 //        GlitchCamera click X Y               a real left click at CG coordinates
 //        GlitchCamera key PID KEYCODE         one key press delivered to that process only
@@ -162,24 +162,36 @@ func commandTab() {
   }
 }
 
-// Events on the HID tap reach whatever app is frontmost: only a virtual machine may receive them.
-func requireVirtualMachine() {
-  var present: Int32 = 0
-  var size = MemoryLayout<Int32>.size
-  guard sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0, present == 1 else {
-    FileHandle.standardError.write(Data("GlitchCamera: global input runs only inside the defi-e2e VM\n".utf8))
+let fixturePrefix = "com.qeude.defi.glitchfixture."
+
+/// Events on the HID tap reach whatever app is frontmost or under the pointer: only a fixture may receive them.
+func requireFixture(_ app: NSRunningApplication?) {
+  guard ProcessInfo.processInfo.environment["DEFI_DESKTOP_LOCK"] != nil, app?.bundleIdentifier?.hasPrefix(fixturePrefix) == true else {
+    FileHandle.standardError.write(Data("GlitchCamera: \(app?.bundleIdentifier ?? "no app") would receive this input, not a fixture\n".utf8))
     exit(2)
   }
 }
 
+func application(at point: CGPoint) -> NSRunningApplication? {
+  let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  for info in infos where info[kCGWindowLayer as String] as? Int == 0 {
+    // Defi's border panels ignore the mouse.
+    guard info[kCGWindowOwnerName as String] as? String != "Defi", let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+      CGRect(dictionaryRepresentation: bounds)?.contains(point) == true, let pid = info[kCGWindowOwnerPID as String] as? pid_t
+    else { continue }
+    return NSRunningApplication(processIdentifier: pid)
+  }
+  return nil
+}
+
 let arguments = CommandLine.arguments
 if arguments.count == 2, arguments[1] == "cmdtab" {
-  requireVirtualMachine()
+  requireFixture(NSWorkspace.shared.frontmostApplication)
   commandTab()
   exit(0)
 }
 if arguments.count == 4, arguments[1] == "click" {
-  requireVirtualMachine()
+  requireFixture(application(at: CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)))
   click(Double(arguments[2])!, Double(arguments[3])!)
   exit(0)
 }
@@ -197,7 +209,7 @@ var streams: [SCStream] = []
 var recorders: [Recorder] = []
 @MainActor func start(_ display: SCDisplay, _ recorder: Recorder) async throws {
   let configuration = SCStreamConfiguration()
-  // Half resolution keeps the guest's CPUs for Defi; runs are scaled back to points.
+  // Half resolution leaves the CPU to Defi; runs are scaled back to points.
   configuration.width = display.width / 2
   configuration.height = display.height / 2
   configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)

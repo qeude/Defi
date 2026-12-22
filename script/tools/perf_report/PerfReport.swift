@@ -243,7 +243,7 @@ func report(
   String, [Shift], [WorkShift]
 ) {
   let metaText = Dictionary(meta.map { ($0.0, $0.1.text) }, uniquingKeysWith: { $1 })
-  for key in ["measured_at", "vm", "guest", "host", "rounds", "navigations", "windows"] where metaText[key] == nil {
+  for key in ["measured_at", "host", "rounds", "navigations", "windows"] where metaText[key] == nil {
     throw ReportError(description: "meta.json lacks \(key)")
   }
   func m(_ key: String) -> String { metaText[key]! }
@@ -253,7 +253,7 @@ func report(
   let improvements = try compare(cRounds, bRounds).map { ($0.key, $0.percentile, $0.candidate, $0.base) as Shift }
   var lines = [
     "# Release performance: \(candidate) vs \(base)", "",
-    "Measured \(m("measured_at")) in the `\(m("vm"))` VM (\(m("guest")), host \(m("host"))), "
+    "Measured \(m("measured_at")) on \(m("host")), "
       + "\(m("rounds")) alternating rounds per build of \(m("navigations")) `focus-column` "
       + "navigations across \(m("windows")) fixture windows. Values are medians of per-round "
       + "percentiles in ms, with the per-round range for P95. Input is IPC receipt, not a hardware event. "

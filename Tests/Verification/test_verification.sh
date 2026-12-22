@@ -7,6 +7,8 @@ SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 FAILURES=0
 CURRENT=""
+# These fixtures reserve a scratch lock, never the desktop, so whether someone uses this Mac is irrelevant.
+export DEFI_DESKTOP_NOW=1
 
 check() { # check DESCRIPTION COMMAND...: record a failed expectation without stopping
   local description=$1
@@ -66,6 +68,40 @@ test_lock_excludes_waits_and_nests() {
   check "the kernel releases the lock with its holder" equal "$("$lock" --owner)" null
   check "the lock file keeps its inode" test -e "$DEFI_DESKTOP_LOCK_PATH"
   unset DEFI_DESKTOP_LOCK_PATH
+}
+
+test_idle_reservation_yields_to_a_person() {
+  local dir lock="$ROOT/script/desktop_lock.sh" out
+  case_dir idle
+  # presence prints the file it is given; its watcher signals the run once "$dir/returns" exists.
+  fake "$dir" presence "[ \"\$2\" = watch ] || { cat \"$dir/idle\"; exit; }
+echo ready
+[ -e \"$dir/returns\" ] || exec sleep 5
+until [ -e \"$dir/started\" ]; do sleep 0.05; done
+touch \"\$5\"; kill -TERM \"\$4\""
+  idle() { DEFI_DESKTOP_NOW=0 DEFI_DESKTOP_LOCK_PATH="$dir/lock" DEFI_DESKTOP_PRESENCE="$dir/presence" "$lock" --idle "$@" 2>&1; }
+  local state
+  for state in "119 free" "9999 locked"; do
+    echo "$state" > "$dir/idle"
+    out="$(idle touch "$dir/ran")"
+    check "$state is refused" equal "$?" 75
+    check "$state says to ask" contains "$out" "Ask whether to run now"
+    check "$state runs nothing" test ! -e "$dir/ran"
+  done
+  DEFI_DESKTOP_NOW=1 DEFI_DESKTOP_LOCK_PATH="$dir/lock" "$lock" --idle touch "$dir/lent"
+  check "a lent Mac runs at once" test -e "$dir/lent"
+  echo "120 free" > "$dir/idle"
+  idle sh -c 'exit 3' > /dev/null
+  check "an idle Mac runs the command and keeps its status" equal "$?" 3
+  touch "$dir/returns"
+  out="$(idle bash -c "trap 'touch \"$dir/restored\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
+  check "a person coming back stops the run" equal "$?" 75
+  check "the stopped run restores first" test -e "$dir/restored"
+  check "it says why" contains "$out" "Someone came back"
+  rm "$dir/started"
+  out="$(idle --retry bash -c "[ ! -e \"$dir/again\" ] || exit 0; touch \"$dir/again\"; trap 'rm \"$dir/returns\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
+  check "a retried run starts over and finishes" equal "$?" 0
+  check "a retried run waited to start over" contains "$out" "starts over once idle"
 }
 
 test_local_never_enables_desktop_and_reports_failure_or_drift() {
@@ -383,7 +419,6 @@ test_invalid_build_mode_fails_before_build_or_install() {
 
 test_product_does_not_depend_on_disabled_sip() {
   CURRENT=sip
-  # The test VM runs with SIP off; shipped code must never need that.
   check "no SIP-disabled dependency" bash -c "! grep -rliE 'csrutil|csr_check|csr_get|TCC\\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\\.apple\\.private\\.|com\\.apple\\.security\\.(cs\\.disable|get-task-allow)' \
     '$ROOT/Sources' '$ROOT/Support' '$ROOT/script/install.sh' '$ROOT/script/package_release.sh'"
 }
@@ -405,13 +440,13 @@ test_agent_context_budget_is_current() {
 test_prove_verdicts_and_exit_codes() {
   local name base head expected out code
   case_dir prove
-  # A canned run: meta.json, then each side as its VM run leaves it.
+  # A canned run: meta.json, then each side as its desktop run leaves it.
   prove_run() { # prove_run NAME MODE KIND
     out="$dir/$1"
     mkdir -p "$out/base" "$out/head" "$out/bench/base" "$out/bench/head"
     jq -n --arg mode "$2" --arg kind "$3" '{mode: $mode, target: "T", kind: (if $kind == "" then null else $kind end),
       base: {rev: "main", sha: "b", label: "b", build_seconds: 1, cached: true}, head: {sha: "h", label: "h-dirty"}}' > "$out/meta.json"
-    printf 'build_base 1.5\nvm_boot 60\nrun 30\ntotal 95\n' > "$out/times"
+    printf 'build_base 1.5\ndesktop_wait 60\nrun 30\ntotal 95\n' > "$out/times"
   }
   xctest() { # xctest STATE...: an xctest log with one case per state; "crash" starts one that never ends
     local state i=0
@@ -440,7 +475,7 @@ test_prove_verdicts_and_exit_codes() {
   prove_run test-proven test ""; xctest failed > "$out/base/test.log"; xctest passed > "$out/head/test.log"
   verdict test-proven 0
   check "proven fails on base" equal "$(jq -c '[.failsOnBase, .passesOnHead, .head.label]' "$out/prove.json")" '[true,true,"h-dirty"]'
-  check "timings recorded" equal "$(jq -c '[.timing.vm_boot, .base.cached]' "$out/prove.json")" '[60,true]'
+  check "timings recorded" equal "$(jq -c '[.timing.desktop_wait, .base.cached]' "$out/prove.json")" '[60,true]'
   check "summary names the verdict" contains "$(cat "$out/summary.md")" "test T: proven"
   check "prints the summary path" contains "$(cat "$dir/test-proven.out")" "$out/summary.md"
   prove_run test-same test ""; xctest passed > "$out/base/test.log"; xctest passed > "$out/head/test.log"
@@ -473,8 +508,8 @@ test_prove_verdicts_and_exit_codes() {
   verdict scenario-app 2
   prove_run scenario-error scenario ""; bench base 2; echo "== head" >> "$out/bench.log"; echo running >> "$out/bench.log"
   verdict scenario-error 3
-  prove_run vm-failed scenario ""; touch "$out/vm.failed"
-  verdict vm-failed 3
+  prove_run desktop-failed scenario ""; touch "$out/desktop.failed"
+  verdict desktop-failed 3
 }
 
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.

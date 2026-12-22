@@ -12,7 +12,6 @@ import Testing
 
 /// Headless end-to-end journeys exercising the real `Daemon`, `RuntimeState`, layout engine,
 /// parking, focus, drag preview, scroll gestures, and overview against `SimulatedDesktop`.
-/// Replaces the slow VM-only `DesktopDaemonE2ETests` with deterministic millisecond tests.
 /// Overview steps in simulated mode drive `Daemon.editLayoutFromOverview` directly without
 /// ordering `OverviewPanel` on screen.
 struct SimulatedDaemonJourneyTests {
