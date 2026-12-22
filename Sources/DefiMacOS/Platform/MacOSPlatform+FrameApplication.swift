@@ -729,7 +729,7 @@ extension MacOSPlatform {
     }
     let capturedReturning = returningToCapture.isEmpty
       ? Set<WindowID>()
-      : captureSpawnedWindows(returningToCapture, forceRefresh: true)
+      : captureSpawnedWindows(returningToCapture)
     let returningReady = !returningToCapture.isEmpty && capturedReturning.count == returningToCapture.count
     let returningMoves = returningReady && returningToCapture.contains { item in
       ribbonTargets[item.id].map { frameDistance(item.frame, $0) > 1.0 } ?? false
@@ -869,6 +869,7 @@ extension MacOSPlatform {
       generation: frameSubmissionGeneration, nativeTargets: targets, requestedTargets: requested,
       duration: duration,
       selectedWindowID: desiredSelectedWindowID, managedWindowIDs: Set(allWindows.keys),
+      hiddenWindowIDs: snapshotEngine.hiddenWindowIDs,
       borderWindowIDs: monitor.windowIDs, isLayoutTransform: isLayoutTransform)
   }
 
@@ -954,17 +955,15 @@ extension MacOSPlatform {
   }
 
   @discardableResult
-  private func captureSpawnedWindows(
-    _ windows: [RibbonProxyRefresh],
-    forceRefresh: Bool = false
-  ) -> Set<WindowID> {
+  private func captureSpawnedWindows(_ windows: [RibbonProxyRefresh]) -> Set<WindowID> {
     guard !windows.isEmpty, RibbonProxyStore.shared.isAuthorized,
       spawnedWindowCaptureService.canCapture
     else { return [] }
     let started = CACurrentMediaTime()
     var captured: Set<WindowID> = []
     // A window missed here grows in and dissolves its own capture on arrival.
-    for window in windows where forceRefresh || WindowCaptureStore.shared.picture(window.id) == nil {
+    // A window back from minimize or hide has an older picture, often with its toolbar inactive.
+    for window in windows {
       guard CACurrentMediaTime() - started < 0.04 else { break }
       guard let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: window.frame)?.scale else { continue }
@@ -982,7 +981,7 @@ extension MacOSPlatform {
         continue
       }
     }
-    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) force=\(forceRefresh) captured=\(captured.count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
+    ribbonProxyLogger.notice("capture-spawned ids=\(windows.map(\.id.rawValue), privacy: .public) captured=\(captured.count) ms=\(Int((CACurrentMediaTime() - started) * 1_000))")
     return captured
   }
 }

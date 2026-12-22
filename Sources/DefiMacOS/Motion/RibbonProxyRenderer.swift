@@ -312,7 +312,8 @@ final class RibbonProxyPresenter {
     nativeTargets: [WindowID: Rect], requestedTargets requested: [WindowID: Rect] = [:],
     duration: TimeInterval, selectedWindowID: WindowID?,
     keepsOffscreen: Bool = false, holds: Bool = false,
-    managedWindowIDs: Set<WindowID> = [], borderWindowIDs: Set<WindowID>? = nil,
+    managedWindowIDs: Set<WindowID> = [], hiddenWindowIDs: Set<WindowID> = [],
+    borderWindowIDs: Set<WindowID>? = nil,
     held: Bool = false, isLayoutTransform: Bool = false, carriedWindowID: WindowID? = nil) -> Bool {
     let began = CACurrentMediaTime()
     // Any layout landing mid-drag leaves the carried proxy to the pointer.
@@ -662,7 +663,8 @@ final class RibbonProxyPresenter {
       stop = max(stop, motionStart - now + ribbonColumnNudgeDuration)
     }
     // A closed window macOS takes away under the overlay shrinks and fades behind the reflow, as in Niri.
-    for id in closed where windowLayers[id] == nil {
+    // Not a minimized or hidden one: macOS has already taken it away, so it would show twice.
+    for id in closed where windowLayers[id] == nil && !hiddenWindowIDs.contains(id) {
       guard let window = onScreen.first(where: { $0.id == id }), let picture = pictures.picture(id),
         ribbonProxyPictureMatches(captured: picture.size, native: window.frame) else { continue }
       let frame = local(window.frame, area)
