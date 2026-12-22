@@ -425,10 +425,10 @@ maximizes again.
 
 On a focused floating window, `set-column-width` and `cycle-width` resize that
 window, and the other width commands do nothing, as in Niri. Shares count in the
-whole working area, without subtracting outer gaps. The window keeps its centre,
+whole working area, without subtracting outer gaps. The window keeps its center,
 where Niri keeps its left edge, and moves only to stay on its display. Niri lets
 it hang off the edge; on a Mac it would spill onto the next display. When the app
-chooses another width than the one asked for, Defi centres the window again once
+chooses another width than the one asked for, Defi centers the window again once
 that width has settled.
 
 When `set-column-width` or `cycle-width` changes nothing because the column or

@@ -586,8 +586,8 @@ When a workspace is named `up` or `down`, use `move-column-to-workspace-name
 
 A floating window has no column: when one is focused, the column commands move
 that window alone, and `set-column-width` and `cycle-width` resize it around its
-center. Its widths are shares of the display's width, outer gaps included. `maximize-column` and
-`expand-column-to-available-width` do nothing on it.
+center. Its widths are shares of the display's width, outer gaps included.
+`maximize-column` and `expand-column-to-available-width` do nothing on it.
 
 **Widths and stacks**
 
