@@ -532,10 +532,13 @@ extension Daemon {
     }
     if preservesSelectionOverNativeFocus {
       // Refused for good: the next snapshot must not read the same activation or press again.
-      if let activation = removalInput.applicationActivation {
-        platform.userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
+      // A switch asked for since this snapshot belongs to the next one.
+      if removalInput.latestFocusIntent.map({ $0.timestamp <= snapshot.latestUserInputTimestamp }) ?? true {
+        if let activation = removalInput.applicationActivation {
+          platform.userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
+        }
+        if let intent = removalInput.latestFocusIntent { platform.userInputTracker.consumeFocusIntent(at: intent.timestamp) }
       }
-      if let intent = removalInput.latestFocusIntent { platform.userInputTracker.consumeFocusIntent(at: intent.timestamp) }
       consumeDeferredMouseFocusIntent()
     }
     // The app's own focus on a window a rule opened unfocused returns to the previous selection.

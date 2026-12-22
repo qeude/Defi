@@ -432,7 +432,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
 
   /// A snapshot of what macOS reports natively, with the input and activation the tracker holds.
   func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [],
-    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false) {
+    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false,
+    beforeApplying: () -> Void = {}) {
     for id in removed { windows[id] = nil }
     windowOrder.removeAll(where: removed.contains)
     nativeFullscreenWindowIDs.subtract(removed)
@@ -443,7 +444,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     let activation = input.applicationActivation.flatMap { $0.processID == frontmost ? $0 : nil }
     var mouseWindowID: WindowID?
     if case .mouse(let id) = input.latestFocusIntent?.source { mouseWindowID = id }
-    daemon.applySnapshot(DesktopSnapshot(
+    let snapshot = DesktopSnapshot(
       monitors: monitors,
       windows: desktopHidden ? [] : windowOrder.compactMap { id in
         windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
@@ -463,7 +464,9 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       keyboardFocusIntentTimestamp: input.latestFocusIntent?.source == .keyboard ? input.latestFocusIntent?.timestamp : nil,
       pendingWindowIDs: desktopHidden ? Set(windows.keys) : [],
       frontmostProcessID: frontmost
-    ))
+    )
+    beforeApplying()
+    daemon.applySnapshot(snapshot)
   }
 
   /// Drags `windowID` to `pointer`, checking preview state while held, then releases.

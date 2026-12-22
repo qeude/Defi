@@ -96,7 +96,7 @@ struct ApplicationQuitFocusTests {
 
   @NavigationActor
   private func withDesktop(_ body: @NavigationActor (SimulatedDesktop) throws -> Void) async throws {
-    let desktop = try await SimulatedDesktop.make(config: "[workspaces]\nnames = [\"a\", \"b\"]\n")
+    let desktop = try await SimulatedDesktop.make(config: "[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n")
     defer { desktop.cleanup() }
     try body(desktop)
   }
@@ -172,6 +172,39 @@ struct ApplicationQuitFocusTests {
       if quitsAfter { scene.app.exit() }
       desktop.syncNative(focused: scene.other, removing: scene.closing)
       #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == scene.other)
+    }
+  }
+
+  /// The snapshot that shows the app macOS picked is applied after the user has asked for a third one.
+  @Test(arguments: [Switch.commandTab, .dock], [false, true]) @NavigationActor
+  func `Switching to a third app while the quit is applied still switches`(
+    gesture: Switch, activatesInTime: Bool
+  ) async throws {
+    for order in Order.allCases {
+      try await withDesktop { desktop in
+        let third = try App()
+        try desktop.run("workspace c")
+        let wanted = desktop.openWindow(processID: third.processID)
+        let scene = try Scene(desktop)
+        let activate = {
+          scene.tracker.activeProcessID = third.processID
+          scene.tracker.recordApplicationActivation(processID: third.processID)
+        }
+        scene.press(.commandQ)
+        scene.app.exit()
+        if order == .removalFirst { desktop.syncNative(focused: nil, removing: scene.closing) }
+        scene.activateNext()
+        if order == .activationFirst { desktop.syncNative(focused: scene.other) }
+        desktop.syncNative(focused: scene.other, removing: order == .removalFirst ? [] : scene.closing) {
+          scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime,
+            focusIntent: gesture == .dock ? .mouse(windowID: WindowID(rawValue: 9_998)) : .keyboard, press: true)
+          if activatesInTime { activate() }
+        }
+        #expect(desktop.activeWorkspaceID() == "a", "\(order)")
+        if !activatesInTime { activate() }
+        desktop.syncNative(focused: wanted, pressedDock: gesture == .dock)
+        #expect(desktop.activeWorkspaceID() == "c" && desktop.selectedWindowID() == wanted, "\(order)")
+      }
     }
   }
 
