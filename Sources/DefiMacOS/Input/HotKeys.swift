@@ -693,7 +693,7 @@ final class InputMonitor: @unchecked Sendable {
         scrollMomentumPhase: type == .scrollWheel
           ? event.getIntegerValueField(.scrollWheelEventMomentumPhase)
           : nil
-      )
+      ) && !(type == .scrollWheel && swipeLeftScroll(event))
       if tracksGeneralUserInput {
         capturedModifierReleaseState.reset()
       }
@@ -955,6 +955,15 @@ final class InputMonitor: @unchecked Sendable {
     }
     let overview = lock.withLock { overviewModeEnabled }
     return (bits == 0 || stripSwipeHeld || overview) && fingerSwipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
+  }
+
+  /// Whether the scroll is what a strip swipe's fingers leave behind as they lift.
+  private func swipeLeftScroll(_ event: CGEvent) -> Bool {
+    guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits, bits == 0 || stripSwipeHeld else { return false }
+    return fingerSwipe.leftScroll(
+      scrollPhase: event.getIntegerValueField(.scrollWheelEventScrollPhase),
+      momentumPhase: event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+      time: eventSeconds(event.timestamp))
   }
 
   /// Runs on the tap thread for every scroll: it must stay cheap.

@@ -219,6 +219,24 @@ struct ScrollGestureTests {
     #expect(input.dx < 0 && input.dy > 0)
   }
 
+  @Test func aScrollLeftByLiftingFingersIsNotNewerInput() {
+    let at = { (count: Int) in (1...count).map { (id: $0, position: CGPoint(x: 0.5, y: 0.5)) } }
+    var swipe = FingerSwipe(fingers: 3)
+    func left(_ phase: Int64, _ time: TimeInterval) -> Bool {
+      swipe.leftScroll(scrollPhase: phase, momentumPhase: 0, time: time)
+    }
+    #expect(!left(1, 0))
+    _ = swipe.update(at(3), time: 1)
+    #expect(left(2, 1.05))
+    _ = swipe.update([], time: 1.1)
+    #expect(left(1, 1.12))
+    #expect(left(4, 1.5))
+    // A wheel step, and a scroll begun later, are the user's.
+    #expect(!left(0, 1.12))
+    #expect(!left(1, 1.6))
+    #expect(!left(2, 1.7))
+  }
+
   @Test
   func `A three- or four-finger swipe keeps its scroll and momentum from what lies under the pointer`() {
     let at = { (count: Int) in (1...count).map { (id: $0, position: CGPoint(x: 0.5, y: 0.5)) } }

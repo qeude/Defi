@@ -206,6 +206,24 @@ struct FingerSwipe {
 
   private var takesMomentum = false
 
+  /// How long after the lift a new trackpad scroll is still the swipe's leftover: fingers rarely
+  /// leave together, and macOS scrolls with the last ones.
+  static let leftoverScroll = 0.25
+  private var liftedAt: TimeInterval?
+  private var leavesScroll = false
+
+  /// Whether a trackpad scroll comes from the swipe's own fingers, so it is no newer input that
+  /// would cancel the focus the swipe asked for. A wheel step, which has no phase, never is.
+  mutating func leftScroll(scrollPhase: Int64, momentumPhase: Int64, time: TimeInterval) -> Bool {
+    guard scrollPhase != 0 || momentumPhase != 0 else { return false }
+    if touches != nil {
+      leavesScroll = true
+    } else if scrollPhase == 1 || scrollPhase == 128 {
+      leavesScroll = liftedAt.map { time - $0 < Self.leftoverScroll } ?? false
+    }
+    return leavesScroll
+  }
+
   /// macOS also scrolls with fingers its swipes leave free: while they rest on the trackpad,
   /// momentum included, that scroll belongs to the swipe, not to what lies under the pointer.
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
@@ -241,6 +259,7 @@ struct FingerSwipe {
       slippedAt = slipped
       if !(1..<fingers).contains(current.count) || time - slipped >= Self.slip {
         (touches, slippedAt) = (nil, nil)
+        liftedAt = time
         return (4, 0, 0)
       }
     }
