@@ -1651,7 +1651,6 @@ final class RibbonProxyPresenter {
     }
     let marker = rejectionMarker ?? CALayer()
     if rejectionMarker == nil {
-      marker.cornerRadius = defaultWindowCornerRadius
       marker.cornerCurve = .continuous
       marker.borderWidth = 4
       marker.borderColor = NSColor.systemRed.cgColor
@@ -1662,6 +1661,7 @@ final class RibbonProxyPresenter {
       rejectionMarker = marker
     }
     marker.frame = local(frame, layers.area)
+    marker.cornerRadius = dropMarkCornerRadius(marker.bounds.size)
   }
 
   private func removeRejection() {
@@ -1688,7 +1688,6 @@ final class RibbonProxyPresenter {
         // Fade the drop mark out cleanly instead of snapping it away when the drop layout takes over.
         if previewHint == nil, placeholder.frame != landing {
           placeholder.borderWidth = 4
-          placeholder.cornerRadius = defaultWindowCornerRadius
           ribbonProxyRetarget(placeholder, to: landing, following: 0)
         }
         placeholder.zPosition = -1
@@ -1777,6 +1776,11 @@ final class RibbonProxyPresenter {
     }
   }
 
+  /// Every mark of a drop has the held window's corners, like Niri's insert hint.
+  private func dropMarkCornerRadius(_ size: CGSize) -> CGFloat {
+    min(drag.heldWindowID.flatMap { cornerRadii[$0] } ?? defaultWindowCornerRadius, min(size.width, size.height) / 2)
+  }
+
   private func showPlaceholder(at slot: CGRect, in layers: RibbonProxyLayers, following shift: CGFloat = 0) {
     if placeholder?.frame != slot {
       ribbonProxyLogger.notice("placeholder x=\(Int(slot.minX)) width=\(Int(slot.width)) carrying=\(self.isCarrying)")
@@ -1788,7 +1792,6 @@ final class RibbonProxyPresenter {
     } else {
       layer = CALayer()
       layer.cornerCurve = .continuous
-      layer.cornerRadius = defaultWindowCornerRadius
       layer.borderWidth = 3
       layer.zPosition = -1
       layers.root.addSublayer(layer)
@@ -1803,24 +1806,22 @@ final class RibbonProxyPresenter {
     }
     let accent = ribbonProxyAccentColor(borderStyle)
     layer.borderColor = accent
+    layer.cornerRadius = dropMarkCornerRadius(slot.size)
     switch drag {
-    // A narrow stack-insertion hint is a pill over every window, the carried one included.
+    // The insert hint is over every window, the carried one included: that one is opaque and would hide it.
     case .carrying where previewHint != nil, .hosting where previewHint != nil:
       layer.zPosition = 300_000
       layer.borderWidth = 0
-      layer.cornerRadius = min(slot.width, slot.height) / 2
       layer.backgroundColor = accent.copy(alpha: 0.5)
     // The whole slot sits just beneath the carried window, which hangs over where it lands.
     case .carrying, .hosting:
       layer.zPosition = 190_000
       layer.borderWidth = 2.5
       layer.borderColor = accent.copy(alpha: 0.85)
-      layer.cornerRadius = 12
       layer.backgroundColor = accent.copy(alpha: 0.2)
     default:
       layer.zPosition = -1
       layer.borderWidth = 4
-      layer.cornerRadius = defaultWindowCornerRadius
       layer.backgroundColor = accent.copy(alpha: 0.4)
     }
   }
