@@ -503,12 +503,19 @@ extension SnapshotEngine {
           .subtracting(companionHostWindowIDs),
       now: snapshotStartedAt
     )
+    self.desktopReturnDeadline = desktopReturnDeadline(
+      previous: self.desktopReturnDeadline,
+      previousFullscreenWindowIDs: Set(self.nativeFullscreenExitDeadlines.keys),
+      closedWindowIDs: confirmedRemovedWindowIDs,
+      now: snapshotStartedAt
+    )
     self.nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines
     let nativeFullscreenWindowIDs = stabilizedNativeFullscreen.windowIDs
     let maskedWindowIDs = fullscreenMaskedWindowIDs(
       previousWindowIDs: Set(previousElements.keys),
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
-      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs
+      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
+      desktopIsReturning: snapshotStartedAt < self.desktopReturnDeadline
     )
     nextElements.merge(previousElements.filter { maskedWindowIDs.contains($0.key) }) {
       current, _ in current
@@ -1131,7 +1138,8 @@ extension SnapshotEngine {
       keyboardFocusIntentTimestamp: keyboardFocusIntentTimestamp,
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
       targetMismatches: targetMismatches,
-      pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs,
+      pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs
+        .union(maskedWindowIDs.subtracting(discoveredWindowIDs)),
       frontmostProcessID: frontmostProcessID
     )
   }

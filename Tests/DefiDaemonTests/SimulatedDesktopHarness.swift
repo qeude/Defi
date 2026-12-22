@@ -432,7 +432,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
 
   /// A snapshot of what macOS reports natively, with the input and activation the tracker holds.
   func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [],
-    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false) {
+    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false) {
     for id in removed { windows[id] = nil }
     windowOrder.removeAll(where: removed.contains)
     nativeFullscreenWindowIDs.subtract(removed)
@@ -445,7 +445,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     if case .mouse(let id) = input.latestFocusIntent?.source { mouseWindowID = id }
     daemon.applySnapshot(DesktopSnapshot(
       monitors: monitors,
-      windows: windowOrder.compactMap { id in
+      windows: desktopHidden ? [] : windowOrder.compactMap { id in
         windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
       },
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
@@ -461,6 +461,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       mouseFocusIntentTimestamp: mouseWindowID == nil ? nil : input.latestFocusIntent?.timestamp,
       mousePressedDock: pressedDock,
       keyboardFocusIntentTimestamp: input.latestFocusIntent?.source == .keyboard ? input.latestFocusIntent?.timestamp : nil,
+      pendingWindowIDs: desktopHidden ? Set(windows.keys) : [],
       frontmostProcessID: frontmost
     ))
   }

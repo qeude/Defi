@@ -114,6 +114,22 @@ struct ApplicationQuitFocusTests {
     }
   }
 
+  /// macOS hides the desktop's windows until its Space has slid back over the fullscreen one.
+  @Test @NavigationActor
+  func `Quitting in fullscreen leaves the other windows on their workspaces`() async throws {
+    try await withDesktop { desktop in
+      let scene = try Scene(desktop, kind: .fullscreen)
+      scene.press(.commandQ)
+      scene.app.exit()
+      scene.activateNext()
+      desktop.syncNative(focused: scene.other, removing: scene.closing, desktopHidden: true)
+      desktop.syncNative(focused: scene.other, desktopHidden: true)
+      desktop.syncNative(focused: scene.other)
+      #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == scene.neighbor)
+      #expect(desktop.columns(of: "b") == [[scene.other]])
+    }
+  }
+
   @Test(arguments: Order.allCases, Press.allCases) @NavigationActor
   func `Quitting the only app of a workspace leaves it active and empty`(order: Order, press: Press) async throws {
     for windowCount in [1, 3] {
