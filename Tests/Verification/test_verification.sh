@@ -102,6 +102,11 @@ touch \"\$5\"; kill -TERM \"\$4\""
   check "a person coming back stops the run" equal "$?" 75
   check "the stopped run restores first" test -e "$dir/restored"
   check "it says why" contains "$out" "Someone came back"
+  # A child started while the run is being stopped stops too: here listing the processes takes a while.
+  rm "$dir/started"
+  fake "$dir/slow" pgrep "/usr/bin/pgrep \"\$@\"; code=\$?; sleep 0.3; exit \$code"
+  PATH="$dir/slow:$PATH" idle bash -c "touch \"$dir/started\"; sleep 0.5; sleep 21 & echo \$! > \"$dir/child\"; wait" > /dev/null
+  check "a child started during the stop stops too" not kill -0 "$(cat "$dir/child" 2>/dev/null || echo none)" 2>/dev/null
   rm "$dir/started"
   out="$(idle --retry bash -c "[ ! -e \"$dir/again\" ] || exit 0; touch \"$dir/again\"; trap 'rm \"$dir/returns\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
   check "a retried run starts over and finishes" equal "$?" 0
@@ -559,8 +564,9 @@ test_prove_verdicts_and_exit_codes() {
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.
 tests=($(declare -F | awk '{print $3}' | grep '^test_'))
 pids=()
+trap 'for test in "${tests[@]}"; do [[ -e "$SCRATCH/$test.done" ]] || echo "stopped while running $test"; done; exit 143' TERM
 for test in "${tests[@]}"; do
-  ( "$test"; exit "$FAILURES" ) > "$SCRATCH/$test.out" 2>&1 &
+  ( "$test"; touch "$SCRATCH/$test.done"; exit "$FAILURES" ) > "$SCRATCH/$test.out" 2>&1 &
   pids+=($!)
 done
 for index in "${!tests[@]}"; do

@@ -104,10 +104,13 @@ options=(-k)
 holder=""
 forwarded=0
 signaled=0
+# Stopped while its children are listed, a process cannot start one that the signal would miss.
 signal_tree() {
   local child
+  kill -STOP "$1" 2>/dev/null || return 0
   for child in $(pgrep -P "$1" || true); do signal_tree "$child"; done
   kill -TERM "$1" 2>/dev/null || true
+  kill -CONT "$1" 2>/dev/null || true
 }
 forward() {
   signaled=1
