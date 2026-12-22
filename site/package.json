@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "marked": "^18.4.2",
     "vite": "^8.0.0"
   }
 }

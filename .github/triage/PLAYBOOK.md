@@ -13,9 +13,9 @@ provided alongside this playbook. Everything machine-specific lives there, not h
 ## Ground rules
 
 **Read-only by default.** Defi commands move the user's real windows, and the user is
-watching their screen. Without asking you may run `defi status`, `defi trace`,
-`defi list-workspaces --json`, `defi service status` and `defi diagnostic-mark`, read
-logs and config, and run the investigation steps below that change nothing on the
+watching their screen. Without asking you may run `defi status`, `defi doctor`,
+`defi trace`, `defi list-workspaces --json`, `defi service status` and
+`defi diagnostic-mark`, read logs and config, and run the investigation steps below that change nothing on the
 user's desktop or in their settings (fetching this playbook, the source cache,
 `pgrep`, `codesign`, `log show`, `gh` searches). Every other `defi` command and every
 change to the machine needs the user's approval first. That covers
@@ -85,8 +85,8 @@ directory, but only entries whose git state is clean (no uncommitted changes, no
 unpushed commits).
 
 Use the clone to map log lines, status fields and trace events to real code.
-`AGENTS.md` and `CONFIGURATION.md` in it describe the intended behavior. Diagnosis
-grounded in source beats guessing.
+`AGENTS.md`, `CONFIGURATION.md`, and `docs/internals/exact-behavior.md` in it describe
+the intended behavior. Diagnosis grounded in source beats guessing.
 
 ## 5. Investigate
 
@@ -101,7 +101,12 @@ different causes:
   `<app>/Contents/MacOS/defi`, and a manual install may not link it onto the PATH.
 - Does the running daemon's version match the CLI's? An old daemon lacks `version=`.
 
-Then work from evidence. In rough order of value:
+Then work from evidence. Start with the `defi doctor` report: read it in the context
+file, or run the command if the file has none. It checks permissions, versions, duplicate
+daemons, the display arrangement, conflicting window managers and the config, and prints
+a remedy for each problem. A remedy that changes something still needs the user's
+approval. v0.17.0 and older do not have the command, so make those checks by hand with
+the list below. In rough order of value:
 
 1. **Permissions.** `accessibility=granted|denied` in `defi status` (newer daemons
    only) and `overviewPermission=` for Screen Recording. That field only reflects the
@@ -129,19 +134,34 @@ Then work from evidence. In rough order of value:
    and scaling when the symptom involves a second monitor.
 6. **Hotkeys.** `hotkeys=enabled|disabled`, `bindings=` and `captured=`. A high
    `tapReenables=` means macOS disabled the keyboard event tap repeatedly and Defi
-   had to re-enable it.
+   had to re-enable it. When shortcuts do nothing but holding the modifiers still
+   opens the cheatsheet, check Secure Event Input while the problem is present:
+   `ioreg -d 1 -l -w 0 | grep -o '"kCGSSessionSecureInputPID"=[0-9]*'` prints the
+   process ID of the app responsible for it (the terminal, for a command it runs), and
+   nothing when it is off. Up to v0.16.0 it silences every shortcut; later builds run
+   them another way, so there it is only a clue.
 7. **Slow apps.** `slowAppDetails=[...]` names apps whose Accessibility replies are
    slow, as `app@pid:latency`. Defi treats those apps as latency-sensitive, so
    sluggish or out-of-order movement of one app points here.
 8. **Crash reports.** `ls -t ~/Library/Logs/DiagnosticReports/defi*` shows the newest
    first. Read only the relevant top frames.
 9. **System log.**
-   `log show --predicate 'subsystem == "com.qeude.defi"' --last 30m`.
+   `/usr/bin/log show --predicate 'subsystem == "com.qeude.defi"' --last 30m`.
+   When a window comes into view but the menu bar and typing stay on the previous app,
+   have the user reproduce it, then within a minute run
+   `/usr/bin/log show --last 5m --info --predicate 'eventMessage CONTAINS "CPS:"'`.
+   Among routine lines, such as `ShowHide`, macOS logs there why it refused to activate
+   an app. Match the process IDs and times. Quote the refusal in the report, or say that
+   there was none, which points at Defi.
 10. **Config.** `~/.config/defi/config.toml`. Compare it against `CONFIGURATION.md` in
-    the cloned source. A failed reload keeps the previous configuration, and the
-    message goes only to the daemon's standard error, which an app launch does not
-    keep. An invalid config can also stop the daemon from starting. Quote only the
+    the cloned source. A failed reload keeps the previous configuration. `defi doctor`
+    prints the error; in v0.17.0 and older it goes only to the daemon's standard
+    error, which an app launch does not keep. An invalid config can also stop the daemon from starting. Quote only the
     lines that matter.
+
+If your sandbox blocks `log`, the `defi` socket or the network, ask the user to approve
+the command, or to run it in their own terminal and paste the output. Report evidence as
+missing only after that.
 
 You may use `defi status` as often as you like. It describes the daemon's view of the
 session, not the user's screen, so ask the user what they see.
@@ -187,12 +207,12 @@ files, so collect the following:
 - **Overlay log.** macOS keeps the overlay log, so a glitch from the last hours can be
   read afterwards. Ask the user roughly when it happened, then read around that time:
 
-      log show --last 2h --style compact --predicate 'subsystem == "com.qeude.defi" AND category == "ribbon-proxy"' > ~/Desktop/defi-overlay.txt
+      /usr/bin/log show --last 2h --style compact --predicate 'subsystem == "com.qeude.defi" AND category == "ribbon-proxy"' > ~/Desktop/defi-overlay.txt
 
   If the time is unknown, or to see the `capture-fast` lines, which macOS does not keep,
   stream instead while the user reproduces:
 
-      log stream --level debug --style compact --predicate 'subsystem == "com.qeude.defi" AND category == "ribbon-proxy"' > ~/Desktop/defi-overlay.txt
+      /usr/bin/log stream --level debug --style compact --predicate 'subsystem == "com.qeude.defi" AND category == "ribbon-proxy"' > ~/Desktop/defi-overlay.txt
 
   Ask the user to run `defi diagnostic-mark` as soon as the glitch happens, then stop
   the stream with Control-C. The marker's `timestamp`, in UTC, dates the glitch in the
@@ -209,6 +229,11 @@ files, so collect the following:
   ask for a phone video of the screen instead.
 
 ## 6. Check upstream
+
+Decide whether this is a bug or a feature request. A bug is Defi failing at something it
+is meant to do, which `CONFIGURATION.md` and `AGENTS.md` in the clone describe. A
+request for behavior Defi does not have is a feature request, even when the user calls
+it a bug. When a session turns up both, handle each on its own.
 
 Search existing issues in qeude/Defi (use `gh`, or the public GitHub search API if
 `gh` is missing or not logged in). Then check whether the problem is already fixed in a
@@ -252,9 +277,19 @@ work, never the tag-pinned diagnosis clone.
   Never post without it. Give that text as one Markdown block the user can copy, so
   they can still post it themselves if the steps below fail or they prefer to.
 - Note at the end of the issue which agent and model produced it.
-- Post with `gh issue create --repo qeude/Defi --label via-triage` only if
-  `gh api repos/qeude/Defi --jq .permissions.triage` prints `true`.
-- Otherwise, or if `gh` is not authenticated, build a prefilled
+- If `gh` is authenticated to github.com, post through the "Triage report" issue
+  template, which applies `via-triage` for every reporter. `gh issue create --label`
+  drops the label without triage permission. Write the approved title and body to files
+  in the session directory, the title without a trailing newline, so the shell never
+  parses their text. Then run:
+
+      gh api --hostname github.com graphql -f repo="$(gh api --hostname github.com repos/qeude/Defi --jq .node_id)" -f template="Triage report" -F title=@<title-file> -F body=@<body-file> -f query='mutation($repo:ID!,$template:String!,$title:String!,$body:String!){createIssue(input:{repositoryId:$repo,issueTemplate:$template,title:$title,body:$body}){issue{url labels(first:20){nodes{name}}}}}'
+
+  Report the issue URL and whether its labels include `via-triage`. Never file a second
+  issue to repair a label. If you cannot tell whether the issue was created, check the
+  user's recent issues before you retry.
+- If `gh` is not authenticated, or the request was rejected and created nothing, build
+  a prefilled
   https://github.com/qeude/Defi/issues/new?template=via-triage.yml URL. The form
   applies the label whoever submits it. Add `title` plus one URL-encoded query
   parameter per form field id: `what-happened`, `diagnosis`, `steps`, `version`,
@@ -264,6 +299,13 @@ work, never the tag-pinned diagnosis clone.
   their browser only after they approve.
 - If the user pasted screenshots, remind them to drag the images into the issue after
   it is created; they cannot be attached from here.
+
+For a feature request, follow `.github/ISSUE_TEMPLATE/feature_request.md` instead: what
+the user is trying to do, the proposed change, and the current workaround. The same
+approval, redaction and agent note apply. Post it with the command above and
+`-f template="Feature or improvement"`, whose label is `enhancement`, or through
+https://github.com/qeude/Defi/issues/new?template=feature_request.md with URL-encoded
+`title` and `body` parameters.
 
 ## 9. Redact
 

@@ -20,14 +20,16 @@
 </p>
 
 <p align="center">
+  <a href="https://getdefi.app/">Website</a> ·
   <a href="#get-started">Get started</a> ·
+  <a href="https://getdefi.app/docs/">Documentation</a> ·
   <a href="CONFIGURATION.md">Configuration</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 
 
-https://github.com/user-attachments/assets/690e4301-b95d-4412-9df8-6e8c9f94c489
+https://github.com/user-attachments/assets/ce335897-177a-43e8-939f-a1378979e509
 
 
 
@@ -36,6 +38,7 @@ window adds a column, and focusing one off screen scrolls it into view. Clicks,
 the Dock, and Command-Tab work as usual.
 
 Inspired by [Niri](https://github.com/YaLTeR/niri), built for native macOS windows.
+System Integrity Protection stays on.
 Defi is in beta. Behavior and configuration may still change before 1.0, and
 the release notes list every configuration change.
 
@@ -43,10 +46,14 @@ the release notes list every configuration change.
 
 - **Scrolling columns**: automatic tiling, vertical stacks, tabbed columns, adjustable widths.
 - **Workspaces**: each display keeps its own, with an empty one always ready.
-  The Overview shows them all.
+  The Overview shows them all. Unplug a display and its workspaces move to
+  another one, then return when you plug it back in.
+- **Pinned columns and scratchpad**: keep a column at a screen edge while the
+  rest scrolls, or call up floating windows from any workspace.
 - **Smooth motion**: windows glide on an overlay, then move once underneath.
 - **App rules**: send apps to a workspace, float them, or set their width.
-- **Keyboard and mouse**: custom shortcuts with a cheatsheet, and drag to reorder.
+- **Keyboard, mouse, and trackpad**: custom shortcuts with a cheatsheet, drag to
+  reorder, and optional swipe gestures.
 - **Scriptable**: live TOML config, a CLI, a
   [Raycast extension](https://www.raycast.com/qeude/defi), and a
   [SketchyBar integration](contrib/sketchybar/README.md).
@@ -89,12 +96,19 @@ System Settings › Privacy & Security, and confirm. Later updates skip this ste
 Defi asks for Accessibility on first launch and picks it up without a restart,
 then asks for Screen Recording.
 
-On macOS 27.3 and later, macOS renamed this permission to **System & App
-Protection Override** and no longer shows a grant prompt. In System Settings ›
-Privacy & Security › System & App Protection Override, click **+**, choose
-**Choose App…**, pick Defi, click **Override System Protections** (not Choose
-Apps), confirm each warning, and enter your Mac password. Defi needs control
-of every app, so Choose Apps is not enough.
+<details>
+<summary>Granting access on macOS 27.3 and later</summary>
+
+macOS renamed Accessibility to **System & App Protection Override** and no
+longer shows a grant prompt:
+
+1. Open System Settings › Privacy & Security › System & App Protection Override.
+2. Click **+**, choose **Choose App…**, and pick Defi.
+3. Click **Override System Protections**, not Choose Apps: Defi needs control of
+   every app.
+4. Confirm each warning and enter your Mac password.
+
+</details>
 
 | Permission | Used to | Without it |
 | --- | --- | --- |
@@ -106,17 +120,15 @@ macOS, turn on **Launch Defi at login** in Settings › General.
 
 ### Updates
 
-Once a day, Defi checks GitHub for a new release. It is Defi's only network
-request and sends nothing about you. New releases install from a small panel,
-only if signed by the same release certificate, and keep your workspaces.
+Defi checks GitHub for a new release once a day and installs it when you accept,
+only if it is signed by the same release certificate. Your workspaces are kept.
+Defi contacts only GitHub, only for updates and their release notes, and sends
+nothing about you.
 
-Turn the check off in Settings › General, or run it by hand from Settings ›
-About or the menu bar. Builds not signed with the release certificate never
-check. Homebrew users can keep using `brew upgrade --cask defi`.
-
-After an update to a new major version, a panel invites you to sponsor Defi or
-star its repository. Turn that off from the panel or in Settings › General;
-"Support Defi…" in the menu bar opens it any time.
+Turn the check off in Settings › General. Homebrew users can keep using
+`brew upgrade --cask defi`. After a feature release, such as 0.16 to 0.17, a
+panel shows what is new and invites you to support Defi; you can turn it off
+there too.
 
 ## Keyboard shortcuts
 
@@ -146,7 +158,7 @@ See [all built-in shortcuts](CONFIGURATION.md#built-in-defaults).
 > [`mod`](CONFIGURATION.md#mod) to `"ctrl+alt+cmd"` in your config or in
 > Settings › Keyboard › Mod key.
 > Hyper already holds Command, so moving takes `mod-shift` instead of `mod-cmd`,
-> and the monitor shortcuts need bindings of your own in `[keys]`.
+> and the display shortcuts need bindings of your own in `[keys]`.
 
 ## Configuration
 
@@ -158,21 +170,21 @@ changes reload on save and updates never touch it. Start from the
 <details>
 <summary>Command line</summary>
 
-The `defi` CLI ships inside the app:
+Homebrew puts the `defi` CLI on your `PATH`:
 
 ```sh
-/Applications/Defi.app/Contents/MacOS/defi status
-/Applications/Defi.app/Contents/MacOS/defi focus-column right
-/Applications/Defi.app/Contents/MacOS/defi workspace dev  # needs a workspace named dev
-/Applications/Defi.app/Contents/MacOS/defi doctor
+defi status
+defi focus-column right
+defi workspace dev  # needs a workspace named dev
+defi doctor
 ```
 
 `defi help` lists the commands and options, and `defi doctor` checks
 permissions, versions, and the config.
 
-Source builds, and installs where `/Applications` is not writable, use
-`~/Applications` instead. See the
-[command reference](CONFIGURATION.md#commands).
+With any other install, run `/Applications/Defi.app/Contents/MacOS/defi`, or the
+same path under `~/Applications` for source builds and when `/Applications` is
+not writable. See the [CLI reference](CONFIGURATION.md#cli-commands).
 
 </details>
 
@@ -229,8 +241,7 @@ Mouse & Trackpad shows a notice while either is on.
 <details>
 <summary>How do I quit Defi without the menu bar?</summary>
 
-Run `/Applications/Defi.app/Contents/MacOS/defi quit`, or quit `defi-daemon` in
-Activity Monitor.
+Run `defi quit`, or quit `defi-daemon` in Activity Monitor.
 
 </details>
 
@@ -245,7 +256,7 @@ posts anything. To use another agent, pick **another agent** in the menu or run
 you can paste into any coding agent.
 
 To report by hand, include your Defi and macOS versions, the affected apps, your
-monitor setup, and steps to reproduce. `defi status` and `defi trace` help.
+display setup, and steps to reproduce. `defi status` and `defi trace` help.
 Their output can show window titles, paths, and workspace names, so share only
 the relevant parts, redacted.
 

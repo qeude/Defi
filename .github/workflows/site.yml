@@ -3,10 +3,10 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/site.yml]
+    paths: [site/**, CONFIGURATION.md, README.md, contrib/sketchybar/README.md, .github/workflows/site.yml]
   pull_request:
     branches: [main]
-    paths: [site/**, .github/workflows/site.yml]
+    paths: [site/**, CONFIGURATION.md, README.md, contrib/sketchybar/README.md, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:

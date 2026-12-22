@@ -14,7 +14,7 @@ and text at 500, its roundness axis at 0 everywhere. IBM Plex Mono sets
 commands and code. The white button is the primary action; soft grey buttons
 are secondary.
 
-1. Navigation: icon, wordmark and version, FAQ, GitHub and Download. It floats
+1. Navigation: icon, wordmark and version, Docs, FAQ, GitHub and Download. It floats
    over a progressive blur, strongest at the top and fading out under the bar.
 2. Hero: “Endless screens / On the one you have”, the app icon closing the
    second line, slightly askew; it turns a little towards the pointer.
@@ -46,6 +46,14 @@ icon last; the buttons and the desk follow. Below the hero, headings, cards
 and grid items only fade up a little as they first come into view. The card
 illustrations loop while on screen, and each grid icon plays its gesture once
 per hover. Reduced motion shows everything at rest.
+
+The documentation keeps the same colors and type, set for reading: text at 17 px
+in lines of 75 characters at most, pages on the left, the page's outline on the right.
+Secondary text is 15 px, never under 13. Its one accent is `#7FC8FF`,
+the color Defi draws around the focused window. The current page wears that border, and it slides to the next page as focus does between
+windows. Features are shown on the live desk, which says what each shortcut does as it
+plays, can be paused or stepped, stops after two loops, and is yours at the first click.
+Settings and commands are entries with their own link, never wide tables.
 
 Under 900 px the bento becomes one column. The fake apps inside the desk are
 hidden from assistive technology.

@@ -1,34 +1,36 @@
 # SketchyBar integration
 
-Show Defi's workspaces in [SketchyBar](https://github.com/FelixKratz/SketchyBar),
-one item per workspace and display. Defi pushes every change to SketchyBar, so
-nothing polls. Clicking an item switches that display to the workspace.
+[SketchyBar](https://github.com/FelixKratz/SketchyBar) shows one item per workspace
+and display. Click an item to go to its workspace.
 
 ## Install
 
-You need `jq`. From the Defi repository root:
+You need `jq` (`brew install jq`). Download the scripts into SketchyBar's folder:
 
 ```sh
-mkdir -p ~/.config/sketchybar/plugins
-cp contrib/sketchybar/plugins/defi_*.sh ~/.config/sketchybar/plugins/
-chmod +x ~/.config/sketchybar/plugins/defi_workspace*.sh
-cp contrib/sketchybar/defi.sh ~/.config/sketchybar/defi.sh
-chmod +x ~/.config/sketchybar/defi.sh
+mkdir -p ~/.config/sketchybar/plugins && cd ~/.config/sketchybar
+from=https://raw.githubusercontent.com/qeude/Defi/main/contrib/sketchybar
+curl -fsSL $from/defi.sh -o defi.sh
+for name in common workspace workspace_click workspace_reconcile; do
+  curl -fsSL $from/plugins/defi_$name.sh -o plugins/defi_$name.sh
+done
+chmod +x defi.sh plugins/defi_workspace*.sh
 ```
 
-Then source it near the end of `~/.config/sketchybar/sketchybarrc` and reload
-SketchyBar:
+Then add this line near the end of `~/.config/sketchybar/sketchybarrc`:
 
-```sh
+```sh sketchybarrc
 source "$CONFIG_DIR/defi.sh"
 ```
 
-The scripts look for Defi in `~/Applications`, then `/Applications`, then your
-`PATH`. If Defi lives elsewhere, set `DEFI_BIN` in SketchyBar's service
-environment.
+Reload SketchyBar, and your workspaces appear in the bar:
 
-A hidden observer adds and removes items as workspaces come and go, including
-when displays connect or disconnect.
+```sh
+sketchybar --reload
+```
+
+If Defi is not in an Applications folder or on your `PATH`, set `DEFI_BIN` in
+SketchyBar's service environment.
 
 To hide Defi's own menu bar item, add this to your Defi config:
 
@@ -57,36 +59,20 @@ defi --monitor 2 set-reserved-area top 12
 defi clear-reserved-area          # back to the configured values
 ```
 
-Compute the overlap from SketchyBar's `height`, `notch_display_height`,
-`margin`, `y_offset`, `position`, and `hidden` rather than copying the bar
-height. A bar that fits inside the menu bar needs no reservation.
+A bar that fits inside the menu bar needs no room of its own.
 
-## State for your own scripts
+## Read the state from your own scripts
 
-Read the current state at any time:
+Read the current state at any time. Every field is listed under
+[Workspace fields](../../CONFIGURATION.md#cli-commands).
 
 ```sh
 defi list-workspaces --json
 ```
 
-The versioned JSON contains:
+On every change, SketchyBar receives a `defi_workspace_change` event with the same
+JSON in `$INFO`. It comes from the distributed notification
+`com.qeude.defi.workspaceChanged`.
 
-- the focused monitor ID
-- each display's AppKit/SketchyBar index and active workspace
-- each workspace's stable ID, 1-based position, optional name, and kind
-  (`named`, `ordinary`, or `trailing`)
-- each workspace's window count, occupied state, and the bundle IDs on it
-- the focused app and selected window of each active workspace
-- each workspace's windows: ID, bundle ID, 1-based column and row (absent for
-  floating windows), and whether each is floating, selected, or in native
-  fullscreen
-
-Without `--json`, `defi list-workspaces` prints the labels per display.
-
-On every change, Defi posts the same object as the distributed notification
-`com.qeude.defi.workspaceChanged`, which SketchyBar receives as the
-`defi_workspace_change` event with the JSON in `$INFO`. Tools that keep a
-connection open can use `defi subscribe --json` instead: it carries the same
-object in its `snapshot`, `workspaces-changed`, and `monitors-changed` events,
-plus focus and window events with window titles. See
+Tools that keep a connection open can use `defi subscribe --json` instead. See
 [Event stream](../../CONFIGURATION.md#event-stream).

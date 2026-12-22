@@ -50,7 +50,7 @@ struct CheatsheetHotKeyTests {
   func `Help groups shortcuts by action and shows each Shift chord in full`() {
     let groups = shortcutGroups(config: Config())
     #expect(groups.map(\.title) == [
-      "Columns", "Windows in a column", "Workspaces", "Monitors", "Size", "Floating", "Other",
+      "Columns", "Windows in a column", "Workspaces", "Displays", "Size", "Floating", "Other",
     ])
 
     let allRows = groups.flatMap(\.rows)

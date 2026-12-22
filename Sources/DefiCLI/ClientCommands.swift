@@ -66,14 +66,19 @@ enum Doctor {
     if options.json {
       Output.printEncoded(checks)
     } else {
-      let width = checks.map(\.name.count).max() ?? 0
-      for check in checks {
-        let name = check.name.padding(toLength: width, withPad: " ", startingAt: 0)
-        print("\(check.status.padding(toLength: 4, withPad: " ", startingAt: 0)) \(name)  \(check.detail)")
-        if let remedy = check.remedy { print("     \(String(repeating: " ", count: width))  remedy: \(remedy)") }
-      }
+      print(report(checks))
     }
     if checks.contains(where: { $0.status == "fail" }) { exit(1) }
+  }
+
+  static func report(_ checks: [Check]) -> String {
+    let width = checks.map(\.name.count).max() ?? 0
+    return checks.map { check in
+      let name = check.name.padding(toLength: width, withPad: " ", startingAt: 0)
+      let line = "\(check.status.padding(toLength: 4, withPad: " ", startingAt: 0)) \(name)  \(check.detail)"
+      guard let remedy = check.remedy else { return line }
+      return "\(line)\n     \(String(repeating: " ", count: width))  remedy: \(remedy)"
+    }.joined(separator: "\n")
   }
 
   static func checks(_ options: Options) -> [Check] {
@@ -112,11 +117,12 @@ enum Doctor {
       checks.append(Check(name: "accessibility", status: "ok", detail: "granted"))
     case "limited":
       checks.append(Check(name: "accessibility", status: "warn", detail: "granted for some apps only",
-        remedy: "System Settings › Privacy & Security › System & App Protection Override"))
+        remedy: accessibilityRemedy))
     default:
       checks.append(Check(name: "accessibility", status: "fail", detail: "denied: Defi cannot move windows",
-        remedy: "System Settings › Privacy & Security › Accessibility"))
+        remedy: accessibilityRemedy))
     }
+    if let check = windowManagementCheck(status) { checks.append(check) }
     switch status["screenRecording"] as? String {
     case "granted": checks.append(Check(name: "screen-recording", status: "ok", detail: "granted"))
     case "disabled": checks.append(Check(name: "screen-recording", status: "ok", detail: "window previews are off"))
@@ -141,6 +147,30 @@ enum Doctor {
     checks.append(configCheck(
       path: status["configPath"] as? String ?? Config.defaultURL.path, daemonError: status["configError"] as? String))
     return checks
+  }
+
+  private static var accessibilityRemedy: String {
+    if #available(macOS 27.3, *) {
+      "System Settings › Privacy & Security › System & App Protection Override"
+    } else {
+      "System Settings › Privacy & Security › Accessibility"
+    }
+  }
+
+  /// Nil when the daemon is too old to say whether it manages windows.
+  static func windowManagementCheck(_ status: [String: Any]) -> Check? {
+    let name = "window-management"
+    guard let active = status["windowManagement"] as? Bool else { return nil }
+    if active { return Check(name: name, status: "ok", detail: "Defi arranges windows") }
+    switch status["windowManagementBlockedBy"] as? String {
+    case "welcome-window":
+      return Check(name: name, status: "fail", detail: "off until the welcome window is closed",
+        remedy: "finish or skip the welcome window")
+    case "accessibility":
+      return Check(name: name, status: "fail", detail: "off until Defi may control every app", remedy: accessibilityRemedy)
+    default:
+      return Check(name: name, status: "fail", detail: "off", remedy: "finish the welcome window and grant the permissions")
+    }
   }
 
   private static func configCheck(path: String, daemonError: String?) -> Check {
@@ -182,9 +212,11 @@ enum ConfigCommand {
   static func run(_ arguments: [String], json: Bool) throws {
     var arguments = arguments
     var url = Config.defaultURL
+    var isNamed = false
     if arguments.first == "--file" {
       guard arguments.count >= 2 else { throw CLIFailure.usage(usage) }
       url = URL(filePath: arguments[1])
+      isNamed = true
       arguments.removeFirst(2)
     }
     switch arguments.first {
@@ -193,12 +225,15 @@ enum ConfigCommand {
       Output.success(url.path, json: json)
     case "check":
       guard arguments.count <= 2 else { throw CLIFailure.usage(usage) }
-      let target = arguments.count == 2 ? URL(filePath: arguments[1]) : url
-      try check(target)
-      Output.success("\(target.path) is valid", json: json)
+      if arguments.count == 2 {
+        url = URL(filePath: arguments[1])
+        isNamed = true
+      }
+      Output.success(try check(url, isNamed: isNamed), json: json)
     case "get":
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
       let path = try split(arguments[1])
+      if isNamed { try requireFile(url) }
       guard let value = try document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) else {
         throw CLIFailure(code: "not-found", message: "\(arguments[1]) is not set in \(url.path); the default applies")
       }
@@ -209,6 +244,7 @@ enum ConfigCommand {
       Output.success("set \(arguments[1])", json: json)
     case "unset":
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
+      if isNamed { try requireFile(url) }
       try write(url, key: arguments[1], value: nil)
       Output.success("unset \(arguments[1])", json: json)
     case "workspace":
@@ -216,18 +252,27 @@ enum ConfigCommand {
     case "edit":
       guard arguments.count == 1 else { throw CLIFailure.usage(usage) }
       try edit(url)
-      try check(url)
-      Output.success("\(url.path) is valid", json: json)
+      Output.success(try check(url, isNamed: isNamed), json: json)
     default:
       throw CLIFailure.usage(usage)
     }
   }
 
-  private static func check(_ url: URL) throws {
+  /// The default config may be absent; a file the user named must exist.
+  static func check(_ url: URL, isNamed: Bool) throws -> String {
+    if isNamed { try requireFile(url) }
     do {
       _ = try Config.load(from: url)
     } catch {
       throw CLIFailure(code: "invalid-config", message: "\(url.path): \(error)")
+    }
+    return FileManager.default.fileExists(atPath: url.path)
+      ? "\(url.path) is valid" : "no config file at \(url.path); defaults apply"
+  }
+
+  private static func requireFile(_ url: URL) throws {
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      throw CLIFailure(code: "not-found", message: "\(url.path) does not exist")
     }
   }
 
@@ -393,7 +438,7 @@ enum ConfigCommand {
     } catch {
       throw CLIFailure(code: "invalid-config", message: "\(subject): \(error); \(url.path) was left unchanged")
     }
-    guard updated != original else { return result }
+    guard updated != original ?? Data() else { return result }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try updated.write(to: url, options: .atomic)
     return result

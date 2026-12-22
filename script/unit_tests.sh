@@ -49,28 +49,37 @@ done
 workflow=()
 stale workflow "$(files_digest script Tests/Verification Sources Support)" && workflow=(workflow)
 
-workflow_log="$(mktemp)"
-trap 'rm -f "$workflow_log" "$PASSED"/*.next.$$' EXIT
+workflow_log="$(mktemp)" settings_log="$(mktemp)"
+trap 'rm -f "$workflow_log" "$settings_log" "$PASSED"/*.next.$$' EXIT
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-swift=""
+swift="" settings=""
 if [[ ${#bundles[@]} -gt 0 ]]; then
   # Some toolchains build one package bundle, whose name matches no test: filter only to skip.
   filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
-  DEFI_E2E=0 swift test --skip-build --disable-xctest --skip DesktopE2ETests ${filter[@]+"${filter[@]}"} &
+  DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --skip DesktopE2ETests --skip SettingsSearchViewTests \
+    ${filter[@]+"${filter[@]}"} &
   swift=$!
+  # These tests lay out the whole Settings window on the main thread, which every other AppKit test needs
+  # too. In a process of their own they run at the same time; neither writes to the build, so neither
+  # waits for SwiftPM's lock.
+  if [[ ${#all[@]} -eq 1 || " ${bundles[*]} " == *" DefiMacOSTests "* ]]; then
+    DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --filter SettingsSearchViewTests > "$settings_log" 2>&1 &
+    settings=$!
+  fi
 fi
 workflow_pid=""
 if [[ ${#workflow[@]} -gt 0 ]]; then
   bash Tests/Verification/test_verification.sh > "$workflow_log" 2>&1 &
   workflow_pid=$!
 fi
-( sleep "$CEILING"; for pid in $swift $workflow_pid; do kill_tree "$pid"; done ) &
+( sleep "$CEILING"; for pid in $swift $settings $workflow_pid; do kill_tree "$pid"; done ) &
 watchdog=$!
 swift_code=0 workflow_code=0
 [[ -z "$swift" ]] || { wait "$swift"; swift_code=$?; }
+[[ -z "$settings" ]] || wait "$settings" || swift_code=1
 [[ -z "$workflow_pid" ]] || { wait "$workflow_pid"; workflow_code=$?; }
 { kill_tree "$watchdog"; wait "$watchdog"; } 2>/dev/null
-cat "$workflow_log"
+cat "$settings_log" "$workflow_log"
 elapsed=$(perl -MTime::HiRes=time -e "printf '%.1f', time - $start")
 if perl -e "exit !($elapsed >= $CEILING)"; then
   echo "tests stopped at the ${CEILING}s ceiling; find the slow one with swift test --no-parallel" >&2

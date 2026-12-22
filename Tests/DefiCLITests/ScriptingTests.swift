@@ -32,6 +32,11 @@ struct ScriptingTests {
   func `Help and version forms route to their commands`() throws {
     #expect(try Options(arguments: ["--help"], environment: [:]).command == ["help"])
     #expect(try Options(arguments: ["focus-column", "--help"], environment: [:]).command == ["help", "focus-column"])
+    for arguments in [["config", "--help"], ["config", "check", "--help"], ["config", "--file", "x.toml", "set", "-h"]] {
+      #expect(try Options(arguments: arguments, environment: [:]).command == ["help", "config"])
+    }
+    let shortcut = ["config", "set", "keys.mod-t", "spawn-sh", "ls", "--help"]
+    #expect(try Options(arguments: shortcut, environment: [:]).command == shortcut)
     #expect(try Options(arguments: ["--version"], environment: [:]).command == ["version"])
     #expect(try Options(arguments: [], environment: ["DEFI_SOCKET": "/tmp/s.sock"]).socketURL.path == "/tmp/s.sock")
   }
@@ -50,6 +55,18 @@ struct ScriptingTests {
     #expect(CLIFailure.daemon(CommandResponse(ok: false, message: "old daemon")).code == "failed")
     #expect(CLIFailure.parse(.unknownCommand("wokspace"), command: "wokspace").suggestions.first == "workspace")
     #expect(CLIFailure.parse(.invalidDirection("up"), command: "focus-column").exitCode == 2)
+  }
+
+  @Test
+  func `Doctor names what keeps Defi from arranging windows`() throws {
+    let welcome = try #require(
+      Doctor.windowManagementCheck(["windowManagement": false, "windowManagementBlockedBy": "welcome-window"]))
+    #expect(welcome.status == "fail" && welcome.remedy?.contains("welcome window") == true)
+    let permission = try #require(
+      Doctor.windowManagementCheck(["windowManagement": false, "windowManagementBlockedBy": "accessibility"]))
+    #expect(permission.status == "fail" && permission.remedy?.contains("System Settings") == true)
+    #expect(Doctor.windowManagementCheck(["windowManagement": true])?.status == "ok")
+    #expect(Doctor.windowManagementCheck(["accessibility": "granted"]) == nil, "an older daemon has no such field")
   }
 
   @Test
@@ -96,6 +113,27 @@ struct ScriptingTests {
     try ConfigCommand.write(url, key: "rules.1", value: nil)
     config = try Config.load(from: url)
     #expect(config.rules.map(\.appID) == ["com.apple.Notes"])
+  }
+
+  @Test
+  func `Config reports a named file that does not exist and only set creates it`() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "defi-cli-\(UUID().uuidString).toml")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let missing = CLIFailure(code: "not-found", message: "\(url.path) does not exist")
+    for arguments in [
+      ["check", url.path], ["--file", url.path, "check"], ["--file", url.path, "get", "mod"],
+      ["--file", url.path, "unset", "mod"],
+    ] {
+      #expect(throws: missing) { try ConfigCommand.run(arguments, json: true) }
+      #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+    try ConfigCommand.write(url, key: "mod", value: nil)
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+    #expect(try ConfigCommand.check(url, isNamed: false) == "no config file at \(url.path); defaults apply")
+
+    try ConfigCommand.run(["--file", url.path, "set", "layout.gaps", "12"], json: true)
+    #expect(try ConfigCommand.check(url, isNamed: true) == "\(url.path) is valid")
+    #expect(try Config.load(from: url).layout.gaps == 12)
   }
 
   @Test
