@@ -28,8 +28,9 @@ it would leave the workspace, and focuses the neighbor there. The signal is the
 kernel's: the app that was active before is exiting or gone. The termination
 notification and the window's destruction can both arrive after the activation,
 so neither can decide it. Command-Tab, a Dock click, or a click on a window of
-the activated app still switches, if no later press followed. A click on a menu
-is no such request, because Quit is one.
+the activated app still switches, if it came after the quitting app took over and
+no later Command-Q or click followed. Typing does not cancel it. A click on a
+menu is no such request, because Quit is one.
 
 An app can restore its previous window during activation even when setting
 AXMain succeeded. For a specific window selection, Defi checks focus again

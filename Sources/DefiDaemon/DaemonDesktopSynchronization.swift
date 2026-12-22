@@ -76,12 +76,15 @@ func validatedNativeActivationTimestamp(
   return resolvedActivation.timestamp
 }
 
-/// The last press asked for another app: Command-Tab, the Dock, or a click on its window. A press
-/// after the switch gesture, such as Command-Q or a menu's Quit, ends it.
-func lastPressSwitchesApplication(
-  to processID: pid_t?, snapshot: DesktopSnapshot, input: UserInputTracker.Snapshot, state: RuntimeState
+/// The user asked for this app: Command-Tab, the Dock, or a click on its window. A later Command-Q or
+/// click ends the request, and one from before the quitting app took over had led to that app.
+func userAskedForApplication(
+  _ processID: pid_t?, leaving quittingProcessID: pid_t?, snapshot: DesktopSnapshot,
+  input: UserInputTracker.Snapshot, state: RuntimeState
 ) -> Bool {
-  guard let intent = input.latestFocusIntent, intent.timestamp >= input.latestPress else { return false }
+  let takeover = quittingProcessID.flatMap { input.activeSince[$0] } ?? 0
+  guard let intent = input.latestFocusIntent, intent.timestamp > max(input.latestCloseIntent, takeover)
+  else { return false }
   guard case .mouse(let windowID) = intent.source else { return true }
   return snapshot.mousePressedDock
     || processID != nil && windowID.flatMap { state.windows[$0]?.processID } == processID
@@ -470,14 +473,22 @@ extension Daemon {
       nativelyFocusedMonitorID = reassignedMonitorID
     }
     let removalInput = platform.userInputTracker.snapshot
-    let switchesApplication = lastPressSwitchesApplication(
-      to: snapshot.frontmostProcessID, snapshot: snapshot, input: removalInput, state: state)
-    // Typing, or the click on a menu's Quit, after the windows went is no request to leave.
-    let removedByQuit = !switchesApplication && previousSelectedProcessID.map(processIsExiting) == true
+    let selectedAppQuit = previousSelectedProcessID.map(processIsExiting) == true
+    let switchesApplication = userAskedForApplication(
+      snapshot.frontmostProcessID,
+      leaving: selectedAppQuit ? previousSelectedProcessID : removalInput.replacedProcessID,
+      snapshot: snapshot, input: removalInput, state: state)
+    // A switch asked for since this snapshot belongs to the next one; any other input leaves the quit's focus as is.
+    let askedForAppSinceSnapshot = removalInput.latestFocusIntent.map {
+      $0.timestamp > snapshot.latestUserInputTimestamp
+    } ?? false
+    let quitFocusInputTimestamp = askedForAppSinceSnapshot ? 0 : removalInput.latestEventTimestamp
+    var keepsQuitFocus = selectedAppQuit && !switchesApplication
     let newRemovalFocusGuard = displayGeometryChanged ? nil : windowRemovalFocusGuard(
       previousMonitorID: previousActiveMonitorID, previousWorkspaceID: previousActiveWorkspaceID,
       previousSelectedWindowID: previousSelectedWindowID, removedWindowIDs: snapshot.removedWindowIDs,
-      userInputAfterWindowTopology: snapshot.userInputAfterWindowTopology && !removedByQuit,
+      // After a quit, typing or the click on a menu's Quit is no request to leave.
+      userInputAfterWindowTopology: selectedAppQuit ? switchesApplication : snapshot.userInputAfterWindowTopology,
       latestUserInputTimestamp: snapshot.latestUserInputTimestamp
     )
     if let newRemovalFocusGuard { pendingWindowRemovalFocusGuard = newRemovalFocusGuard }
@@ -523,6 +534,7 @@ extension Daemon {
       removalInput.replacedProcessID.map(processIsExiting) == true
     {
       preservesSelectionOverNativeFocus = true
+      keepsQuitFocus = true
       platform.recordPerformanceTrace("quit-focus-refused target=\(focusedWindowID.rawValue)")
       if guardedRemovalFocus == nil, let selected = activeMonitorID.flatMap({ state.selectedWindowID(on: $0) }),
         state.windows[selected]?.processID.map(processIsExiting) != true
@@ -532,8 +544,7 @@ extension Daemon {
     }
     if preservesSelectionOverNativeFocus {
       // Refused for good: the next snapshot must not read the same activation or press again.
-      // A switch asked for since this snapshot belongs to the next one.
-      if removalInput.latestFocusIntent.map({ $0.timestamp <= snapshot.latestUserInputTimestamp }) ?? true {
+      if !askedForAppSinceSnapshot {
         if let activation = removalInput.applicationActivation {
           platform.userInputTracker.consumeApplicationActivation(processID: activation.processID, at: activation.timestamp)
         }
@@ -1096,14 +1107,17 @@ extension Daemon {
     if let guardedRemovalFocus {
       platform.focus(
         guardedRemovalFocus.windowID,
-        unlessUserInputAfter: guardedRemovalFocus.inputTimestamp,
+        unlessUserInputAfter: max(guardedRemovalFocus.inputTimestamp, keepsQuitFocus ? quitFocusInputTimestamp : 0),
         restoresPreviousFocusOnFailure: false
       )
     }
     if let windowID = refusedOpeningFocusWindowID ?? refusedQuitFocusWindowID ?? forcedOpeningFocusWindowID {
       platform.recordPerformanceTrace("opening-focus window=\(windowID.rawValue)")
       platform.focus(
-        windowID, unlessUserInputAfter: snapshot.latestUserInputTimestamp, restoresPreviousFocusOnFailure: false)
+        windowID,
+        unlessUserInputAfter: max(
+          snapshot.latestUserInputTimestamp, windowID == refusedQuitFocusWindowID ? quitFocusInputTimestamp : 0),
+        restoresPreviousFocusOnFailure: false)
     }
     persistTopology()
     updateMenuBar()

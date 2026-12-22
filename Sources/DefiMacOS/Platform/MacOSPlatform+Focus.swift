@@ -98,6 +98,10 @@ extension MacOSPlatform {
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)? = nil
   ) -> NativeFocusRequestID? {
     if let simulatedBackend {
+      if let maximumUserInputTimestamp, userInputTracker.latestEventTimestamp > maximumUserInputTimestamp {
+        completion?(.superseded)
+        return nil
+      }
       return simulatedBackend.focusWindow(windowID, completion: completion)
     }
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID

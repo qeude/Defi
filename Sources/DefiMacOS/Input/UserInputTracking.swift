@@ -37,6 +37,8 @@ public final class UserInputTracker: @unchecked Sendable {
     /// The app that was active before the current one, and when the current one took over.
     public let replacedProcessID: pid_t?
     public let replacedAt: TimeInterval
+    /// When each app last took over.
+    public let activeSince: [pid_t: TimeInterval]
     public var activatedProcessID: pid_t? { applicationActivation?.processID }
   }
 
@@ -60,6 +62,7 @@ public final class UserInputTracker: @unchecked Sendable {
   private var latestActiveProcessID: pid_t?
   private var replacedProcessID: pid_t?
   private var replacedAt: TimeInterval = 0
+  private var activeSince: [pid_t: TimeInterval] = [:]
 
   public init() {}
 
@@ -72,6 +75,7 @@ public final class UserInputTracker: @unchecked Sendable {
         guard let newValue, newValue != latestActiveProcessID else { return }
         (replacedProcessID, latestActiveProcessID) = (latestActiveProcessID, newValue)
         replacedAt = ProcessInfo.processInfo.systemUptime
+        activeSince[newValue] = replacedAt
       }
     }
   }
@@ -249,7 +253,8 @@ public final class UserInputTracker: @unchecked Sendable {
         latestPress: latestPressTimestamp,
         applicationActivation: applicationActivation,
         replacedProcessID: replacedProcessID,
-        replacedAt: replacedAt
+        replacedAt: replacedAt,
+        activeSince: activeSince
       )
     }
   }

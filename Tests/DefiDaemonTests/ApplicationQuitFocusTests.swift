@@ -34,18 +34,18 @@ struct ApplicationQuitFocusTests {
   @NavigationActor
   struct Scene {
     let desktop: SimulatedDesktop
-    let app: App, next: App
+    let app: App, next: App, neighborApp: App
     var closing: Set<WindowID>
     let neighbor: WindowID?, other: WindowID
     var tracker: UserInputTracker { desktop.daemon.platform.userInputTracker }
 
     init(_ desktop: SimulatedDesktop, windowCount: Int = 1, kind: Kind = .tiled, leavesNeighbor: Bool = true) throws {
       self.desktop = desktop
-      app = try App(); next = try App()
+      app = try App(); next = try App(); neighborApp = try App()
       try desktop.run("workspace b")
       other = desktop.openWindow(processID: next.processID)
       try desktop.run("workspace a")
-      neighbor = leavesNeighbor ? desktop.openWindow() : nil
+      neighbor = leavesNeighbor ? desktop.openWindow(processID: neighborApp.processID) : nil
       closing = []
       for _ in 0..<windowCount { closing.insert(desktop.openWindow(processID: app.processID)) }
       if kind == .floating { try desktop.run("toggle-floating") }
@@ -205,6 +205,58 @@ struct ApplicationQuitFocusTests {
         desktop.syncNative(focused: wanted, pressedDock: gesture == .dock)
         #expect(desktop.activeWorkspaceID() == "c" && desktop.selectedWindowID() == wanted, "\(order)")
       }
+    }
+  }
+
+  @Test(arguments: Switch.allCases, [false, true]) @NavigationActor
+  func `Typing right after a switch around a quit keeps the switch`(
+    gesture: Switch, macOSPicksAnotherFirst: Bool
+  ) async throws {
+    try await withDesktop { desktop in
+      let scene = try Scene(desktop)
+      scene.press(.commandQ)
+      scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime,
+        focusIntent: gesture == .commandTab ? .keyboard
+          : .mouse(windowID: gesture == .window ? scene.other : WindowID(rawValue: 9_998)), press: true)
+      scene.app.exit()
+      if macOSPicksAnotherFirst { scene.tracker.activeProcessID = scene.neighborApp.processID }
+      scene.activateNext()
+      scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, typing: true, press: true)
+      desktop.syncNative(focused: scene.other, removing: scene.closing, pressedDock: gesture == .dock)
+      #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == scene.other)
+    }
+  }
+
+  /// As `exit` typed in a terminal reached with Command-Tab.
+  @Test @NavigationActor
+  func `The switch that led to the quitting app is no request to leave it`() async throws {
+    for order in Order.allCases {
+      try await withDesktop { desktop in
+        let scene = try Scene(desktop)
+        scene.tracker.activeProcessID = scene.next.processID
+        scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, focusIntent: .keyboard, press: true)
+        scene.tracker.activeProcessID = scene.app.processID
+        scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, typing: true, press: true)
+        scene.quit(order, press: .none)
+        #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == scene.neighbor, "\(order)")
+      }
+    }
+  }
+
+  @Test(arguments: Order.allCases) @NavigationActor
+  func `Typing while the quit is applied still focuses the neighbor`(order: Order) async throws {
+    try await withDesktop { desktop in
+      let scene = try Scene(desktop)
+      let type = { scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, typing: true, press: true) }
+      scene.press(.commandQ)
+      scene.app.exit()
+      if order == .removalFirst { desktop.syncNative(focused: nil, removing: scene.closing) }
+      scene.activateNext()
+      if order == .activationFirst { desktop.syncNative(focused: scene.other, beforeApplying: type) }
+      desktop.syncNative(focused: scene.other, removing: order == .removalFirst ? [] : scene.closing, beforeApplying: type)
+      #expect(desktop.activeWorkspaceID() == "a")
+      #expect(desktop.focusRequests.last?.windowID == scene.neighbor)
+      #expect(desktop.focusedWindowID == scene.neighbor)
     }
   }
 
