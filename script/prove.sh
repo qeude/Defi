@@ -284,5 +284,5 @@ fi
 [[ -e "$OUT/base/done" && -e "$OUT/head/done" ]] || { echo "The film stopped: $OUT/film.log" >&2; exit 3; }
 "$ROOT/script/dev.sh" film-kit montage "$OUT/base" "$OUT/head" "$OUT" || exit 3
 echo "Desktop held $(awk '$1 == "run" {print $2}' "$OUT/times") s. Look at every motion before you show the film:"
-ls "$OUT"/before-after.mp4 "$OUT"/sheet-*.png
+find "$OUT" -maxdepth 1 \( -name before-after.mp4 -o -name 'sheet-*.png' \) | sort # a film without actions has no sheet
 [[ ! -e "$OUT/desktop.failed" ]] || { echo "Defi or the session was not restored: $OUT/film.log" >&2; exit 3; }
