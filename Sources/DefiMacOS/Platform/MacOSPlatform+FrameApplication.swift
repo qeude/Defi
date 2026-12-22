@@ -557,8 +557,10 @@ func windowProxyRibbonHistory(_ ribbonFrames: [FrameAssignment], previous: [Wind
 /// stay untouched.
 func windowProxyDisplayMoves(_ monitor: WindowProxyMonitor, displayCount: Int,
   ribbonTargets: [WindowID: Rect], previousRibbonFrames: [WindowID: Rect],
-  opened: Set<WindowID>, dropped: WindowID?, skipped: Set<WindowID> = []) -> Bool {
-  let reflows = ribbonTargets.contains { id, to in previousRibbonFrames[id].map { !approximatelyEqual($0, to) } ?? true }
+  opened: Set<WindowID>, dropped: WindowID?, skipped: Set<WindowID> = [],
+  movedFloats: Set<WindowID> = []) -> Bool {
+  let reflows = !monitor.windowIDs.isDisjoint(with: movedFloats)
+    || ribbonTargets.contains { id, to in previousRibbonFrames[id].map { !approximatelyEqual($0, to) } ?? true }
     || previousRibbonFrames.keys.contains {
       monitor.windowIDs.contains($0) && ribbonTargets[$0] == nil && !skipped.contains($0)
     }
@@ -568,6 +570,17 @@ func windowProxyDisplayMoves(_ monitor: WindowProxyMonitor, displayCount: Int,
   if !reflows, !openedHere.isEmpty, monitor.workspaceShift == nil, dropped == nil { return false }
   return displayCount == 1 || monitor.workspaceShift != nil
     || !monitor.windowIDs.isDisjoint(with: opened.union([dropped].compactMap { $0 })) || reflows
+}
+
+/// Floating windows a command resizes or moves in view: the overlay carries each from where it
+/// is, as it does a column. One that leaves the ribbon or its parking spot has its own motion.
+func windowProxyMovedFloats(_ targets: [WindowID: Rect], floating: Set<WindowID>, observed: [WindowID: Rect],
+  previousRibbon: [WindowID: Rect], viewport: Rect) -> Set<WindowID> {
+  Set(targets.filter { id, target in
+    guard floating.contains(id), previousRibbon[id] == nil, let native = observed[id] else { return false }
+    return !approximatelyEqual(native, target) && windowProxyVisibleOverlap(native, viewport) > 2
+      && windowProxyVisibleOverlap(target, viewport) > 2
+  }.keys)
 }
 
 /// A scratchpad drops in from above the screen to where it shows, and parks back up there.
@@ -582,7 +595,7 @@ func windowProxyScratchpadSlide(shows: Bool, shown: Rect, viewport: Rect) -> (fr
 func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID: Rect],
   previousLogical: [WindowID: Rect], observed: [WindowID: Rect], verticalShift: Double? = nil,
   settled: [WindowID: RibbonProxySettle] = [:], dropped: WindowID? = nil, opened: Set<WindowID> = [],
-  viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
+  movedFloats: Set<WindowID> = [], viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
   let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
     previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
@@ -607,6 +620,9 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
   }
   return targets.compactMap { id, target in
     guard let native = observed[id] else { return nil }
+    if movedFloats.contains(id) {
+      return (id, native, settled[id].flatMap { $0.matches(target) ? $0.apply(to: target) : nil } ?? target)
+    }
     // In a vertical switch, leaving windows slide off with the shift on the overlay,
     // wherever their native windows park: from their ribbon place, or else from where
     // they are (no ribbon history must not send them sideways to their parking).
@@ -682,14 +698,20 @@ extension MacOSPlatform {
       }
       let ribbon = ribbonFrames.filter { owned.contains($0.windowID) }
       let toggled = toggledScratchpad.filter { owned.contains($0.key) }
+      let written = assignments.filter { owned.contains($0.windowID) }
+      let movedFloats = source != "command-layout-animation" ? [] : windowProxyMovedFloats(
+        Dictionary(written.filter { !skippedWindowIDs.contains($0.windowID) && !hiddenWindowIDs.contains($0.windowID) }
+          .map { ($0.windowID, $0.frame) }) { first, _ in first },
+        floating: layoutFloatingWindowIDs, observed: allWindows.mapValues(\.frame).merging(latestObservedFrames) { $1 },
+        previousRibbon: previousRibbonFrames, viewport: monitor.viewport)
       let shown = applyWindowProxies(on: monitor, presenter: presenter,
-        assignments: assignments.filter { owned.contains($0.windowID) }, ribbonFrames: ribbon,
+        assignments: written, ribbonFrames: ribbon,
         previousRibbonFrames: previousRibbonFrames, previousPlaceholderFrames: previousPlaceholderFrames,
         skippedWindowIDs: skippedWindowIDs, hiddenWindowIDs: hiddenWindowIDs, allWindows: allWindows,
-        toggledScratchpad: toggled, isLifecycle: source == "window-lifecycle-animation",
+        toggledScratchpad: toggled, movedFloats: movedFloats, isLifecycle: source == "window-lifecycle-animation",
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
-          hasRibbon: !ribbon.isEmpty || !toggled.isEmpty || presenter.releasesPan,
+          hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan,
           workspaceShift: monitor.workspaceShift))
       if released, !shown { presenter.landDrop() }
       if monitor.workspaceShift != nil, !shown { slid = false }
@@ -701,7 +723,7 @@ extension MacOSPlatform {
     assignments: [FrameAssignment], ribbonFrames: [FrameAssignment],
     previousRibbonFrames: [WindowID: Rect], previousPlaceholderFrames: [WindowID: Rect],
     skippedWindowIDs: Set<WindowID>, hiddenWindowIDs: Set<WindowID>, allWindows: [WindowID: Window],
-    toggledScratchpad: [WindowID: Bool], isLifecycle: Bool, isLayoutTransform: Bool = false,
+    toggledScratchpad: [WindowID: Bool], movedFloats: Set<WindowID>, isLifecycle: Bool, isLayoutTransform: Bool = false,
     motion duration: TimeInterval?) -> Bool {
     let viewport = monitor.viewport, workspaceShift = monitor.workspaceShift
     // A fullscreen Space hides this desktop: the layout lands at once, ready when it slides back.
@@ -741,7 +763,7 @@ extension MacOSPlatform {
     let moves = !returningBlocked && (returningMoves || presenter.releasesPan || !toggledScratchpad.isEmpty
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
-      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs))
+      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats))
     // A plain layout landing mid-motion (scroll to keep focus visible, a drop settling)
     // continues the running motion toward its targets instead of cutting it.
     let duration = moves ? duration ?? (!ribbonFrames.isEmpty
@@ -777,7 +799,7 @@ extension MacOSPlatform {
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
-      dropped: windowProxyDroppedWindowID, opened: opened, viewport: viewport)
+      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats, viewport: viewport)
     if let shift = workspaceShift {
       ribbonProxyLogger.notice("workspace-switch shift=\(Int(shift))")
     }

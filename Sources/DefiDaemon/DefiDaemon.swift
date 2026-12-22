@@ -124,6 +124,9 @@ final class Daemon {
   var pointerResumeTask: Task<Void, Never>?
   @MainActor var overviewInputMode: @Sendable (Bool) -> Void = { _ in }
   var hotKeys: HotKeyManager?
+  var startHotKeys: @NavigationActor (HotKeyManager) throws -> Void = { try $0.start() }
+  var hotKeyRetrySleep: @NavigationActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+  var hotKeyRetryTask: Task<Void, Never>?
   var overviewState = OverviewPresentationState()
   @MainActor var overviewController: OverviewController?
   var cheatsheetState = CheatsheetState()
@@ -464,6 +467,7 @@ final class Daemon {
     if !active { handleCheatsheetInput(.dismiss); closeRecentWindows(); cancelScrollPan() }
     desktopSessionGeneration &+= 1
     guard active else {
+      hotKeyRetryTask?.cancel()
       cancelPendingCommandFrameRead()
       pointerHitTestTask?.cancel()
       pointerHitTestTask = nil
@@ -496,6 +500,7 @@ final class Daemon {
     // Wake may arrive before AX services are ready. Do not reuse references
     // obtained while the desktop was unavailable.
     platform.invalidateStateForDesktopSessionChange()
+    if hotKeys == nil { installHotKeys() }
     replaceTimer(frequencyHz: 2)
     needsDesktopSync = true
     synchronizeDesktop(
