@@ -830,7 +830,7 @@ final class RibbonProxyPresenter {
         let commitDeadline = waitStart + 0.13
         let resizingSet = Set(deferredResizing.map(\.id))
         var painted = Set<WindowID>()
-        var resizedAt: [WindowID: CFTimeInterval] = [:]
+        var sizes: [WindowID: (size: CGSize, since: CFTimeInterval)] = [:]
         let capture = windowCaptureService.direct
         while CACurrentMediaTime() < commitDeadline, painted.count < deferredResizing.count {
           guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
@@ -843,12 +843,12 @@ final class RibbonProxyPresenter {
             if let capture, let number = CGWindowID(exactly: window.id.rawValue),
               let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
               let images = capture([number]), let image = images.first {
-              let now = CACurrentMediaTime()
-              let resized = resizedAt[window.id] ?? now
-              resizedAt[window.id] = resized
+              let now = CACurrentMediaTime(), size = CGSize(width: image.width, height: image.height)
+              if sizes[window.id]?.size != size { sizes[window.id] = (size, now) }
+              let since = sizes[window.id]?.since ?? now
               let ready = ribbonProxyResizeCommitReady(image,
                 from: CGSize(width: window.from.width, height: window.from.height),
-                to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - resized)
+                to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since)
               if ready {
                 let result = windowCaptureService.capture(number: number, id: window.id,
                   processID: window.processID, fallbackFrame: frame)
