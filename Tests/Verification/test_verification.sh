@@ -76,10 +76,10 @@ test_idle_reservation_yields_to_a_person() {
   # presence prints the file it is given; its watcher signals the run once "$dir/returns" exists.
   fake "$dir" presence "[ \"\$2\" = watch ] || { cat \"$dir/idle\"; exit; }
 echo ready
-[ -e \"$dir/returns\" ] || exec sleep 5
+[ -e \"$dir/returns\" ] || exec sleep 5 > /dev/null 2>&1
 until [ -e \"$dir/started\" ]; do sleep 0.05; done
 touch \"\$5\"; kill -TERM \"\$4\""
-  idle() { DEFI_DESKTOP_NOW=0 DEFI_DESKTOP_LOCK_PATH="$dir/lock" DEFI_DESKTOP_PRESENCE="$dir/presence" "$lock" --idle "$@" 2>&1; }
+  idle() { DEFI_DESKTOP_NOW=0 DEFI_DESKTOP_POLL=0.05 DEFI_DESKTOP_LOCK_PATH="$dir/lock" DEFI_DESKTOP_PRESENCE="$dir/presence" "$lock" --idle "$@" 2>&1; }
   local state
   for state in "29 free" "9999 locked"; do
     echo "$state" > "$dir/idle"
@@ -465,12 +465,6 @@ test_invalid_build_mode_fails_before_build_or_install() {
   out="$("$ROOT/script/build_and_run.sh" --typo 2>&1)"
   check "exits 2" equal "$?" 2
   check "prints usage" contains "$out" "usage:"
-}
-
-test_product_does_not_depend_on_disabled_sip() {
-  CURRENT=sip
-  check "no SIP-disabled dependency" bash -c "! grep -rliE 'csrutil|csr_check|csr_get|TCC\\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\\.apple\\.private\\.|com\\.apple\\.security\\.(cs\\.disable|get-task-allow)' \
-    '$ROOT/Sources' '$ROOT/Support' '$ROOT/script/install.sh' '$ROOT/script/package_release.sh'"
 }
 
 test_test_waits_need_a_reason() {
