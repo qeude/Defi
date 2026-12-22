@@ -542,6 +542,34 @@ struct HotKeyTests {
     ])
   }
 
+  @Test
+  func `Scope keys follow the layout, only while a shortcut holds the switcher open`() throws {
+    let app = try Key(accelerator: "alt-grave", aliases: aliases)
+    let (context, invocations) = makeContext(bindings: [app: "recent-windows next app"])
+    // As on AZERTY, where A is on key 12 and W on key 6.
+    let french = KeyboardLayout(characters: [[]: [12: "a", 6: "w", 31: "o", 1: "s", 0: "q"]])
+    context.setBindings([app: "recent-windows next app"], recentWindowsScopeKeys: recentWindowsScopeKeys(layout: french))
+    func key(_ code: CGKeyCode) throws -> CGEvent {
+      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+      event.flags = [.maskAlternate]
+      return event
+    }
+    // Opened from the CLI: letters stay with the app.
+    context.setRecentWindowsOpen(true)
+    #expect(context.intercept(type: .keyDown, event: try key(12)) != nil)
+    _ = context.handle(type: .keyDown, event: try key(app.code))
+    for code: CGKeyCode in [12, 31, 6, 1] {
+      #expect(context.intercept(type: .keyDown, event: try key(code)) == nil)
+    }
+    #expect(context.intercept(type: .keyDown, event: try key(0)) != nil)
+    let release = try key(58)
+    release.type = .flagsChanged
+    release.flags = []
+    _ = context.handle(type: .flagsChanged, event: release)
+    #expect(invocations.commands == ["next app", "scope all", "scope monitor", "scope workspace", "scope next", "confirm"]
+      .map { "recent-windows \($0)" })
+  }
+
   @Test(arguments: [pid_t(0), 4242])
   func `Command W forwards the event and reports close intent`(rawProcessID: pid_t) throws {
     let intents = Mutex<[(timestamp: TimeInterval, processID: pid_t?)]>([])

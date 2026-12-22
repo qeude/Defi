@@ -368,6 +368,18 @@ on the active display, so a brief `mod-tab` goes back to the previous window
 like `focus-window-previous` without showing anything. Moving through the list
 does not focus the windows or change the history.
 
+`[recent_windows].scope` narrows the list to the active display or its active
+workspace, floating windows included. A hidden scratchpad window is on no workspace,
+so only `all` lists it, once it has been focused. `next app` and `previous app` keep
+the windows of the current app, within the scope; pressed in an open switcher, they
+keep those of the selected window's app, and plain steps then stay in that app. When
+the current window is not in the list, the switcher opens on the latest one that is.
+A scope without windows opens nothing. In a switcher held open by a shortcut, `A`,
+`O`, and `W` pick the scope and `S` takes the next one, on the keys the layout
+prints, ahead of any binding on them; a scope without windows is passed over, and
+the selection stays or moves to the closest window before it, as in Niri. A switcher
+opened from the CLI leaves the letters to the app.
+
 Cards show the window picture the animations and the Overview keep, or the app
 icon when there is none, when Screen Recording is missing, or with
 `[overview].window_previews = false`. A window that closes leaves the list, and

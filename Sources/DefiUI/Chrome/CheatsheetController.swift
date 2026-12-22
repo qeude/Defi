@@ -229,6 +229,8 @@ let shortcutLabels: [(command: String, label: String)] = [
   ("focus-window-previous", String(localized: "Previous window")),
   ("recent-windows next", String(localized: "Recent windows")),
   ("recent-windows previous", String(localized: "Recent windows, backward")),
+  ("recent-windows next app", String(localized: "Recent windows of this app")),
+  ("recent-windows previous app", String(localized: "Recent windows of this app, backward")),
   ("focus-workspace-name", String(localized: "Workspace")), ("workspace", String(localized: "Workspace")),
   ("focus-workspace-position", String(localized: "Workspace")),
   ("toggle-overview", String(localized: "Overview")),
@@ -496,6 +498,6 @@ private func keySymbol(_ key: String) -> String {
     "tab": "⇥", "space": "␣", "return": "↩", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
     "leftbracket": "[", "rightbracket": "]", "backslash": "\\", "slash": "/",
     "semicolon": ";", "quote": "'", "minus": "−", "equal": "=",
-    "comma": ",", "period": "."]
+    "comma": ",", "period": ".", "grave": "`"]
   return symbols[key] ?? key.uppercased()
 }

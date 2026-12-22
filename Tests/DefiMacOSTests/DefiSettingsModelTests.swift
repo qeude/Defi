@@ -338,6 +338,27 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func theSwitcherMovesToOptionTabFromSettings() throws {
+    try withConfig { _, model in
+      let us = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.US", keyboardType: 91))
+      for (modifiers, command) in [
+        (NSEvent.ModifierFlags.option, "recent-windows next"), ([.option, .shift], "recent-windows previous"),
+      ] {
+        let row = try #require(model.shortcutRows.first { $0.command == command })
+        let recorded = try #require(recordedAccelerator(keyCode: 48, modifiers: modifiers, layout: us))
+        model.saveShortcut(row, accelerator: recorded, command: command)
+        #expect(model.message == nil)
+      }
+      let keys = try configuredHotKeys(model.config, layout: us)
+      let tabs = keys.filter { $0.key.code == 48 }.mapValues(\.command)
+      #expect(tabs == [
+        Key(code: 48, flags: CGEventFlags.maskAlternate.rawValue): "recent-windows next",
+        Key(code: 48, flags: CGEventFlags([.maskAlternate, .maskShift]).rawValue): "recent-windows previous",
+      ])
+    }
+  }
+
+  @Test
   func recordingRejectsAChordHeldUnderAnotherName() throws {
     try withConfig { _, model in
       let french = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.French", keyboardType: 91))

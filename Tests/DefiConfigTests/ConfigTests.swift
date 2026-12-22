@@ -84,6 +84,14 @@ struct ConfigTests {
     #expect(!keys.values.contains { $0.hasPrefix("move-workspace-to-monitor") })
   }
 
+  // Command-` and Command-Shift-` switch between an app's windows in macOS.
+  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("cmd", false), ("shift+cmd", false)])
+  func appSwitcherDefaultLeavesTheMacOSShortcutAlone(mod: String, bound: Bool) {
+    let keys = Config(mod: mod).keys
+    #expect(keys["mod-grave"] == (bound ? "recent-windows next app" : nil))
+    #expect(keys["mod-shift-grave"] == (bound ? "recent-windows previous app" : nil))
+  }
+
   @Test
   func disabledBuiltInShortcutLeavesOtherDefaultsAndNamedMonitorAffinity() throws {
     let config = try Config.decode(Data("""
@@ -280,6 +288,9 @@ struct ConfigTests {
       [workspaces]
       show_name_on_switch = true
 
+      [recent_windows]
+      scope = "workspace"
+
       [menu_bar]
       enabled = false
       indicator = "pill"
@@ -351,6 +362,7 @@ struct ConfigTests {
         outerTopGap: 12, outerRightGap: 24, outerBottomGap: 0, outerLeftGap: 64),
       "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6),
     ])
+    #expect(config.recentWindows.scope == .workspace && Config().recentWindows.scope == .all)
     #expect(!config.menuBar.enabled)
     #expect(config.menuBar.indicator == .pill && config.menuBar.show == .all)
     #expect(config.menuBar.inactiveStyle == .outlined && !config.menuBar.equalWidth && Config().menuBar.equalWidth)

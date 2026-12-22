@@ -575,6 +575,16 @@
         }
       }
     },
+    "All windows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有窗口"
+          }
+        }
+      }
+    },
     "Allow Defi to Control All Apps…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2217,16 +2227,6 @@
         }
       }
     },
-    "Focus follows pointer" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "焦点跟随指针"
-          }
-        }
-      }
-    },
     "Focus display" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2293,6 +2293,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "聚焦上方显示器"
+          }
+        }
+      }
+    },
+    "Focus follows pointer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "焦点跟随指针"
           }
         }
       }
@@ -3567,26 +3577,6 @@
         }
       }
     },
-    "Move column to first" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将列移到最前"
-          }
-        }
-      }
-    },
-    "Move column to last" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将列移到最后"
-          }
-        }
-      }
-    },
     "Move column to display" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3653,6 +3643,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将列移到上方显示器"
+          }
+        }
+      }
+    },
+    "Move column to first" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最前"
+          }
+        }
+      }
+    },
+    "Move column to last" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最后"
           }
         }
       }
@@ -4963,6 +4973,26 @@
         }
       }
     },
+    "Recent windows of this app" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用的最近窗口"
+          }
+        }
+      }
+    },
+    "Recent windows of this app, backward" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用的最近窗口（反向）"
+          }
+        }
+      }
+    },
     "Recent windows, backward" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6259,6 +6289,16 @@
         }
       }
     },
+    "This display" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此显示器"
+          }
+        }
+      }
+    },
     "This rule changed or was removed by an external configuration edit. Close it and reopen the latest rule." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6275,6 +6315,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此快捷键已被“%@”使用。请选择其他组合。"
+          }
+        }
+      }
+    },
+    "This workspace" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作区"
           }
         }
       }
@@ -6971,6 +7021,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "列中的窗口"
+          }
+        }
+      }
+    },
+    "Windows in the switcher" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换器中的窗口"
           }
         }
       }

@@ -352,6 +352,7 @@ final class InputMonitor: @unchecked Sendable {
 
   private var bindings: [Key: String]
   private var closeWindowKeyCodes = CloseWindowKeyCodes()
+  private var scopeKeys = recentWindowsScopeKeys(layout: nil)
   private let userInputTracker: UserInputTracker
   private let displayPointerRouter: DisplayPointerRouter?
   private let pointerMotionTracker: PointerMotionTracker
@@ -531,8 +532,12 @@ final class InputMonitor: @unchecked Sendable {
 
   var bindingCount: Int { lock.withLock { bindings.count } }
 
-  func setBindings(_ bindings: [Key: String], closeWindowKeyCodes: CloseWindowKeyCodes = CloseWindowKeyCodes()) {
+  func setBindings(
+    _ bindings: [Key: String], closeWindowKeyCodes: CloseWindowKeyCodes = CloseWindowKeyCodes(),
+    recentWindowsScopeKeys scopeKeys: [CGKeyCode: RecentWindowsAction] = recentWindowsScopeKeys(layout: nil)
+  ) {
     lock.withLock {
+      self.scopeKeys = scopeKeys
       self.bindings = bindings
       self.closeWindowKeyCodes = closeWindowKeyCodes
     }
@@ -772,15 +777,15 @@ final class InputMonitor: @unchecked Sendable {
     guard secureInputEnabled() else { return }
     // Newer than any input or app activation already recorded, as a press seen by the tap would be.
     let timestamp = max(userInputTracker.latestEventTimestamp, pointerMotionTracker.latestTimestamp, uptime()).nextUp
-    let (overviewModeEnabled, bindings, closeWindowKeyCode, recentWindowsOpen) = lock.withLock {
-      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close, self.recentWindowsOpen)
+    let (overviewModeEnabled, bindings, closeWindowKeyCode) = lock.withLock {
+      (self.overviewModeEnabled, self.bindings, closeWindowKeyCodes.close)
     }
     let typing = key.modifierBits & CGEventFlags.maskCommand.rawValue == 0
-    // As the tap's intercept path steps an open switcher with the arrows, ahead of their bindings.
-    if recentWindowsOpen, key.code == 123 || key.code == 124 {
+    // As the tap's intercept path takes an open switcher's keys, ahead of their bindings.
+    if let action = recentWindowsAction(keyCode: key.code) {
       capturedModifierReleaseState.reset()
       userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
-      deliver(HotKeyInvocation(command: "recent-windows \(key.code == 123 ? "previous" : "next")", timestamp: timestamp))
+      deliver(HotKeyInvocation(command: "recent-windows \(action.rawValue)", timestamp: timestamp))
       return
     }
     deliverCheatsheet(.keyDown(modifiersHeld: true))
@@ -802,11 +807,24 @@ final class InputMonitor: @unchecked Sendable {
     userInputTracker.record(timestamp: timestamp, typing: typing, press: true)
   }
 
+  /// Tap thread. What a key does in an open switcher. Letters count only while a shortcut
+  /// holds it open: one opened from the CLI must not take what the user types.
+  private func recentWindowsAction(keyCode: CGKeyCode) -> RecentWindowsAction? {
+    let (open, scopeKeys) = lock.withLock { (recentWindowsOpen, self.scopeKeys) }
+    guard open else { return nil }
+    return switch keyCode {
+    case 53: .cancel
+    case 123: .previous
+    case 124: .next
+    default: recentWindowsHoldBits == nil ? nil : scopeKeys[keyCode]
+    }
+  }
+
   private func dispatch(_ command: String, key: Key, timestamp: TimeInterval, sourceProcessID: Int32?) {
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: key.modifierBits)
     if recentWindowsHoldBits == nil, case .recentWindows(let action) = try? parseCommand(command),
-      action == .next || action == .previous {
+      action.isStep {
       recentWindowsHoldBits = recentWindowsHoldModifiers(key.modifierBits)
     }
     userInputTracker.recordCapturedCommand(at: timestamp)
@@ -886,24 +904,16 @@ final class InputMonitor: @unchecked Sendable {
     if targetPID == getpid(), textInputFocused() { return Unmanaged.passUnretained(event) }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     let key = Key(code: code, flags: event.flags.rawValue)
-    let (overview, cheatsheet, bindings, closeWindowKeyCode, recentWindows) = lock.withLock {
-      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close, recentWindowsOpen)
+    let (overview, cheatsheet, bindings, closeWindowKeyCode) = lock.withLock {
+      (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
     }
-    // Taken before the passive tap, so a held mod with an arrow never reaches its binding.
-    if recentWindows {
-      let action: String? = switch code {
-      case 53: "cancel"
-      case 123: "previous"
-      case 124: "next"
-      default: nil
-      }
-      if let action {
-        if code == 53 { recentWindowsHoldBits = nil }
-        capturedModifierReleaseState.reset()
-        recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
-        deliver(HotKeyInvocation(command: "recent-windows \(action)", timestamp: Double(event.timestamp) / 1_000_000_000))
-        return nil
-      }
+    // Taken before the passive tap, so a held mod with one of these keys never reaches its binding.
+    if let action = recentWindowsAction(keyCode: code) {
+      if action == .cancel { recentWindowsHoldBits = nil }
+      capturedModifierReleaseState.reset()
+      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+      deliver(HotKeyInvocation(command: "recent-windows \(action.rawValue)", timestamp: Double(event.timestamp) / 1_000_000_000))
+      return nil
     }
     if cheatsheet && code == 53 {
       capturedModifierReleaseState.reset()

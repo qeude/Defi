@@ -78,6 +78,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case modKey
   case customShortcut
   case cheatsheet
+  case recentWindowsScope
   case keyboardShortcuts
   case focusedBorder
   case borderWidth
@@ -155,6 +156,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .modKey: (.keyboard, "mod modifier keyboard hyper prefix")
     case .customShortcut: (.keyboard, "custom command keybinding keyboard binding")
     case .cheatsheet: (.keyboard, "show_cheatsheet_on_modifier_hold shortcut guide cheatsheet")
+    case .recentWindowsScope: (.keyboard, "recent_windows.scope switcher alt tab command tab all windows display monitor workspace")
     case .keyboardShortcuts: (.keyboard, "keys keybinding bindings record reset actions")
     case .focusedBorder: (.appearance, "decorations.borders.enabled")
     case .borderWidth: (.appearance, "decorations.borders.width")
@@ -231,6 +233,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .modKey: "Mod key"
     case .customShortcut: "Add Custom Shortcut"
     case .cheatsheet: "Show cheatsheet when holding the main modifier"
+    case .recentWindowsScope: "Windows in the switcher"
     case .keyboardShortcuts: "Keyboard shortcuts"
     case .focusedBorder: "Show focused window border"
     case .borderWidth: "Border width"

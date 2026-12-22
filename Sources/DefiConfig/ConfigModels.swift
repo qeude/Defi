@@ -271,6 +271,19 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
   }
 }
 
+public struct RecentWindowsConfig: Codable, Equatable, Sendable {
+  public var scope: RecentWindowsScope
+
+  public init(scope: RecentWindowsScope = .all) {
+    self.scope = scope
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    scope = try values.decode(.scope, default: RecentWindowsConfig().scope)
+  }
+}
+
 public struct LayoutConfig: Codable, Equatable, Sendable {
   public var defaultColumnWidth: Double
   public var presetColumnWidths: [Double]

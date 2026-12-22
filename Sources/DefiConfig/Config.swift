@@ -7,6 +7,7 @@ public struct Config: Equatable, Sendable {
   public var layout: LayoutConfig
   public var animation: AnimationConfig
   public var overview: OverviewConfig
+  public var recentWindows: RecentWindowsConfig
   public var decorations: DecorationsConfig
   public var menuBar: MenuBarConfig
   public var workspaces: WorkspacesConfig
@@ -23,6 +24,7 @@ public struct Config: Equatable, Sendable {
     layout: LayoutConfig = LayoutConfig(),
     animation: AnimationConfig = AnimationConfig(),
     overview: OverviewConfig = OverviewConfig(),
+    recentWindows: RecentWindowsConfig = RecentWindowsConfig(),
     decorations: DecorationsConfig = DecorationsConfig(),
     menuBar: MenuBarConfig = MenuBarConfig(),
     workspaces: WorkspacesConfig = WorkspacesConfig(),
@@ -36,6 +38,7 @@ public struct Config: Equatable, Sendable {
     self.layout = layout
     self.animation = animation
     self.overview = overview
+    self.recentWindows = recentWindows
     self.decorations = decorations
     self.menuBar = menuBar
     self.workspaces = workspaces
@@ -75,6 +78,7 @@ public struct Config: Equatable, Sendable {
       layout: raw.layout ?? LayoutConfig(),
       animation: raw.animation ?? AnimationConfig(),
       overview: raw.overview ?? OverviewConfig(),
+      recentWindows: raw.recentWindows ?? RecentWindowsConfig(),
       decorations: raw.decorations ?? DecorationsConfig(),
       menuBar: raw.menuBar ?? MenuBarConfig(),
       workspaces: workspaces,
@@ -472,6 +476,11 @@ public struct Config: Equatable, Sendable {
       ["-shift-", "-cmd-"].filter(accelerator.contains).count
     }
     result = result.filter { !$0.key.hasPrefix("!") }
+    // On Command alone, these are macOS's own shortcuts for an app's next and previous window.
+    if !used.isDisjoint(with: ["ctrl", "alt"]) {
+      result["\(modifier)-grave"] = "recent-windows next app"
+      result["\(modifier)-shift-grave"] = "recent-windows previous app"
+    }
     return [2, 1, 0].reduce(into: [String: String]()) { merged, count in
       merged = mergingKeyBindings(
         merged, overrides: result.filter { addedModifiers($0.key) == count }, aliases: aliases)
@@ -507,6 +516,7 @@ private struct RawConfig: Decodable {
   var layout: LayoutConfig?
   var animation: AnimationConfig?
   var overview: OverviewConfig?
+  var recentWindows: RecentWindowsConfig?
   var decorations: DecorationsConfig?
   var menuBar: MenuBarConfig?
   var workspaces: WorkspacesConfig?
@@ -521,6 +531,7 @@ private struct RawConfig: Decodable {
     case layout
     case animation
     case overview
+    case recentWindows = "recent_windows"
     case decorations
     case menuBar = "menu_bar"
     case workspaces
