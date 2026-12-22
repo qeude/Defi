@@ -17,7 +17,7 @@ extension Daemon {
       recentWindows.step(
         forward: action == .next || action == .nextInApp,
         sameApp: action == .nextInApp || action == .previousInApp,
-        scope: config.recentWindows.scope, on: activeMonitorID ?? state.monitors.first?.id, in: state)
+        on: activeMonitorID ?? state.monitors.first?.id, in: state)
       guard recentWindows.isOpen else { return .failure("no managed window to switch to") }
       guard opening else {
         presentRecentWindows()

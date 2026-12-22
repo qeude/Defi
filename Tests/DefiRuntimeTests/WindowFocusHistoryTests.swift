@@ -148,7 +148,8 @@ struct WindowFocusHistoryTests {
     let state = makeScopedState(), e = wid(5), f = wid(6)
     func open(_ scope: RecentWindowsScope, on monitor: UInt64, sameApp: Bool = false) -> RecentWindowsSwitcher {
       var switcher = RecentWindowsSwitcher()
-      switcher.step(forward: true, sameApp: sameApp, scope: scope, on: mid(monitor), in: state)
+      switcher.step(forward: true, sameApp: sameApp, on: mid(monitor), in: state)
+      switcher.setScope(scope, in: state)
       return switcher
     }
     #expect(open(.all, on: 1).windowIDs == [a, b, c, d, e, f])
@@ -157,24 +158,9 @@ struct WindowFocusHistoryTests {
     #expect(open(.workspace, on: 2).windowIDs == [d, e])
     let app = open(.all, on: 1, sameApp: true)
     #expect(app.windowIDs == [a, c, e, f] && app.selectedWindowID == c)
-    // Alone in the scope: the window stays selected, and a brief press changes nothing.
+    // Its other windows are elsewhere: the selection falls back to the one left.
     let alone = open(.workspace, on: 1, sameApp: true)
     #expect(alone.windowIDs == [a] && alone.selectedWindowID == a)
-  }
-
-  @Test
-  func `A scope without the current window opens on its latest, and an empty one stays closed`() {
-    var state = makeScopedState()
-    // An empty workspace is active on display 1, so nothing listed is current.
-    state.monitors[0].workspaces.append(Workspace(id: WorkspaceID(rawValue: "empty")))
-    state.monitors[0].activeWorkspace = WorkspaceID(rawValue: "empty")
-    var switcher = RecentWindowsSwitcher()
-    switcher.step(forward: true, scope: .workspace, on: mid(1), in: state)
-    #expect(!switcher.isOpen && switcher.close() == nil)
-    state.monitors[1].workspaces[0].columns = []
-    state.monitors[1].workspaces[0].focusedLayer = .tiled
-    switcher.step(forward: true, scope: .monitor, on: mid(2), in: state)
-    #expect(switcher.windowIDs == [wid(5)] && switcher.selectedWindowID == wid(5))
   }
 
   @Test
@@ -190,7 +176,7 @@ struct WindowFocusHistoryTests {
   @Test
   func `A selected window that left the scope keeps the list instead of an app with none`() {
     var state = makeScopedState(), switcher = RecentWindowsSwitcher()
-    switcher.step(forward: true, scope: .workspace, on: mid(1), in: state)
+    switcher.step(forward: true, on: mid(1), in: state); switcher.setScope(.workspace, in: state)
     #expect(switcher.windowIDs == [a, b] && switcher.selectedWindowID == b)
     let sent = state.monitors[0].workspaces[0].columns.removeLast()
     state.monitors[0].workspaces[1].columns.append(sent)

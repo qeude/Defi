@@ -220,15 +220,6 @@ struct SettingsShortcutListForm: View, Equatable {
           key: "show_cheatsheet_on_modifier_hold", value: model.config.showCheatsheetOnModifierHold)
         .settingsSearchTarget(.cheatsheet)
       }
-      Section("Recent windows", symbol: "macwindow.stack", color: .blue) {
-        Picker(SettingsOption.recentWindowsScope.title,
-          selection: rawBinding(model, table: "recent_windows", key: "scope", value: model.config.recentWindows.scope)) {
-          Text("All windows").tag(RecentWindowsScope.all)
-          Text("This display").tag(RecentWindowsScope.monitor)
-          Text("This workspace").tag(RecentWindowsScope.workspace)
-        }
-        .settingsSearchTarget(.recentWindowsScope)
-      }
       Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo) {
         Button(action: onAdd) {
           SettingsAddLabel(title: SettingsOption.customShortcut.title)

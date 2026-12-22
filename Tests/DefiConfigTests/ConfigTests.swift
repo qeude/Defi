@@ -288,9 +288,6 @@ struct ConfigTests {
       [workspaces]
       show_name_on_switch = true
 
-      [recent_windows]
-      scope = "workspace"
-
       [menu_bar]
       enabled = false
       indicator = "pill"
@@ -362,7 +359,6 @@ struct ConfigTests {
         outerTopGap: 12, outerRightGap: 24, outerBottomGap: 0, outerLeftGap: 64),
       "LG": MonitorLayoutConfig(defaultColumnWidth: 0.6),
     ])
-    #expect(config.recentWindows.scope == .workspace && Config().recentWindows.scope == .all)
     #expect(!config.menuBar.enabled)
     #expect(config.menuBar.indicator == .pill && config.menuBar.show == .all)
     #expect(config.menuBar.inactiveStyle == .outlined && !config.menuBar.equalWidth && Config().menuBar.equalWidth)

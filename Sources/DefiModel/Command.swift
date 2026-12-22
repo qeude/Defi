@@ -27,7 +27,7 @@ public enum WindowHeightChange: Equatable, Codable, Sendable {
 }
 
 /// The windows the recent windows switcher lists.
-public enum RecentWindowsScope: String, Codable, CaseIterable, Sendable {
+public enum RecentWindowsScope: CaseIterable, Sendable {
   case all
   case monitor
   case workspace

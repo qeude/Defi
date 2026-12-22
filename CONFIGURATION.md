@@ -26,7 +26,7 @@ setup, with named workspaces, a Hyper `mod`, and app rules.
 - [Config file](#config-file)
 - Layout: [`[layout]`](#layout) · [`[workspaces]`](#workspaces) · [`[[rules]]`](#rules)
 - Keyboard: [`mod`](#mod) · [Cheatsheet](#show_cheatsheet_on_modifier_hold) ·
-  [`[keys]`](#keys) · [Commands](#commands) · [`[recent_windows]`](#recent_windows)
+  [`[keys]`](#keys) · [Commands](#commands) · [Recent windows](#recent-windows)
 - Mouse and trackpad: [`[input]`](#input) · [Mouse reordering](#mouse-reordering)
 - Visuals: [`[animation]`](#animation) · [`[overview]`](#overview) ·
   [`[decorations.borders]`](#decorationsborders) · [`[menu_bar]`](#menu_bar)
@@ -643,7 +643,7 @@ between the last two places. Clicks, the Dock, and Command-Tab count too.
 **Recent windows.** Hold `mod` and press Tab to move through your windows, and let
 go to open one. A quick `mod-tab` goes back to the last window without showing the
 list. From the CLI, the list stays open until `recent-windows confirm` or `cancel`.
-To list fewer windows, see [`[recent_windows]`](#recent_windows).
+To list fewer windows, see [Recent windows](#recent-windows).
 
 **After the last one.** `cycle-width`, `switch-preset-window-height`,
 `focus-floating`, `recent-windows`, and `focus-monitor next|previous` start again.
@@ -662,6 +662,27 @@ do not fit. If the display shrinks, the windows that no longer fit move to new
 columns on the right.
 
 </details>
+
+### Recent windows
+
+`mod-tab` steps through all your recent windows, and `mod-grave` through those of the
+current app. On a US keyboard, `grave` is the key left of `1`.
+
+While you hold the switcher open, press `W` to list only the windows of this
+workspace, `O` those of this display, `A` all of them again, or `S` for the next of
+these. The next time, it opens with all windows again.
+
+For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
+**Recent windows, backward** in Settings › Keyboard, or write:
+
+```toml
+[keys]
+"alt-tab" = "recent-windows next"
+"alt-shift-tab" = "recent-windows previous"
+```
+
+When `mod` has neither Control nor Option, `mod-grave` is not built in, so
+Command-`` ` `` stays the macOS shortcut.
 
 ### Scripts
 
@@ -920,37 +941,6 @@ works. Settings › General shows the permission.
 - If you share a whole display, people see the Overview and its cards.
 
 </details>
-
-## `[recent_windows]`
-
-`mod-tab` steps through your recent windows, and `mod-grave` through those of the
-current app. On a US keyboard, `grave` is the key left of `1`. **Windows in the
-switcher** in Settings › Keyboard sets where they come from:
-
-```toml
-[recent_windows]
-scope = "workspace"
-```
-
-| Setting | Default | Values | Description |
-| --- | --- | --- | --- |
-| `scope` | `"all"` | `"all"`, `"monitor"`, `"workspace"` | Lists every window, those of the display you are on, or those of the workspace you are on. |
-
-While you hold the switcher open, press `A` for all windows, `O` for this display,
-`W` for this workspace, or `S` for the next of these. The next time, it opens with
-`scope` again.
-
-For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
-**Recent windows, backward** in Settings › Keyboard, or write:
-
-```toml
-[keys]
-"alt-tab" = "recent-windows next"
-"alt-shift-tab" = "recent-windows previous"
-```
-
-When `mod` has neither Control nor Option, `mod-grave` is not built in, so
-Command-`` ` `` stays the macOS shortcut.
 
 ## `[decorations.borders]`
 
@@ -1487,9 +1477,6 @@ window_corner_radius = 12
 search_bar = true
 free_scroll = false
 pinch_zoom = false
-
-[recent_windows]
-scope = "all"
 
 [decorations.borders]
 enabled = true

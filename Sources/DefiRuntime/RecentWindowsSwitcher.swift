@@ -19,20 +19,19 @@ public struct RecentWindowsSwitcher: Equatable, Sendable {
     windowIDs.indices.contains(selection) ? windowIDs[selection] : nil
   }
 
-  /// Opens on the windows in `scope`, or moves the selection while open, wrapping. Opening
-  /// forward selects the latest window besides the current one, so a brief press goes back
-  /// to it; opening backward selects the oldest. `sameApp` keeps the windows of the current
-  /// app, or of the selected window's app while open.
+  /// Opens on every window, or moves the selection while open, wrapping. Opening forward
+  /// selects the latest window besides the current one, so a brief press goes back to it;
+  /// opening backward selects the oldest. `sameApp` keeps the windows of the current app, or
+  /// of the selected window's app while open.
   public mutating func step(
-    forward: Bool, sameApp: Bool = false, scope: RecentWindowsScope = .all, on monitorID: MonitorID?,
-    in state: RuntimeState
+    forward: Bool, sameApp: Bool = false, on monitorID: MonitorID?, in state: RuntimeState
   ) {
     guard isOpen else {
-      (self.scope, self.monitorID) = (scope, monitorID)
+      (self.scope, self.monitorID) = (.all, monitorID)
       // The selection leads the history while its focus is still being committed.
       let current = monitorID.flatMap(state.selectedWindowID(on:)) ?? state.recentWindowCandidates.first
       appID = sameApp ? current.flatMap { state.windows[$0]?.appID } : nil
-      windowIDs = state.recentWindowCandidates(scope: scope, on: monitorID, appID: appID)
+      windowIDs = state.recentWindowCandidates(scope: .all, on: monitorID, appID: appID)
       guard !windowIDs.isEmpty else { return }
       selection = forward ? windowIDs.firstIndex { $0 != current } ?? 0 : windowIDs.count - 1
       return
