@@ -228,6 +228,39 @@ files, so collect the following:
   v0.7.1 leave it out, so there a clean recording does not rule Defi out;
   ask for a phone video of the screen instead.
 
+### Slowness
+
+When Defi is slow or stutters, ask what exactly is slow (opening, scrolling, arrow keys,
+typing, dragging) and whether it depends on the number of displays. Then:
+
+- **Measure while it is slow.** These commands need no `sudo` and change nothing. The
+  Overview covers the terminal, so start them with a few seconds of delay and have the
+  user reproduce the problem meanwhile:
+
+      sleep 5; sample defi-daemon 5 -file <session-dir>/defi-sample.txt
+      sleep 5; top -l 3 -s 2 -o cpu -n 8 -stats command,cpu
+
+  Ignore the first `top` sample. A busy `defi-daemon` points at Defi's own code: read
+  the heaviest stacks of its main thread. A busy `WindowServer` with a quiet
+  `defi-daemon` points at what macOS has to composite. If both are quiet, look at frame
+  pacing or a slow app.
+- **Read the frame timings.** For the Overview, run `defi status` right after scrolling
+  or navigating in it. In `overviewRender=`, `late` counts missed refreshes, `maxGapMs`
+  is the longest pause and `meanFrameMs` the time Defi spends per frame. `frames:0`
+  means nothing was measured. The counters restart each time the Overview opens.
+  `displayHz=` gives the refresh rate.
+- **Change one thing at a time.** With the user's approval, try each of these, ask
+  whether it helped, and restore the previous value before the next one:
+  - **System Settings > Accessibility > Display > Reduce transparency** on. If it
+    helps, the blur is involved.
+  - Every display at 60 Hz in **System Settings > Displays**. If it helps, high or
+    mixed refresh rates are involved.
+  - For the Overview, `window_previews = false` under `[overview]`. If it helps, the
+    window pictures are involved.
+  - One display disconnected, or the lid closed.
+
+Report the result of every test, including those that changed nothing.
+
 ## 6. Check upstream
 
 Decide whether this is a bug or a feature request. A bug is Defi failing at something it
