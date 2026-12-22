@@ -87,11 +87,16 @@ public func singleManagedWindowID(
 
 /// The last width a command asked of a floating window, and the width the app settled at
 /// when it kept another one. It says nothing once the window has yet another width.
+/// `centerX` is where the window was centred, kept whatever width the app chooses.
 public struct FloatingWidthRequest: Equatable, Codable, Sendable {
   public let requested: Double
+  public let centerX: Double
   public var accepted: Double?
 
-  public init(requested: Double) { self.requested = requested }
+  public init(requested: Double, centerX: Double) {
+    self.requested = requested
+    self.centerX = centerX
+  }
 }
 
 /// A successful native resize can still be clamped by the application.

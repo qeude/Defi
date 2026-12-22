@@ -587,11 +587,19 @@ private func resizeFloatingWindow(
   let bounded = max(min(points(column.width, of: viewport.width), (maximum ?? 1) * viewport.width), (minimum ?? 0) * viewport.width)
   let width = bounded.rounded()
   guard abs(width - current) >= 1, !appKeptWidth(windowID, asked: width, state: state) else { return }
-  frame.width = width
-  // The left edge stays, as in Niri, unless the window would leave its display.
-  frame.x = max(min(frame.x, viewport.x + viewport.width - width), viewport.x)
+  let centerX = frame.x + frame.width / 2
+  frame = resizedFloatingFrame(frame, width: width, centeredAt: centerX, in: viewport)
   state.windows[windowID]?.frame = frame
-  state.windows[windowID]?.floatingWidthRequest = FloatingWidthRequest(requested: width)
+  state.windows[windowID]?.floatingWidthRequest = FloatingWidthRequest(requested: width, centerX: centerX)
+}
+
+/// A floating window at another width: its centre stays, unless it would leave its display.
+public func resizedFloatingFrame(_ frame: Rect, width: Double, centeredAt centerX: Double, in viewport: Rect) -> Rect {
+  let x = centerX - width / 2
+  // Rounded one way for odd widths and the other for even ones, so going back and forth does not drift.
+  let whole = width.truncatingRemainder(dividingBy: 2) == 0 ? x.rounded(.down) : x.rounded(.up)
+  return Rect(
+    x: max(min(whole, viewport.x + viewport.width - width), viewport.x), y: frame.y, width: width, height: frame.height)
 }
 
 private func points(_ width: ColumnWidth, of areaWidth: Double) -> Double {

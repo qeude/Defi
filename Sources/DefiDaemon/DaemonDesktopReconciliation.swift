@@ -271,10 +271,11 @@ extension Daemon {
       else { continue }
       // An app that refuses a width outright reports no change: only the lasting mismatch shows it.
       if let request = state.windows[mismatch.windowID]?.floatingWidthRequest, request.accepted == nil,
-        floatingWindowFrames[mismatch.windowID]?.width == mismatch.target.width
+        var frame = floatingWindowFrames[mismatch.windowID], frame.width == mismatch.target.width
       {
-        floatingWindowFrames[mismatch.windowID]?.width = mismatch.actual.width
-        state.settleFloatingWidth(of: mismatch.windowID, at: mismatch.actual.width, userResized: false)
+        frame.width = mismatch.actual.width
+        floatingWindowFrames[mismatch.windowID] = settledFloatingFrame(
+          mismatch.windowID, at: frame, userResized: false)
         continue
       }
       // A few points off is the app snapping (absorbed by a neighbour), not a bound.

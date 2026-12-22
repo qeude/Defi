@@ -364,16 +364,16 @@ struct FloatingWindowTests {
 
   /// Shares count in the whole visible frame, as in Niri's floating layer: 1,000 points here.
   @Test(arguments: [
-    (Command.setColumnWidth(.set(.fraction(0.3))), 300, 100),
-    (.setColumnWidth(.set(.pixels(640))), 640, 100),
-    (.setColumnWidth(.adjust(.fraction(0.1))), 600, 100),
-    (.setColumnWidth(.adjust(.pixels(-40))), 460, 100),
-    // It grows from its left edge, and moves left only to stay on its display.
-    (.setColumnWidth(.set(.fraction(0.95))), 950, 50),
+    (Command.setColumnWidth(.set(.fraction(0.3))), 300, 200),
+    (.setColumnWidth(.set(.pixels(640))), 640, 30),
+    (.setColumnWidth(.adjust(.fraction(0.1))), 600, 50),
+    (.setColumnWidth(.adjust(.pixels(-40))), 460, 120),
+    // It keeps its centre, and moves only to stay on its display.
+    (.setColumnWidth(.set(.fraction(0.95))), 950, 0),
     (.setColumnWidth(.set(.pixels(5_000))), 1_000, 0),
-    (.setColumnWidth(.adjust(.fraction(-2))), 50, 100),
-    (.cycleWidth(.next), 660, 100),
-    (.cycleWidth(.previous), 330, 100),
+    (.setColumnWidth(.adjust(.fraction(-2))), 50, 325),
+    (.cycleWidth(.next), 660, 20),
+    (.cycleWidth(.previous), 330, 185),
     (.maximizeColumn, 500, 100),
     (.expandColumnToAvailableWidth, 500, 100),
   ] as [(Command, Double, Double)])
@@ -388,6 +388,18 @@ struct FloatingWindowTests {
     #expect(state.windows[wid(81)]?.frame == Rect(x: x, y: 100, width: width, height: 300))
     #expect(state.monitors[0].workspaces[0] == workspace)
     #expect(state.selectedWindowID(on: monitorID) == wid(81))
+  }
+
+  @Test
+  func `Resizing a floater back and forth does not drift`() throws {
+    var state = try makeState([window(86, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    var origins: [Double?] = []
+    for width in [401.0, 500, 401, 500, 401] {
+      try reduce(.setColumnWidth(.set(.pixels(width))), on: monitorID, state: &state, viewports: viewports)
+      origins.append(state.windows[wid(86)]?.frame.x)
+    }
+    #expect(origins == [150, 100, 150, 100, 150])
   }
 
   @Test

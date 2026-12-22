@@ -286,13 +286,13 @@ struct SimulatedDaemonJourneyTests {
       let focusRequests = desktop.focusRequests.count
 
       try desktop.run("set-column-width 30%")
-      #expect(desktop.frame(of: floating) == Rect(x: 700, y: 200, width: 432, height: 300))
+      #expect(desktop.frame(of: floating) == Rect(x: 684, y: 200, width: 432, height: 300))
       try desktop.run("cycle-width next")
-      #expect(desktop.frame(of: floating) == Rect(x: 700, y: 200, width: 475, height: 300))
+      #expect(desktop.frame(of: floating) == Rect(x: 663, y: 200, width: 475, height: 300))
       // Two commands before the desktop reports back add up.
       _ = desktop.daemon.handle("set-column-width +10")
       try desktop.run("set-column-width +10")
-      #expect(desktop.frame(of: floating)?.width == 495)
+      #expect(desktop.frame(of: floating) == Rect(x: 653, y: 200, width: 495, height: 300))
       try desktop.run("set-column-width 80%")
       #expect(desktop.frame(of: floating) == Rect(x: 288, y: 200, width: 1_152, height: 300))
       try desktop.run("maximize-column")
@@ -322,7 +322,7 @@ struct SimulatedDaemonJourneyTests {
       let floating = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 400, height: 300))
       try desktop.run("focus-window-id \(tiled.rawValue)")
       try desktop.run("on-window \(floating.rawValue) set-column-width 50%")
-      #expect(desktop.frame(of: floating) == Rect(x: 100, y: 200, width: 720, height: 300))
+      #expect(desktop.frame(of: floating) == Rect(x: 0, y: 200, width: 720, height: 300))
       #expect(desktop.selectedWindowID() == tiled)
       #expect(desktop.send("on-window \(floating.rawValue) maximize-column").code == "refused")
 
@@ -330,7 +330,7 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("on-window \(floating.rawValue) set-column-width -20")
       #expect(desktop.isParked(floating))
       try desktop.run("workspace a")
-      #expect(desktop.frame(of: floating) == Rect(x: 100, y: 200, width: 700, height: 300))
+      #expect(desktop.frame(of: floating) == Rect(x: 10, y: 200, width: 700, height: 300))
 
       try desktop.run("focus-window-id \(floating.rawValue)")
       try desktop.run("toggle-overview")
@@ -358,7 +358,8 @@ struct SimulatedDaemonJourneyTests {
       desktop.windows[stubborn]?.declaresSizeLimits = false
       #expect(try desktop.run("set-column-width 200") == "ok")
       desktop.sync(externallyChangedFrames: [stubborn: try #require(desktop.frame(of: stubborn))])
-      #expect(desktop.frame(of: stubborn)?.width == 500)
+      // The window keeps its centre at the width the app chose.
+      #expect(desktop.frame(of: stubborn) == Rect(x: 150, y: 200, width: 500, height: 300))
       #expect(try desktop.run("set-column-width 200") == ResizeRefusal.windowWidth.rawValue)
       #expect(try desktop.run("set-column-width 550") == "ok")
       #expect(desktop.frame(of: stubborn)?.width == 550)
@@ -371,7 +372,9 @@ struct SimulatedDaemonJourneyTests {
         windowID: stubborn, actual: try #require(desktop.frame(of: stubborn)), target: target)
       desktop.daemon.learnPersistentWidthConstraints(
         [mismatch], previous: [mismatch], observedSince: [stubborn: 0], now: 10)
-      #expect(desktop.daemon.floatingWindowFrames[stubborn]?.width == 550)
+      #expect(desktop.daemon.floatingWindowFrames[stubborn] == Rect(x: 125, y: 200, width: 550, height: 300))
+      desktop.sync()
+      #expect(desktop.frame(of: stubborn)?.x == 125)
       #expect(try desktop.run("set-column-width 200") == ResizeRefusal.windowWidth.rawValue)
 
       // A refusal of a few points settles too, and the next step starts from the real width.
