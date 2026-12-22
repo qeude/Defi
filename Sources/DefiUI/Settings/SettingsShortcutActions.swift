@@ -25,6 +25,7 @@ enum SettingsShortcutActions {
     let parts = command.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
     guard let action = parts.first, isKnown(action) else { return nil }
     let argument = parts.count > 1 ? parts[1] : ""
+    if argumentKind(for: action) == .none, !argument.isEmpty { return nil }
     return accepted(argument, for: action, workspaces: workspaces) ? (action, argument) : nil
   }
 
