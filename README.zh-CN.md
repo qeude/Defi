@@ -27,7 +27,7 @@
   <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
-https://github.com/user-attachments/assets/690e4301-b95d-4412-9df8-6e8c9f94c489
+https://github.com/user-attachments/assets/ce335897-177a-43e8-939f-a1378979e509
 
 Defi 将窗口排列成可以横向滚动的列。每打开一个窗口，就会新增一列，切换到屏幕外的窗口时，窗口带会自动滚动到它。点击窗口、使用程序坞或 Command-Tab 都与 macOS 原本的操作一致。
 
