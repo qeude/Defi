@@ -1118,7 +1118,7 @@ final package class WindowCaptureCache {
           // Only an attached window takes the backdrop: it moves with what lies beneath it.
           guard let image = direct?.first, let composite = service.composite,
             let below = stableCompositeCapture(number: id, composite: composite,
-              frame: { service.nativeFrame(still.id) ?? still.frame }, accepts: service.isFullyOnScreen),
+              frame: { service.nativeFrame(still.id) }, accepts: service.isFullyOnScreen),
             let masked = ribbonProxyImageMasked(below.image, by: image)
           else { return (nil, false) }
           return (windowPicture(masked, native: below.frame), true)
