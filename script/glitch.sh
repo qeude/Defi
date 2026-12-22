@@ -37,12 +37,15 @@ while [[ $# -gt 0 && "$1" != -- ]]; do BUNDLES+=("$1"); shift; done
 [[ "${1:-}" != -- ]] || shift
 BENCH_ARGS=("$@")
 [[ ${#BUNDLES[@]} -gt 0 ]] || { echo "usage: $0 [--wait] OUT LABEL=BUNDLE... [-- BENCH ARGS]" >&2; exit 2; }
+for entry in "${BUNDLES[@]}"; do # the label names a directory that is replaced
+  [[ "$entry" =~ ^[A-Za-z0-9_-]+=. ]] || { echo "Expected LABEL=BUNDLE, got $entry" >&2; exit 2; }
+done
 
 CACHE_LABEL="" CACHE_DIR=""
 if [[ -n "${DEFI_GLITCH_CACHE:-}" ]]; then
   [[ "$DEFI_GLITCH_CACHE" =~ ^[A-Za-z0-9_-]+:[0-9a-f]{7,40}$ ]] || { echo "DEFI_GLITCH_CACHE must be LABEL:SHA" >&2; exit 2; }
   CACHE_LABEL="${DEFI_GLITCH_CACHE%%:*}"
-  settings="$(printf '%s|' desktop "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_SECOND_DISPLAY:-0}" "${BENCH_ARGS[*]:-}" \
+  settings="$(printf '%s|' desktop "${DEFI_GLITCH_WIDTH:-0.6}" "${DEFI_GLITCH_CONFIG:-}" "${DEFI_SECOND_DISPLAY:-0}" "${DEFI_GLITCH_FILM:-0}" "${BENCH_ARGS[*]:-}" \
     "$(cat script/tools/glitch_bench/*.swift Tests/Fixtures/PerformanceFixture.swift Tests/Fixtures/GlitchCamera.swift | shasum)" | shasum | cut -c1-8)"
   CACHE_DIR="$HOME/Library/Caches/defi-dev/glitch/${DEFI_GLITCH_CACHE#*:}-$settings"
   if [[ -f "$CACHE_DIR/summary.json" ]]; then
@@ -57,7 +60,7 @@ fi
 
 if ! script/desktop_lock.sh --check; then
   build_tools
-  exec script/desktop_lock.sh --idle ${WAIT[@]+"${WAIT[@]}"} "$0" "$OUT" "${BUNDLES[@]}" -- ${BENCH_ARGS[@]+"${BENCH_ARGS[@]}"}
+  exec script/desktop_lock.sh --idle ${WAIT[@]+"${WAIT[@]}"} "$ROOT_DIR/script/glitch.sh" "$OUT" "${BUNDLES[@]}" -- ${BENCH_ARGS[@]+"${BENCH_ARGS[@]}"}
 fi
 
 DEV="$(script/dev.sh --build)"

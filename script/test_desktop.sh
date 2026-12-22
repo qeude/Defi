@@ -9,6 +9,7 @@ cd "$ROOT_DIR"
 # shellcheck source=script/with_build.sh
 source "$ROOT_DIR/script/with_build.sh"
 PRODUCTS="${DEFI_TEST_PRODUCTS:-$ROOT_DIR/.build/desktop-fixtures}"
+[[ "$PRODUCTS" == /* ]] || PRODUCTS="$ROOT_DIR/$PRODUCTS"
 FIXTURE_BINARY="$PRODUCTS/DefiDesktopFocusFixture"
 
 # Build before stopping the app or reserving the desktop.
@@ -18,7 +19,7 @@ if [[ "${1:-}" != "--run-built-tests" ]]; then
   swiftc -swift-version 6 -parse-as-library "$ROOT_DIR/Tests/Fixtures/DesktopFocusFixture.swift" -o "$FIXTURE_BINARY"
   desk_build
   [[ "${1:-}" != "--build-tests" ]] || exit 0
-  exec "$ROOT_DIR/script/desktop_lock.sh" --idle --retry "$0" --run-built-tests "$@"
+  exec "$ROOT_DIR/script/desktop_lock.sh" --idle --retry "$ROOT_DIR/script/test_desktop.sh" --run-built-tests "$@"
 fi
 shift
 [[ -x "$FIXTURE_BINARY" ]] || { echo "Desktop fixture missing; run test_desktop.sh --build-tests first" >&2; exit 2; }
@@ -30,14 +31,7 @@ fi
 FILTER="${1:-DesktopE2ETests}"
 [[ "$FILTER" == DesktopE2ETests* ]] || { echo "Filter must start with DesktopE2ETests" >&2; exit 2; }
 
-if [[ "$("$ROOT_DIR/script/desktop_session.sh" daemons)" -gt 0 ]]; then
-  desk_open
-elif [[ "${DEFI_SECOND_DISPLAY:-0}" == 1 ]]; then
-  # Defi was not running: there is no session to restore.
-  "$DESK_DISPLAY_BINARY" & DESK_DISPLAY=$!
-  trap 'kill "$DESK_DISPLAY"' EXIT
-  sleep 2
-fi
+desk_open
 
 if [[ -z "${DEFI_TEST_PRODUCTS:-}" ]]; then
   DEFI_E2E=1 swift test --skip-build --disable-swift-testing --no-parallel --filter "$FILTER"

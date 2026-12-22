@@ -218,7 +218,7 @@ for side in base head; do
     echo "$side: building $sha (log $OUT/$side/build.log)"
     mkdir -p "$(dirname "$product")"
     if [[ "$side" == base && "$BASE_SHA" != "$HEAD_LABEL" ]]; then
-      lockf -k "$CACHE/build.lock" "$0" __build_base "$MODE" "$BASE_SHA" "$product" > "$OUT/$side/build.log" 2>&1
+      lockf -k "$CACHE/build.lock" "$ROOT/script/prove.sh" __build_base "$MODE" "$BASE_SHA" "$product" > "$OUT/$side/build.log" 2>&1
     else
       build "$ROOT" "$product" > "$OUT/$side/build.log" 2>&1
     fi || touch "$OUT/$side/build.failed"
@@ -238,7 +238,7 @@ find "$CACHE/bundles" -mindepth 2 -maxdepth 2 -name 'tests-*' ! -name "$PRODUCT"
 if [[ ! -e "$OUT/base/build.failed" && ! -e "$OUT/head/build.failed" ]]; then
   { if [[ "$MODE" == test ]]; then desk_build; else "$ROOT/script/glitch.sh" --build; fi; } &&
     LOCK_START="$(now)" "$ROOT/script/desktop_lock.sh" --idle --retry \
-      "$0" __desktop "$OUT" "$MODE" "$FILTER" "$SCENARIO" "$BASE_PRODUCT" "$HEAD_PRODUCT" ||
+      "$ROOT/script/prove.sh" __desktop "$OUT" "$MODE" "$FILTER" "$SCENARIO" "$BASE_PRODUCT" "$HEAD_PRODUCT" ||
     touch "$OUT/desktop.failed"
   [[ ! -f "$OUT/bench/base/summary.json" || ! -f "$OUT/bench/head/summary.json" ]] ||
     "$ROOT/script/dev.sh" glitch-table "base=$OUT/bench/base" "head=$OUT/bench/head" > "$OUT/table.md" || true

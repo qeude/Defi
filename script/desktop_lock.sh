@@ -34,13 +34,14 @@ case "${1:-}" in
   --owned)
     shift
     if [[ "${1:-}" == --watch ]]; then # --watch PRESENCE TARGET MARKER: the run stops when a person comes back
-      idle_now "$2" || exit 76
       ready="$(mktemp -u)"
       mkfifo "$ready"
       "$2" desktop-presence watch $$ "$3" "$4" > "$ready" &
       read -r line < "$ready" || true
       rm -f "$ready"
       [[ "${line:-}" == ready ]] || exit 1
+      # Someone came back while this run waited for the lock: checked once the watcher misses nothing.
+      idle_now "$2" || { touch "$4.early"; exit 75; }
       caffeinate -du -w $$ &
       shift 4
     fi
@@ -64,6 +65,7 @@ done
 held && exec "$@"
 [[ "${DEFI_DESKTOP_NOW:-0}" != 1 ]] || idle=0
 owned=(--owned)
+RETURNED=""
 if [[ "$idle" -eq 1 ]]; then
   PRESENCE="${DEFI_DESKTOP_PRESENCE:-$("$(dirname "$SELF")/dev.sh" --build)}"
   RETURNED="$LOCK.returned.$$"
@@ -78,7 +80,7 @@ await_idle() {
     fi
     [[ "$announced" -eq 1 ]] || echo "Waiting until nobody uses this Mac…" >&2
     announced=1
-    sleep 5
+    sleep 2
   done
 }
 [[ "$idle" -eq 0 ]] || await_idle
@@ -93,6 +95,8 @@ options=(-k)
 [[ "$wait" -eq 1 ]] || options+=(-s -t 0)
 # An interactive reservation stays in the foreground, where it owns the terminal.
 [[ "$idle" -eq 0 && -t 0 ]] && exec lockf "${options[@]}" "$LOCK" "$SELF" --owned "$@"
+# The command runs in a background group, which the terminal would stop for reading it.
+[[ ! -t 0 ]] || exec < /dev/null
 
 # lockf releases the lock on SIGTERM while its command still runs, so a signal to our process group
 # must not reach it: run it in its own group and signal the command's whole tree, as a group signal
@@ -137,12 +141,14 @@ reserve() { # reserve COMMAND...: run it under the lock and return its status
 while :; do
   code=0
   reserve "$@" || code=$?
+  holder=""
+  forwarded=0
   if [[ "$retry" -eq 1 && -e "$RETURNED" ]]; then
-    rm -f "$RETURNED"
-    forwarded=0
+    rm -f "$RETURNED" "$RETURNED.early"
     echo "Someone came back to this Mac: the run stopped and restored the session. It starts over once idle." >&2
-  # 76: someone came back while this run waited for the lock.
-  elif [[ "$idle" -eq 0 || "$code" -ne 76 ]]; then
+  elif [[ -e "$RETURNED.early" ]]; then
+    rm -f "$RETURNED" "$RETURNED.early"
+  else
     break
   fi
   await_idle

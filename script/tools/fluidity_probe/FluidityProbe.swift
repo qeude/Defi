@@ -65,6 +65,7 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
   }
 
   func act(_ name: String, _ pause: Double, _ body: () throws -> Void) throws {
+    if interrupted != 0 { throw ProbeError("interrupted") }
     let counted = try counters()
     let before = try usage(pid)
     marks.append((wallClock(), name))

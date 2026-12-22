@@ -90,9 +90,13 @@ touch \"\$5\"; kill -TERM \"\$4\""
   done
   DEFI_DESKTOP_NOW=1 DEFI_DESKTOP_LOCK_PATH="$dir/lock" "$lock" --idle touch "$dir/lent"
   check "a lent Mac runs at once" test -e "$dir/lent"
+  DEFI_DESKTOP_NOW=1 DEFI_DESKTOP_LOCK_PATH="$dir/lock" "$lock" --idle --retry sh -c "exit 4"
+  check "a lent retried run keeps its status" equal "$?" 4
   echo "120 free" > "$dir/idle"
   idle sh -c 'exit 3' > /dev/null
   check "an idle Mac runs the command and keeps its status" equal "$?" 3
+  idle sh -c "echo run >> \"$dir/runs\"; exit 76" > /dev/null
+  check "status 76 is not a retry" equal "$? $(wc -l < "$dir/runs" | tr -d " ")" "76 1"
   touch "$dir/returns"
   out="$(idle bash -c "trap 'touch \"$dir/restored\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
   check "a person coming back stops the run" equal "$?" 75
@@ -102,6 +106,24 @@ touch \"\$5\"; kill -TERM \"\$4\""
   out="$(idle --retry bash -c "[ ! -e \"$dir/again\" ] || exit 0; touch \"$dir/again\"; trap 'rm \"$dir/returns\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
   check "a retried run starts over and finishes" equal "$?" 0
   check "a retried run waited to start over" contains "$out" "starts over once idle"
+  # The person stays: the presence turns busy once the run stopped, and a signal ends the wait.
+  rm "$dir/started"
+  touch "$dir/returns"
+  idle --retry bash -c "trap 'echo \"0 free\" > \"$dir/idle\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait" > "$dir/stay.out" &
+  local run=$!
+  for _ in {1..200}; do grep -q "Waiting until" "$dir/stay.out" && break; sleep 0.05; done
+  pkill -TERM -P "$run" -f desktop_lock.sh || kill -TERM "$run"
+  wait "$run"
+  check "a signal ends the wait to start over" equal "$?" 143
+}
+
+test_glitch_label_stays_in_its_output() {
+  local entry
+  case_dir glitch-label
+  for entry in ../../Sources "../up=Defi.app" "label="; do
+    "$ROOT/script/glitch.sh" "$dir/out" "$entry" > "$dir/run.out" 2>&1
+    check "$entry is refused" equal "$?" 2
+  done
 }
 
 test_local_never_enables_desktop_and_reports_failure_or_drift() {

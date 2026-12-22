@@ -20,7 +20,7 @@ private func lastHumanInput() -> Double {
   let input = Date().timeIntervalSince1970
     - CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
   guard let data = try? Data(contentsOf: stateURL), let seen = try? JSONDecoder().decode(Seen.self, from: data),
-    input <= seen.watchedUntil + 1 else { return input }
+    input <= seen.watchedUntil else { return input }
   return seen.human
 }
 
@@ -36,7 +36,7 @@ private final class Watch: @unchecked Sendable {
 
   init(owner: pid_t, target: pid_t, marker: String) {
     (self.owner, self.target, self.marker) = (owner, target, marker)
-    seen = Seen(human: lastHumanInput(), watchedUntil: Date().timeIntervalSince1970)
+    seen = Seen(human: lastHumanInput(), watchedUntil: 0)
   }
 
   func save() {
@@ -86,6 +86,7 @@ public enum DesktopPresence {
       if kill(watch.owner, 0) != 0 { exit(0) }
     }
     RunLoop.main.add(tick, forMode: .common)
+    watch.seen.human = lastHumanInput()  // read again: input before the tap existed never reaches it
     watch.save()
     print("ready")
     fflush(stdout)

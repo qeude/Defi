@@ -50,7 +50,7 @@ if [[ "${1:-}" != --locked ]]; then
     '{builds: $builds, host: $host, rounds: $rounds, navigations: $navigations, windows: $windows}' \
     > "$run/meta.json"
   script/dev.sh --build >/dev/null
-  script/desktop_lock.sh --idle --retry "$0" --locked "$run" "${labels[@]}"
+  script/desktop_lock.sh --idle --retry "$ROOT_DIR/script/perf_release.sh" --locked "$run" "${labels[@]}"
   meta="$(jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {measured_at: $at}' "$run/meta.json")"
   printf '%s\n' "$meta" > "$run/meta.json"
 
@@ -77,7 +77,7 @@ wait_for() { # wait_for SECONDS COMMAND...
     sleep 0.2
   done
 }
-windows() { "$DEFI_CLI" list-workspaces --json | jq '[.monitors[] | select(.focused).workspaces[] | select(.active).windows[]] | length'; }
+windows() { "$DEFI_CLI" list-workspaces --json | jq '[.monitors[] | select(.focused).workspaces[] | select(.active).windowCount] | add'; }
 settled() {
   local status
   status="$("$DEFI_CLI" status 2>/dev/null)" || return 1
@@ -89,7 +89,10 @@ cpu_seconds() { # ps TIME is [[DD-]HH:]MM:SS.ss
   ps -o time= -p "$1" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'
 }
 
+fixture=""
 desk_open
+# The fixture windows must be gone before the session is restored.
+trap 'code=$?; [[ -z "$fixture" ]] || kill "$fixture" 2>/dev/null || true; desk_close "$code"' EXIT
 CONFIG="$DESK_DIR/config.toml"
 printf '[layout]\ndefault_column_width = 0.6\n\n[menu_bar]\nenabled = false\n' > "$CONFIG"
 
@@ -140,5 +143,6 @@ for round in $(seq 1 "$ROUNDS"); do
       jq -Rc --argjson since "$since" --argjson pid "$fixture" '
         fromjson? | select(.uptimeSeconds? >= $since and .processID == $pid)' > "$run/out/commands"
     mv "$run/out/commands" "$run/out/$label-$round.commands"
+    fixture=""
   done
 done

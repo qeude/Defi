@@ -315,7 +315,7 @@ final class Bench {
   }
 
   func daemons() throws -> [Int] {
-    try run(["pgrep", "-x", "defi-daemon"]).output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+    try run(["pgrep", "-U", String(getuid()), "-x", "defi-daemon"]).output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
   }
 
   func waitSettled(_ timeout: Double = settleSeconds) throws -> ([String: String], Bool) {

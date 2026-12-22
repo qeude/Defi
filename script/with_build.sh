@@ -6,7 +6,7 @@
 # applies the installed app's permissions because the signature is the same.
 # glitch.sh, perf_release.sh, prove.sh and test_desktop.sh source it for the desk_* functions.
 DESK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DESK_DIR="" DESK_DISPLAY="" DESK_VERSION=""
+DESK_DIR="" DESK_DISPLAY="" DESK_VERSION="" DESK_OPEN=""
 # macOS asks to allow direct screen capture once a month for each app path: every build runs from this one.
 DESK_APP="$HOME/Library/Caches/Defi/bench/Defi.app"
 DESK_DISPLAY_BINARY="$DESK_ROOT/.build/desktop-fixtures/DefiVirtualDisplay"
@@ -19,14 +19,17 @@ desk_build() {
     "$DESK_ROOT/Tests/Fixtures/VirtualDisplayFixture.m" -o "$DESK_DISPLAY_BINARY"
 }
 
-# desk_open: checkpoint the session and stop the installed daemon; desk_close runs when the script exits.
+# desk_open: checkpoint the session and stop the installed daemon, if it runs; desk_close runs when the script exits.
 desk_open() {
   DESK_DIR="$(mktemp -d)"
   trap desk_close EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  "$DESK_ROOT/script/desktop_session.sh" checkpoint "$DESK_DIR/session" || return 1
   DESK_VERSION="$(defaults read com.qeude.defi lastLaunchedVersion 2>/dev/null || true)"
+  if [[ "$("$DESK_ROOT/script/desktop_session.sh" daemons)" -gt 0 ]]; then
+    "$DESK_ROOT/script/desktop_session.sh" checkpoint "$DESK_DIR/session" || return 1
+  fi
+  DESK_OPEN=1
   if [[ "${DEFI_SECOND_DISPLAY:-0}" == 1 ]]; then
     "$DESK_DISPLAY_BINARY" & DESK_DISPLAY=$!
     sleep 2
@@ -64,14 +67,14 @@ desk_daemon() {
   return 1
 }
 
-desk_close() {
-  local code=$?
+desk_close() { # desk_close [CODE]
+  local code="${1:-$?}"
   trap - EXIT
   # The session comes back even when a second signal arrives. A handler, not '': children inherit ignored
   # signals, and desktop_session.sh ends its watchdogs with TERM.
   trap : INT TERM
   # A failed checkpoint has already started the installed daemon again.
-  [[ -e "$DESK_DIR/session/ready" ]] || exit "$code"
+  [[ -n "$DESK_OPEN" || -e "$DESK_DIR/session/ready" ]] || exit "$code"
   desk_stop
   if [[ -n "$DESK_VERSION" ]]; then defaults write com.qeude.defi lastLaunchedVersion -string "$DESK_VERSION"
   else defaults delete com.qeude.defi lastLaunchedVersion 2>/dev/null || true; fi
@@ -83,7 +86,7 @@ desk_close() {
   # Opening com.qeude.defi by identifier must never find the staged copy.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$DESK_APP" 2>/dev/null || true
   rm -rf "$DESK_APP"
-  if DEFI_CLI="" "$DESK_ROOT/script/desktop_session.sh" restore "$DESK_DIR/session"; then
+  if [[ ! -e "$DESK_DIR/session/ready" ]] || DEFI_CLI="" "$DESK_ROOT/script/desktop_session.sh" restore "$DESK_DIR/session"; then
     rm -rf "$DESK_DIR"
   else
     echo "Session not restored; its checkpoint is $DESK_DIR/session" >&2
