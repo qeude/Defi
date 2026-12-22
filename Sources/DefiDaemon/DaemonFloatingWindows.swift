@@ -49,6 +49,7 @@ func updateFloatingWindowFrames(
       if overviewState.isOpen, overviewFloatingFrameWriteIDs.contains(window.id) { continue }
       if let externalFrame = externallyChangedFrames[window.id] {
         floatingWindowFrames[window.id] = externalFrame
+        state.settleFloatingWidth(of: window.id, at: externalFrame.width, userResized: mouseResizeGestureActive)
         platform.acceptObservedFrame(externalFrame, for: window.id)
         continue
       }
@@ -78,6 +79,7 @@ func updateFloatingWindowFrames(
         continue
       }
       floatingWindowFrames[window.id] = window.frame
+      state.settleFloatingWidth(of: window.id, at: window.frame.width, userResized: mouseResizeGestureActive)
     }
     return reassignedMonitorIDs
   }

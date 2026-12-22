@@ -20,6 +20,7 @@ public struct Window: Equatable, Codable, Sendable {
   public var minimumTiledHeight: Double?
   public var maximumTiledHeight: Double?
   public var tiledSizeAcceptance: TiledSizeAcceptance?
+  public var floatingWidthRequest: FloatingWidthRequest?
 
   public init(
     id: WindowID,
@@ -82,6 +83,15 @@ public func singleManagedWindowID(
     match = window.id
   }
   return match
+}
+
+/// The last width a command asked of a floating window, and the width the app settled at
+/// when it kept another one. It says nothing once the window has yet another width.
+public struct FloatingWidthRequest: Equatable, Codable, Sendable {
+  public let requested: Double
+  public var accepted: Double?
+
+  public init(requested: Double) { self.requested = requested }
 }
 
 /// A successful native resize can still be clamped by the application.

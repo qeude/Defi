@@ -281,6 +281,14 @@ extension Daemon {
       else {
         continue
       }
+      // An app that refuses a width outright reports no change: only the lasting mismatch shows it.
+      if let request = state.windows[mismatch.windowID]?.floatingWidthRequest, request.accepted == nil,
+        floatingWindowFrames[mismatch.windowID]?.width == mismatch.target.width
+      {
+        floatingWindowFrames[mismatch.windowID]?.width = mismatch.actual.width
+        state.settleFloatingWidth(of: mismatch.windowID, at: mismatch.actual.width, userResized: false)
+        continue
+      }
       _ = learnTiledWindowWidthConstraint(
         mismatch.windowID,
         actualFrame: mismatch.actual,
