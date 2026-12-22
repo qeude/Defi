@@ -362,9 +362,9 @@ public func reorderTiledWindowAfterMouseDrag(
     draggedCenterX < sourceFrame.x || draggedCenterX > sourceFrame.x + sourceFrame.width
   {
     let insertAt = draggedCenterX > sourceFrame.x + sourceFrame.width ? sourceColumnIndex + 1 : sourceColumnIndex
+    let column = workspace.columns[sourceColumnIndex].splittingOff(windowID, settings: state.layout(on: monitorID))
     removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
-    workspace.columns.insert(Column(window: windowID, width: workspace.columns[sourceColumnIndex].width,
-      display: state.layout(on: monitorID).newColumnDisplay), at: insertAt)
+    workspace.columns.insert(column, at: insertAt)
     return commit(insertAt)
   }
   var horizontalTargetIndex = sourceColumnIndex
@@ -795,10 +795,9 @@ public func applyMouseDrop(
       // Dropped into the strip, a pinned column scrolls with it again.
       column.pin = nil
     } else {
+      column = workspace.columns[sourceColumnIndex].splittingOff(
+        windowID, settings: state.layout(on: state.monitors[monitorIndex].id))
       removeStackedWindow(windowID, from: &workspace.columns[sourceColumnIndex])
-      column = Column(
-        window: windowID, width: workspace.columns[sourceColumnIndex].width,
-        display: state.layout(on: state.monitors[monitorIndex].id).newColumnDisplay)
     }
     let insertAt = min(index, workspace.columns.count)
     workspace.columns.insert(column, at: insertAt)
