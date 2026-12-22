@@ -148,7 +148,7 @@ report() { # report: prove.json and summary.md from OUT; returns the exit code
 }
 
 desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under one desktop reservation
-  local start side product
+  local start side product code=0
   echo "desktop_wait $(since "$LOCK_START")" >> "$OUT/times"
   start="$(now)"
   if [[ "$MODE" == test ]]; then
@@ -159,11 +159,13 @@ desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under on
       grep -aE "^Test Case .*(passed|failed|skipped)|Executed" "$OUT/$side/test.log" || true
     done
   elif [[ "$MODE" == film ]]; then
-    "$ROOT/script/film.sh" __sides "$OUT" "$1" "$2" "$FILM_CACHE" > "$OUT/film.log" 2>&1 || tail -5 "$OUT/film.log" >&2
+    "$ROOT/script/film.sh" __sides "$OUT" "$1" "$2" "$FILM_CACHE" > "$OUT/film.log" 2>&1 ||
+      { tail -5 "$OUT/film.log" >&2; code=1; }
   else
     "$ROOT/script/glitch.sh" "$OUT/bench" "base=$1" "head=$2" -- --scenarios "$SCENARIO" > "$OUT/bench.log" 2>&1 || true
   fi
   echo "run $(since "$start")" >> "$OUT/times"
+  return "$code"
 }
 
 # Hidden entry points: the locked phases, and report for Tests/Verification.
@@ -283,3 +285,4 @@ fi
 "$ROOT/script/dev.sh" film-kit montage "$OUT/base" "$OUT/head" "$OUT" || exit 3
 echo "Desktop held $(awk '$1 == "run" {print $2}' "$OUT/times") s. Look at every motion before you show the film:"
 ls "$OUT"/before-after.mp4 "$OUT"/sheet-*.png
+[[ ! -e "$OUT/desktop.failed" ]] || { echo "Defi or the session was not restored: $OUT/film.log" >&2; exit 3; }

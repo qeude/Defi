@@ -105,8 +105,8 @@ film() { # film SIDE APP
 desk_open
 trap 'code=$?; close_apps; desk_close "$code"' EXIT
 { cat "$OUT/extra.toml"
-  grep -q '^\[menu_bar\]' "$OUT/extra.toml" || printf '\n[menu_bar]\nenabled = false\n'
-  grep -q '^\[decorations.borders\]' "$OUT/extra.toml" || printf '\n[decorations.borders]\ncapture_enabled = true\n'; } > "$DESK_DIR/config.toml"
+  grep -q '^ *\[ *menu_bar *\]' "$OUT/extra.toml" || printf '\n[menu_bar]\nenabled = false\n'
+  grep -q '^ *\[ *decorations *\. *borders *\]' "$OUT/extra.toml" || printf '\n[decorations.borders]\ncapture_enabled = true\n'; } > "$DESK_DIR/config.toml"
 if [[ -e "$OUT/base/done" ]]; then : # filmed before an interruption
 elif [[ -e "$CACHED/done" ]]; then cp -R "$CACHED/." "$OUT/base/"; else film base "$BASE_APP"; fi
 film head "$HEAD_APP"
