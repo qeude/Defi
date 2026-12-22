@@ -578,6 +578,10 @@ struct OverviewNavigationTests {
   }
 
   @Test func navigationResumesFromTheDisplayedPosition() throws {
+    // CI machines reduce motion, which leaves no animation to check.
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
     let overview = try OffscreenOverview(windowCount: 5, on: try #require(NSScreen.main)), controller = overview.controller!
     overview.open(active: 2)
     defer { controller.close(); controller.close() }
