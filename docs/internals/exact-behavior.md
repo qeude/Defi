@@ -373,7 +373,7 @@ windows of the current app; pressed in an open switcher, they keep those of the
 selected window's app, and plain steps then stay in that app. In a switcher held open
 by a shortcut, `A`, `O`, and `W` list every window, those of the active display, or
 those of its active workspace, floating windows included, and `S` takes the next of
-these scopes. A hidden scratchpad window is on no workspace, so only `A` lists it,
+these scopes; an app filter stays on. A hidden scratchpad window is on no workspace, so only `A` lists it,
 once it has been focused. The letters follow the keyboard layout and win over any
 binding on them. A scope without windows is passed over, and the selection stays or
 moves to the closest window before it, as in Niri. A switcher opened from the CLI

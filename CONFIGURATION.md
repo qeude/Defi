@@ -670,7 +670,8 @@ current app. On a US keyboard, `grave` is the key left of `1`.
 
 While you hold the switcher open, press `W` to list only the windows of this
 workspace, `O` those of this display, `A` all of them again, or `S` for the next of
-these. The next time, it opens with all windows again.
+these. After `mod-grave`, they still list only that app. The next time, the switcher
+starts from all windows again.
 
 For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
 **Recent windows, backward** in Settings › Keyboard, or write:
