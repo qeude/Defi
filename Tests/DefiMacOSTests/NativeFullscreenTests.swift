@@ -722,6 +722,45 @@ struct SkyLightSpaceObserverTests {
   }
 
   @Test
+  func `A video window back on the desktop no longer holds its browser fullscreen`() {
+    let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 25, width: 2560, height: 1415),
+      physicalFrame: Rect(x: 0, y: 0, width: 2560, height: 1440))
+    let browser = Window(id: WindowID(rawValue: 10), appID: "com.apple.Safari", title: "Video",
+      frame: Rect(x: 12, y: 42, width: 1260, height: 431), processID: 42)
+    let video = WindowID(rawValue: 20)
+    func fullscreen(_ observer: SkyLightSpaceObserver) -> Set<WindowID> {
+      let records = [
+        NativeFullscreenTests.surface(10, browser.frame, processID: 42, title: "Video"),
+        NativeFullscreenTests.surface(20, monitor.physicalFrame, processID: 42),
+      ]
+      let returned = returnedCompanionWindowIDs(among: [video], cgWindows: records, monitors: [monitor],
+        spaceObserver: observer)
+      let surfaces = records.filter { !returned.contains(WindowID(rawValue: UInt64($0.id))) }
+      let detected = nativeFullscreenWindowIDs(windows: [browser], cgWindows: surfaces, monitors: [monitor],
+        lastFocusedWindowByProcess: [42: browser.id])
+      return Set(retainedNativeFullscreenProcessIDsByWindowID(
+        detectedWindowIDs: detected, previous: [browser.id: 42], observedProcessIDs: [browser.id: 42],
+        fullscreenProcessIDs: nativeFullscreenProcessIDs(cgWindows: surfaces, monitors: [monitor]),
+        fullscreenSurfaceProcessIDs: nativeFullscreenSurfaceProcessIDs(cgWindows: surfaces, monitors: [monitor]),
+        explicitlyRemovedWindowIDs: []).keys)
+    }
+    func observer(shown: UInt64, video: UInt64) -> SkyLightSpaceObserver {
+      Self.observer(
+        spaces: [SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: nil, currentSpaceID: shown)],
+        types: [1: 0, 4: fullscreenSpaceType], displayUUIDs: [monitor.id: "A"], windowSpaces: [20: [video]])
+    }
+
+    #expect(fullscreen(observer(shown: 4, video: 4)) == [browser.id], "The video plays")
+    #expect(fullscreen(observer(shown: 4, video: 1)) == [browser.id], "The video window left its Space, the desktop still slides in")
+    #expect(fullscreen(observer(shown: 1, video: 4)).isEmpty, "The desktop is back before the video window left its Space")
+    #expect(fullscreen(observer(shown: 1, video: 1)).isEmpty, "The video window is on the desktop for its last frames")
+    #expect(returnedCompanionWindowIDs(among: [video],
+      cgWindows: [NativeFullscreenTests.surface(20, monitor.physicalFrame, processID: 42, onscreen: false)],
+      monitors: [monitor], spaceObserver: observer(shown: 1, video: 4)).isEmpty, "The user went back to the desktop mid-video")
+    #expect(fullscreen(Self.offline) == [browser.id], "Without Space metadata, the surface decides as before")
+  }
+
+  @Test
   func `Surface check tracks sliding fullscreen windows and ignores desktop host windows`() {
     let displayID = CGMainDisplayID()
     let displayBounds = CGDisplayBounds(displayID)

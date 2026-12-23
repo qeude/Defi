@@ -443,13 +443,22 @@ extension SnapshotEngine {
       nextElements[id] = nil
       nextProcessIDs[id] = nil
     }
-    let (companionFullscreenProcessIDs, detectedCompanionWindowIDs) = elementFullscreenCompanions(
+    let detectedCompanionWindowIDs = elementFullscreenCompanions(
       cgWindows: fullscreenCGWindows,
       monitors: monitors,
       spaceObserver: .live
-    )
+    ).windowIDs
+    self.fullscreenCompanionIDs = self.fullscreenCompanionIDs.union(detectedCompanionWindowIDs)
+      .union(companionFullscreenIDs).intersection(cgRecordIDs)
+    let returnedCompanionIDs = returnedCompanionWindowIDs(
+      among: self.fullscreenCompanionIDs, cgWindows: fullscreenCGWindows, monitors: monitors)
+    let fullscreenSurfaces = fullscreenCGWindows.filter { !returnedCompanionIDs.contains(WindowID(rawValue: UInt64($0.id))) }
+    let companionFullscreenProcessIDs = Set(fullscreenSurfaces.filter {
+      detectedCompanionWindowIDs.contains(WindowID(rawValue: UInt64($0.id)))
+    }.map(\.processID))
     let activeCompanionIDs = detectedCompanionWindowIDs
       .union(companionFullscreenIDs.intersection(cgRecordIDs))
+      .subtracting(returnedCompanionIDs)
     self.companionFullscreenHostByCompanionID = resolvedCompanionFullscreenHosts(
       activeCompanionIDs: activeCompanionIDs,
       previous: self.companionFullscreenHostByCompanionID,
@@ -459,12 +468,12 @@ extension SnapshotEngine {
     )
     let companionHostWindowIDs = Set(self.companionFullscreenHostByCompanionID.values)
     let detectedNativeFullscreenProcessIDs = nativeFullscreenProcessIDs(
-      cgWindows: fullscreenCGWindows,
+      cgWindows: fullscreenSurfaces,
       monitors: monitors
     ).union(companionFullscreenProcessIDs)
     var detectedNativeFullscreenWindowIDs = nativeFullscreenWindowIDs(
       windows: windows,
-      cgWindows: fullscreenCGWindows,
+      cgWindows: fullscreenSurfaces,
       monitors: monitors,
       lastFocusedWindowByProcess: self.lastFocusedWindowByProcess
     )
@@ -485,7 +494,7 @@ extension SnapshotEngine {
           observedProcessIDs: processIDs.merging(nextProcessIDs) { _, next in next },
           fullscreenProcessIDs: detectedNativeFullscreenProcessIDs,
           fullscreenSurfaceProcessIDs: nativeFullscreenSurfaceProcessIDs(
-            cgWindows: fullscreenCGWindows, monitors: monitors),
+            cgWindows: fullscreenSurfaces, monitors: monitors),
           confirmedFullscreenWindowIDs: spaceFullscreenCandidates,
           explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs
         )
@@ -501,7 +510,7 @@ extension SnapshotEngine {
       explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
       restoredWindowIDs: missionControlShown
         ? []
-        : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenCGWindows, monitors: monitors)
+        : restoredNativeFullscreenWindowIDs(cgWindows: fullscreenSurfaces, monitors: monitors)
           .subtracting(companionHostWindowIDs),
       now: snapshotStartedAt
     )
@@ -532,7 +541,7 @@ extension SnapshotEngine {
       ? self.lastActiveNativeFullscreenWindowIDs.intersection(nativeFullscreenWindowIDs)
       : activeNativeFullscreenWindowIDs(
         processIDsByWindowID: self.nativeFullscreenProcessIDsByWindowID,
-        cgWindows: fullscreenCGWindows,
+        cgWindows: fullscreenSurfaces,
         monitors: monitors
       ).intersection(nativeFullscreenWindowIDs)
         // In the exit grace the real window is back on the desktop: its placeholder

@@ -159,6 +159,8 @@ struct Storage {
   var fullscreenHiddenWindows: [Window] = []
   var nativeFullscreenProcessIDsByWindowID: [WindowID: pid_t] = [:]
   var companionFullscreenHostByCompanionID: [WindowID: WindowID] = [:]
+  /// Every companion seen, until WindowServer drops it.
+  var fullscreenCompanionIDs: Set<WindowID> = []
   var lastActiveNativeFullscreenWindowIDs: Set<WindowID> = []
   var internalFocusSuppressions: [WindowID: InternalFocusSuppression] = [:]
   var lastMonitorFrames: [Rect] = []
