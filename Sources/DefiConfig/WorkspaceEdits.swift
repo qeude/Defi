@@ -60,10 +60,10 @@ extension LosslessTOMLDocument {
     if let value = positions.removeValue(forKey: oldName) { positions[name] = value }
     var icons = config.workspaces.icons
     if let value = icons.removeValue(forKey: oldName) { icons[name] = value }
-    set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons))
+    setMap(table: "workspaces", key: "icons", values: icons.mapValues(tomlString))
     set(table: "workspaces", key: "names", value: tomlStrings(names))
-    set(table: "workspaces", key: "monitor_ids", value: ids.isEmpty ? nil : tomlMonitorIDMap(ids))
-    set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions))
+    setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(ids))
+    setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init))
     if config.workspaces.defaultName == oldName {
       set(table: "workspaces", key: "default", value: tomlString(name))
     }
@@ -96,11 +96,11 @@ extension LosslessTOMLDocument {
     positions.removeValue(forKey: name)
     icons.removeValue(forKey: name)
     let nextDefault = config.workspaces.defaultName == name ? names.first : config.workspaces.defaultName
-    set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons))
+    setMap(table: "workspaces", key: "icons", values: icons.mapValues(tomlString))
     set(table: "workspaces", key: "names", value: tomlStrings(names))
     set(table: "workspaces", key: "default", value: nextDefault.map(tomlString))
-    set(table: "workspaces", key: "monitor_ids", value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
-    set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions))
+    setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs))
+    setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init))
     for index in rules.reversed() {
       var remaining = config.rules[index]
       remaining.workspace = nil
@@ -143,19 +143,6 @@ package func tomlStrings(_ values: [String]) -> String {
   "[\(values.map(tomlString).joined(separator: ", "))]"
 }
 
-package func tomlStringMap(_ values: [String: String]) -> String {
-  "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(tomlString(values[$0]!))" }.joined(separator: ", ")) }"
-}
-
-package func tomlMonitorIDMap(_ values: [String: [String]]) -> String {
-  let entries = values.keys.sorted().map { key -> String in
-    let identifiers = values[key]!
-    let rendered = identifiers.count == 1 ? tomlString(identifiers[0]) : tomlStrings(identifiers)
-    return "\(tomlString(key)) = \(rendered)"
-  }
-  return "{ \(entries.joined(separator: ", ")) }"
-}
-
-package func tomlIntMap(_ values: [String: Int]) -> String {
-  "{ \(values.keys.sorted().map { "\(tomlString($0)) = \(values[$0]!)" }.joined(separator: ", ")) }"
+package func tomlMonitorIDs(_ values: [String: [String]]) -> [String: String] {
+  values.mapValues { $0.count == 1 ? tomlString($0[0]) : tomlStrings($0) }
 }
