@@ -272,18 +272,21 @@ final class DiagnosticRecorder: @unchecked Sendable {
   }
 
   private func openHandle() throws -> FileHandle {
+    let path = currentFileURL.path
     if let handle {
-      var status = stat()
-      // Someone removed the logs: start a new file instead of writing to the unlinked one.
-      if fstat(handle.fileDescriptor, &status) == 0, status.st_nlink > 0 { return handle }
+      var opened = stat(), current = stat()
+      // The logs can be removed, or rotated by another build, while this one holds them open.
+      if fstat(handle.fileDescriptor, &opened) == 0, stat(path, &current) == 0, opened.st_ino == current.st_ino {
+        handleSize = Int(opened.st_size)
+        return handle
+      }
       closeHandle()
     }
     try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-    let url = currentFileURL
-    if !FileManager.default.fileExists(atPath: url.path) {
-      try Data().write(to: url)
-    }
-    let handle = try FileHandle(forWritingTo: url)
+    // Several builds share the file: appending keeps one from writing over another's records.
+    let descriptor = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     handleSize = Int(try handle.seekToEnd())
     self.handle = handle
     return handle

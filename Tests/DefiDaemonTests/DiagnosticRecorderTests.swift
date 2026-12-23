@@ -130,6 +130,31 @@ struct DiagnosticRecorderTests {
   }
 
   @Test
+  func twoBuildsSharingTheLogKeepEachOthersRecords() throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let builds = ["first", "second"].map { DiagnosticRecorder(directoryURL: directory, build: $0) }
+    for index in 0..<4 {
+      builds[index % 2].recordAnomaly(uptime: Double(index), event: "event-\(index)")
+      builds[index % 2].flush()
+    }
+
+    let lines = try String(contentsOf: builds[0].currentFileURL, encoding: .utf8).split(separator: "\n")
+    #expect(lines.count == 4)
+    for (index, line) in lines.enumerated() {
+      #expect(line.contains("event-\(index)"))
+      #expect(throws: Never.self) { try JSONSerialization.jsonObject(with: Data(line.utf8)) }
+    }
+
+    // One build rotates the file while the other still holds it open.
+    let current = builds[0].currentFileURL
+    try FileManager.default.moveItem(at: current, to: directory.appending(path: "diagnostics.1.jsonl"))
+    builds[1].recordAnomaly(uptime: 5, event: "after-rotation")
+    builds[1].flush()
+    #expect(try String(contentsOf: current, encoding: .utf8).contains("after-rotation"))
+  }
+
+  @Test
   func testDaemonsLeaveTheUsersDiagnosticsAlone() async throws {
     try await withTestDaemon { daemon in
       #expect(daemon.diagnostics.directoryURL != DiagnosticRecorder.defaultDirectoryURL)
