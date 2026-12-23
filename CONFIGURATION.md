@@ -1029,7 +1029,7 @@ works. Settings › General shows the permission.
 
 - Defi takes a picture of a window when something changes, never continuously.
 - Pictures stay in memory, with no audio and no cursor. Full-size ones take 128 MiB
-  at most, less when the Mac runs low on memory.
+  at most (about 170 MiB on a 5K display), less when the Mac runs low on memory.
 - If you share a whole display, people see the Overview and its cards.
 
 </details>

@@ -738,7 +738,8 @@ pictures it already has at once and refreshes the cards in view. The zoom uses
 each visible window's full-resolution picture when its size still matches.
 
 Pictures stay in memory and contain no audio or cursor. The cache holds up to
-128 MiB of full-resolution pictures: the most recently shown windows keep full
+128 MiB of full-resolution pictures, or three screens of the largest display when
+that is more (about 170 MiB on 5K): the most recently shown windows keep full
 resolution, older ones shrink to 1,024 pixels on their longest edge and, when
 compressible, keep their full pixels compressed; smaller ones are dropped past
 the cap. A memory pressure warning lowers the cap to a quarter, never below
