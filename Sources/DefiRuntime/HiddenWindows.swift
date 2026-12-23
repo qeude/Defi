@@ -71,10 +71,13 @@ extension RuntimeState {
             order: hidden.workspaceOrder.map { [$0] }))
       }
     }
+    // A fullscreen sibling left this column; its saved placement still holds the whole stack.
+    let stack = nativeFullscreenWindowIDs.compactMap { nativeFullscreenTiledPlacements[$0]?.column }
+      .first { $0.windows.contains(windowID) }
     hiddenWindows.append(HiddenWindow(
       window: window, monitorID: monitor.id, viewport: viewports[monitor.id],
       workspaceID: workspace.id, workspaceOrder: workspaceOrder,
-      column: workspace.columns.first { $0.windows.contains(windowID) },
+      column: stack ?? workspace.columns.first { $0.windows.contains(windowID) },
       columnOrder: workspace.columns.map(\.windows),
       inScratchpad: scratchpadWindowIDs.contains(windowID),
       parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true))
