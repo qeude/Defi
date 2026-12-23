@@ -23,6 +23,8 @@ final class OverviewPreviewClosingScene {
   // Matches the overview's wallpaper dimming, then fades with the glass.
   private var dim: CALayer?
   var zoomsWallpaper: Bool { endsSquare }
+  /// Where the windows land, in the panel's top-left coordinates.
+  var landingFrames: [CGRect] { entries.map(\.target) }
 
   /// `movingWindowIDs`: windows still on their way to their target, which only their size vouches for.
   init?(projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,

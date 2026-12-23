@@ -767,9 +767,10 @@ zoom as placeholder cards or the plain Overview opens instead. A scroll during
 the opening zoom carries its pictures along; any other change of the projection
 returns to plain cards. Closing zooms every shown window of the workspace back
 to where the strip will rest: at the scrolled offset, or where the focused
-column is in view if the scroll hid it. Without captured pictures the windows
-are parked, so the Overview dissolves instead. Freshness during typing or
-animated content, shadows, widgets, and native fullscreen windows remain limits.
+column is in view if the scroll hid it. The menu bar and the Dock then fade in.
+Without captured pictures the windows are parked, so the Overview dissolves
+instead. Freshness during typing or animated content, shadows, widgets, and
+native fullscreen windows remain limits.
 
 Sharing a whole display can include the Overview and the content in its cards;
 sharing one app or window normally does not include Defi's overlay.

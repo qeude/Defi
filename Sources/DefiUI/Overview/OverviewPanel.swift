@@ -49,6 +49,8 @@ final class OverviewPanel {
   /// A scene handed back to the cards, while its pictures dissolve into them.
   private var dissolvingScene: OverviewSurfaceScene?
   private var previewClosingScene: OverviewPreviewClosingScene?
+  /// The wallpaper left over the menu bar and the Dock while they fade back in.
+  private var barCover: CALayer?
   var hasSurfaceScene: Bool { surfaceScene != nil || previewClosingScene != nil }
   var surfacePresentedFrameCount: Int { surfaceScene?.presentedFrameCount ?? 0 }
   private var surfaceTask: Task<Void, Never>?
@@ -377,7 +379,7 @@ final class OverviewPanel {
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      hide()
+      await fadeInBars(clearOf: Array(surfaceScene.nativeFrames.values), generation: generation)
     }
     return true
   }
@@ -401,7 +403,8 @@ final class OverviewPanel {
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) } else { hide() }
+      if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) }
+      else { await fadeInBars(clearOf: scene.landingFrames, generation: generation) }
     }
   }
 
@@ -454,6 +457,69 @@ final class OverviewPanel {
     hide()
   }
 
+  /// Once the zoom landed: the windows show at once, and only the menu bar and the Dock fade in.
+  /// Fading the whole wallpaper kept still pictures over a strip that a next command already moved.
+  private func fadeInBars(clearOf windows: [CGRect], generation: UInt64) async {
+    guard let cover = wallpaperOverBars(clearOf: windows) else { return hide() }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1
+    fade.duration = Self.wallpaperFadeDuration
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    fade.preferredFrameRateRange = overviewAnimationFrameRate
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.ignoresMouseEvents = true
+    rootView.layer?.backgroundColor = NSColor.clear.cgColor
+    desktopView.isHidden = true
+    surfaceScene?.layer.removeFromSuperlayer()
+    previewClosingScene?.layer.removeFromSuperlayer()
+    barCover = cover
+    rootView.layer?.addSublayer(cover)
+    cover.opacity = 0
+    cover.add(fade, forKey: "overview-bar-fade")
+    CATransaction.commit()
+    do { try await Task.sleep(for: .seconds(Self.wallpaperFadeDuration)) } catch { return }
+    guard !Task.isCancelled, surfaceGeneration == generation else { return }
+    hide()
+  }
+
+  /// The wallpaper cut to what macOS keeps for the menu bar and the Dock. Nil without one, or
+  /// when a window reaches there, as a floating one can: the wallpaper would flash over it.
+  private func wallpaperOverBars(clearOf windows: [CGRect]) -> CALayer? {
+    guard usesCapturedDesktop, let wallpaper = desktopView.layer?.contents, let screen = window.screen else { return nil }
+    let bounds = rootView.bounds
+    let visible = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+    let bars = [
+      CGRect(x: 0, y: visible.maxY, width: bounds.width, height: bounds.maxY - visible.maxY),
+      CGRect(x: 0, y: 0, width: bounds.width, height: visible.minY),
+      CGRect(x: 0, y: visible.minY, width: visible.minX, height: visible.height),
+      CGRect(x: visible.maxX, y: visible.minY, width: bounds.maxX - visible.maxX, height: visible.height),
+    ].filter { $0.width >= 1 && $0.height >= 1 }
+    let covered = windows.contains { frame in
+      let window = CGRect(x: frame.minX, y: bounds.maxY - frame.maxY, width: frame.width, height: frame.height)
+      return bars.contains { $0.insetBy(dx: 0.5, dy: 0.5).intersects(window) }
+    }
+    guard !bars.isEmpty, !covered else { return nil }
+    let cover = CALayer()
+    cover.frame = bounds
+    // The bars do not overlap: fading each on its own spares a full-screen group pass.
+    cover.allowsGroupOpacity = false
+    for bar in bars {
+      let clip = CALayer(), picture = CALayer()
+      clip.frame = bar
+      clip.masksToBounds = true
+      picture.frame = bounds.offsetBy(dx: -bar.minX, dy: -bar.minY)
+      picture.contents = wallpaper
+      picture.contentsGravity = .resizeAspectFill
+      picture.masksToBounds = true
+      clip.addSublayer(picture)
+      cover.addSublayer(clip)
+    }
+    return cover
+  }
+
   /// Compositor-driven with a 120 Hz preference: an AppKit animator stays on the main
   /// thread's clock and never asks ProMotion for more than 60 Hz.
   private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0,
@@ -497,6 +563,8 @@ final class OverviewPanel {
     surfaceScene = nil
     previewClosingScene?.layer.removeFromSuperlayer()
     previewClosingScene = nil
+    barCover?.removeFromSuperlayer()
+    barCover = nil
     view.suppressedSurfaceWindowIDs = []
     glassView.layer?.removeAllAnimations()
     glassView.alphaValue = 1
