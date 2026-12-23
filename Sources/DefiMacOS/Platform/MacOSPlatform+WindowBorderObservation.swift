@@ -164,7 +164,14 @@ extension MacOSPlatform {
             verdict = "unidentified"
             return
           }
-          if typesWithInputMethod || checksOwnWindow { hold() }
+          if typesWithInputMethod || checksOwnWindow {
+            // The app answered, so its window is about to show or just did. A hold that crosses it
+            // hides it again for a few frames: given two frames to show first, it stays in view.
+            let shows = ProcessInfo.processInfo.systemUptime + 0.032
+            while let createdNumber, !windowShownOnRibbon(createdNumber),
+              ProcessInfo.processInfo.systemUptime < shows { usleep(4_000) }
+            hold()
+          }
           // Picture in picture floats above the overlay and never opens a column: holding
           // the screen for its layout froze every window behind it.
           if let createdNumber, windowFloatsAboveRibbon(createdNumber) {
