@@ -224,8 +224,9 @@ struct FingerSwipe {
 
   /// macOS also scrolls with fingers its swipes leave free: while they rest on the trackpad,
   /// momentum included, that scroll belongs to the swipe, not to what lies under the pointer.
+  /// A wheel step, which has no phase, never does: macOS may have kept the fingers' lift from Defi.
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
-    if touches != nil {
+    if touches != nil, scrollPhase != 0 || momentumPhase != 0 {
       takesMomentum = true
       // Fingers that stay down past the slip scroll on: the active tap took this scroll's start.
       leavesScroll = true
