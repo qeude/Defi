@@ -487,6 +487,7 @@ alert.
 Write a shortcut as `<modifier>-<modifier>-<key>`, such as `alt-left`,
 `cmd-shift-p`, or `mod-backslash`. Modifiers are the names in the [`mod`](#mod)
 table, or `mod` itself. Order and capitals do not matter.
+Only mouse buttons can be bound without a modifier.
 
 The key is one of these names, or any other single character, such as `é`:
 
@@ -497,6 +498,7 @@ The key is one of these names, or any other single character, such as `é`:
 | Arrows | `left`, `right`, `up`, `down` |
 | Navigation | `return`, `tab`, `space`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
+| Mouse buttons | `mousemiddle`, `mouseback`, `mouseforward`, `mouse6` to `mouse32` |
 
 macOS uses `cmd-space` for Spotlight and, with several input sources,
 `ctrl-space` and `ctrl-alt-space` to switch between them. Turn the macOS shortcut
@@ -528,6 +530,48 @@ shortcut is off.
   still follows the previous layout.
 
 </details>
+
+### Mouse button bindings
+
+Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or alongside
+keyboard shortcuts in `[keys]`. No mouse buttons are bound by default.
+
+```toml
+[keys]
+mouseback = "focus-column left"
+mouseforward = "focus-column right"
+mod-mousemiddle = "toggle-overview"
+```
+
+Use `mousemiddle` for the wheel click, `mouseback` and `mouseforward` for the
+back and forward buttons, and `mouse6` through `mouse32` for other buttons.
+`mouse3`, `mouse4`, and `mouse5` are rejected with the correct name to use.
+Left and right clicks cannot be rebound. Use the recorder in Settings to
+identify the buttons your mouse reports. If mouse software translates a button
+to a keyboard shortcut, configure it to send a mouse button instead, or bind
+that shortcut under Keyboard.
+
+The optional modifiers are the same as for keyboard shortcuts, including `mod`.
+Modifiers must match exactly; an unmodified binding does not capture a
+modified click. Each press runs one command on the active monitor, without
+focusing the window under the pointer. Holding a button does not repeat the
+command. Bound presses and releases are consumed so the application does not
+also perform its normal action, such as browser history navigation. Unbound
+buttons keep their normal behavior, and suspending shortcuts also suspends
+mouse bindings. Mouse bindings appear in the cheatsheet but are not registered
+as keyboard hotkeys.
+
+With `recent-windows next` or `recent-windows previous`, releasing the held
+modifiers confirms the selected window. Without modifiers, releasing the mouse
+button confirms instead. Escape cancels the switcher.
+
+In the Overview, supported commands use the same navigation and layout actions
+as keyboard bindings. Other bound commands are consumed without running until
+the Overview closes. The mouse recorder takes priority over existing bindings;
+Escape, switching away from Settings, or closing its window cancels recording.
+Changes reload live.
+Mouse bindings do not introduce new commands: scrolling the strip without
+changing focus is not provided by `focus-column`.
 
 ### Commands
 

@@ -225,6 +225,45 @@
         }
       }
     },
+    "Add Mouse Button Binding…" : {
+
+    },
+    "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior." : {
+
+    },
+    "Button %lld" : {
+
+    },
+    "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
+
+    },
+    "Mouse Back" : {
+
+    },
+    "Mouse Button Binding" : {
+
+    },
+    "Mouse Buttons" : {
+
+    },
+    "Mouse Forward" : {
+
+    },
+    "Mouse Middle" : {
+
+    },
+    "Press mouse button…" : {
+
+    },
+    "Record Mouse Button…" : {
+
+    },
+    "Record a middle or additional mouse button." : {
+
+    },
+    "Remove mouse binding for %@" : {
+
+    },
     "↩  Open" : {
       "localizations" : {
         "zh-Hans" : {
