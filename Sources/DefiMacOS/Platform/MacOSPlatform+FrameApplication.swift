@@ -704,6 +704,8 @@ extension MacOSPlatform {
       }
       // Its windows are absent from this layout's ribbon, not leaving it.
       guard monitor.laidOut else {
+        // The new window opened on another display.
+        if !newlyDiscoveredWindowIDs.isEmpty { presenter.releaseHold() }
         if let released { presenter.landDrop(after: released, reaches: releasedTarget) }
         if monitor.workspaceShift != nil { slid = false }
         continue
@@ -786,7 +788,7 @@ extension MacOSPlatform {
     guard let duration else {
       presenter.supersedeIfTargetsChanged(assignments, generation: frameSubmissionGeneration)
       // No overlay for this opening: a hold for it would only freeze the screen over the window.
-      if !moves, !opened.isDisjoint(with: monitor.windowIDs) { presenter.releaseHold() }
+      if !moves, !opened.isEmpty { presenter.releaseHold() }
       let area = RibbonProxyStore.shared.screen(containing: viewport)?.visibleFrame
       // Every managed window on the display: the active ribbon by distance, then
       // other workspaces so a vertical switch finds their pictures warm.
@@ -921,7 +923,7 @@ extension MacOSPlatform {
   /// The display a new window lands on: the selected window's, as Defi places it there.
   func holdWindowProxiesForOpening(_ processID: pid_t) {
     // shortcut: an app rule sending the window to another display or floating it holds
-    // the screen still for 0.5 s; read the app rules here if that shows up.
+    // the screen still until the layout; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
     }) ?? windowProxyMonitors.first else { return }

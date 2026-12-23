@@ -11,10 +11,14 @@ extension MacOSPlatform {
   func holdForShownWindow(_ number: CGWindowID) -> pid_t? {
     guard RibbonProxyRenderer.shared.enabled, NSApplication.shared.window(withWindowNumber: Int(number)) == nil,
       let info = ribbonProxyWindowDescriptions([number]).first,
+      // False on a Space that is not showing: nothing here moves for that window.
+      info.cgWindowIsOnscreen,
       let processID = info.cgWindowOwnerPID, processID != getpid(), let frame = info.cgWindowRect,
       shownWindowOpensColumn(layer: info.cgWindowLayer, frame: frame, alpha: info.cgWindowAlpha,
         traits: SkyLight.windowTraits(number)),
-      NSRunningApplication(processIdentifier: processID)?.activationPolicy == .regular
+      NSRunningApplication(processIdentifier: processID)?.activationPolicy == .regular,
+      // This event still comes once the permission is revoked, when no layout can follow.
+      AccessibilityPermission.isTrusted()
     else { return nil }
     let opening = ProcessInfo.processInfo.systemUptime
     // An input method's candidate list opens in the app typed into: only Accessibility tells it apart.
