@@ -55,8 +55,9 @@ the release notes list every configuration change.
   rest scrolls, or call up floating windows from any workspace.
 - **Smooth motion**: windows glide on an overlay, then move once underneath.
 - **App rules**: send apps to a workspace, float them, or set their width.
-- **Keyboard, mouse, and trackpad**: custom shortcuts with a cheatsheet, drag to
-  reorder, and optional swipe gestures.
+- **Keyboard, mouse, and trackpad**: custom shortcuts with a cheatsheet, commands on
+  extra mouse buttons, and optional swipe gestures. Hold your shortcut modifiers
+  to drag a window from anywhere inside it.
 - **Scriptable**: live TOML config, a CLI, a
   [Raycast extension](https://www.raycast.com/qeude/defi), and a
   [SketchyBar integration](contrib/sketchybar/README.md).
