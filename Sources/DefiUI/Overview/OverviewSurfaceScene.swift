@@ -251,26 +251,21 @@ final class OverviewSurfaceScene {
     for (id, item, source, target) in entries {
       // A closing zoom lands on the real window, which the filter never dims.
       if !opening { fadeOpacity(item, to: 1, duration: duration) }
-      let start = opening ? source : target
       let end = opening ? target : source
-      let presented = item.presentation()
-      let startPosition = presented?.position ?? start.origin
-      let startTransform = presented?.transform ?? CATransform3DMakeScale(
-        start.width / source.width, start.height / source.height, 1
-      )
+      // A scene not committed yet has no presentation: it leaves from the pose it was given.
+      let start = item.presentation() ?? item
+      let (startPosition, startTransform) = (start.position, start.transform)
+      let (startRadius, startCrop) = (start.cornerRadius, start.contentsRect)
       // Transform a fixed-size image; this retains one texture through the zoom.
       item.bounds = CGRect(origin: .zero, size: source.size)
       item.position = end.origin
       item.transform = CATransform3DMakeScale(end.width / source.width, end.height / source.height, 1)
       item.cornerRadius = cornerRadius * source.width / end.width
       item.contentsRect = overviewAspectFillContentsRect(for: source.size, in: end.size)
-      let radius = overviewBasicAnimation("cornerRadius",
-        from: presented?.cornerRadius ?? cornerRadius * source.width / start.width,
-        to: item.cornerRadius, spring: spring)
+      let radius = overviewBasicAnimation("cornerRadius", from: startRadius, to: item.cornerRadius, spring: spring)
       // A card shaped unlike its window, such as a full-screen one, crops like the card instead of stretching.
       let crop = overviewBasicAnimation("contentsRect",
-        from: NSValue(rect: presented?.contentsRect ?? overviewAspectFillContentsRect(for: source.size, in: start.size)),
-        to: NSValue(rect: item.contentsRect), spring: spring)
+        from: NSValue(rect: startCrop), to: NSValue(rect: item.contentsRect), spring: spring)
       let position = overviewBasicAnimation("position",
         from: NSValue(point: startPosition), to: NSValue(point: end.origin), spring: spring)
       let transform = overviewBasicAnimation("transform",

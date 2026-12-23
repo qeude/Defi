@@ -38,51 +38,113 @@ struct OverviewPreviewTests {
     #expect(CATransform3DIsIdentity(item.transform))
   }
 
-  @MainActor @Test func closingZoomsBackAWorkspaceWithAFloatingWindow() throws {
+  /// One tiled and one floating window that exist for WindowServer but are never ordered in, on the real display.
+  @MainActor
+  private final class UnshownDesk {
+    let screen: NSScreen
+    let monitorID: MonitorID
+    let display: Rect
+    let tiled: WindowID, floating: WindowID
+    let shown: Workspace
+    private(set) var windows: [WindowID: Window]
+    private let natives: [NSWindow]
+
+    init() throws {
+      screen = try #require(NSScreen.main)
+      let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+      monitorID = MonitorID(rawValue: number.uint64Value)
+      let origin = overviewScreenOrigin(screen)
+      display = Rect(x: origin.x, y: origin.y, width: screen.frame.width, height: screen.frame.height)
+      natives = (0..<2).map { _ in
+        let native = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        native.isReleasedWhenClosed = false
+        return native
+      }
+      let ids = natives.map { WindowID(rawValue: UInt64($0.windowNumber)) }
+      (tiled, floating) = (ids[0], ids[1])
+      shown = Workspace(id: WorkspaceID(rawValue: "shown"),
+        columns: [Column(window: tiled, width: .fraction(0.5))], floatingWindows: [floating])
+      windows = [
+        tiled: Window(id: tiled, appID: "test", title: "Tiled", frame: display, processID: getpid()),
+        floating: Window(id: floating, appID: "test", title: "Floating",
+          frame: Rect(x: display.x + 80, y: display.y + 90, width: 400, height: 300), processID: getpid()),
+      ]
+      windows[floating]?.floating = true
+      let column = try #require(computeLayout(workspace: shown, viewport: display, windows: Array(windows.values),
+        settings: LayoutSettings()).first?.frame)
+      for (native, frame) in zip(natives, [column, try #require(windows[floating]?.frame)]) {
+        native.setFrame(NSRect(x: frame.x, y: (NSScreen.screens.first?.frame.height ?? 0) - frame.y - frame.height,
+          width: frame.width, height: frame.height), display: false)
+      }
+      // Their frames reach WindowServer with the commit.
+      CATransaction.flush()
+    }
+
+    func close() { for native in natives { native.close() } }
+
+    func snapshot(_ workspaces: [Workspace]) -> OverviewSnapshot {
+      OverviewSnapshot(monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: shown.id)],
+        monitorFrames: [monitorID: display], windows: windows, activeMonitorID: monitorID)
+    }
+
+    func zoomScene() throws -> OverviewSurfaceScene {
+      let projection = projectOverview(snapshot: snapshot([shown]), monitorID: monitorID,
+        bounds: Rect(x: 0, y: 0, width: display.width, height: display.height), viewport: OverviewViewport(),
+        layout: LayoutSettings(), zoom: 0.5)
+      return try #require(OverviewSurfaceScene(projection: projection, workspaceID: shown.id, screen: screen,
+        pictures: [:], windows: windows))
+    }
+  }
+
+  @MainActor private func withMotion(_ body: () throws -> Void) rethrows {
+    // CI machines reduce motion, which leaves no animation to check.
     let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
     options.reduceMotion = false
     defer { options.reduceMotion = reduceMotion }
-    let screen = try #require(NSScreen.main)
-    let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
-    let monitorID = MonitorID(rawValue: number.uint64Value), origin = overviewScreenOrigin(screen)
-    let display = Rect(x: origin.x, y: origin.y, width: screen.frame.width, height: screen.frame.height)
-    // Never ordered in: WindowServer knows their frames and the desktop shows nothing.
-    let natives = (0..<2).map { _ in
-      NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+    try body()
+  }
+
+  @MainActor @Test func closingZoomsBackAWorkspaceWithAFloatingWindow() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([desk.shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      // Another workspace in view: the opening's own zoom cannot simply run backward.
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
     }
-    defer { for native in natives { native.close() } }
-    for native in natives { native.isReleasedWhenClosed = false }
-    let tiled = WindowID(rawValue: UInt64(natives[0].windowNumber))
-    let floating = WindowID(rawValue: UInt64(natives[1].windowNumber))
-    let shown = Workspace(id: WorkspaceID(rawValue: "shown"), columns: [Column(window: tiled, width: .fraction(0.5))],
-      floatingWindows: [floating])
-    let below = Workspace(id: WorkspaceID(rawValue: "below"), columns: [])
-    var windows = [
-      tiled: Window(id: tiled, appID: "test", title: "Tiled", frame: display, processID: getpid()),
-      floating: Window(id: floating, appID: "test", title: "Floating",
-        frame: Rect(x: display.x + 80, y: display.y + 90, width: 400, height: 300), processID: getpid()),
-    ]
-    windows[floating]?.floating = true
-    let column = try #require(computeLayout(workspace: shown, viewport: display, windows: Array(windows.values),
-      settings: LayoutSettings()).first?.frame)
-    for (native, frame) in zip(natives, [column, try #require(windows[floating]?.frame)]) {
-      native.setFrame(NSRect(x: frame.x, y: (NSScreen.screens.first?.frame.height ?? 0) - frame.y - frame.height,
-        width: frame.width, height: frame.height), display: false)
-    }
-    let controller = makeController(notificationCenter: NotificationCenter())
-    var time = 0.0
-    controller.offscreenClock = { time }
-    controller.open(snapshot: OverviewSnapshot(
-      monitors: [Monitor(id: monitorID, workspaces: [shown, below], activeWorkspace: shown.id)],
-      monitorFrames: [monitorID: display], windows: windows, activeMonitorID: monitorID),
-      layout: LayoutSettings(), windowPreviewsEnabled: false)
-    defer { controller.releaseIdleOverviewResources() }
-    // Another workspace in view: the opening's own zoom cannot simply run backward.
-    controller.handleKey(.workspaceDown)
-    time = 1
-    controller.renderFrame(on: monitorID, at: time, interval: 1.0 / 120)
-    controller.close()
-    #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+  }
+
+  @MainActor @Test func reopeningDuringTheClosingZoomContinuesFromThePoseOnScreen() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let first = try desk.zoomScene(), ids: Set = [desk.tiled, desk.floating]
+    panel.presentSurfaceScene(first, windowIDs: ids)
+    panel.finishSurfaceOpening(duration: 0)
+    first.setProgress(1)
+    CATransaction.flush()
+    // Slow enough that the zoom has barely left the Overview when the next opening replaces it.
+    #expect(panel.hideSurfaceSceneIfUnchanged(duration: 600, focusedWindowID: nil, fromRest: true))
+
+    let second = try desk.zoomScene(), card = try #require(second.layer.sublayers?.first)
+    let desktop = card.frame.width
+    panel.presentSurfaceScene(second, windowIDs: ids)
+    panel.finishSurfaceOpening(duration: 600)
+    let overview = try #require(second.projection.workspaces.first?.windows.first).frame.width
+    let zoom = try #require(card.animation(forKey: "overview-surface") as? CAAnimationGroup)
+    let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }
+      .first { $0.keyPath == "transform" }?.fromValue as? NSValue).caTransform3DValue
+    #expect(abs(start.m11 * desktop - overview) < 2, "The card must leave from the closing zoom's pose")
   }
 
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {

@@ -200,22 +200,36 @@ final class OverviewPanel {
   /// Shows the zoom's first pose, which matches the desktop; `startSurfaceSceneWhenPresented` moves it.
   /// The panel covers the menu bar and Dock at once, also for a swipe: masking it to fade them
   /// made the compositor render the whole screen offscreen at every frame, 33-58 ms on the first.
-  func presentSurfaceScene(_ scene: OverviewSurfaceScene, windowIDs: Set<WindowID>) {
+  /// Over a closing zoom still under way the first pose is the one on screen instead: returns true,
+  /// and the zoom has nothing to wait for.
+  @discardableResult
+  func presentSurfaceScene(_ scene: OverviewSurfaceScene, windowIDs: Set<WindowID>) -> Bool {
+    let shown = closingProgress ?? 0
     cancelSurfaceTransition()
     restoreWallpaperFade()
     surfaceScene = scene
-    progressChase.reset(to: 0)
+    progressChase.reset(to: shown)
     openingTransitionInProgress = true
     openingTransitionChanged?("started(\(scene.openingContentDescription))")
     view.suppressedSurfaceWindowIDs = windowIDs
     // Not 0: the glass and its cards render once during the still first pose, so the first
     // moving frame of the zoom does not pay for them. The tint is invisible at this alpha.
-    glassView.alphaValue = 0.002
+    glassView.alphaValue = max(shown, 0.002)
+    if shown > 0 { scene.setProgress(shown) }
     rootView.layer?.addSublayer(scene.layer)
     window.alphaValue = 1
     if !offscreen { window.orderFrontRegardless() }
     window.displayIfNeeded()
     surfaceStartPending = true
+    return shown > 0
+  }
+
+  /// How much of the Overview a closing zoom still shows: its glass fades on the cards' own curve.
+  private var closingProgress: Double? {
+    guard hasSurfaceScene, let glass = glassView.layer else { return nil }
+    // Core Animation keeps one presentation per commit: without this it is as old as this turn of the main thread.
+    CATransaction.flush()
+    return glass.presentation().map { Double($0.opacity) }
   }
 
   /// Starts the zoom once its first pose is on screen. A cold panel can take several

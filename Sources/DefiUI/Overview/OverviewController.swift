@@ -467,8 +467,13 @@ public final class OverviewController: NSObject {
         surfaceWindowIDs.formUnion(capturedIDs)
         attemptedPreviewWindowIDs.formUnion(capturedIDs)
         zoomedWindowIDs.formUnion(ids)
-        panel.presentSurfaceScene(scene, windowIDs: ids)
-        zooming[monitorID] = panel
+        if panel.presentSurfaceScene(scene, windowIDs: ids), swipe?.opening != true {
+          panel.finishSurfaceOpening(duration: 0.22)
+          CATransaction.flush()
+          recordOpeningTransition("zoom(resumed)", monitorID: monitorID)
+        } else {
+          zooming[monitorID] = panel
+        }
         surfaceTransitionCount += 1
       } else {
         surfaceFallbackCount += 1
