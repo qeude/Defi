@@ -147,6 +147,18 @@ struct OverviewPreviewTests {
     #expect(abs(start.m11 * desktop - overview) < 2, "The card must leave from the closing zoom's pose")
   }
 
+  @Test func theClosingZoomLightsTheWindowThatGetsTheFocus() {
+    let monitor = MonitorID(rawValue: 1), ids = [1, 2, 3].map { WindowID(rawValue: $0) }
+    let shown = Workspace(id: WorkspaceID(rawValue: "shown"),
+      columns: [Column(window: ids[0], width: .fraction(0.5)), Column(window: ids[1], width: .fraction(0.5))])
+    let other = WorkspaceID(rawValue: "other")
+    #expect(overviewLandingFocus(
+      selection: .window(windowID: ids[1], monitorID: monitor, workspaceID: shown.id), workspace: shown) == ids[1])
+    #expect(overviewLandingFocus(
+      selection: .window(windowID: ids[2], monitorID: monitor, workspaceID: other), workspace: shown) == ids[0])
+    #expect(overviewLandingFocus(selection: nil, workspace: shown) == ids[0])
+  }
+
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
     let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
     let visible = (native: CGRect(x: 4, y: 34, width: 2552, height: 1356),

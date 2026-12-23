@@ -883,7 +883,7 @@ public final class OverviewController: NSObject {
               (snapshot.floatingFrames[id] ?? snapshot.windows[id]?.frame).map { FrameAssignment(windowID: id, frame: $0) }
             },
           windows: snapshot.windows,
-          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
+          dim: borderStyle.inactiveDim, focusedWindowID: overviewLandingFocus(selection: selection, workspace: workspace),
           floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
       {
         panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest)

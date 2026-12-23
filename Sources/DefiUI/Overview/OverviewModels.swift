@@ -474,3 +474,8 @@ struct OverviewAppSearchMetadata: Equatable {
   }
 }
 
+
+/// The window focused once `workspace` is back: the selection, unless it was left in another one.
+func overviewLandingFocus(selection: OverviewSelection?, workspace: Workspace) -> WindowID? {
+  selection?.location.workspaceID == workspace.id ? selection?.windowID : workspace.selectedWindowID
+}
