@@ -310,9 +310,9 @@ extension MacOSPlatform {
         binding: binding
       )
       if isParked || needsVerifiedOffscreenWrite {
+        // Not a settlement target too: parking keeps the window at its own size.
         parkingTargets[assignment.windowID] = write
-      }
-      if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
+      } else if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
         initialSettlementTargets[assignment.windowID] = write
       }
       if intent?.position == true || asynchronousSizeWriteIsRequired(
