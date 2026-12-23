@@ -224,6 +224,7 @@ final class Daemon {
   var dragEdgeScroll: DragEdgeScroll?
   /// The edge scroll offset the overlay last drew, while it draws one.
   var presentedEdgeScrollOffset: Double?
+  var carriedDragReadAt: TimeInterval = 0
   var mouseGestureInitialFrame: Rect?
   /// The press taken from an app because the modifier was held; the window moves once `moving`.
   var modDrag: ModDrag?
@@ -633,6 +634,14 @@ final class Daemon {
     }
     let userInputIdleDuration =
       now - platform.userInputTracker.latestEventTimestamp
+    // The overlay carries the window and previews its drop from the pointer alone, so a desktop
+    // read per moved frame only costs frames; four a second still see a window closing meanwhile.
+    if liveBorderGesture, modDrag == nil, dragEdgeScroll != nil, platform.windowProxyCarrying,
+      !platform.hasPendingWindowTopologyEvent
+    {
+      guard now - carriedDragReadAt >= 0.25 else { return }
+      carriedDragReadAt = now
+    }
     let desktopRefreshInterval = reliableObservationRefreshInterval(
       reliableObservation: platform.hasReliableDesktopObservation
     )
