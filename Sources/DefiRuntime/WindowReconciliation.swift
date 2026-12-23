@@ -221,7 +221,8 @@ public func reconcileWindows(
   for existingID in state.windows.keys.sorted(by: { $0.rawValue < $1.rawValue })
   where !discoveredIDs.contains(existingID)
     && !unreadWindowIDs.contains(existingID)
-    && (!fullscreenSpaceHidesOtherWindows || explicitlyRemovedWindowIDs.contains(existingID))
+    && (!fullscreenSpaceHidesOtherWindows || explicitlyRemovedWindowIDs.contains(existingID)
+      || hiddenWindowIDs.contains(existingID))
   {
     let hides = hiddenWindowIDs.contains(existingID)
     if hides { state.rememberHiddenWindow(existingID, viewports: viewports) }
