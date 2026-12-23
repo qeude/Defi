@@ -97,8 +97,8 @@ could not measure. Show only a video you watched.
 - `DEFI_SECOND_DISPLAY=1` puts a virtual display right of the main one; the
   staircase then moves it below-left, so read directions from CG bounds taken
   before the daemon starts.
-- Screen captures run at about 60 fps and cannot judge 120 Hz; cadence comes
-  from Instruments renders, which `fluidity-probe` reads. `screencapture`
+- `film` records up to 120 fps but misses frames: cadence comes from
+  Instruments renders, which `fluidity-probe` reads. `screencapture`
   writes variable-rate frames: read their times with `ffprobe`.
 - A ribbon motion leads by two frames: a ~25 ms gap after the commit is the
   lead, not a hole.
