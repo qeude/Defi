@@ -1245,6 +1245,7 @@ extension WindowPicture: Equatable {
 }
 
 extension Rect {
+  var cgSize: CGSize { CGSize(width: width, height: height) }
   func ribbonIntersects(_ other: Rect) -> Bool {
     x + width > other.x && other.x + other.width > x
       && y + height > other.y && other.y + other.height > y

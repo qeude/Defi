@@ -829,8 +829,12 @@ extension MacOSPlatform {
         let processID = window.processID, windowProxyVisibleOverlap(frame, viewport) > 1.01 else { return nil }
       return RibbonProxyRefresh(id: plan.id, appID: window.appID, processID: processID, frame: frame, distance: 0)
     }
-    captureSpawnedWindows(spawned)
     let covered = presenter.coversScreen
+    // Behind the overlay, one that changes size shows only once redrawn: its first look is never needed.
+    let slots = Dictionary(planned.map { ($0.id, $0.to) }) { first, _ in first }
+    captureSpawnedWindows(spawned.filter { window in
+      !covered || slots[window.id].map { ribbonProxyPictureMatches(captured: window.frame.cgSize, native: $0) } == true
+    })
     // Where macOS placed these when they opened or left fullscreen.
     let returningFrames = Dictionary(returningToCapture.map { ($0.id, $0.frame) }) { first, _ in first }
     let spawnedFrames = Dictionary(spawned.map { ($0.id, $0.frame) }) { first, _ in first }
@@ -847,7 +851,8 @@ extension MacOSPlatform {
         ? windowProxyOpening(plan.from, placed: spawnedFrames[plan.id], covered: covered)
         : (from: plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from, appears: false)
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
-        from: start.from, to: plan.to, appears: start.appears, pinned: pinnedWindowIDs.contains(plan.id),
+        from: start.from, to: plan.to, appears: start.appears,
+        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil, pinned: pinnedWindowIDs.contains(plan.id),
         tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)
