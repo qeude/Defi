@@ -18,8 +18,9 @@ and chunking bounded single sections but could not remove the shared thread.
 - The main thread runs AppKit, NSScreen, event taps, observer run loops, and the
   overlay, because macOS requires it. It must stay microsecond-scale so keyboard
   intake remains responsive whatever applications do.
-- Accessibility writes run on per-process queues, so one slow application cannot
-  delay writes to another.
+- Accessibility writes run on per-process queues, and a newer frame starts without
+  waiting for an application that has not answered the last one, so one slow
+  application cannot delay writes to another.
 
 Structural Accessibility latency (applications accepting frames late) is a
 macOS property handled by latency lanes, not by threading.

@@ -10,20 +10,22 @@ import OSLog
 extension AXFrameCoordinator {
   func drain() {
     while true {
+      let lanes = FrameLanes()
       guard let frame: QueuedPositionFrame = lock.withLock({
-        guard let queuedFrame = pending else { running = false; return nil }
+        guard let frame = pending else { running = false; return nil }
         pending = nil
-        let (frame, rebasedWindowCount) = rebaseFrameToCompletedPositionsLocked(queuedFrame)
         let applicationCount = Set(frame.writes.values.map(\.processID)).count
         activeWindowIDs = Set(frame.writes.keys)
         activeWrites = frame.writes
+        activeGeneration = frame.generation
+        activeLanes = lanes
         activeFrameStagesVisibleBeforeParking = frame.stagesVisibleBeforeParking
-        appendTraceLocked("start g=\(frame.generation) apps=\(applicationCount) rebased=\(rebasedWindowCount)")
+        appendTraceLocked("start g=\(frame.generation) apps=\(applicationCount)")
         return frame
       }) else { return }
 
       let startedAt = ProcessInfo.processInfo.systemUptime
-      let result = applyFrame(frame, skippedProcesses: [])
+      let result = applyFrame(frame, skippedProcesses: [], lanes: lanes)
       let aborted = !isCurrent(generation: frame.generation)
       let elapsedMS = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
       let (successfulWindowIDs, readbacks): (Set<WindowID>, [WindowID: WriteReadback]) = lock.withLock {
@@ -51,7 +53,8 @@ extension AXFrameCoordinator {
       }
       // Nobody consumes readbacks of a superseded frame or one without a completion.
       let acceptedObservations = aborted || frame.completion == nil
-        ? [] : readAcceptedFrames(for: frame, successfulWindowIDs: successfulWindowIDs, readbacks: readbacks)
+        ? [] : readAcceptedFrames(
+          for: frame, successfulWindowIDs: successfulWindowIDs, readbacks: readbacks, lanes: lanes)
       let completedLatest = !aborted && isCurrent(generation: frame.generation)
       frame.completion?(
         FrameWriteCompletion(
@@ -65,33 +68,14 @@ extension AXFrameCoordinator {
     }
   }
 
-  func rebaseFrameToCompletedPositionsLocked(
-    _ frame: QueuedPositionFrame
-  ) -> (frame: QueuedPositionFrame, count: Int) {
-    var writes = frame.writes
-    var count = 0
-    for (windowID, write) in frame.writes {
-      let completedPoint = completedPositions[windowID]
-      let completedSize = completedSizes[windowID]
-      let rebasesPosition =
-        completedPoint.map {
-          accessibilityWriter.pointDistance($0, write.fromPoint) >= 0.5
-        } ?? false
-      let rebasesSize =
-        completedSize.map {
-          abs($0.width - write.fromSize.width) >= 0.5
-            || abs($0.height - write.fromSize.height) >= 0.5
-        } ?? false
-      guard rebasesPosition || rebasesSize else { continue }
-      var rebased = write
-      rebased.fromPoint = completedPoint ?? write.fromPoint
-      rebased.fromSize = completedSize ?? write.fromSize
-      writes[windowID] = rebased
-      count += 1
+  /// A frame starts from where the last write really left each window, known only once its app's lane is free.
+  func rebasedToCompletedFrame(_ write: AsyncPositionWrite, windowID: WindowID) -> AsyncPositionWrite {
+    let (point, size) = lock.withLock { (completedPositions[windowID], completedSizes[windowID]) }
+    var rebased = write
+    if let point, accessibilityWriter.pointDistance(point, write.fromPoint) >= 0.5 { rebased.fromPoint = point }
+    if let size, abs(size.width - write.fromSize.width) >= 0.5 || abs(size.height - write.fromSize.height) >= 0.5 {
+      rebased.fromSize = size
     }
-    guard count > 0 else { return (frame, 0) }
-    var rebasedFrame = frame
-    rebasedFrame.writes = writes
-    return (rebasedFrame, count)
+    return rebased
   }
 }

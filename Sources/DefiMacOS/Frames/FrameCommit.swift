@@ -385,19 +385,26 @@ final class FrameResultAccumulator: @unchecked Sendable {
   private var applied = 0
   private var stale = 0
   private var processLatencySamplesMS: [pid_t: Double] = [:]
+  private var closed = false
 
-  func add(applied: Int, stale: Int, processID: pid_t, processLatencyMS: Double, attempted: Bool) {
+  /// Returns false once the frame has closed without this app.
+  func add(applied: Int, stale: Int, processID: pid_t, processLatencyMS: Double, attempted: Bool) -> Bool {
     lock.withLock {
+      guard !closed else { return false }
       self.applied += applied
       self.stale += stale
       if attempted {
         // Phases of one frame each sample the app; the slower one counts.
         processLatencySamplesMS[processID] = max(processLatencySamplesMS[processID] ?? 0, processLatencyMS)
       }
+      return true
     }
   }
 
-  var result: (applied: Int, stale: Int, processLatencySamplesMS: [pid_t: Double]) {
-    lock.withLock { (applied, stale, processLatencySamplesMS) }
+  func close() -> (applied: Int, stale: Int, processLatencySamplesMS: [pid_t: Double]) {
+    lock.withLock {
+      closed = true
+      return (applied, stale, processLatencySamplesMS)
+    }
   }
 }
