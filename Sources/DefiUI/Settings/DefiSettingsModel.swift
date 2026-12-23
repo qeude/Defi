@@ -113,9 +113,9 @@ public final class DefiSettingsModel {
 
   public init(configURL: URL = Config.defaultURL) {
     self.configURL = configURL
-    lastWrittenData = try? Data(contentsOf: configURL)
-    unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? []
     do {
+      lastWrittenData = try Self.read(configURL)
+      unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? []
       config = try lastWrittenData.map(Config.decode) ?? Config()
     } catch {
       config = DefiSettingsRuntimeStatus.shared.lastValidConfig ?? Config()
@@ -897,7 +897,7 @@ public final class DefiSettingsModel {
 
   private func save(_ operations: [SettingsTOMLOperation]) {
     do {
-      let baseData = try? Data(contentsOf: configURL)
+      let baseData = try Self.read(configURL)
       guard baseData == lastWrittenData else {
         refreshExternalChanges()
         message =
@@ -919,7 +919,7 @@ public final class DefiSettingsModel {
         message = nil
         return
       }
-      let latestData = try? Data(contentsOf: configURL)
+      let latestData = try Self.read(configURL)
       guard latestData == baseData else {
         refreshExternalChanges()
         message = String(localized: "The configuration changed outside Settings. Review the updated values and try again.")
@@ -939,8 +939,29 @@ public final class DefiSettingsModel {
     }
   }
 
+  private struct UnreadableConfiguration: Error, CustomStringConvertible {
+    let description: String
+  }
+
+  /// The file's bytes, or nil when it does not exist. An unreadable file throws, so it is never taken for a missing one and replaced.
+  private static func read(_ url: URL) throws -> Data? {
+    do {
+      return try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      return nil
+    } catch {
+      throw UnreadableConfiguration(description: error.localizedDescription)
+    }
+  }
+
   func refreshExternalChanges() {
-    let currentData = try? Data(contentsOf: configURL)
+    let currentData: Data?
+    do {
+      currentData = try Self.read(configURL)
+    } catch {
+      message = String(localized: "The configuration file is invalid. Defi keeps its last valid settings. \(String(describing: error))")
+      return
+    }
     guard currentData != lastWrittenData else { return }
     lastWrittenData = currentData
     guard let currentData else {
