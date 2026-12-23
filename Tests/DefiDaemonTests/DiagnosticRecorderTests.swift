@@ -40,6 +40,8 @@ struct DiagnosticRecorderTests {
         firstObservationMS: 8,
         convergenceMS: 10,
         focusMS: 12,
+        focusBreakdown: CommandFocusBreakdown(
+          frameAcceptedMS: 3, submitMS: 4, startMS: 5, selectionMS: 6, activationMS: 7, frontmostWaitMS: 8, floatingRaiseMS: 9),
         outcome: .completed
       )
     )
@@ -51,6 +53,9 @@ struct DiagnosticRecorderTests {
     #expect(lines.count == 2)
     #expect(contents.contains("\"applicationID\":\"com.example.Editor\""))
     #expect(contents.contains("\"kind\":\"marker\""))
+    for field in ["focusFrameAcceptedMS\":3", "focusSubmitMS\":4", "focusStartMS\":5", "focusSelectionMS\":6", "focusActivationMS\":7", "focusFrontmostWaitMS\":8", "focusFloatingRaiseMS\":9"] {
+      #expect(contents.contains(field))
+    }
     #expect(contents.contains("windowTitle") == false)
     #expect(contents.contains("document") == false)
   }
@@ -122,6 +127,13 @@ struct DiagnosticRecorderTests {
     let contents = try String(contentsOf: recorder.currentFileURL, encoding: .utf8)
     #expect(contents.contains("second"))
     #expect(contents.contains("first") == false)
+  }
+
+  @Test
+  func testDaemonsLeaveTheUsersDiagnosticsAlone() async throws {
+    try await withTestDaemon { daemon in
+      #expect(daemon.diagnostics.directoryURL != DiagnosticRecorder.defaultDirectoryURL)
+    }
   }
 
   private func temporaryDirectory() -> URL {

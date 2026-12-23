@@ -26,6 +26,7 @@ func makeTestDaemon(
     menuBar: menuBar,
     instanceLockURL: directory.appending(path: lockName),
     topologyStore: topologyStore ?? WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
+    diagnosticsDirectoryURL: directory.appending(path: "Diagnostics", directoryHint: .isDirectory),
     workspaceStatePublisher: workspaceStatePublisher,
     desktopSnapshotOverviewUpdater: desktopSnapshotOverviewUpdater
   )
@@ -53,6 +54,8 @@ func withTestDaemon<T>(
     workspaceStatePublisher: workspaceStatePublisher,
     desktopSnapshotOverviewUpdater: desktopSnapshotOverviewUpdater
   )
+  // A late write would recreate the removed directory.
+  defer { daemon.diagnostics.flush() }
   defer { if flushTopology { daemon.flushPendingTopologyWrite() } }
   return try await body(daemon)
 }

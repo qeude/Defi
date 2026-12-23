@@ -768,6 +768,11 @@ extension AXFrameCoordinator {
     }
   }
 
+  /// When the application last accepted a frame for this window, while the write is still remembered.
+  func lastAcceptedWriteAt(for windowID: WindowID) -> TimeInterval? {
+    lock.withLock { recentInternalFrameWrites[windowID]?.last.map { $0.deadline - initialSettlementHorizon } }
+  }
+
   func pruneRecentInternalFrameWrites(liveWindowIDs: Set<WindowID>, now: TimeInterval) {
     lock.withLock {
       var pruned: [WindowID: [RecentInternalFrameWrite]] = [:]

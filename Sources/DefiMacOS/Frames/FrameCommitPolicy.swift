@@ -106,6 +106,32 @@ public enum CommandDiagnosticOutcome: String, Equatable, Sendable {
   case stopped
 }
 
+/// Tells whether Defi or the application held a command's focus.
+public struct CommandFocusBreakdown: Equatable, Sendable {
+  /// From the input until the application accepted the window's move; nil without a move, or when it never answered.
+  public let frameAcceptedMS: Double?
+  /// From the input to the focus request, and to its first Accessibility call.
+  public let submitMS: Double
+  public let startMS: Double
+  public let selectionMS: Double
+  public let activationMS: Double
+  public let frontmostWaitMS: Double
+  public let floatingRaiseMS: Double
+
+  public init(
+    frameAcceptedMS: Double?, submitMS: Double, startMS: Double,
+    selectionMS: Double, activationMS: Double, frontmostWaitMS: Double, floatingRaiseMS: Double
+  ) {
+    self.frameAcceptedMS = frameAcceptedMS
+    self.submitMS = submitMS
+    self.startMS = startMS
+    self.selectionMS = selectionMS
+    self.activationMS = activationMS
+    self.frontmostWaitMS = frontmostWaitMS
+    self.floatingRaiseMS = floatingRaiseMS
+  }
+}
+
 public struct CommandDiagnosticSample: Equatable, Sendable {
   public let generation: UInt64
   public let inputTimestamp: TimeInterval
@@ -116,6 +142,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
   public let firstObservationMS: Double?
   public let convergenceMS: Double?
   public let focusMS: Double?
+  public let focusBreakdown: CommandFocusBreakdown?
   public let outcome: CommandDiagnosticOutcome
 
   public init(
@@ -128,6 +155,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
     firstObservationMS: Double?,
     convergenceMS: Double?,
     focusMS: Double?,
+    focusBreakdown: CommandFocusBreakdown? = nil,
     outcome: CommandDiagnosticOutcome
   ) {
     self.generation = generation
@@ -139,6 +167,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
     self.firstObservationMS = firstObservationMS
     self.convergenceMS = convergenceMS
     self.focusMS = focusMS
+    self.focusBreakdown = focusBreakdown
     self.outcome = outcome
   }
 }
@@ -153,6 +182,7 @@ struct CommandLatencyRecord: Equatable {
   var firstObservationMS: Double?
   var convergenceMS: Double?
   var focusMS: Double?
+  var focusBreakdown: CommandFocusBreakdown?
   var diagnosticRecorded = false
 
   var diagnosticIsComplete: Bool {
@@ -172,6 +202,7 @@ struct CommandLatencyRecord: Equatable {
       firstObservationMS: firstObservationMS,
       convergenceMS: convergenceMS,
       focusMS: focusMS,
+      focusBreakdown: focusBreakdown,
       outcome: outcome
     )
   }
@@ -308,12 +339,21 @@ struct CommandLatencyAccumulator {
 
   mutating func recordFocus(
     _ context: CommandPerformanceContext,
+    timing: NativeFocusTiming? = nil,
     at timestamp: TimeInterval
   ) -> Double? {
     guard var record = currentRecord(for: context), record.focusMS == nil
     else { return nil }
     let latency = latencyMS(from: context, to: timestamp)
     record.focusMS = latency
+    record.focusBreakdown = timing.map {
+      CommandFocusBreakdown(
+        // An older write belongs to an earlier command.
+        frameAcceptedMS: $0.frameAcceptedAt.flatMap { $0 >= context.inputTimestamp ? latencyMS(from: context, to: $0) : nil },
+        submitMS: latencyMS(from: context, to: $0.submittedAt), startMS: latencyMS(from: context, to: $0.startedAt),
+        selectionMS: $0.selectionMS, activationMS: $0.activationMS, frontmostWaitMS: $0.frontmostWaitMS,
+        floatingRaiseMS: $0.floatingRaiseMS)
+    }
     recordDurationSample(latency, in: &focusSamplesMS)
     if record.expectedWindowIDs.isEmpty,
       record.expectsFocus,

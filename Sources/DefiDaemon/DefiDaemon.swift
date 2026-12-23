@@ -111,7 +111,7 @@ final class Daemon {
   let server: UnixSocketServer
   let topologyStore: WorkspaceTopologyStore
   nonisolated let topologySessionID: String
-  let diagnostics = DiagnosticRecorder()
+  let diagnostics: DiagnosticRecorder
   let readResponseCache = DaemonReadResponseCache()
   let eventStreamHub = EventStreamHub()
   /// shortcut: never pruned, so a reused process ID keeps a stale name until restart.
@@ -279,6 +279,7 @@ final class Daemon {
     menuBar: MenuBarState,
     instanceLockURL: URL = DaemonLockPath.defaultURL,
     topologyStore: WorkspaceTopologyStore = WorkspaceTopologyStore(),
+    diagnosticsDirectoryURL: URL = DiagnosticRecorder.defaultDirectoryURL,
     workspaceStatePublisher: @escaping @Sendable (Data) -> Void = postWorkspaceStateNotification,
     desktopSnapshotOverviewUpdater: @escaping @NavigationActor @Sendable (Daemon) -> Void = {
       $0.updateOverviewIfOpen()
@@ -292,6 +293,7 @@ final class Daemon {
     config = try Config.load(from: configURL)
     server = try UnixSocketServer(url: options.socketURL)
     self.topologyStore = topologyStore
+    diagnostics = DiagnosticRecorder(directoryURL: diagnosticsDirectoryURL)
     // An unavailable session identity must never match a previous process's state.
     topologySessionID = WorkspaceTopologyStore.currentSessionID()
       ?? "unavailable:\(UUID().uuidString)"

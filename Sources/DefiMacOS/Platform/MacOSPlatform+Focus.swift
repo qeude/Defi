@@ -374,6 +374,7 @@ extension MacOSPlatform {
       targetWasLastFocused: lastFocusedWindowByProcess[processID] == windowID
     )
     let recoveryIntentGeneration = focusRecoveryIntentGeneration
+    let frameAcceptedAt = frameCoordinator.lastAcceptedWriteAt(for: windowID)
     return focusWriter.submit(
       AsyncFocusRequest(
         element: element,
@@ -444,7 +445,10 @@ extension MacOSPlatform {
         case .failedAfterMutation:
           break
         }
+        self?.completingFocusTiming = nativeCompletion.timing
+        self?.completingFocusTiming?.frameAcceptedAt = frameAcceptedAt
         completion?(result)
+        self?.completingFocusTiming = nil
       }
     }
   }

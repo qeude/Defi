@@ -45,6 +45,13 @@ private struct PersistentDiagnosticRecord: Encodable {
   var firstObservationMS: Double?
   var convergenceMS: Double?
   var focusMS: Double?
+  var focusFrameAcceptedMS: Double?
+  var focusSubmitMS: Double?
+  var focusStartMS: Double?
+  var focusSelectionMS: Double?
+  var focusActivationMS: Double?
+  var focusFrontmostWaitMS: Double?
+  var focusFloatingRaiseMS: Double?
   var event: String?
   var reason: String?
   var status: String?
@@ -115,6 +122,13 @@ final class DiagnosticRecorder: @unchecked Sendable {
       record.firstObservationMS = sample.firstObservationMS
       record.convergenceMS = sample.convergenceMS
       record.focusMS = sample.focusMS
+      record.focusFrameAcceptedMS = sample.focusBreakdown?.frameAcceptedMS
+      record.focusSubmitMS = sample.focusBreakdown?.submitMS
+      record.focusStartMS = sample.focusBreakdown?.startMS
+      record.focusSelectionMS = sample.focusBreakdown?.selectionMS
+      record.focusActivationMS = sample.focusBreakdown?.activationMS
+      record.focusFrontmostWaitMS = sample.focusBreakdown?.frontmostWaitMS
+      record.focusFloatingRaiseMS = sample.focusBreakdown?.floatingRaiseMS
       append(record)
     }
   }

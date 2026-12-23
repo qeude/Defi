@@ -723,6 +723,7 @@ struct FrameCommitTests {
     let first = Rect(x: 100, y: 40, width: 900, height: 700), second = Rect(x: 300, y: 40, width: 900, height: 700)
     coordinator.recordInternalFrameWrite(first, windowID: windowID, positionChanged: true, sizeChanged: true, now: 10)
     coordinator.recordInternalFrameWrite(second, windowID: windowID, positionChanged: true, sizeChanged: false, now: 10.1)
+    #expect(abs((coordinator.lastAcceptedWriteAt(for: windowID) ?? 0) - 10.1) < 0.001)
     let element = AXUIElementCreateSystemWide()
     coordinator.activeWrites[windowID] = .test(
       element: element, application: element, point: .zero, size: CGSize(width: 900, height: 700),
