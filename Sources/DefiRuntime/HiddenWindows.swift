@@ -35,6 +35,24 @@ extension RuntimeState {
     hiddenWindows.contains { $0.window.id == window.id && $0.window.processID == window.processID }
   }
 
+  /// Shows the workspace an app's hidden windows return to, before macOS shows them, and gives
+  /// its monitor. Nil when the workspace is a guess: the app still has a window, or its hidden
+  /// ones return to several workspaces.
+  public mutating func showReturningWorkspace(of processID: Int32) -> MonitorID? {
+    let returning = hiddenWindows.filter { $0.window.processID == processID }
+    guard let hidden = returning.last, !windows.values.contains(where: { $0.processID == processID }),
+      returning.allSatisfy({
+        $0.workspaceID == hidden.workspaceID && !$0.inScratchpad && $0.column?.pin == nil
+      })
+    else { return nil }
+    let (monitorIndex, workspaceIndex) = destination(for: hidden)
+    let workspaceID = monitors[monitorIndex].workspaces[workspaceIndex].id
+    monitors[monitorIndex].activeWorkspace = workspaceID
+    let monitorID = monitors[monitorIndex].id
+    maintainWorkspaceLifecycle()
+    return monitorID
+  }
+
   /// Records where a window stands, before it leaves its workspace.
   mutating func rememberHiddenWindow(_ windowID: WindowID, viewports: [MonitorID: Rect]) {
     guard let window = windows[windowID],

@@ -67,6 +67,12 @@ struct MonitorLayoutPlan {
   let hiddenWindowIDs: Set<WindowID>
 }
 
+struct AwaitedReturn {
+  let processID: pid_t
+  let activatedAt: TimeInterval
+  let deadline: TimeInterval
+}
+
 struct WorkspaceTransitionIntent: Equatable {
   let monitorID: MonitorID
   let outgoingWorkspaceID: WorkspaceID
@@ -236,6 +242,8 @@ final class Daemon {
   var suppressNativeFocusUntil: TimeInterval = 0
   /// Windows a rule opened without focus, by discovery uptime, until their app's first focus.
   var unfocusedOpenings: [WindowID: TimeInterval] = [:]
+  /// The app a Dock click brought back, until macOS shows its window.
+  var awaitedReturn: AwaitedReturn?
   /// Windows found by the first sync already existed; rules' `open_focused` applies only after it.
   var hasSynchronizedDesktop = false
   /// Until then, while macOS slides the desktop away from a window entering full screen, its windows stay put.
@@ -431,6 +439,10 @@ final class Daemon {
         activatedWindowHandler: { [weak self] windowID, activatedAt in
           guard self?.desktopSessionActive == true else { return }
           self?.focusActivatedWindow(windowID, activatedAt: activatedAt)
+        },
+        dockActivationHandler: { [weak self] processID, activatedAt in
+          guard self?.desktopSessionActive == true else { return }
+          self?.showReturningWorkspace(of: processID, activatedAt: activatedAt)
         }
       )
     }

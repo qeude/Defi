@@ -46,7 +46,8 @@ extension MacOSPlatform {
     mouseGestureStartedHandler: @escaping @NavigationActor @Sendable (WindowID?) -> Void = { _ in },
     mouseGestureHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseReleaseHandler: @escaping @NavigationActor @Sendable () -> Void = {},
-    activatedWindowHandler: @escaping @NavigationActor @Sendable (WindowID, TimeInterval) -> Void = { _, _ in }
+    activatedWindowHandler: @escaping @NavigationActor @Sendable (WindowID, TimeInterval) -> Void = { _, _ in },
+    dockActivationHandler: @escaping @NavigationActor @Sendable (pid_t, TimeInterval) -> Void = { _, _ in }
   ) {
     guard eventMonitor == nil else { return }
     if observationMeasurementAccess == nil {
@@ -65,6 +66,7 @@ extension MacOSPlatform {
       }
     }
     }
+    SkyLight.observeMinimizeAnimations { [weak self] in self?.borderManager.hideMinimizing() }
     let handleEvent: (PlatformEventKind, pid_t?, AXUIElement?) -> Void = {
       [weak self] kind, processID, element in
       let processID = positiveProcessID(processID)
@@ -207,6 +209,11 @@ extension MacOSPlatform {
       // the ribbon moves as at a keyboard command instead of after a read of all its windows.
       if kind == .focus, let processID, let self,
         let activation = userInputTracker.snapshot.applicationActivation, activation.processID == processID {
+        // Command-Tab leaves minimized windows in the Dock; a click there brings one back.
+        if !processIDs.values.contains(processID),
+          dockPressPrecedes(activation, focusIntent: eventInput?.latestFocusIntent) {
+          NavigationActor.enqueue { dockActivationHandler(processID, activation.timestamp) }
+        }
         let elements = UncheckedSendable(value: self.elements), coordinator = frameCoordinator
         // WindowServer has already ordered the activated app's key window in front, and answers
         // without the app, which can spend its whole read timeout activating.
@@ -1068,4 +1075,14 @@ extension MacOSPlatform {
     runningApplications[processID] = NSRunningApplication(processIdentifier: processID)
     return runningApplications[processID]?.isHidden == true
   }
+}
+
+private func dockPressPrecedes(
+  _ activation: UserInputTracker.ApplicationActivation, focusIntent: UserInputTracker.FocusIntent?
+) -> Bool {
+  guard let focusIntent, case .mouse(let pressed?) = focusIntent.source,
+    activation.timestamp - focusIntent.timestamp < 1,
+    let number = CGWindowID(exactly: pressed.rawValue)
+  else { return false }
+  return mousePressLandedInDock(pressedWindowID: pressed, windows: copyCGWindowsByID([number]) ?? [])
 }

@@ -74,6 +74,40 @@ struct HiddenWindowTests {
     #expect(desk.state.hiddenWindows.isEmpty)
   }
 
+  @Test
+  func `The workspace a hidden window returns to shows before it, unless it is a guess`() throws {
+    var desk = Desk(windowCount: 4)
+    desk.windows[3].processID = desk.windows[2].processID
+    desk.sync()
+    try desk.run(.moveWindowToWorkspaceTarget(.named("b"), follow: false), focus("a"))
+    desk.hide(2)
+    #expect(desk.state.showReturningWorkspace(of: 2) == mid(1) && desk.columns("a") == [[1], [3]])
+    try desk.run(focus("b"))
+    #expect(desk.state.showReturningWorkspace(of: 2) == mid(1))
+    #expect(desk.state.monitors[0].activeWorkspace.rawValue == "a" && desk.columns("a") == [[1], [3]])
+
+    // Windows 3 and 4 share an app: one still shows, then both return to different workspaces.
+    try desk.run(focus("b"))
+    desk.hide(3)
+    #expect(desk.state.showReturningWorkspace(of: 3) == nil)
+    desk.hide(4)
+    #expect(desk.state.showReturningWorkspace(of: 3) == nil)
+    #expect(desk.state.monitors[0].activeWorkspace.rawValue == "b")
+  }
+
+  @Test
+  func `A workspace that went away with its only window comes back before the window`() throws {
+    var desk = Desk(windowCount: 1, config: Config())
+    let home = try #require(desk.home(of: 1))
+    desk.hide(1)
+    try desk.run(.focusWorkspace(.relative(.down)))
+    #expect(desk.workspace(home) == nil)
+    #expect(desk.state.showReturningWorkspace(of: 1) == mid(1))
+    #expect(desk.state.monitors[0].activeWorkspace.rawValue == home)
+    desk.restore(1)
+    #expect(desk.home(of: 1) == home)
+  }
+
   @Test(arguments: [[1, 2, 3, 4], [4, 3, 2, 1], [3, 1, 4, 2], [2, 4, 1, 3]] as [[UInt64]])
   func `Windows hidden one by one return in any order to the same strip`(order: [UInt64]) throws {
     var desk = Desk(windowCount: 5)

@@ -94,6 +94,11 @@ captures, reading the global hotkey operating mode, or calls on Defi-owned
 surfaces. Symbols are resolved dynamically, and every use has a fully
 functional public fallback.
 
+Accessibility reports a minimized window only once its animation ends. WindowServer
+flags the window, then posts an event as the animation starts, 0.5 s earlier, so the
+ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the
+Accessibility notification.
+
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this
 page records why.
