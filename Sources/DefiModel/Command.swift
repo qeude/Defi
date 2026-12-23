@@ -26,12 +26,29 @@ public enum WindowHeightChange: Equatable, Codable, Sendable {
   case points(Double)
 }
 
-/// A step of the recent windows switcher, which focuses nothing until confirmed.
+/// The windows the recent windows switcher lists.
+public enum RecentWindowsScope: CaseIterable, Sendable {
+  case all
+  case monitor
+  case workspace
+}
+
+/// A step of the recent windows switcher, which focuses nothing until confirmed. Raw values
+/// are the command's arguments.
 public enum RecentWindowsAction: String, Equatable, Codable, Sendable {
   case next
   case previous
+  case nextInApp = "next app"
+  case previousInApp = "previous app"
+  case scopeAll = "scope all"
+  case scopeMonitor = "scope monitor"
+  case scopeWorkspace = "scope workspace"
+  case scopeNext = "scope next"
   case confirm
   case cancel
+
+  /// Moves the selection, and opens the switcher when it is closed.
+  public var isStep: Bool { [.next, .previous, .nextInApp, .previousInApp].contains(self) }
 }
 
 public enum Command: Equatable, Codable, Sendable {

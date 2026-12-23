@@ -25,6 +25,9 @@ struct ModelTests {
     ("focus-window-previous", Command.focusWindowPrevious),
     ("recent-windows next", Command.recentWindows(.next)),
     ("recent-windows prev", Command.recentWindows(.previous)),
+    ("recent-windows next app", Command.recentWindows(.nextInApp)),
+    ("recent-windows prev app", Command.recentWindows(.previousInApp)),
+    ("recent-windows scope next", Command.recentWindows(.scopeNext)),
     ("recent-windows confirm", Command.recentWindows(.confirm)),
     ("recent-windows cancel", Command.recentWindows(.cancel)),
     (
@@ -95,6 +98,7 @@ struct ModelTests {
     ("focus-window-or-workspace next", .invalidDirection("next")),
     ("move-window-or-to-workspace left", .invalidDirection("left")),
     ("recent-windows left", .invalidDirection("left")),
+    ("recent-windows next window", .invalidDirection("next window")),
     ("focus-column-or-monitor up", .invalidDirection("up")),
     ("move-column-or-to-monitor first", .invalidDirection("first")),
     ("pin-column up", .invalidDirection("up")),

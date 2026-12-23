@@ -26,6 +26,8 @@ struct SimulatedWindow: Sendable {
   var frame: Rect
   var minimumSize: CGSize?
   var maximumSize: CGSize?
+  /// Enforced without being declared, as Finder's is.
+  var enforcedMinimumWidth: Double?
   var refusesClose: Bool
   var isHidden: Bool = false
   /// Off for an app that enforces a size its window metadata does not declare.
@@ -42,6 +44,7 @@ struct SimulatedWindow: Sendable {
       width = min(width, Double(maxSize.width))
       height = min(height, Double(maxSize.height))
     }
+    width = max(width, enforcedMinimumWidth ?? 0)
     return Rect(x: requested.x, y: requested.y, width: width, height: height)
   }
 
@@ -101,6 +104,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
   var focusRequests: [(windowID: WindowID, requestID: NativeFocusRequestID)] = []
   var defersFocus = false
+  var widthRequests: [(windowID: WindowID, width: Double)] = []
+  var pendingWidthAnswers: [@NavigationActor () -> Void] = []
   var pendingFocusCompletions: [(
     windowID: WindowID,
     requestID: NativeFocusRequestID,
@@ -301,6 +306,27 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     return true
   }
 
+  func askWidth(
+    _ width: Double, for windowID: WindowID,
+    completion: @escaping @NavigationActor @Sendable (Rect?) -> Void
+  ) {
+    widthRequests.append((windowID, width))
+    pendingWidthAnswers.append { [self] in
+      guard var window = windows[windowID] else { return completion(nil) }
+      window.frame = window.clamped(Rect(x: window.frame.x, y: window.frame.y, width: width, height: window.frame.height))
+      windows[windowID] = window
+      completion(window.frame)
+    }
+  }
+
+  /// The asked apps answer: each takes the width it accepts now.
+  func answerWidthRequests() {
+    let answers = pendingWidthAnswers
+    pendingWidthAnswers.removeAll()
+    for answer in answers { answer() }
+    sync()
+  }
+
   func windowServerFrame(_ windowID: WindowID) -> Rect? {
     windows[windowID]?.frame
   }
@@ -485,6 +511,25 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       previewedFrames: lastPreview?.frames,
       rejectedFrame: lastPreview?.rejectedFrame
     )
+  }
+
+  /// Presses inside `windowID` with the modifier held and carries it by the pointer to `pointer`.
+  func holdModDrag(_ windowID: WindowID, from start: CGPoint? = nil, to pointer: CGPoint) throws {
+    let frame = try #require(frame(of: windowID))
+    let start = start ?? CGPoint(x: frame.midX, y: frame.midY)
+    previews.removeAll()
+    daemon.handleModDrag(.pressed(windowID, at: start, timestamp: clock))
+    daemon.handleModDrag(.began)
+    if daemon.state.windows[windowID]?.floating == false {
+      daemon.presentMouseDropPreview(windowID, pointer: (Double(pointer.x), Double(pointer.y)))
+    }
+  }
+
+  func modDrag(_ windowID: WindowID, from start: CGPoint? = nil, to pointer: CGPoint) throws {
+    try holdModDrag(windowID, from: start, to: pointer)
+    sync(leftMouseButtonDown: true)
+    daemon.handleModDrag(.ended(at: pointer))
+    sync()
   }
 
   /// Runs a simulated two-finger scroll pan gesture and returns every detent haptic landing.

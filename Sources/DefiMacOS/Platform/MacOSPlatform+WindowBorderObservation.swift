@@ -980,7 +980,7 @@ extension MacOSPlatform {
   }
 
   nonisolated public var isLeftMouseButtonDown: Bool {
-    CGEventSource.buttonState(.combinedSessionState, button: .left)
+    leftMouseButtonIsDown()
   }
 
 }

@@ -483,6 +483,11 @@ public struct Config: Equatable, Sendable {
       ["-shift-", "-cmd-"].filter(accelerator.contains).count
     }
     result = result.filter { !$0.key.hasPrefix("!") }
+    // On Command alone, these are macOS's own shortcuts for an app's next and previous window.
+    if !used.isDisjoint(with: ["ctrl", "alt"]) {
+      result["\(modifier)-grave"] = "recent-windows next app"
+      result["\(modifier)-shift-grave"] = "recent-windows previous app"
+    }
     return [2, 1, 0].reduce(into: [String: String]()) { merged, count in
       merged = mergingKeyBindings(
         merged, overrides: result.filter { addedModifiers($0.key) == count }, aliases: aliases)

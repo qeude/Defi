@@ -43,6 +43,11 @@ struct PointerSettingsView: View {
             "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside.")
         }
           .settingsSearchTarget(.pointerFollowsFocus)
+        Toggle(isOn: boolBinding(model, table: "input", key: "mod_drag_moves_windows", value: input.modDragMovesWindows)) {
+          SettingsInfoLabel(SettingsOption.modDragMovesWindows.title,
+            "Hold your shortcut modifier and drag anywhere in a window. Apps then no longer get clicks made with exactly that modifier: if it is only Option or only Command, turn this off to keep their Option-click or Command-click.")
+        }
+          .settingsSearchTarget(.modDragMovesWindows)
       }
       Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
         ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in

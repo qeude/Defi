@@ -38,8 +38,8 @@ export function sections(markdown) {
   return out;
 }
 
-const chars = { left: '←', right: '→', up: '↑', down: '↓', return: 'Return', tab: 'Tab', space: 'Space', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down', minus: '−', equal: '=', leftbracket: '[', rightbracket: ']', semicolon: ';', quote: "'", backslash: '\\', comma: ',', period: '.', slash: '/', '<arrow>': '←↑↓→', cmd: '⌘', shift: '⇧', alt: '⌥', ctrl: '⌃' };
-const spoken = { cmd: 'Command', shift: 'Shift', alt: 'Option', ctrl: 'Control', pageup: 'Page Up', pagedown: 'Page Down', leftbracket: 'Left Bracket', rightbracket: 'Right Bracket', '<arrow>': 'an arrow key' };
+const chars = { left: '←', right: '→', up: '↑', down: '↓', return: 'Return', tab: 'Tab', space: 'Space', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down', minus: '−', equal: '=', leftbracket: '[', rightbracket: ']', semicolon: ';', quote: "'", backslash: '\\', comma: ',', period: '.', slash: '/', grave: '`', '<arrow>': '←↑↓→', cmd: '⌘', shift: '⇧', alt: '⌥', ctrl: '⌃' };
+const spoken = { cmd: 'Command', shift: 'Shift', alt: 'Option', ctrl: 'Control', pageup: 'Page Up', pagedown: 'Page Down', leftbracket: 'Left Bracket', rightbracket: 'Right Bracket', grave: 'Backtick', '<arrow>': 'an arrow key' };
 const keysOf = accelerator => accelerator.replace(/^mod(?=-|$)/, 'ctrl-alt').split('-');
 const symbols = accelerator => keysOf(accelerator).map(k => chars[k] ?? k.toUpperCase()).join('');
 // Screen readers hear the names of the keys; the caps are drawn for everyone else.

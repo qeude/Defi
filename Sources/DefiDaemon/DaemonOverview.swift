@@ -138,6 +138,7 @@ extension Daemon {
   }
 
   private func applyOverviewToggle(_ request: OverviewToggleRequest) {
+    if request.isOpen { cancelModDrag() }
     if platform.simulatedBackend != nil {
       guard overviewToggleState.beginApplying(request) else { return }
       overviewState.isOpen = request.isOpen
