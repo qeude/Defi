@@ -104,11 +104,23 @@ options=(-k)
 holder=""
 forwarded=0
 signaled=0
+# pgrep exits 1 without a match, and above 1 when it could not list processes: taken for "no child",
+# that would release the lock while the command still restores the session.
+children() {
+  local out code
+  for _ in {1..100}; do
+    code=0
+    out="$(pgrep -P "$1")" || code=$?
+    [[ "$code" -gt 1 ]] || break
+    sleep 0.05
+  done
+  echo "$out"
+}
 # Stopped while its children are listed, a process cannot start one that the signal would miss.
 signal_tree() {
   local child
   kill -STOP "$1" 2>/dev/null || return 0
-  for child in $(pgrep -P "$1" || true); do signal_tree "$child"; done
+  for child in $(children "$1"); do signal_tree "$child"; done
   kill -TERM "$1" 2>/dev/null || true
   kill -CONT "$1" 2>/dev/null || true
 }
@@ -118,7 +130,7 @@ forward() {
   [[ -n "$holder" ]] || exit 143
   forwarded=1
   local command
-  command="$(pgrep -P "$holder" || true)"
+  command="$(children "$holder")"
   if [[ -n "$command" ]]; then
     for command in $command; do signal_tree "$command"; done
   else

@@ -15,9 +15,64 @@ import Testing
 /// Overview steps in simulated mode drive `Daemon.editLayoutFromOverview` directly without
 /// ordering `OverviewPanel` on screen.
 struct SimulatedDaemonJourneyTests {
-  private func monitor(_ id: UInt64, x: Double = 0, width: Double = 1_440, height: Double = 900, name: String) -> MonitorSnapshot {
-    MonitorSnapshot(id: MonitorID(rawValue: id), frame: Rect(x: x, y: 25, width: width, height: height - 25),
-      physicalFrame: Rect(x: x, y: 0, width: width, height: height), name: name)
+  private func monitor(_ id: UInt64, x: Double = 0, y: Double = 0, width: Double = 1_440, height: Double = 900,
+    name: String) -> MonitorSnapshot {
+    MonitorSnapshot(id: MonitorID(rawValue: id), frame: Rect(x: x, y: y + 25, width: width, height: height - 25),
+      physicalFrame: Rect(x: x, y: y, width: width, height: height), name: name)
+  }
+
+  /// A desk as arranged in System Settings, the main display first, and what the daemon lays out in: the
+  /// staircase, or the desk itself while System Settings is open.
+  struct Desk: CustomTestStringConvertible, Sendable {
+    let name: String
+    let displays: [Rect]
+    /// Where the second display is, seen from the main one.
+    let direction: String
+    var staircase = true
+    var testDescription: String { name + (staircase ? "" : ", no staircase") }
+
+    static let all: [Desk] = [
+      Desk(name: "same size, right", displays: [size(1_440, 900), size(1_440, 900, x: 1_440)], direction: "right"),
+      Desk(name: "taller, right", displays: [size(1_440, 900), size(2_560, 1_440, x: 1_440, y: -300)], direction: "right"),
+      Desk(name: "smaller, left", displays: [size(2_560, 1_440), size(1_280, 800, x: -1_280, y: 400)], direction: "left"),
+      Desk(name: "narrower, centered below", displays: [size(3_200, 1_800), size(1_920, 860, x: 640, y: 1_800)], direction: "down"),
+      Desk(name: "wider, above", displays: [size(1_440, 900), size(2_560, 1_440, x: -560, y: -1_440)], direction: "up"),
+      Desk(name: "one on each side",
+        displays: [size(1_440, 900), size(1_440, 900, x: 1_440), size(1_440, 900, x: -1_440)], direction: "right"),
+    ].flatMap { desk in
+      var unisolated = desk
+      unisolated.staircase = false
+      return [desk, unisolated]
+    }
+
+    private static func size(_ width: Double, _ height: Double, x: Double = 0, y: Double = 0) -> Rect {
+      Rect(x: x, y: y, width: width, height: height)
+    }
+  }
+
+  @NavigationActor
+  private func withDesktop(_ desk: Desk, config: String = "", _ body: (SimulatedDesktop) async throws -> Void) async throws {
+    let frames = Dictionary(uniqueKeysWithValues: desk.displays.enumerated().map { (MonitorID(rawValue: UInt64($0 + 1)), $1) })
+    let technical = desk.staircase ? isolatedDisplayArrangement(frames, primary: MonitorID(rawValue: 1)) : frames
+    let monitors = technical.sorted { $0.key.rawValue < $1.key.rawValue }.map { id, frame in
+      monitor(id.rawValue, x: frame.x, y: frame.y, width: frame.width, height: frame.height, name: "Display \(id.rawValue)")
+    }
+    try await withDesktop(config: config, monitors: monitors) { desktop in
+      desktop.daemon.displayDeskFrames = frames
+      try await body(desktop)
+    }
+  }
+
+  /// Every hidden window waits outside all displays but its own.
+  @NavigationActor
+  private func expectNoLeak(_ desktop: SimulatedDesktop, _ step: String, sourceLocation: SourceLocation = #_sourceLocation) {
+    for window in desktop.windows.values where window.isHidden {
+      for monitor in desktop.monitors where monitor.id != desktop.monitorID(containing: window.id) {
+        let other = monitor.physicalFrame, frame = window.frame
+        #expect(frame.maxX <= other.x || frame.x >= other.maxX || frame.maxY <= other.y || frame.y >= other.maxY,
+          "\(step): hidden window \(frame) leaked onto \(monitor.name ?? "") \(other)", sourceLocation: sourceLocation)
+      }
+    }
   }
 
   @NavigationActor
@@ -1117,18 +1172,45 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
-  @Test @NavigationActor
-  func `Two-display parking never leaks a parked window into the neighbor display`() async throws {
-    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
-    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
-      try desktop.run("workspace a")
-      let wLeft = desktop.openWindow(on: left.id)
-      try desktop.run("workspace b")
-      let parked = try #require(desktop.frame(of: wLeft))
-      #expect(desktop.isParked(wLeft, on: left.id))
-      let overlapX = max(0, min(parked.maxX, right.physicalFrame.maxX) - max(parked.x, right.physicalFrame.x))
-      let overlapY = max(0, min(parked.maxY, right.physicalFrame.maxY) - max(parked.y, right.physicalFrame.y))
-      #expect(overlapX * overlapY == 0, "Parked window \(parked) leaked onto neighbor display \(right.physicalFrame)")
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Hidden windows never leak onto another display`(desk: Desk) async throws {
+    try await withDesktop(desk, config: "[layout]\ndefault_column_width = 0.6\n") { desktop in
+      var visited: Set<MonitorID?> = []
+      for _ in desktop.monitors {
+        try desktop.run("focus-monitor next")
+        let monitor = try #require(desktop.monitors.first { $0.id == desktop.daemon.activeMonitorID })
+        visited.insert(monitor.id)
+        let strip = (0..<4).map { _ in desktop.openWindow(on: monitor.id) }
+        expectNoLeak(desktop, "last column of \(monitor.name ?? "")")
+        #expect(desktop.windows[strip[0]]?.isHidden == true, "The first column has scrolled out of the strip")
+        try desktop.run("focus-column first")
+        expectNoLeak(desktop, "first column of \(monitor.name ?? "")")
+        try desktop.run("focus-workspace down")
+        expectNoLeak(desktop, "next workspace of \(monitor.name ?? "")")
+        for id in strip {
+          let window = try #require(desktop.windows[id])
+          // Between two displays only the bottom edge is free, and macOS keeps the title bar above it.
+          #expect(window.isHidden && (desktop.isParked(id, on: monitor.id) || window.frame.y >= monitor.frame.maxY - 32))
+        }
+      }
+      #expect(visited.count == desktop.monitors.count)
+    }
+  }
+
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Monitor directions follow the desk the user arranged`(desk: Desk) async throws {
+    let back = ["right": "left", "left": "right", "up": "down", "down": "up"][desk.direction]!
+    try await withDesktop(desk) { desktop in
+      let main = desktop.monitors[0].id, other = desktop.monitors[1].id
+      let window = desktop.openWindow(on: main)
+      try desktop.run("move-window-to-monitor \(desk.direction)")
+      #expect(desktop.monitorID(containing: window) == other && desktop.daemon.activeMonitorID == other)
+      try desktop.run("move-column-to-monitor \(back)")
+      #expect(desktop.monitorID(containing: window) == main)
+      try desktop.run("focus-monitor \(desk.direction)")
+      #expect(desktop.daemon.activeMonitorID == other)
+      try desktop.run("focus-monitor \(back)")
+      #expect(desktop.daemon.activeMonitorID == main)
     }
   }
 
@@ -1183,23 +1265,27 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
-  @Test @NavigationActor
-  func `Display disconnect migrates workspaces and reconnect returns them cleanly`() async throws {
-    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, width: 1_920, height: 1_080, name: "Right")
-    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
-      try desktop.run("workspace a")
-      let wLeft = desktop.openWindow(on: left.id)
-      try desktop.run("focus-monitor right")
-      let wRight = desktop.openWindow(on: right.id)
-      #expect(desktop.monitorID(containing: wLeft) == left.id && desktop.monitorID(containing: wRight) == right.id)
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Display disconnect migrates workspaces and reconnect returns them cleanly`(desk: Desk) async throws {
+    try await withDesktop(desk) { desktop in
+      let monitors = desktop.monitors
+      let windows = monitors.map { desktop.openWindow(on: $0.id) }
+      let homes = monitors.map(\.id)
+      #expect(windows.map { desktop.monitorID(containing: $0) } == homes)
 
-      // Disconnect Right: its workspace migrates to Left without dropping the window.
-      desktop.monitors = [left]; desktop.sync()
-      #expect(desktop.monitorID(containing: wRight) == left.id && desktop.monitorID(containing: wLeft) == left.id)
+      // The workspaces of the lost displays migrate to the main one without dropping a window.
+      desktop.monitors = [monitors[0]]; desktop.sync()
+      #expect(windows.allSatisfy { desktop.monitorID(containing: $0) == homes[0] })
 
-      // Reconnect Right with same identity: workspace returns to Right.
-      desktop.monitors = [left, right]; desktop.sync()
-      #expect(desktop.monitorID(containing: wRight) == right.id && desktop.monitorID(containing: wLeft) == left.id)
+      // Reconnected with the same identity, each display gets its workspace back.
+      desktop.monitors = monitors; desktop.sync()
+      #expect(windows.map { desktop.monitorID(containing: $0) } == homes)
+      for (window, monitor) in zip(windows, monitors) {
+        let frame = try #require(desktop.frame(of: window))
+        #expect(frame.x >= monitor.frame.x && frame.maxX <= monitor.frame.maxX
+          && frame.y >= monitor.frame.y && frame.maxY <= monitor.frame.maxY, "\(frame) must fit \(monitor.name ?? "")")
+      }
+      expectNoLeak(desktop, "reconnected")
     }
   }
 

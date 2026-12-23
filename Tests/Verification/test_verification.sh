@@ -261,6 +261,9 @@ else rm -rf \"$dir/Applications/Defi.app\" && mkdir -p \"$dir/Applications\" && 
   daemons) echo 1 ;;
 esac"
   git -C "$dir" add . && git -C "$dir" -c user.name=T -c user.email=t@t commit -qm fakes
+  # The first look for lockf's child fails, as when the system cannot list its processes.
+  fake "$dir/bin" pgrep "if [ \"\$(ps -o comm= -p \"\$2\")\" = lockf ] && mkdir \"$dir/pgrep-failed\" 2>/dev/null; then exit 3; fi
+exec /usr/bin/pgrep \"\$@\""
   # Its own process group, so the TERM below reaches the whole run as a supervisor would send it.
   set -m
   (cd "$dir" && HOME="$dir" PATH="$dir/bin:$PATH" exec script/verify.sh full > "$dir/run.out" 2>&1) &
@@ -270,6 +273,7 @@ esac"
   kill -TERM -- "-$run"
   wait "$run"
   check "an interrupted run exits 130" equal "$?" 130
+  check "pgrep failed once" test -d "$dir/pgrep-failed"
   report="$(ls "$dir"/dist/verification/*/result.json)"
   check "the run is interrupted" equal "$(jq -r .status "$report")" interrupted
   check "the desktop tests stop" test ! -e "$dir/tests-finished"
@@ -278,6 +282,7 @@ esac"
   check "steps after the tests are only diagnostics and restore" equal \
     "$(jq -c '[.steps[] | select(.name | IN("desktop-tests","status-after","trace-after","restore-session")) | [.name, .status]]' "$report")" \
     '[["desktop-tests","interrupted"],["status-after","passed"],["trace-after","passed"],["restore-session","passed"]]'
+  [[ "$FAILURES" -eq 0 ]] || cat "$dir/run.out"
   unset DEFI_DESKTOP_LOCK_PATH
 }
 
@@ -559,6 +564,33 @@ test_prove_verdicts_and_exit_codes() {
   verdict scenario-error 3
   prove_run desktop-failed scenario ""; touch "$out/desktop.failed"
   verdict desktop-failed 3
+}
+
+test_prove_waits_for_the_session_to_return() {
+  local dir out run
+  case_dir prove-desktop
+  out="$dir/out"
+  mkdir -p "$dir/script" "$out/base" "$out/head"
+  cp "$ROOT/script/prove.sh" "$ROOT/script/with_build.sh" "$dir/script/"
+  cat > "$dir/script/test_desktop.sh" <<EOF
+#!/usr/bin/env bash
+trap 'sleep 0.3; touch "$dir/restored"; exit 143' TERM
+echo run >> "$dir/runs"
+[[ -e "$dir/finish" ]] && { echo "Session not restored; its checkpoint is x"; exit 1; }
+sleep 20 & wait
+EOF
+  chmod +x "$dir/script/test_desktop.sh"
+  LOCK_START=0 "$dir/script/prove.sh" __desktop "$out" test T "" b h > /dev/null 2>&1 & run=$!
+  await_file "$dir/runs"
+  kill -TERM "$run"
+  pkill -TERM -P "$run"
+  wait "$run"
+  check "an interrupted prove reports it" equal "$?" 143
+  check "prove outlives the restoration" test -e "$dir/restored"
+  check "an interrupted prove starts no other side" equal "$(wc -l < "$dir/runs" | tr -d ' ')" 1
+  touch "$dir/finish"
+  LOCK_START=0 "$dir/script/prove.sh" __desktop "$out" test T "" b h > /dev/null 2>&1
+  check "a session left unrestored fails the desktop phase" equal "$?" 1
 }
 
 # Each case owns its directory, lock and state, so they run side by side; output keeps their order.

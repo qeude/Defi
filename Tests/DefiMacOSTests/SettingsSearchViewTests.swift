@@ -108,11 +108,13 @@ struct SettingsSearchViewTests {
   }
 
   @Test func closingTheWindowFreesTheHiddenPages() async throws {
-    let delay = SettingsPageStack.Coordinator.releaseDelay
+    let delay = SettingsPageStack.Coordinator.releaseDelay, pauses = SettingsPageStack.Coordinator.prebuildPauses
     SettingsPageStack.Coordinator.releaseDelay = .zero
+    SettingsPageStack.Coordinator.prebuildPauses = (.zero, .zero)
     let (window, directory) = try hostSettings()
     defer {
       SettingsPageStack.Coordinator.releaseDelay = delay
+      SettingsPageStack.Coordinator.prebuildPauses = pauses
       window.close()
       try? FileManager.default.removeItem(at: directory)
     }

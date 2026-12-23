@@ -115,7 +115,8 @@ Zero executed tests or any skipped test make the result incomplete, never a full
 pass.
 
 Three lanes may skip by name, and are listed under `desktop.not_run` with their
-reason: `testTwoDisplay*` needs two displays,
+reason: `testTwoDisplay*` needs two displays, so a Mac with one gets a virtual
+second one unless `DEFI_SECOND_DISPLAY=0`,
 `testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`, and
 `notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`. They never
 count as passed. The report also records the session `restoration` and
@@ -379,7 +380,7 @@ dashes, such as `script/dev.sh with-build`, and each Swift tool in `script/tools
 | --- | --- |
 | `build_and_run.sh` | Build, sign, install, and launch Defi; `--install-staged` reuses a prepared bundle. |
 | `verify.sh` | Local preparation or exclusive desktop verification, with recorded results. |
-| `test_desktop.sh` | Stop Defi, run desktop tests, and restore the app. |
+| `test_desktop.sh` | Stop Defi, run desktop tests with two displays, and restore the app. |
 | `with_build.sh` | Run a command with a staged build as the only daemon and a scratch config, then restore the session: `with-build [--wait] [--config FILE] BUNDLE COMMAND...`. The installed app is not replaced. `DEFI_SECOND_DISPLAY=1` adds a virtual display. |
 | `desktop_lock.sh` | Reserve the desktop across concurrent and nested commands; `--idle` also waits until nobody uses the Mac. |
 | `desktop_session.sh` | Checkpoint and restore session stores under the desktop reservation. |

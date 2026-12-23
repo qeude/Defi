@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a command on this Mac with a staged build as the only daemon, then restores the session.
 # Usage: script/dev.sh with-build [--wait] [--config FILE] BUNDLE COMMAND...
-#   COMMAND finds the build's CLI in $DEFI_CLI. DEFI_SECOND_DISPLAY=1 adds a virtual display.
+#   COMMAND finds the build's CLI in $DEFI_CLI. DEFI_SECOND_DISPLAY=1 adds a virtual display,
+#   auto only when the Mac has a single one.
 # The build runs with a scratch config: the installed app and the user's config stay untouched, and macOS
 # applies the installed app's permissions because the signature is the same.
 # glitch.sh, perf_release.sh, prove.sh and test_desktop.sh source it for the desk_* functions.
@@ -14,7 +15,7 @@ DESK_DISPLAY_BINARY="$DESK_ROOT/.build/desktop-fixtures/DefiVirtualDisplay"
 
 # desk_build: what desk_open needs, built before the desktop is reserved.
 desk_build() {
-  [[ "${DEFI_SECOND_DISPLAY:-0}" == 1 ]] || return 0
+  [[ "${DEFI_SECOND_DISPLAY:-0}" != 0 ]] || return 0
   mkdir -p "$(dirname "$DESK_DISPLAY_BINARY")"
   clang -fobjc-arc -w -framework Foundation -framework AppKit -framework CoreGraphics \
     "$DESK_ROOT/Tests/Fixtures/VirtualDisplayFixture.m" -o "$DESK_DISPLAY_BINARY"
@@ -33,12 +34,13 @@ desk_open() {
     cp "$DESK_STORE" "$DESK_DIR/store.json" || return 1
   fi
   DESK_OPEN=1
-  if [[ "${DEFI_SECOND_DISPLAY:-0}" == 1 ]]; then
-    "$DESK_DISPLAY_BINARY" > "$DESK_DIR/display" & DESK_DISPLAY=$!
+  if [[ "${DEFI_SECOND_DISPLAY:-0}" != 0 ]]; then
+    "$DESK_DISPLAY_BINARY" "$DEFI_SECOND_DISPLAY" > "$DESK_DIR/display" & DESK_DISPLAY=$!
     until [[ -s "$DESK_DIR/display" ]]; do
-      kill -0 "$DESK_DISPLAY" 2>/dev/null || { echo "The virtual display did not start" >&2; return 1; }
+      kill -0 "$DESK_DISPLAY" 2>/dev/null || [[ -s "$DESK_DIR/display" ]] || { echo "The virtual display did not start" >&2; return 1; }
       sleep 0.05
     done
+    [[ "$(cat "$DESK_DIR/display")" == ready ]] || DESK_DISPLAY=""
   fi
 }
 
@@ -116,7 +118,7 @@ desk_close() { # desk_close [CODE]
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 set -euo pipefail
-usage() { sed -n '3,4p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '3,5p' "$0" | sed 's/^# //' >&2; exit 2; }
 if [[ "${1:-}" == --locked ]]; then
   shift
   desk_open
