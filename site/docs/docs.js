@@ -195,7 +195,7 @@ const does = {
   'join-window left': 'Join the column on the left', 'join-window right': 'Join the column on the right', 'unjoin-windows': 'Take the window out of the stack',
   'focus-workspace up': 'Go up a workspace', 'focus-workspace down': 'Go down a workspace', 'move-column-to-workspace up': 'Take the column up', 'move-column-to-workspace down': 'Take the column down',
   'focus-column first': 'Go to the first column', 'focus-column last': 'Go to the last column', 'move-column first': 'Move the column to the start', 'move-column last': 'Move the column to the end', 'center-column': 'Center the column',
-  'activate-floating': 'Go to the floating windows', 'focus-floating previous': 'Previous floating window', 'focus-floating next': 'Next floating window', 'activate-window': 'Bring the window forward',
+  'activate-floating': 'Go to the floating windows or back', 'focus-floating previous': 'Previous floating window', 'focus-floating next': 'Next floating window', 'activate-window': 'Bring the window forward',
   'reorder-workspace up': 'Move the workspace up', 'reorder-workspace down': 'Move the workspace down', 'recent-windows next': 'Select the next window', 'recent-windows previous': 'Select the previous window', 'recent-windows': 'Open the selected window', 'toggle-cheatsheet': 'Show or hide the shortcuts',
 };
 // A shortcut that does one of two things says which one it did.

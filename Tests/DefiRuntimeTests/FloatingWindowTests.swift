@@ -21,6 +21,46 @@ struct FloatingWindowTests {
     #expect(state.selectedWindowID(on: monitorID) == wid(41))
   }
 
+  enum FloaterKind: CaseIterable { case plain, dialog, scratchpad }
+
+  @Test(arguments: FloaterKind.allCases)
+  func `Activate floating again returns to the exact column and stacked window`(kind: FloaterKind) throws {
+    var state = try makeState([window(45), window(46), window(47), window(48)])
+    try reduce(.focusWindowID(wid(47)), on: monitorID, state: &state)
+    try reduce(.joinWindow(.right), on: monitorID, state: &state)
+    var floaters = [window(49, floating: true), window(50, floating: true)]
+    if kind == .dialog { for index in floaters.indices { floaters[index].transientOwnerID = wid(45) } }
+    for floater in floaters { try discoverWindow(floater, decision: RuleDecision(), state: &state) }
+    if kind == .scratchpad { state.scratchpadWindowIDs = floaters.map(\.id) }
+    try reduce(.focusWindowID(wid(46)), on: monitorID, state: &state)
+    let left = state.monitors[0].workspaces[0]
+    #expect(left.focusedColumn > 0 && Set(left.columns[left.focusedColumn].windows) == [wid(46), wid(47)])
+
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    try reduce(.focusFloating(.next), on: monitorID, state: &state)
+    let floating = try #require(state.selectedWindowID(on: monitorID))
+    #expect(floaters.map(\.id).contains(floating))
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    let returned = state.monitors[0].workspaces[0]
+    #expect(state.selectedWindowID(on: monitorID) == wid(46))
+    #expect(returned.columns == left.columns && returned.focusedColumn == left.focusedColumn)
+    #expect(returned.targetScrollOffset == left.targetScrollOffset)
+
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == floating)
+  }
+
+  @Test
+  func `Activate floating returns to a column in native fullscreen`() throws {
+    var state = try makeState([window(45), window(46), window(47, floating: true)])
+    try reduce(.focusWindowID(wid(45)), on: monitorID, state: &state)
+    state.nativeFullscreenWindowIDs = [wid(45)]
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(47))
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(45))
+  }
+
   @Test(arguments: [Command.focusColumn(.next), .focusWindow(.next), .cycleWidth(.next), .maximizeColumn])
   func `Tiled commands preserve focused floater without columns`(command: Command) throws {
     var state = try makeState([window(43, floating: true), window(44, floating: true)])

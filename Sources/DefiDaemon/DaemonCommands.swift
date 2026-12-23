@@ -383,7 +383,7 @@ extension Daemon {
         let monitorID = monitorIndex.map { self.monitorID(atAppKitIndex: $0) } ?? activeMonitorID
         return closeWindow(windowID ?? monitorID.flatMap { state.selectedWindowID(on: $0) })
       }
-      if overviewState.isOpen, parsedCommand == .activateWindow {
+      if overviewState.isOpen, parsedCommand == .activateWindow || parsedCommand == .activateFloating {
         return .failure("the overview is open; choose a window there instead")
       }
       if overviewState.isOpen, parsedCommand == .toggleScratchpad || parsedCommand == .toggleScratchpadWindow {
