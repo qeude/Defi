@@ -640,8 +640,8 @@ public final class MacOSPlatform {
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
-  /// The warp asked for in this frame submission: the window commit, the frame and the focus each ask once.
-  var requestedCursorWarp: (generation: UInt64, windowID: WindowID)?
+  /// The warp asked for by this input in this frame submission: the window commit, the frame and the focus each ask once.
+  var requestedCursorWarp: (generation: UInt64, windowID: WindowID, inputTimestamp: TimeInterval)?
 
   public nonisolated let userInputTracker = UserInputTracker()
   public nonisolated let pointerMotionTracker = PointerMotionTracker()
