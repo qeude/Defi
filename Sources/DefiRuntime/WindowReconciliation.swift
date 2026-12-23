@@ -512,6 +512,7 @@ private func applyWindowIDReplacements(
     replacement.minimumTiledWidth = previous.minimumTiledWidth
     replacement.declaredMinimumTiledWidth = previous.declaredMinimumTiledWidth
     replacement.maximumTiledWidth = previous.maximumTiledWidth
+    replacement.minimumTiledHeight = previous.minimumTiledHeight
     if previous.intrinsicSize {
       replacement.frame.width = previous.frame.width
       replacement.frame.height = previous.frame.height
@@ -535,6 +536,11 @@ private func applyWindowIDReplacements(
           mapIDs(state.monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows)
         state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows =
           state.monitors[monitorIndex].workspaces[workspaceIndex].scratchpadWindows.map(mapIDs)
+        if let focusReturn = state.monitors[monitorIndex].workspaces[workspaceIndex].focusReturn {
+          let ids = mapIDs([focusReturn.opened, focusReturn.previous])
+          state.monitors[monitorIndex].workspaces[workspaceIndex].focusReturn =
+            FocusReturn(opened: ids[0], previous: ids[1])
+        }
       }
     }
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
