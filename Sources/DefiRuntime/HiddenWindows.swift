@@ -90,7 +90,8 @@ extension RuntimeState {
         column.pin = nil
       }
       hidden.insertColumn(
-        column, into: &monitors[monitorIndex].workspaces[workspaceIndex], settings: layout(on: monitorID))
+        column, into: &monitors[monitorIndex].workspaces[workspaceIndex], settings: layout(on: monitorID),
+        viewport: viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1), windowsByID: windows)
     } else if hidden.inScratchpad {
       let peers = scratchpadWindowIDs
       let workspace = monitors[monitorIndex].workspaces[workspaceIndex]
@@ -148,7 +149,8 @@ extension HiddenWindow {
   /// Adds the window to the column holding its stack siblings, or gives it back its own column.
   /// `settings` keeps the view still when that column opens left of the selection.
   fileprivate func insertColumn(
-    _ column: Column?, into workspace: inout Workspace, settings: LayoutSettings? = nil
+    _ column: Column?, into workspace: inout Workspace, settings: LayoutSettings? = nil,
+    viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1), windowsByID: [WindowID: Window] = [:]
   ) {
     guard let column else { return }
     let windowID = window.id
@@ -172,7 +174,8 @@ extension HiddenWindow {
     if opensBeforeSelection { workspace.focusedColumn += 1 }
     guard let settings else { return }
     if opensBeforeSelection {
-      let shift = columnViewportWidth(at: index, in: workspace.columns, settings: settings)
+      let shift = columnViewportWidth(
+        at: index, in: workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
       workspace.scrollOffset += shift
       workspace.targetScrollOffset += shift
       workspace.scrollFocus?.heldOffset? += shift
