@@ -18,7 +18,7 @@ struct OverviewRuntimeTests {
     state.monitors[0].workspaces[0].floatingWindows = [wid(99)]
     let original = state
     #expect(throws: OverviewRuntimeError.invalidDropTarget) {
-      try applyOverviewLayoutCommand(.cycleWidth(.next), intent: intent(for: wid(99)), viewports: [:], state: &state)
+      try applyOverviewLayoutCommand(.maximizeColumn, intent: intent(for: wid(99)), viewports: [:], state: &state)
     }
     #expect(state == original)
   }

@@ -444,6 +444,25 @@ struct NativeFullscreenTests {
       previousWindowIDs: [visibleID, maskedID], nativeFullscreenWindowIDs: [], explicitlyRemovedWindowIDs: []
     ).isEmpty)
   }
+
+  @Test
+  func `Closing a fullscreen window keeps the desktop's windows until its Space is back`() {
+    let fullscreenID = WindowID(rawValue: 1), desktopID = WindowID(rawValue: 2)
+    let masked = { (deadline: TimeInterval, now: TimeInterval) in
+      fullscreenMaskedWindowIDs(previousWindowIDs: [fullscreenID, desktopID], nativeFullscreenWindowIDs: [],
+        explicitlyRemovedWindowIDs: [fullscreenID], desktopIsReturning: now < deadline)
+    }
+    let closed = desktopReturnDeadline(previous: 0, previousFullscreenWindowIDs: [fullscreenID],
+      closedWindowIDs: [fullscreenID], now: 10)
+    let next = desktopReturnDeadline(previous: closed, previousFullscreenWindowIDs: [],
+      closedWindowIDs: [fullscreenID], now: 10.3)
+
+    #expect(masked(closed, 10) == [desktopID])
+    #expect(masked(next, 10.3) == [desktopID])
+    #expect(masked(next, 10.75).isEmpty)
+    #expect(desktopReturnDeadline(previous: 0, previousFullscreenWindowIDs: [],
+      closedWindowIDs: [desktopID], now: 10) == 0)
+  }
 }
 
 struct SkyLightSpaceObserverTests {

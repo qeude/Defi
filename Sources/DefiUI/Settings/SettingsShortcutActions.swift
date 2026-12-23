@@ -20,6 +20,15 @@ enum SettingsShortcutActions {
     actions.contains(action)
   }
 
+  /// Nil when the pickers cannot show the command as written, such as `focus-monitor prev`.
+  static func picked(_ command: String, workspaces: [String]) -> (action: String, argument: String)? {
+    let parts = command.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+    guard let action = parts.first, isKnown(action) else { return nil }
+    let argument = parts.count > 1 ? parts[1] : ""
+    if argumentKind(for: action) == .none, !argument.isEmpty { return nil }
+    return accepted(argument, for: action, workspaces: workspaces) ? (action, argument) : nil
+  }
+
   static func accepted(_ argument: String, for action: String, workspaces: [String]) -> Bool {
     switch argumentKind(for: action) {
     case .none:

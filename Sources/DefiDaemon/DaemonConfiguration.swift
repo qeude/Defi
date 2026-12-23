@@ -251,8 +251,9 @@ extension Daemon {
       || previous.overview.pinchZoom != next.overview.pinchZoom
   }
 
-  func installHotKeys() {
-    guard windowManagementStarted else { return }
+  func installHotKeys(retryDelays: ArraySlice<Duration> = [.seconds(1), .seconds(3), .seconds(10)]) {
+    hotKeyRetryTask?.cancel()
+    guard windowManagementStarted, !shouldShutdown else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
     let generation = hotKeyGeneration.withLock { value in
@@ -330,7 +331,7 @@ extension Daemon {
       if onboardingVisible {
         manager.setShortcutsSuspended(true)
       }
-      try manager.start()
+      try startHotKeys(manager)
       hotKeys = manager
       // Registration finishes asynchronously and reports through registrationHandler; saying
       // "unavailable" before then flashes a false alarm on every reload.
@@ -363,6 +364,16 @@ extension Daemon {
       Task { @MainActor [weak self] in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
         DefiSettingsRuntimeStatus.shared.updateKeyboardStatus(keyboardMessage)
+      }
+      guard desktopSessionActive, let delay = retryDelays.first else { return }
+      hotKeyRetryTask = Task { [weak self, hotKeyRetrySleep] in
+        await hotKeyRetrySleep(delay)
+        guard !Task.isCancelled, let self else { return }
+        installHotKeys(retryDelays: retryDelays.dropFirst())
+        guard hotKeys != nil else { return }
+        // Display reconciliation waits for the tap.
+        needsDesktopSync = true
+        scheduleTick()
       }
     }
   }

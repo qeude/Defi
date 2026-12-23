@@ -309,7 +309,7 @@ let shortcutLabels: [(command: String, label: String)] = [
   ("send-window-to-workspace-name", String(localized: "Send window to workspace")),
   ("send-window-to-workspace-position", String(localized: "Send window to workspace")),
   ("move-window-to-monitor", String(localized: "Move window to display")),
-  ("activate-floating", String(localized: "Show floating layer")),
+  ("activate-floating", String(localized: "Floating windows or columns")),
   ("activate-window", String(localized: "Activate window")),
 ]
 
@@ -354,13 +354,19 @@ func shortcutGroups(
     modifierLabel(modifiers, displayMod: displayMod, aliases: config.modifierAliases)
   }
   let resolution = ShortcutResolution(config: config, layout: layout)
-  let bindings = resolution.resolution.keys.compactMap { key, binding in
+  var bindings = resolution.resolution.keys.compactMap { key, binding in
     normalizedAccelerator(binding.accelerator, aliases: config.modifierAliases)?
       .split(separator: "-").last.map {
         ShortcutBinding(
           modifiers: key.modifierNames, key: resolution.keyName(for: key, named: String($0)),
           command: binding.command)
       }
+  }
+  bindings += config.mouseBindings.compactMap { accelerator, command in
+    guard let normalized = normalizedMouseAccelerator(accelerator, aliases: config.modifierAliases) else { return nil }
+    var parts = normalized.split(separator: "-").map(String.init)
+    let key = parts.removeLast()
+    return ShortcutBinding(modifiers: Set(parts), key: key, command: command)
   }
   // A chord with Shift or Command added joins the row of the same chord without it in the
   // same section; Command, the move layer, wins when both exist.
@@ -387,7 +393,8 @@ func shortcutGroups(
     .sorted { preference($0) < preference($1) }
     .map { (binding: $0, shifted: shifted[$0.chord($0.modifiers)]) }
     .filter {
-      shown.insert("\($0.binding.modifiers.sorted())|\($0.binding.command)|\($0.shifted?.command ?? "")")
+      let mouse = mouseButtonNumber($0.binding.key) != nil ? $0.binding.key : ""
+      return shown.insert("\(mouse)|\($0.binding.modifiers.sorted())|\($0.binding.command)|\($0.shifted?.command ?? "")")
         .inserted
     }
 
@@ -460,7 +467,7 @@ func shortcutKeyLabel(
   func label(_ modifiers: Set<String>, _ key: String) -> String {
     modifierLabel(modifiers, displayMod: displayMod, aliases: aliases) + keySymbol(key)
   }
-  guard var resolved else { return label(Set(parts), key) }
+  guard mouseButtonNumber(key) == nil, var resolved else { return label(Set(parts), key) }
   if resolved.key(for: normalized) == nil, resolved.inactivity(for: normalized) == nil {
     resolved = ShortcutResolution(bindings: [accelerator: ""], aliases: aliases, layout: resolved.layout)
   }
@@ -491,6 +498,7 @@ private func modifierLabel(_ modifiers: Set<String>, displayMod: Bool, aliases: 
 }
 
 private func keySymbol(_ key: String) -> String {
+  if mouseButtonNumber(key) != nil { return mouseButtonLabel(key, aliases: [:]) }
   let symbols = ["cmd": "⌘", "alt": "⌥", "ctrl": "⌃", "shift": "⇧",
     "left": "←", "right": "→", "up": "↑", "down": "↓",
     "tab": "⇥", "space": "␣", "return": "↩", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",

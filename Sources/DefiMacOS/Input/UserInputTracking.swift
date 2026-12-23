@@ -34,6 +34,11 @@ public final class UserInputTracker: @unchecked Sendable {
     /// A key or a mouse button pressed: pointer motion and scrolling are left out.
     public let latestPress: TimeInterval
     public let applicationActivation: ApplicationActivation?
+    /// The app that was active before the current one, and when the current one took over.
+    public let replacedProcessID: pid_t?
+    public let replacedAt: TimeInterval
+    /// When each app last took over.
+    public let activeSince: [pid_t: TimeInterval]
     public var activatedProcessID: pid_t? { applicationActivation?.processID }
   }
 
@@ -44,6 +49,7 @@ public final class UserInputTracker: @unchecked Sendable {
 
   private let lock = NSLock()
   private var latestTimestamp: TimeInterval = 0
+  private var latestRequest: TimeInterval = 0
   private var latestCapturedCommandTimestamp: TimeInterval = 0
   private var latestFocusIntent: FocusIntent?
   private var latestCloseIntentTimestamp: TimeInterval = 0
@@ -53,13 +59,26 @@ public final class UserInputTracker: @unchecked Sendable {
   private var observedFocusTargets: [ObservedFocusTarget] = []
   private var applicationActivation: ApplicationActivation?
   private var activeApplicationProcessID: pid_t?
+  /// Outlives `activeApplicationProcessID`, which a termination clears before the next activation.
+  private var latestActiveProcessID: pid_t?
+  private var replacedProcessID: pid_t?
+  private var replacedAt: TimeInterval = 0
+  private var activeSince: [pid_t: TimeInterval] = [:]
 
   public init() {}
 
   /// The app the last activation named, kept so reads skip LaunchServices and the main thread.
   public var activeProcessID: pid_t? {
     get { lock.withLock { activeApplicationProcessID } }
-    set { lock.withLock { activeApplicationProcessID = newValue } }
+    set {
+      lock.withLock {
+        activeApplicationProcessID = newValue
+        guard let newValue, newValue != latestActiveProcessID else { return }
+        (replacedProcessID, latestActiveProcessID) = (latestActiveProcessID, newValue)
+        replacedAt = ProcessInfo.processInfo.systemUptime
+        activeSince[newValue] = replacedAt
+      }
+    }
   }
 
   public func forgetActiveProcess(_ processID: pid_t?) {
@@ -76,6 +95,7 @@ public final class UserInputTracker: @unchecked Sendable {
     lock.withLock {
       if timestamp > latestTimestamp && (focusIntent != nil || closeIntent) { applicationActivation = nil }
       latestTimestamp = max(latestTimestamp, timestamp)
+      if focusIntent != nil || closeIntent { latestRequest = max(latestRequest, timestamp) }
       if let focusIntent, latestFocusIntent.map({ timestamp >= $0.timestamp }) ?? true {
         if latestFocusIntent.map({ timestamp > $0.timestamp }) ?? true {
           observedFocusIntentTimestamp = 0
@@ -93,6 +113,7 @@ public final class UserInputTracker: @unchecked Sendable {
     lock.withLock {
       if let activation = applicationActivation, timestamp >= activation.timestamp { applicationActivation = nil }
       latestTimestamp = max(latestTimestamp, timestamp)
+      latestRequest = max(latestRequest, timestamp)
       latestCapturedCommandTimestamp = max(latestCapturedCommandTimestamp, timestamp)
     }
   }
@@ -100,6 +121,7 @@ public final class UserInputTracker: @unchecked Sendable {
   public func invalidate(at timestamp: TimeInterval) {
     lock.withLock {
       latestTimestamp = max(latestTimestamp, timestamp).nextUp
+      latestRequest = latestTimestamp
       latestFocusIntent = nil
       applicationActivation = nil
       observedFocusIntentTimestamp = 0
@@ -224,6 +246,9 @@ public final class UserInputTracker: @unchecked Sendable {
 
   public var latestEventTimestamp: TimeInterval { lock.withLock { latestTimestamp } }
 
+  /// The latest switch gesture, click, close shortcut or Defi command: typing and pointer motion are left out.
+  public var latestRequestTimestamp: TimeInterval { lock.withLock { latestRequest } }
+
   public var snapshot: Snapshot {
     lock.withLock {
       Snapshot(
@@ -233,8 +258,20 @@ public final class UserInputTracker: @unchecked Sendable {
         latestCloseIntent: latestCloseIntentTimestamp,
         latestTyping: latestTypingTimestamp,
         latestPress: latestPressTimestamp,
-        applicationActivation: applicationActivation
+        applicationActivation: applicationActivation,
+        replacedProcessID: replacedProcessID,
+        replacedAt: replacedAt,
+        activeSince: activeSince
       )
     }
   }
+}
+
+/// macOS activates the next app because the active one is exiting, sometimes before that app's
+/// windows are gone: the kernel already says so then.
+public func processIsExiting(_ processID: pid_t) -> Bool {
+  var info = proc_bsdshortinfo()
+  let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+  guard proc_pidinfo(processID, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return errno == ESRCH }
+  return info.pbsi_flags & UInt32(PROC_FLAG_INEXIT) != 0
 }

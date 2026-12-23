@@ -21,6 +21,13 @@ struct MousePressApplicationTests {
   }
 
   @Test
+  func `Only a press on the Dock itself asks for another app`() {
+    let quitMenu = CGWindowRecord(id: 9, processID: 99, layer: 101, title: "", frame: frame, isOnscreen: true)
+    let pressed = [7, 8, 9].map { mousePressLandedInDock(pressedWindowID: WindowID(rawValue: $0), windows: windows + [quitMenu]) }
+    #expect(pressed == [true, false, false])
+  }
+
+  @Test
   func `Press on the focused application keeps its gesture`() {
     #expect(!mousePressLandedInOtherApplication(pressedWindowID: WindowID(rawValue: 8),
       pressedWindowIsManaged: false, focusedProcessID: 10, windows: windows))

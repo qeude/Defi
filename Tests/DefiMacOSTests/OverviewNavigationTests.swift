@@ -72,6 +72,21 @@ struct OverviewNavigationTests {
     #expect(!controller.isOpen)
   }
 
+  @Test
+  func `A selected floating card takes width commands and refuses the other column edits`() {
+    var floating = makeWindow(WindowID(rawValue: 1))
+    floating.floating = true
+    let workspace = Workspace(
+      id: WorkspaceID(rawValue: "test"), columns: [], floatingWindows: [floating.id], focusedLayer: .floating)
+    var edits: [Command] = []
+    let controller = makeController(layoutCommand: { command, _, _, _, _, _ in edits.append(command) })
+    openSingleMonitor(controller, workspaces: [workspace], windows: [floating])
+    #expect(controller.applyLayoutCommand(.cycleWidth(.next)))
+    #expect(!controller.applyLayoutCommand(.maximizeColumn))
+    #expect(edits == [.cycleWidth(.next)])
+    controller.handleKey(.cancel)
+  }
+
   /// Window 1 has focus; the pointer rests on `hovered` while four fingers swipe down.
   @Test(arguments: [
     (enabled: true, hovered: 2, commit: true, focuses: [2]),
