@@ -11,6 +11,8 @@ public struct MonitorSnapshot: Equatable, Sendable {
   public let stableID: String?
   public let frame: Rect
   public let physicalFrame: Rect
+  /// Height of the notch: a fullscreen video starts below it.
+  public let notchHeight: Double
   public let refreshRateHz: Double
   /// The display's localized name, as System Settings shows it.
   public let name: String?
@@ -20,6 +22,7 @@ public struct MonitorSnapshot: Equatable, Sendable {
     frame: Rect,
     stableID: String? = nil,
     physicalFrame: Rect? = nil,
+    notchHeight: Double = 0,
     refreshRateHz: Double = 60,
     name: String? = nil
   ) {
@@ -28,7 +31,16 @@ public struct MonitorSnapshot: Equatable, Sendable {
     self.stableID = stableID
     self.frame = frame
     self.physicalFrame = physicalFrame ?? frame
+    self.notchHeight = notchHeight
     self.refreshRateHz = refreshRateHz
+  }
+
+  /// Whether a window has the frame of a fullscreen video. A tiled window can fill the area below the notch
+  /// too, so callers need another sign, such as a fullscreen Space.
+  func hasFullscreenVideoFrame(_ frame: Rect) -> Bool {
+    let belowNotch = Rect(x: physicalFrame.x, y: physicalFrame.y + notchHeight,
+      width: physicalFrame.width, height: physicalFrame.height - notchHeight)
+    return fullscreenFrameMatches(frame, physicalFrame) || fullscreenFrameMatches(frame, belowNotch)
   }
 }
 

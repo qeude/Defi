@@ -408,11 +408,10 @@ extension SnapshotEngine {
     let onscreenCGWindowIDs = Set(
       fullscreenCGWindows.filter(\.isOnscreen).map { WindowID(rawValue: UInt64($0.id)) }
     )
-    let monitorPhysicalFrames = monitors.map(\.physicalFrame)
     let spaceQueryWindowIDs = Set(
       discovery.windows.compactMap { window -> WindowID? in
         let plausibleFullscreen = !onscreenCGWindowIDs.contains(window.id)
-          || monitorPhysicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+          || monitors.contains { $0.hasFullscreenVideoFrame(window.frame) }
         return plausibleFullscreen ? window.id : nil
       }
     ).union(Set(self.nativeFullscreenProcessIDsByWindowID.keys).intersection(cgRecordIDs))
@@ -541,6 +540,7 @@ extension SnapshotEngine {
       ? self.lastActiveNativeFullscreenWindowIDs.intersection(nativeFullscreenWindowIDs)
       : activeNativeFullscreenWindowIDs(
         processIDsByWindowID: self.nativeFullscreenProcessIDsByWindowID,
+        companionHosts: self.companionFullscreenHostByCompanionID,
         cgWindows: fullscreenSurfaces,
         monitors: monitors
       ).intersection(nativeFullscreenWindowIDs)

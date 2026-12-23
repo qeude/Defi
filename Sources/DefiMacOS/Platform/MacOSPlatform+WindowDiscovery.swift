@@ -175,6 +175,7 @@ extension MacOSPlatform {
           width: physical.width,
           height: physical.height
         ),
+        notchHeight: screen.safeAreaInsets.top,
         refreshRateHz: Double(screen.maximumFramesPerSecond),
         name: screen.localizedName
       )

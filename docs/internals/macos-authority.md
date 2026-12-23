@@ -70,6 +70,10 @@ which displays show a native fullscreen Space and which windows live in one
 before any surface frame shows it. When those symbols are missing or the data
 is malformed, the same decision comes from public WindowServer surface frames.
 
+On a display with a notch, WebKit's fullscreen video window stops below it. A tiled
+window can have that same frame, so Defi also asks for a fullscreen Space or the
+`AXDialog` subrole. Without Space metadata, such a video can go undetected.
+
 ## Firm limits in shipped builds
 
 - Third-party window position and size change only through public Accessibility.
