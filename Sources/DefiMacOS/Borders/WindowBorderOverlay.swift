@@ -817,6 +817,7 @@ private final class BorderOpacityFade {
     DispatchQueue.main.asyncAfter(deadline: .now() + self.duration + 0.1) { [weak self] in
       guard let self, isRunning else { return }
       apply(at: .infinity)
+      BorderOpacityFades.shared.removeFinished()
     }
   }
 
@@ -844,17 +845,11 @@ private final class BorderOpacityFades: NSObject {
 
   func add(_ fade: BorderOpacityFade, view: NSView) {
     fades.append(fade)
-    guard link == nil else { return }
-    // A dim panel created for this fade is not on a screen yet; its view's link would never
-    // tick and the fade would only snap to its end.
-    let link: CADisplayLink
-    if view.window?.screen == nil, let screen = NSScreen.main ?? NSScreen.screens.first {
-      link = screen.displayLink(target: self, selector: #selector(step))
-      link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
-    } else {
-      link = view.displayLink(target: self, selector: #selector(step))
-      link.preferredFrameRateRange = borderFrameRateRange(for: view)
-    }
+    guard link == nil, let screen = view.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    // Not the view's own link: it never ticks while a motion hides that view, or before its
+    // panel reaches a screen, and every fade sharing it would only snap to its end.
+    let link = screen.displayLink(target: self, selector: #selector(step))
+    link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
     link.add(to: .main, forMode: .common)
     self.link = link
   }
@@ -863,11 +858,14 @@ private final class BorderOpacityFades: NSObject {
     let time = link.targetTimestamp
     fades.removeAll { !$0.isRunning }
     for fade in fades { fade.apply(at: time) }
+    removeFinished()
+  }
+
+  func removeFinished() {
     fades.removeAll { !$0.isRunning }
-    if fades.isEmpty {
-      link.invalidate()
-      self.link = nil
-    }
+    guard fades.isEmpty else { return }
+    link?.invalidate()
+    link = nil
   }
 }
 
