@@ -155,7 +155,8 @@ struct InputModelTests {
       deliverOverview: { action in overview.withLock { $0.append(action) } },
       deliverPointerMotion: { _ in }, tapReenabled: { _ in },
       textInputFocused: { state.withLock { $0.textFocused } },
-      keyboardCaptured: { state.withLock { $0.captured } }
+      keyboardCaptured: { state.withLock { $0.captured } },
+      secureInputEnabled: { false }
     )
     monitor.setHotKeysRegistered(true)
     var random = UInt64(seed)
