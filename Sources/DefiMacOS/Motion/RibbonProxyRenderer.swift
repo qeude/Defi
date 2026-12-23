@@ -1074,7 +1074,7 @@ final class RibbonProxyPresenter {
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
   /// never shows, and the window then opens in its slot, as in Niri.
   func hold(windows: [RibbonProxyWindow], viewport: Rect, generation submission: UInt64,
-    processID: Int32, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
+    processID: Int32, opening: CGWindowID? = nil, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
     borderWindowIDs: Set<WindowID>) {
     // The still windows must look unchanged: a missing picture flashes an icon, a
     // stand-in a blurred card under it. An old picture still holds: after a pause the
@@ -1093,6 +1093,13 @@ final class RibbonProxyPresenter {
         holdStart = now; holdUntil = max(holdUntil, now + 0.5)
       }
       return ribbonProxyLogger.notice("open-hold-refused pid=\(processID) presenting=\(self.presenting) unsharp=\(unsharp.map { "\($0.id.rawValue):\(Int($0.to.width))x\(Int($0.to.height))" }, privacy: .public)")
+    }
+    // Too late to hide macOS's placement: a still screen without the window would blink it out
+    // until its layout. Left in view, it grows into its slot from there.
+    if let opening, ribbonProxyWindowDescriptions([opening]).contains(where: {
+      ($0[kCGWindowIsOnscreen as String] as? Bool) == true && $0.cgWindowAlpha > 0.01
+    }) {
+      return ribbonProxyLogger.notice("open-hold-late pid=\(processID)")
     }
     guard begin(windows: windows, viewport: viewport, generation: submission, nativeTargets: [:],
       duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, holds: true,
@@ -1184,7 +1191,7 @@ final class RibbonProxyPresenter {
         ribbonProxyGlide(layer, from: from, to: to, duration: duration, timing: easing)
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
-          content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
+          content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, to.width), height: max(from.height, to.height)))
         }
         for (sublayer, end) in sublayerFrames(layer, size: to.size) {
@@ -1283,55 +1290,30 @@ final class RibbonProxyPresenter {
       guard let layer = windowLayers[id], let picture = WindowCaptureStore.shared.picture(id), !picture.isReduced,
         let content = layer.sublayers?.first(where: { $0.name == "content" }) else { continue }
       show(picture, in: content)
-      if picture.needsCornerClip { content.masksToBounds = true }
       standIns.remove(id)
     }
     CATransaction.commit()
-    // Resized windows cross-dissolve smoothly into their newly reflowed layout mid-motion,
-    // inside the animating rounded frame, so no flat edge fill lingers until landing.
-    if !resizingIDs.isEmpty {
-      CATransaction.begin(); CATransaction.setDisableActions(true)
-      for id in resizingIDs {
-        guard let layer = windowLayers[id], let picture = WindowCaptureStore.shared.picture(id),
-          picture.capturedAt > veiledSince,
-          let fresh = layer.sublayers?.first(where: { $0.name == "fresh" }),
-          let content = layer.sublayers?.first(where: { $0.name == "content" })
-        else { continue }
-        let slot = layer.bounds.size
-        // Wait until the app actually redrew at a different size (or matches its target slot).
-        let matchesSlot = abs(picture.size.width - slot.width) < 3 && abs(picture.size.height - slot.height) < 3
-        let oldImage: CGImage? = content.contents.flatMap { raw in
-          CFGetTypeID(raw as CFTypeRef) == CGImage.typeID ? (raw as! CGImage) : nil
-        }
-        let oldWidth = oldImage.map { CGFloat($0.width) / max(content.contentsScale, 1) } ?? 0
-        let oldHeight = oldImage.map { CGFloat($0.height) / max(content.contentsScale, 1) } ?? 0
-        let ready: Bool
-        if CFGetTypeID(picture.contents) == CGImage.typeID {
-          ready = ribbonProxyResizeCommitReady(picture.contents as! CGImage,
-            from: CGSize(width: oldWidth, height: oldHeight), to: slot, scale: picture.pixelScale)
-        } else {
-          ready = matchesSlot || abs(picture.size.width - oldWidth) >= 2 || abs(picture.size.height - oldHeight) >= 2
-        }
-        guard ready else { continue }
-        let radius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
-        fresh.cornerRadius = radius
-        fresh.contentsGravity = .topLeft
-        fresh.contents = picture.contents
-        fresh.contentsScale = picture.pixelScale
-        fresh.backgroundColor = ribbonProxyEdgeFill(picture, covering: slot)
-        let currentOpacity = fresh.isHidden ? Float(0) : (fresh.presentation() ?? fresh).opacity
-        fresh.isHidden = false
-        fresh.opacity = 1
-        if currentOpacity < 0.99 {
-          let dissolve = CABasicAnimation(keyPath: "opacity")
-          dissolve.fromValue = currentOpacity; dissolve.toValue = Float(1)
-          dissolve.duration = 0.13
-          dissolve.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-          ribbonProxyStartNow(dissolve, on: fresh, key: "fresh-dissolve")
-        }
-        if matchesSlot { resizingIDs.remove(id) }
+    // Resized windows dissolve into their newly reflowed layout mid-motion, inside the
+    // animating rounded frame, so no flat edge fill lingers until landing.
+    for id in resizingIDs {
+      guard let layer = windowLayers[id], let picture = WindowCaptureStore.shared.picture(id),
+        picture.capturedAt > veiledSince,
+        let content = layer.sublayers?.first(where: { $0.name == "content" })
+      else { continue }
+      let slot = layer.bounds.size
+      // Wait until the app actually redrew at a different size (or matches its target slot).
+      let matchesSlot = abs(picture.size.width - slot.width) < 3 && abs(picture.size.height - slot.height) < 3
+      let old = ribbonProxyDrawnSize(content) ?? .zero
+      let ready: Bool
+      if CFGetTypeID(picture.contents) == CGImage.typeID {
+        ready = ribbonProxyResizeCommitReady(picture.contents as! CGImage,
+          from: old, to: slot, scale: picture.pixelScale)
+      } else {
+        ready = matchesSlot || abs(picture.size.width - old.width) >= 2 || abs(picture.size.height - old.height) >= 2
       }
-      CATransaction.commit()
+      guard ready else { continue }
+      show(picture, in: content, dissolve: 0.13)
+      if matchesSlot { resizingIDs.remove(id) }
     }
     // A fresh picture lifts the veil and icon in one smooth dissolve.
     CATransaction.begin(); CATransaction.setAnimationDuration(0.22)
@@ -1342,14 +1324,7 @@ final class RibbonProxyPresenter {
       for sublayer in layer.sublayers ?? [] {
         switch sublayer.name {
         case "content":
-          show(picture, in: sublayer)
-          // A slot-sized picture arriving while the window still grows is cropped by it.
-          let shown = (sublayer.presentation() ?? sublayer).bounds.size
-          if picture.needsCornerClip || picture.size.width > shown.width + 0.5
-            || picture.size.height > shown.height + 0.5
-          {
-            sublayer.masksToBounds = true
-          }
+          show(picture, in: sublayer, dissolve: 0.22)
         case "icon": sublayer.opacity = 0
         default: break
         }
@@ -1363,27 +1338,38 @@ final class RibbonProxyPresenter {
       ribbonProxyLogger.notice("veil-lift id=\(id.rawValue) ms=\(Int((CACurrentMediaTime() - self.veiledSince) * 1_000))")
     }
     CATransaction.commit()
-    CATransaction.begin(); CATransaction.setAnimationDuration(0.18)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
     for (id, layer) in windowLayers {
       guard let content = layer.sublayers?.first(where: { $0.name == "content" }),
         content.contents == nil, let picture = WindowCaptureStore.shared.picture(id) else { continue }
-      show(picture, in: content)
-      if picture.needsCornerClip { content.masksToBounds = true }
+      show(picture, in: content, dissolve: 0.18)
     }
     ribbonProxyCommit(#line)
   }
 
-  /// A dissolve between pictures of different pixel scales draws the outgoing one at the
-  /// incoming scale, a brief zoom: those swap at once, the others dissolve.
-  private func show(_ picture: WindowPicture, in content: CALayer) {
-    let rescaled = abs(content.contentsScale - picture.pixelScale) > 0.01
-    if rescaled { CATransaction.begin(); CATransaction.setDisableActions(true) }
+  /// Dissolves the whole card, its fill included, into the new picture. Animating `contents` alone faded
+  /// the fill out while the picture was still see-through (the desktop showed), cut from an empty card
+  /// to its picture, and drew the outgoing picture at the incoming pixel scale.
+  func show(_ picture: WindowPicture, in content: CALayer, dissolve: CFTimeInterval? = nil) {
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    if let dissolve {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = dissolve
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      ribbonProxyStartNow(fade, on: content, key: kCATransition)
+    }
     content.contents = picture.contents
     content.contentsScale = picture.pixelScale
-    let size = content.presentation().map { CGSize(width: max($0.bounds.width, content.bounds.width),
-      height: max($0.bounds.height, content.bounds.height)) } ?? content.bounds.size
-    content.backgroundColor = ribbonProxyEdgeFill(picture, covering: size)
-    if rescaled { CATransaction.commit() }
+    let shown = (content.presentation() ?? content).bounds.size
+    content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
+      width: max(shown.width, content.bounds.width), height: max(shown.height, content.bounds.height)))
+    // A slot-sized picture arriving while the window still grows is cropped by it.
+    if picture.needsCornerClip || picture.size.width > min(shown.width, content.bounds.width) + 0.5
+      || picture.size.height > min(shown.height, content.bounds.height) + 0.5 {
+      content.masksToBounds = true
+    }
+    CATransaction.commit()
   }
 
   /// Whether a newer layout moves windows the running motion is still carrying.
@@ -1644,7 +1630,7 @@ final class RibbonProxyPresenter {
       if let content = layer.sublayers?.first(where: { $0.name == "content" }),
         let picture = WindowCaptureStore.shared.picture(id) {
         content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: current.size, to: to.size)
-        content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
+        content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
           width: max(current.width, to.width), height: max(current.height, to.height)))
       }
       for (sublayer, end) in sublayerFrames(layer, size: to.size) {
@@ -1723,7 +1709,7 @@ final class RibbonProxyPresenter {
         if let content = layer.sublayers?.first(where: { $0.name == "content" }),
           let picture = WindowCaptureStore.shared.picture(id) {
           content.masksToBounds = ribbonProxyNeedsContentMask(picture, from: from.size, to: landing.size)
-          content.backgroundColor = ribbonProxyEdgeFill(picture, covering: CGSize(
+          content.backgroundColor = ribbonProxyEdgeFill(picture, drawn: ribbonProxyDrawnSize(content), covering: CGSize(
             width: max(from.width, landing.width), height: max(from.height, landing.height)))
         }
         let starts = Dictionary(sublayerFrames(layer, size: from.size).map { (ObjectIdentifier($0.0), $0.1) }) { a, _ in a }
@@ -2063,11 +2049,20 @@ let ribbonProxyClickFadeDuration: CFTimeInterval = 0.06
 
 /// The edge colour fills only an opaque picture in a frame larger than it: under a picture
 /// that covers it, the fill is a second full-window pass the compositor blends for nothing.
-func ribbonProxyEdgeFill(_ picture: WindowPicture, covering size: CGSize) -> CGColor? {
-  guard picture.hasOpaqueInterior,
-    picture.size.width + 0.5 < size.width || picture.size.height + 0.5 < size.height
+/// `drawn` is the size of the picture the card shows, when `picture` may be a newer one it does not show yet.
+func ribbonProxyEdgeFill(_ picture: WindowPicture, drawn: CGSize? = nil, covering size: CGSize) -> CGColor? {
+  let drawn = drawn ?? picture.size
+  guard picture.hasOpaqueInterior, drawn.width + 0.5 < size.width || drawn.height + 0.5 < size.height
   else { return nil }
   return picture.edge
+}
+
+/// The size in points of the picture a card's layer shows.
+func ribbonProxyDrawnSize(_ content: CALayer) -> CGSize? {
+  guard let contents = content.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID,
+    content.contentsScale > 0 else { return nil }
+  let image = contents as! CGImage, scale = content.contentsScale
+  return CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
 }
 
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
