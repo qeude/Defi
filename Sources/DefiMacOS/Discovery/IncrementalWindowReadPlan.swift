@@ -81,8 +81,7 @@ extension SnapshotEngine {
     }
     let listResults = collectPreparedAXProcessReads(lists, shouldStart: { pid in
       guard isCurrent(pid), shouldReadProcess(pid), let application = applicationElements[pid] else { return false }
-      let safe = AssumedThreadSafe(application)
-      onMain { $0.eventMonitor?.prepareForWindowDiscovery(processID: pid, application: safe.value) }
+      observeTopology(of: application, processID: pid)
       return true
     }, read: { [self] job in
       guard isCurrent(job.processID), let application = job.application else {

@@ -427,16 +427,16 @@ final class PlatformEventMonitor {
     }
   }
 
+  func needsTopologyObservation(_ processID: pid_t) -> Bool {
+    !topologyObservedProcessIDs.contains(processID)
+      && !notificationObservationIsDeferred(.applicationTopology, processID: processID)
+  }
+
   func prepareForWindowDiscovery(
     processID: pid_t,
     application: AXUIElement
   ) {
-    guard
-      !notificationObservationIsDeferred(
-        .applicationTopology,
-        processID: processID
-      )
-    else { return }
+    guard needsTopologyObservation(processID) else { return }
     guard let observer = observer(for: processID) else { return }
     prepareForWindowDiscovery(
       processID: processID,

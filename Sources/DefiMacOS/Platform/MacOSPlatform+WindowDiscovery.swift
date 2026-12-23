@@ -54,11 +54,7 @@ extension SnapshotEngine {
       shouldStart: { processID in
         guard readIsCurrent(processID), shouldReadProcess(processID) else { return false }
         if let candidate = applicationsByProcess[processID] {
-          onMain { platform in
-            platform.eventMonitor?.prepareForWindowDiscovery(
-              processID: processID, application: candidate.element
-            )
-          }
+          observeTopology(of: candidate.element, processID: processID)
         }
         return true
       },
