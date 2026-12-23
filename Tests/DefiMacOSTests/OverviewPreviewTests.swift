@@ -34,6 +34,8 @@ struct OverviewPreviewTests {
     #expect(abs(item.frame.height - scene.layer.bounds.height) < 0.5)
     #expect(item.frame.origin == .zero)
     #expect(item.cornerRadius == 0)
+    // A scale would stretch the cropped wallpaper: the card grows its bounds instead.
+    #expect(CATransform3DIsIdentity(item.transform))
   }
 
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
