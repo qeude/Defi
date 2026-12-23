@@ -437,6 +437,22 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// Another app coming to the front is the user's choice, read at once; Defi coming to the front
+  /// is a fullscreen slot taking the keyboard after a command, whose motion must not be interrupted.
+  @Test(arguments: [true, false])
+  @NavigationActor
+  func onlyAnotherAppsActivationInterruptsAMotion(defiActivates: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-own-activation") { daemon in
+      daemon.windowManagementStarted = true
+      daemon.desktopSnapshotInFlight = true
+      daemon.platform.snapshotEngine.overlayMoving = { true }
+      daemon.platform.snapshotEngine.withLockedStorage { $0.nativeFocusEventPending = true }
+      daemon.platform.userInputTracker.activeProcessID = defiActivates ? getpid() : 7
+      daemon.tick()
+      #expect(daemon.platform.snapshotsInterruptMotion != defiActivates)
+    }
+  }
+
   /// The selected window's neighbor takes the reveal after a close; when that write fails, the window
   /// the app chose itself must not get focus back from Defi.
   @Test @NavigationActor
