@@ -1276,7 +1276,7 @@ Options go before the command:
 | Option | Description |
 | --- | --- |
 | `--monitor <index>` | Run on a display, by its number from 1, the same as in SketchyBar. |
-| `--window <id>` | Run a layout edit on that window without going to it: focus, scrolling, and the tabs shown stay as they are. Not with `--monitor`. |
+| `--window <id>` | Run a layout edit on that window without going to it. Focus and the tabs shown stay as they are, and the strip scrolls only to keep the selected window in view. Not with `--monitor`. |
 | `--json` | Print JSON on stdout, errors included. |
 | `--wait` | Wait until Defi is idle after the command, as `wait-idle` does. `--json` and `--wait` also work after the command. |
 | `--timeout <seconds>` | The limit for `--wait` and `wait-idle`. |

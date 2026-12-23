@@ -1213,6 +1213,15 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.selectedWindowID() == floating)
       #expect(try workspace().focusedTiledWindowID == focusedTile)
 
+
+      // The column behind the floating selection stays when the edited window leaves it.
+      try desktop.run("on-window \(columns[1].rawValue) join-window left")
+      try desktop.run("focus-window-id \(columns[1].rawValue)")
+      try desktop.run("focus-window-id \(floating.rawValue)")
+      try desktop.run("on-window \(columns[1].rawValue) unjoin-windows")
+      #expect(desktop.columns(of: "a").prefix(2) == [[columns[0]], [columns[1]]])
+      #expect(try workspace().focusedTiledWindowID == columns[0])
+
       #expect(desktop.send("on-window \(columns[0].rawValue) set-column-width 50%", monitorIndex: 1).code == "usage")
       #expect(try workspace().columns.first?.width == .fraction(0.4))
 
