@@ -485,9 +485,7 @@ func idleDesktopRefreshDelay(
   deadlinesAndIntervals: [(deadline: TimeInterval, interval: TimeInterval)]
 ) -> TimeInterval {
   let deadline = deadlinesAndIntervals.map { entry in
-    entry.interval >= 1
-      ? max(entry.deadline, latestInputAt + 1)
-      : entry.deadline
+    observationWatchdogReadyAt(deadline: entry.deadline, interval: entry.interval, latestInputAt: latestInputAt)
   }.min() ?? now + 30
   return max(deadline - now, 0.3)
 }

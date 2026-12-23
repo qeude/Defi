@@ -936,9 +936,10 @@ struct PlatformEventTests {
   func reliableObservationWatchdogsWaitForIdleButFallbacksStayImmediate() {
     #expect(reliableObservationRefreshInterval(reliableObservation: true)
       > reliableObservationRefreshInterval(reliableObservation: false))
-    #expect(!observationWatchdogRefreshIsReady(due: true, interval: 30, userInputIdleDuration: 0.5))
-    #expect(observationWatchdogRefreshIsReady(due: true, interval: 30, userInputIdleDuration: 1))
-    #expect(observationWatchdogRefreshIsReady(due: true, interval: 0.3, userInputIdleDuration: 0))
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 90) == 100)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 110) == 115)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 500) == 220)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 0.3, latestInputAt: 110) == 100)
   }
 
   @Test

@@ -645,32 +645,28 @@ final class Daemon {
       guard now - carriedDragReadAt >= 0.25 else { return }
       carriedDragReadAt = now
     }
-    let userInputIdleDuration =
-      now - platform.userInputTracker.latestEventTimestamp
+    let latestInputAt = platform.userInputTracker.latestEventTimestamp
     let desktopRefreshInterval = reliableObservationRefreshInterval(
       reliableObservation: platform.hasReliableDesktopObservation
     )
     let windowListRefreshInterval = platform.recommendedGlobalWindowListRefreshInterval
     let applicationInventoryInterval =
       platform.recommendedApplicationInventoryRefreshInterval
-    let periodicWindowRefreshDue = observationWatchdogRefreshIsReady(
-      due: now >= nextPeriodicWindowRefreshAt,
-      interval: desktopRefreshInterval,
-      userInputIdleDuration: userInputIdleDuration
+    let periodicWindowRefreshDue = now >= observationWatchdogReadyAt(
+      deadline: nextPeriodicWindowRefreshAt, interval: desktopRefreshInterval, latestInputAt: latestInputAt
     )
     let windowListRequest = windowDiscoveryRefreshRequest(
       now: now, globalDeadline: nextWindowListRefreshAt, interval: windowListRefreshInterval,
       retryDeadline: platform.nextWindowDiscoveryRetryAt,
-      userInputIdleDuration: userInputIdleDuration,
+      latestInputAt: latestInputAt,
       dueProcessIDs: platform.dueWindowDiscoveryRetryProcessIDs(now: now)
     )
     let windowListRefreshDue = windowListRequest.due
     let targetedWindowRetryRefresh = windowListRequest.targeted
     let globalWindowListRefreshDue = windowListRequest.global
-    let applicationInventoryRefreshDue = observationWatchdogRefreshIsReady(
-      due: now >= nextApplicationInventoryRefreshAt,
-      interval: applicationInventoryInterval,
-      userInputIdleDuration: userInputIdleDuration
+    let applicationInventoryRefreshDue = now >= observationWatchdogReadyAt(
+      deadline: nextApplicationInventoryRefreshAt, interval: applicationInventoryInterval,
+      latestInputAt: latestInputAt
     )
     let commandQuietPeriodElapsed =
       now - latestCommandInputTimestamp >= 0.3

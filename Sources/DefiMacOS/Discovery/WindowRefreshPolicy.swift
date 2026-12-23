@@ -48,12 +48,15 @@ func fallbackWindowRefreshProcessIDs(
   return due
 }
 
-public func observationWatchdogRefreshIsReady(
-  due: Bool,
+/// When a watchdog may run. With reliable observation it only repairs a missed notification, so
+/// it waits for a pause the next command is unlikely to end, though never for more than two minutes.
+public func observationWatchdogReadyAt(
+  deadline: TimeInterval,
   interval: TimeInterval,
-  userInputIdleDuration: TimeInterval
-) -> Bool {
-  due && (interval < 1 || userInputIdleDuration >= 1)
+  latestInputAt: TimeInterval
+) -> TimeInterval {
+  guard interval >= 1 else { return deadline }
+  return min(max(deadline, latestInputAt + 5), deadline + 120)
 }
 
 func unmatchedWindowRetryIsPending(
@@ -234,12 +237,11 @@ extension SnapshotEngine {
 
 public func windowDiscoveryRefreshRequest(
   now: TimeInterval, globalDeadline: TimeInterval, interval: TimeInterval,
-  retryDeadline: TimeInterval?, userInputIdleDuration: TimeInterval,
+  retryDeadline: TimeInterval?, latestInputAt: TimeInterval,
   dueProcessIDs: Set<pid_t>
 ) -> (due: Bool, global: Bool, targeted: Bool) {
-  let global = observationWatchdogRefreshIsReady(
-    due: now >= globalDeadline, interval: interval,
-    userInputIdleDuration: userInputIdleDuration
+  let global = now >= observationWatchdogReadyAt(
+    deadline: globalDeadline, interval: interval, latestInputAt: latestInputAt
   )
   let targeted = retryDeadline.map { now + 0.000001 >= $0 } == true && !dueProcessIDs.isEmpty
   return (global || targeted, global, targeted)
