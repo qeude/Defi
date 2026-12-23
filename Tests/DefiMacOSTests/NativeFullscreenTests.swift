@@ -200,6 +200,24 @@ struct NativeFullscreenTests {
     #expect(plainEdge != selectedEdge)
   }
 
+  @NavigationActor @Test
+  func `Moving focus off a fullscreen slot and back draws its card once per look`() throws {
+    let platform = MacOSPlatform(), id = WindowID(rawValue: 9_100_001)
+    let monitor = WindowProxyMonitor(viewport: Rect(x: 0, y: 0, width: 800, height: 600), windowIDs: [id])
+    func picture(width: Double = 400, selected: Bool) throws -> CGImage {
+      platform.desiredSelectedWindowID = selected ? id : nil
+      platform.nativeFullscreenRibbonPlaceholders = [id: NativeFullscreenPlaceholder(windowID: id,
+        monitorID: MonitorID(rawValue: 1), appID: "com.apple.finder", title: "Notes",
+        frame: Rect(x: 0, y: 0, width: width, height: 300))]
+      return try #require(platform.nativeFullscreenProxies(monitor, from: [:]).first?.picture)
+    }
+    let selected = try picture(selected: true), plain = try picture(selected: false)
+    #expect(selected !== plain)
+    #expect(try picture(selected: true) === selected && picture(selected: false) === plain)
+    let wider = try picture(width: 500, selected: false)
+    #expect(wider.width == plain.width / 4 * 5)
+  }
+
   static func pixel(_ image: CGImage, x: Int, y: Int) -> UInt32? {
     guard let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
       let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,

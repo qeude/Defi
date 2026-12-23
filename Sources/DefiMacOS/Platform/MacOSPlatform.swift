@@ -339,25 +339,20 @@ public final class MacOSPlatform {
   var previousNativeFullscreenRibbonFrames: [WindowID: Rect] = [:]
   /// Windows of pinned columns, set before each layout: strip windows slide beneath them.
   public var pinnedWindowIDs: Set<WindowID> = []
-  private var nativeFullscreenPictures: [WindowID: (key: String, image: CGImage)] = [:]
 
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])
     -> [RibbonProxyWindow] {
-    nativeFullscreenPictures = nativeFullscreenPictures.filter { nativeFullscreenRibbonPlaceholders[$0.key] != nil }
+    NativeFullscreenPlaceholderPictures.shared.keep(only: Set(nativeFullscreenRibbonPlaceholders.keys))
     return nativeFullscreenRibbonPlaceholders.compactMap { id, window -> RibbonProxyWindow? in
       guard monitor.windowIDs.contains(id) else { return nil }
       let to = window.frame
       let scale = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.scale ?? 2
-      let selected = id == desiredSelectedWindowID
-      let accent = RibbonProxyPresenter.borderStyle?.activeColor ?? 0
-      let key =
-        "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)"
-      let image = nativeFullscreenPictures[id].flatMap { $0.key == key ? $0.image : nil }
-        ?? nativeFullscreenPlaceholderImage(appID: window.appID, title: window.title,
-          size: CGSize(width: to.width, height: to.height), scale: scale, selected: selected, accentColor: accent)
+      let image = NativeFullscreenPlaceholderPictures.shared.picture(
+        of: .init(appID: window.appID, title: window.title, size: CGSize(width: to.width, height: to.height),
+          scale: scale, accentColor: RibbonProxyPresenter.borderStyle?.activeColor ?? 0),
+        for: id, selected: id == desiredSelectedWindowID)
       guard let image else { return nil }
-      nativeFullscreenPictures[id] = (key, image)
       return RibbonProxyWindow(id: id, appID: window.appID, processID: 0,
         from: previous[id] ?? to, to: to, picture: image)
     }

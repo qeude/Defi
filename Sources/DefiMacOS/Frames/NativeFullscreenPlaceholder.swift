@@ -389,6 +389,7 @@ private final class NativeFullscreenPlaceholderPanel {
   ) {
     self.placeholder = placeholder
     placeholderView = NativeFullscreenPlaceholderView(
+      windowID: placeholder.windowID,
       appID: placeholder.appID,
       title: placeholder.title
     )
@@ -536,13 +537,15 @@ private final class KeyPanel: NSPanel {
 
 @MainActor
 private final class NativeFullscreenPlaceholderView: NSView {
+  private let windowID: WindowID
   private var appID: String
   private var title: String
   private var selected = false
   private var accentColor: UInt32 = 0
   var onClick: ((Int) -> Void)?
 
-  init(appID: String, title: String) {
+  init(windowID: WindowID, appID: String, title: String) {
+    self.windowID = windowID
     self.appID = appID
     self.title = title
     super.init(frame: .zero)
@@ -568,8 +571,9 @@ private final class NativeFullscreenPlaceholderView: NSView {
 
   // The same picture the overlay carries during motions, so the handoff is invisible.
   override func updateLayer() {
-    layer?.contents = nativeFullscreenPlaceholderImage(appID: appID, title: title, size: bounds.size,
-      scale: window?.backingScaleFactor ?? 2, selected: selected, accentColor: accentColor)
+    layer?.contents = NativeFullscreenPlaceholderPictures.shared.picture(
+      of: .init(appID: appID, title: title, size: bounds.size, scale: window?.backingScaleFactor ?? 2,
+        accentColor: accentColor), for: windowID, selected: selected)
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -627,6 +631,33 @@ private func placeholderAppIdentity(_ appID: String) -> PlaceholderAppIdentity {
 
 private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
   placeholderAppIdentity(appID).name
+}
+
+/// The cards' pictures, shared by the strip's panels and the overlay that carries them in motions. Each is a bitmap
+/// of the whole slot and takes tens of milliseconds to draw, so a card keeps both its looks, selected and not.
+final class NativeFullscreenPlaceholderPictures: Sendable {
+  struct Card: Equatable, Sendable {
+    let appID: String, title: String, size: CGSize, scale: CGFloat, accentColor: UInt32
+  }
+
+  static let shared = NativeFullscreenPlaceholderPictures()
+  private let cards = Mutex<[WindowID: (card: Card, looks: [Bool: CGImage])]>([:])
+
+  func picture(of card: Card, for windowID: WindowID, selected: Bool) -> CGImage? {
+    let known = cards.withLock { $0[windowID].flatMap { $0.card == card ? $0.looks[selected] : nil } }
+    if let known { return known }
+    guard let drawn = nativeFullscreenPlaceholderImage(appID: card.appID, title: card.title, size: card.size,
+      scale: card.scale, selected: selected, accentColor: card.accentColor) else { return nil }
+    cards.withLock {
+      if $0[windowID]?.card != card { $0[windowID] = (card, [:]) }
+      $0[windowID]?.looks[selected] = drawn
+    }
+    return drawn
+  }
+
+  func keep(only windowIDs: Set<WindowID>) {
+    cards.withLock { $0 = $0.filter { windowIDs.contains($0.key) } }
+  }
 }
 
 /// The placeholder card: drawn by Defi, so the overlay never needs to capture it.
