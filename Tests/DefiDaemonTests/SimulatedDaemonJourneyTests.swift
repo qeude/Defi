@@ -1288,6 +1288,16 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("focus-monitor right")
       #expect(desktop.cursorWarps.isEmpty)
 
+      // Replayed after a wait for window frames, a `defi` command is still not a key press.
+      desktop.daemon.commandFrameReadTask = Task {}
+      try desktop.run("focus-monitor left")
+      desktop.daemon.commandFrameReadTask = nil
+      let replays = desktop.daemon.commandsAfterFrameRead
+      desktop.daemon.commandsAfterFrameRead.removeAll()
+      for replay in replays { replay() }
+      #expect(desktop.daemon.activeMonitorID == displays[0].id && desktop.cursorWarps.isEmpty)
+      try desktop.run("focus-monitor right")
+
       // The app answers after the next key press: its window no longer has the focus.
       desktop.defersFocus = true
       #expect(press("focus-monitor left").isEmpty)

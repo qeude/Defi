@@ -510,8 +510,9 @@ extension Daemon {
       }
       let routingMonitorFrames = self.routingMonitorFrames
       let commandViewports = viewportsByMonitor
+      // Only `defi` commands carry receivedAt; a replayed one also has an input timestamp.
       let cursorWarpInputTimestamp = keyboardCursorWarpTimestamp(
-        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: inputTimestamp
+        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: receivedAt == nil ? inputTimestamp : nil
       )
       if case .focusMonitor(let direction) = command {
         guard let sourceMonitorID = commandMonitorID,
