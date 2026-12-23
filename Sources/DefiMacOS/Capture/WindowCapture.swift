@@ -481,8 +481,11 @@ final package class WindowCaptureStore: @unchecked Sendable {
   private var limit: Int
   private var fullLimit: Int
   private let baseLimit: Int
+  private let isMoving: @Sendable () -> Bool
 
-  package init(byteLimit: Int = WindowCaptureStore.byteLimit) {
+  package init(byteLimit: Int = WindowCaptureStore.byteLimit,
+    isMoving: @escaping @Sendable () -> Bool = { RibbonProxyStore.shared.isMoving }) {
+    self.isMoving = isMoving
     baseLimit = byteLimit
     fullLimit = byteLimit
     limit = byteLimit
@@ -620,7 +623,7 @@ final package class WindowCaptureStore: @unchecked Sendable {
   private func enforceBudget() {
     // A reduction reads and compresses a full picture, on the GPU too: never while the
     // compositor draws a motion. The cap catches up once the screen is still.
-    if RibbonProxyStore.shared.isMoving {
+    if isMoving() {
       let scheduled = locked { () -> Bool in defer { budgetDeferred = true }; return budgetDeferred }
       guard !scheduled else { return }
       pixelQueue.asyncAfter(deadline: .now() + 0.25) { [self] in
@@ -645,7 +648,7 @@ final package class WindowCaptureStore: @unchecked Sendable {
       var replaced = false
       for (index, (id, picture)) in work.enumerated() {
         // A motion started mid-batch: the rest waits until the screen is still again.
-        if RibbonProxyStore.shared.isMoving {
+        if isMoving() {
           locked { for (id, _) in work[index...] { reducing.remove(id) } }
           replaced = true
           break

@@ -89,6 +89,8 @@ final class AXFrameCoordinator: @unchecked Sendable {
   /// The last position sent without a confirmation since; a slow app can still apply it.
   var unconfirmedPositions: [WindowID: CGPoint] = [:]
   var borderGeometryWrittenAt: [WindowID: TimeInterval] = [:]
+  /// Where a confirmed write moved each window from, which a late sample can still report.
+  var positionsBeforeWrite: [WindowID: CGPoint] = [:]
   var borderGeometries: [WindowID: (frame: Rect, sampledAt: TimeInterval)] = [:]
   var completedSizes: [WindowID: CGSize] = [:]
   var recentInternalFrameWrites: [WindowID: [RecentInternalFrameWrite]] = [:]
@@ -244,6 +246,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       unconfirmedPositions.removeAll(keepingCapacity: true)
       borderGeometries.removeAll(keepingCapacity: true)
       borderGeometryWrittenAt.removeAll(keepingCapacity: true)
+      positionsBeforeWrite.removeAll(keepingCapacity: true)
       completedSizes.removeAll(keepingCapacity: true)
       writeReadbacksByGeneration.removeAll(keepingCapacity: true)
       successfulFinalWritesByGeneration.removeAll(keepingCapacity: true)
@@ -400,6 +403,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       borderReadFreshness = borderReadFreshness.filter { windowIDs.contains($0.key) }
       borderGeometries = borderGeometries.filter { windowIDs.contains($0.key) }
       borderGeometryWrittenAt = borderGeometryWrittenAt.filter { windowIDs.contains($0.key) }
+      positionsBeforeWrite = positionsBeforeWrite.filter { windowIDs.contains($0.key) }
       completedPositions = completedPositions.filter { windowIDs.contains($0.key) }
       unconfirmedPositions = unconfirmedPositions.filter { windowIDs.contains($0.key) }
       completedSizes = completedSizes.filter { windowIDs.contains($0.key) }

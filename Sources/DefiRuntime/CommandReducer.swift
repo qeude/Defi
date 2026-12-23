@@ -536,7 +536,7 @@ public func reduce(
 }
 
 /// A refused width change leaves the strip where it is, so the command reads as a no-op.
-private func scrollToResizedColumn(
+func scrollToResizedColumn(
   from before: Column, in workspace: inout Workspace, viewport: Rect?,
   windows: [WindowID: Window], settings: LayoutSettings
 ) {

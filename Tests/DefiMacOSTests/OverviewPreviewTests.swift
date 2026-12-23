@@ -251,7 +251,7 @@ struct OverviewPreviewTests {
         size: CGSize(width: 1_024, height: 1_024), capturedAt: 1, pixelScale: 2)
     }
     let full = try picture()
-    let store = WindowCaptureStore(byteLimit: full.byteCost + full.byteCost / 2)
+    let store = WindowCaptureStore(byteLimit: full.byteCost + full.byteCost / 2, isMoving: { false })
     let old = WindowID(rawValue: 1), recent = WindowID(rawValue: 2)
     store.markShown([old], at: 1)
     store.setPicture(full, for: refresh(old, width: 1_024, height: 1_024))
@@ -322,7 +322,7 @@ struct OverviewPreviewTests {
     let picture = try windowServerPicture(width: 1_300, height: 700)
     let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 650, height: 350),
       visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
-    let store = WindowCaptureStore(byteLimit: picture.byteCost)
+    let store = WindowCaptureStore(byteLimit: picture.byteCost, isMoving: { false })
     store.fit([screen])
     for id in 1...3 { store.setPicture(picture, for: refresh(WindowID(rawValue: UInt64(id)))) }
     // Fitted to the screen, the cap keeps all three sharp.
@@ -339,10 +339,10 @@ struct OverviewPreviewTests {
     let window = refresh(WindowID(rawValue: 1))
     let screen = RibbonProxyScreen(displayID: 1, frame: Rect(x: 0, y: 0, width: 650, height: 350),
       visibleFrame: Rect(x: 0, y: 0, width: 650, height: 350), scale: 2)
-    let kept = WindowCaptureStore(byteLimit: picture.byteCost * 2)
+    let kept = WindowCaptureStore(byteLimit: picture.byteCost * 2, isMoving: { false })
     kept.setPicture(picture, for: window)
     kept.applyMemoryPressure(.warning, screens: [screen])
-    let quartered = WindowCaptureStore(byteLimit: picture.byteCost * 2)
+    let quartered = WindowCaptureStore(byteLimit: picture.byteCost * 2, isMoving: { false })
     quartered.setPicture(picture, for: window)
     quartered.applyMemoryPressure(.warning, screens: [])
     quartered.waitForPixelWork(); kept.waitForPixelWork()
@@ -352,7 +352,7 @@ struct OverviewPreviewTests {
   @Test
   func `Store restores only the reduced pictures the cap keeps full`() async throws {
     let picture = try windowServerPicture(width: 1_300, height: 700)
-    let store = WindowCaptureStore(byteLimit: picture.byteCost + picture.byteCost / 2)
+    let store = WindowCaptureStore(byteLimit: picture.byteCost + picture.byteCost / 2, isMoving: { false })
     let first = WindowID(rawValue: 1), second = WindowID(rawValue: 2)
     store.markShown([first], at: 1)
     store.setPicture(picture, for: refresh(first))

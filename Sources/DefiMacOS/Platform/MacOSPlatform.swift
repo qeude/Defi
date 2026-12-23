@@ -179,9 +179,10 @@ public final class MacOSPlatform {
   /// The tiled window just released by the pointer; it starts from where it was dropped.
   public var windowProxyDroppedWindowID: WindowID?
 
-  /// Hands a tiled window dragged by the pointer to the overlay: its proxy follows the
-  /// pointer over every window drawn where it is now.
-  public func carryWindowProxy(_ windowID: WindowID, stretches: Bool) {
+  /// Hands a window dragged by the pointer to the overlay: its proxy follows the
+  /// pointer over every window drawn where it is now. `grab` is the window's centre from the
+  /// pointer, for a drag that moves no native window; nil reads the one macOS moves.
+  public func carryWindowProxy(_ windowID: WindowID, stretches: Bool, grab: (x: Double, y: Double)? = nil) {
     leftPressMovesWindowFlag.store(true, ordering: .relaxed)
     if RibbonProxyPresenter.isCarrying {
       if hostWindowProxyPreview() { presentPendingWindowProxyPreview() }
@@ -202,7 +203,7 @@ public final class MacOSPlatform {
     presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth,
       haptics: windowProxyHaptics && leftDragFromTrackpad.load(ordering: .relaxed),
       windows: windowProxyCarryWindows(monitor), viewport: monitor.viewport,
-      slot: previousLogicalRibbonFrames[windowID], generation: frameSubmissionGeneration)
+      slot: previousLogicalRibbonFrames[windowID], grab: grab, generation: frameSubmissionGeneration)
     // A drag event arrives every frame: a refused carry waits instead of re-reading the
     // WindowServer list each time.
     guard presenter.isCarrying else {
@@ -217,6 +218,10 @@ public final class MacOSPlatform {
     hostWindowProxyPreview()
     presentPendingWindowProxyPreview()
   }
+
+  /// What a click does to the overlay, for a press or an ending the mouse monitor never sees.
+  public func fadeWindowProxies() { RibbonProxyPresenter.cancelAllFading() }
+  public func releaseCarriedWindow() { RibbonProxyPresenter.endDrag() }
 
   /// Puts the windows of the display showing `viewport` on the overlay, following scroll
   /// gesture `id`: `moving` shift by `scale` points per travel point along the axis,
@@ -360,6 +365,7 @@ public final class MacOSPlatform {
   public internal(set) var heldBackWindowIDs: Set<WindowID> = []
   /// When the latest window opening began holding the screen: only its check releases the hold.
   var latestOpening: TimeInterval = 0
+  var widthAskedAt: TimeInterval = 0
   nonisolated let snapshotEngine: SnapshotEngine
 
 

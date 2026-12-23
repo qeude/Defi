@@ -16,6 +16,21 @@ private func installed(_ name: String, type: UInt32 = ansi) throws -> KeyboardLa
   try #require(keyboardLayout(inputSourceID: "com.apple.keylayout." + name, keyboardType: type))
 }
 
+@MainActor
+private func installedAsciiLayouts() -> [(name: String, layout: KeyboardLayout)] {
+  let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
+  return sources.flatMap { source -> [(name: String, layout: KeyboardLayout)] in
+    guard let ascii = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable),
+      CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(ascii).takeUnretainedValue()),
+      let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)
+    else { return [] }
+    let name = Unmanaged<CFString>.fromOpaque(id).takeUnretainedValue() as String
+    return [ansi, jis].compactMap { type in
+      keyboardLayout(inputSourceID: name, keyboardType: type).map { ("\(name) \(type)", $0) }
+    }
+  }
+}
+
 private func chord(_ key: Key) -> String {
   let flags = CGEventFlags(rawValue: key.modifierBits)
   let names = [("ctrl", CGEventFlags.maskControl), ("alt", .maskAlternate), ("shift", .maskShift), ("cmd", .maskCommand)]
@@ -69,6 +84,9 @@ private let defaultRows: [Row] = [
   ("mod-shift-slash", "ctrl-alt-shift-44", "ctrl-alt-shift-47", "ctrl-alt-shift-33", "ctrl-alt-shift-44"),
   ("mod-semicolon", "ctrl-alt-41", "ctrl-alt-43", "ctrl-alt-6", "ctrl-alt-41"),
   ("mod-quote", "ctrl-alt-39", "ctrl-alt-39", "ctrl-alt-12", "ctrl-alt-shift-26"),
+  // French prints `` ` `` on key 42; the default stays on the key macOS uses. JIS keyboards lack it.
+  ("mod-grave", "ctrl-alt-50", "ctrl-alt-50", "ctrl-alt-50", "ctrl-alt-24"),
+  ("mod-shift-grave", "ctrl-alt-shift-50", "ctrl-alt-shift-50", "ctrl-alt-shift-50", "ctrl-alt-shift-24"),
   // Digits, arrows and navigation keys never follow the layout.
   ("mod-1", "ctrl-alt-18", "ctrl-alt-18", "ctrl-alt-18", "ctrl-alt-18"),
   ("mod-cmd-9", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25"),
@@ -176,27 +194,31 @@ struct KeyboardLayoutResolverTests {
     #expect(try installed("ABC", type: jis).characters[[]]?[93] == "¥")
   }
 
+  /// Only reading the layouts needs the main thread, which every other AppKit test waits for.
   @Test
-  func everyDefaultResolvesOnEveryInstalledAsciiLayout() throws {
+  nonisolated func everyDefaultResolvesOnEveryInstalledAsciiLayout() async throws {
     let configs = [
       Config(),
       Config(mod: "alt+cmd+ctrl"),
     ]
-    let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
-    for source in sources {
-      guard let ascii = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable),
-        CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(ascii).takeUnretainedValue()),
-        let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)
-      else { continue }
-      let name = Unmanaged<CFString>.fromOpaque(id).takeUnretainedValue() as String
-      for type in [ansi, jis] {
-        guard let layout = keyboardLayout(inputSourceID: name, keyboardType: type) else { continue }
-        for config in configs {
-          let result = try resolution(config, layout)
-          #expect(result.inactive.count == 0, "\(name) \(type) \(config.mod): \(result.inactive)")
-          #expect(result.keys.count == config.keys.count, "\(name) \(type) \(config.mod)")
+    let withoutSwitcher = configs.map { Config(mod: $0.mod, disabledKeys: ["mod-grave", "mod-shift-grave"]) }
+    let layouts = await Dictionary(grouping: installedAsciiLayouts(), by: \.layout.characters)
+    #expect(layouts.count > 1)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for (characters, sources) in layouts {
+        let names = sources.map(\.name)
+        group.addTask {
+          for (config, reduced) in zip(configs, withoutSwitcher) {
+            let layout = KeyboardLayout(characters: characters)
+            let result = try resolution(config, layout)
+            #expect(result.inactive.count == 0, "\(names) \(config.mod): \(result.inactive)")
+            #expect(result.keys.count == config.keys.count, "\(names) \(config.mod)")
+            let before = try chords(reduced, layout), after = try chords(config, layout)
+            #expect(before.allSatisfy { after[$0.key] == $0.value }, "\(names) \(config.mod): the app switcher moved a default")
+          }
         }
       }
+      try await group.waitForAll()
     }
     #expect(configs[1].keys.keys.contains("mod-shift-v"))
   }
@@ -399,8 +421,8 @@ struct KeyboardLayoutLabelTests {
     for code in layoutScannedKeyCodes + [49] {
       guard let accelerator = recordedAccelerator(keyCode: code, modifiers: modifiers, layout: layout) else {
         // Only a key with no table name may stay unrecorded, e.g. French 93 printing a character that
-        // an earlier key already prints.
-        #expect(!acceleratorKeyCodes.values.contains(code), "\(name) \(code)")
+        // an earlier key already prints, or a key this keyboard lacks.
+        #expect(!acceleratorKeyCodes.values.contains(code) || layout.baseCharacter(code: code, command: false) == nil, "\(name) \(code)")
         continue
       }
       let resolved = try resolveHotKeys([accelerator: ""], aliases: [:], layout: layout)

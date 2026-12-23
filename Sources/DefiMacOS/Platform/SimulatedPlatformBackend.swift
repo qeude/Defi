@@ -26,6 +26,10 @@ package protocol SimulatedPlatformBackend: AnyObject {
 
   func pressCloseButton(_ windowID: WindowID) -> Bool
 
+  func askWidth(
+    _ width: Double, for windowID: WindowID,
+    completion: @escaping @NavigationActor @Sendable (Rect?) -> Void)
+
   func windowServerFrame(_ windowID: WindowID) -> Rect?
 
   func presentWindowProxyPreview(

@@ -559,6 +559,16 @@ extension Daemon {
       ) {
         preserveFocusIntentAfterNoOp(at: commandInputTimestamp)
         let refusal = resizeRefusal(command, on: commandMonitorID, state: commandState, viewports: commandViewports)
+        if refusal != nil,
+          let retry = widthRetry(
+            after: command, on: commandMonitorID, from: state, to: state, viewports: commandViewports),
+          retriesRefusedWidth(retry, for: command, at: commandStartedAt, answer: { accepted in
+            deferredResponse?.perform { .success(accepted ? "ok" : refusal?.rawValue ?? "ok") }
+          })
+        {
+          deferredResponse?.deferResponse()
+          return .success("queued for the app's answer")
+        }
         if refusal != nil, let windowID = commandMonitorID.flatMap({ state.selectedWindowID(on: $0) }) {
           platform.showResizeRefusal(on: windowID)
         }
@@ -632,7 +642,15 @@ extension Daemon {
         focus.queueWorkspace(nil)
       }
       let previousWindowMonitorIDs = movesAcrossMonitors ? preCommandWindowMonitorIDs.mapValues(\.monitorID) : [:]
+      cancelWidthRetry()
+      let retry = validationState.flatMap {
+        widthRetry(after: command, on: commandMonitorID, from: state, to: $0, viewports: commandViewports)
+      }
       if let validationState { state = validationState }
+      if let retry {
+        lastWidthCommand = (command, commandStartedAt)
+        scheduleWidthRetry(retry)
+      }
       let toggledToTiledWindowIDs = preCommandFloatingWindowIDs.subtracting(
         Set(state.windows.filter(\.value.floating).keys))
       for windowID in toggledToTiledWindowIDs {

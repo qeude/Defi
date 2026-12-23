@@ -78,6 +78,7 @@ You already know Defi. Most commands have the same name, and most default keys m
 | `toggle-column-tabbed-display` | `toggle-column-tabbed-display` | {mod-w} |
 | `toggle-window-floating` | `toggle-floating` | {mod-v} |
 | `toggle-overview` | `toggle-overview` | {mod-o} |
+| `next-window filter="app-id"` | `recent-windows next app` | {mod-grave} |
 
 Defi adds a [scratchpad](/docs/floating/#scratchpad) and [pinned columns](/docs/columns/#pinned-columns). Its config is TOML, not KDL.
 

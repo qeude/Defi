@@ -160,7 +160,7 @@ extension Daemon {
   /// path decides.
   func focusActivatedWindow(_ windowID: WindowID, activatedAt timestamp: TimeInterval) {
     let skipped = activationSkipReason(state.windows[windowID]?.processID, activatedAt: timestamp)
-      ?? (CGEventSource.buttonState(.combinedSessionState, button: .left) ? "button-down" : nil)
+      ?? (platform.isLeftMouseButtonDown ? "button-down" : nil)
     if let skipped {
       return platform.recordPerformanceTrace("activation-skipped window=\(windowID.rawValue) reason=\(skipped)")
     }

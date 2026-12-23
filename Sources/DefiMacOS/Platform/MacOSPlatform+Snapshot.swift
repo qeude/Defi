@@ -809,10 +809,7 @@ extension SnapshotEngine {
       }
       $0.lastHiddenWindowIDs = $0.lastHiddenWindowIDs.filter { nextElements[$0] != nil }
     }
-    let leftMouseButtonDown = CGEventSource.buttonState(
-      .combinedSessionState,
-      button: .left
-    )
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     let mouseResizeGestureObserved = self.mouseResizeGesturePending
     let mouseFocusReleaseObserved = self.mouseFocusReleasePending
     let userInput = userInputTracker.snapshot
