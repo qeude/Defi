@@ -213,6 +213,13 @@ struct ScrollPanLandingTests {
     // Swiping past an unreachable end stays hidden.
     #expect(fullscreenSwipeHUDState(travel: -250, scale: 1, stepSize: scrollPanWorkspaceTravel,
       negative: left, positive: nil) == nil)
+    // The pill comes in and retracts with the fingers: next to nothing at the threshold, then no step a frame could show.
+    let opacities = stride(from: 0.04, through: 0.5, by: 0.01).compactMap { step in
+      fullscreenSwipeHUDState(travel: step * scrollPanWorkspaceTravel + 1e-9, scale: 1, stepSize: scrollPanWorkspaceTravel,
+        negative: left, positive: nil).map { fullscreenSwipePillOpacity(progress: $0.progress) }
+    }
+    #expect(opacities.count == 47 && opacities[0] < 0.01 && opacities[46] > 0.85)
+    #expect(zip(opacities, opacities.dropFirst()).allSatisfy { $1 > $0 && $1 - $0 < 0.06 })
     // Midway toward left: visible, unarmed, proportional progress, no overpull.
     let halfway = fullscreenSwipeHUDState(travel: 93.75, scale: 1, stepSize: scrollPanWorkspaceTravel,
       negative: left, positive: nil)
