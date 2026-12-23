@@ -821,9 +821,11 @@ final class RibbonProxyPresenter {
         // Niri wait-for-commit: briefly hold the pre-resize frame (up to 130 ms) while the app
         // paints its new size, then launch geometry spring and 1:1 crossfade on the exact same frame.
         let waitStart = CACurrentMediaTime()
-        let painted = await ribbonProxyCaptureRedrawn(
-          deferredResizing.map { ($0, CGSize(width: $0.from.width, height: $0.from.height)) },
-          until: waitStart + 0.13, every: 10) { RibbonProxyStore.shared.currentMotion(display) == token }
+        let painted = await ribbonProxyWait(atMost: 0.15) {
+          await ribbonProxyCaptureRedrawn(
+            deferredResizing.map { ($0, CGSize(width: $0.from.width, height: $0.from.height)) },
+            until: waitStart + 0.13, every: 10) { RibbonProxyStore.shared.currentMotion(display) == token }
+        } ?? []
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         let waitedMS = Int((CACurrentMediaTime() - waitStart) * 1_000)
         let pendingRecapture = deferredResizing.filter { !painted.contains($0.id) }
@@ -835,13 +837,17 @@ final class RibbonProxyPresenter {
       var stop = stop
       if !opening.isEmpty {
         let waitStart = CACurrentMediaTime()
-        let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 16) {
-          RibbonProxyStore.shared.currentMotion(display) == token
+        let undrawn = await ribbonProxyWait(atMost: ribbonWindowOpenWait + 0.03) {
+          let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 16) {
+            RibbonProxyStore.shared.currentMotion(display) == token
+          }
+          let undrawn = opening.map(\.window).filter { !drawn.contains($0.id) }
+          undrawn.forEach(ribbonProxyCapture)
+          return undrawn
         }
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         let waited = CACurrentMediaTime() - waitStart
-        let late = opening.map(\.window).filter { !drawn.contains($0.id) }
-        late.forEach(ribbonProxyCapture)
+        let late = undrawn ?? opening.map(\.window)
         ribbonProxyLogger.notice("open-reveal ids=\(opening.map(\.window.id.rawValue), privacy: .public) waitedMs=\(Int(waited * 1_000)) late=\(late.count)")
         NavigationActor.enqueue { presenter.revealOpenings(token) }
         if !late.isEmpty {
@@ -2129,6 +2135,20 @@ func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, sc
     if w >= 8, h >= 8, !stripHasContent(CGRect(x: inset, y: y, width: w, height: h)) { return false }
   }
   return true
+}
+
+/// What `work` returns, or nil after `seconds`, when it goes on alone: a WindowServer read can block
+/// for half a second, past any deadline checked between two reads.
+func ribbonProxyWait<T: Sendable>(atMost seconds: CFTimeInterval, _ work: @escaping @Sendable () async -> T) async -> T? {
+  let (results, result) = AsyncStream.makeStream(of: T?.self, bufferingPolicy: .bufferingOldest(1))
+  Task.detached(priority: .userInitiated) { result.yield(await work()) }
+  let limit = Task.detached(priority: .userInitiated) {
+    try? await Task.sleep(for: .seconds(seconds))
+    result.yield(nil)
+  }
+  defer { limit.cancel() }
+  for await first in results { return first }
+  return nil
 }
 
 /// Captures each window as soon as its app has drawn it at another size than `old`, and stores

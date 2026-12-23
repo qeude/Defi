@@ -703,6 +703,15 @@ struct RibbonProxyTests {
     #expect(ring.cornerRadius == 20)
   }
 
+  @Test(.timeLimit(.minutes(1))) func aBlockedCaptureDoesNotHoldTheMotionPastItsWait() async {
+    // Freed only once the wait has returned, as WindowServer frees a capture long after the deadline.
+    let (freed, free) = AsyncStream.makeStream(of: Void.self)
+    let blocked = await ribbonProxyWait(atMost: 0.001) { for await _ in freed {}; return true }
+    free.finish()
+    #expect(blocked == nil)
+    #expect(await ribbonProxyWait(atMost: 60) { true } == true)
+  }
+
   @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
     func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0) -> CGImage {
       var pixels = [UInt8](repeating: 20, count: width * height * 4)
