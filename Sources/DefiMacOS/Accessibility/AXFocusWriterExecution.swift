@@ -34,6 +34,7 @@ extension AXFocusWriter {
       var activationDurationMS = 0.0
       var focusReadDurationMS = 0.0
       var frontmostWaitMS = 0.0
+      var floatingRaiseMS = 0.0
       func readTargetIsFocused() -> Bool {
         let readStartedAt = operations.now()
         defer { focusReadDurationMS += (operations.now() - readStartedAt) * 1_000 }
@@ -160,10 +161,14 @@ extension AXFocusWriter {
               return result
             }
           )
-          raiseDurationMS +=
-            (operations.now() - raiseStartedAt) * 1_000
+          let elapsedMS = (operations.now() - raiseStartedAt) * 1_000
+          raiseDurationMS += elapsedMS
           retried = retried || outcome.retried
-          if CFEqual(element, request.element) { windowSelectionSucceeded = outcome.succeeded }
+          if CFEqual(element, request.element) {
+            windowSelectionSucceeded = outcome.succeeded
+          } else {
+            floatingRaiseMS += elapsedMS
+          }
           if outcome.cancelled {
             cancelled = true
             break
@@ -195,8 +200,9 @@ extension AXFocusWriter {
       )
       complete(queued, result: result, generationCurrent: generationCurrent, timing: NativeFocusTiming(
         submittedAt: queued.submittedAt, startedAt: startedAt,
-        selectionMS: focusReadDurationMS + mainDurationMS + raiseDurationMS,
-        activationMS: activationDurationMS, frontmostWaitMS: frontmostWaitMS))
+        selectionMS: focusReadDurationMS + mainDurationMS + raiseDurationMS - floatingRaiseMS,
+        activationMS: activationDurationMS, frontmostWaitMS: frontmostWaitMS,
+        floatingRaiseMS: floatingRaiseMS))
     }
   }
 

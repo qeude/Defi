@@ -47,6 +47,7 @@ struct FocusMutationTests {
     let writer = AXFocusWriter(operations: AXFocusOperations(
       targetIsFocused: { _, _ in spend(0.25); return clock.withLock { $0 } > 15 },
       setMain: { _ in spend(0.5); return .success },
+      raise: { _ in spend(8); return .success },
       applicationIsActive: { _ in false },
       awaitFrontmostProcess: { _, _, _ in spend(2) },
       prepareActivation: { { _ in spend(1); return .success } },
@@ -55,12 +56,13 @@ struct FocusMutationTests {
     ))
     let timing = Mutex<NativeFocusTiming?>(nil)
     writer.queue.suspend()
-    writer.submit(request(-71)) { completion in timing.withLock { $0 = completion.timing } }
+    writer.submit(request(-71, foreground: true)) { completion in timing.withLock { $0 = completion.timing } }
     spend(4)
     writer.queue.resume()
     writer.queue.sync {}
     #expect(timing.withLock { $0 } == NativeFocusTiming(
-      submittedAt: 10, startedAt: 14, selectionMS: 1_000, activationMS: 1_000, frontmostWaitMS: 2_000))
+      submittedAt: 10, startedAt: 14, selectionMS: 1_000, activationMS: 1_000, frontmostWaitMS: 2_000,
+      floatingRaiseMS: 8_000))
   }
 
   private func untimed(_ completion: NativeFocusCompletion) -> NativeFocusCompletion {

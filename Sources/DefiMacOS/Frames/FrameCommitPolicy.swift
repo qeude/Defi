@@ -116,10 +116,11 @@ public struct CommandFocusBreakdown: Equatable, Sendable {
   public let selectionMS: Double
   public let activationMS: Double
   public let frontmostWaitMS: Double
+  public let floatingRaiseMS: Double
 
   public init(
     frameAcceptedMS: Double?, submitMS: Double, startMS: Double,
-    selectionMS: Double, activationMS: Double, frontmostWaitMS: Double
+    selectionMS: Double, activationMS: Double, frontmostWaitMS: Double, floatingRaiseMS: Double
   ) {
     self.frameAcceptedMS = frameAcceptedMS
     self.submitMS = submitMS
@@ -127,6 +128,7 @@ public struct CommandFocusBreakdown: Equatable, Sendable {
     self.selectionMS = selectionMS
     self.activationMS = activationMS
     self.frontmostWaitMS = frontmostWaitMS
+    self.floatingRaiseMS = floatingRaiseMS
   }
 }
 
@@ -349,7 +351,8 @@ struct CommandLatencyAccumulator {
         // An older write belongs to an earlier command.
         frameAcceptedMS: $0.frameAcceptedAt.flatMap { $0 >= context.inputTimestamp ? latencyMS(from: context, to: $0) : nil },
         submitMS: latencyMS(from: context, to: $0.submittedAt), startMS: latencyMS(from: context, to: $0.startedAt),
-        selectionMS: $0.selectionMS, activationMS: $0.activationMS, frontmostWaitMS: $0.frontmostWaitMS)
+        selectionMS: $0.selectionMS, activationMS: $0.activationMS, frontmostWaitMS: $0.frontmostWaitMS,
+        floatingRaiseMS: $0.floatingRaiseMS)
     }
     recordDurationSample(latency, in: &focusSamplesMS)
     if record.expectedWindowIDs.isEmpty,

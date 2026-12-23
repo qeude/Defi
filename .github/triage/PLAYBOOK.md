@@ -187,7 +187,8 @@ The records have these kinds:
   acceptance is a move the application did not answer in time, or no move at all.
   A gap before the start is an earlier focus still running;
   `focusSelectionMS`, `focusActivationMS` and `focusFrontmostWaitMS` are time
-  spent waiting on the application and macOS.
+  spent waiting on the application and macOS. `focusFloatingRaiseMS` is time
+  spent raising floating windows back above it, often of other applications.
 - `anomaly`: a high-signal frame event such as a parking or focus repair, a slow
   application, or a stale completion. The text is in `event`.
 - `marker`: the status and trace payload. Defi also writes markers by itself

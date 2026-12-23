@@ -25,12 +25,12 @@ struct FrameCommitTransitionTests {
     let convergence = latency.recordObservation(context, windowID: second, from: from, actual: target, target: target, at: 10.020)
     #expect(convergence.firstObservationMS == nil && abs((convergence.convergenceMS ?? 0) - 20) < 0.001)
     #expect(latency.takeDiagnosticSamples().isEmpty)
-    let timing = NativeFocusTiming(submittedAt: 10.25, startedAt: 10.5, selectionMS: 3, activationMS: 4, frontmostWaitMS: 5, frameAcceptedAt: 10.125)
+    let timing = NativeFocusTiming(submittedAt: 10.25, startedAt: 10.5, selectionMS: 3, activationMS: 4, frontmostWaitMS: 5, floatingRaiseMS: 6, frameAcceptedAt: 10.125)
     #expect(abs((latency.recordFocus(context, timing: timing, at: 10.025) ?? 0) - 25) < 0.001)
     let sample = latency.takeDiagnosticSamples().first
     #expect(sample?.generation == 1 && sample?.outcome == .completed && sample?.expectedWindowCount == 2)
     #expect(sample?.focusBreakdown == CommandFocusBreakdown(
-      frameAcceptedMS: 125, submitMS: 250, startMS: 500, selectionMS: 3, activationMS: 4, frontmostWaitMS: 5))
+      frameAcceptedMS: 125, submitMS: 250, startMS: 500, selectionMS: 3, activationMS: 4, frontmostWaitMS: 5, floatingRaiseMS: 6))
     #expect(abs((sample?.planMS ?? 0) - 2) < 0.001 && abs((sample?.convergenceMS ?? 0) - 20) < 0.001 && abs((sample?.focusMS ?? 0) - 25) < 0.001)
     let performance = latency.performance
     #expect(performance.started == 1 && performance.superseded == 0)
