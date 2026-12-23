@@ -4,6 +4,7 @@ import DefiCore
 import QuartzCore
 import Synchronization
 import DefiModel
+import Metal
 import Testing
 @testable import DefiMacOS
 @testable import DefiUI
@@ -913,5 +914,92 @@ struct RibbonProxyTests {
     #expect(pixels[7] == 0)
   }
 
-}
+  @Test func theFillStaysUntilTheCardShowsAPictureThatCoversIt() throws {
+    let content = CALayer()
+    content.contents = try solidImage(40, green: 0.5); content.contentsScale = 2
+    let landed = WindowPicture(contents: try solidImage(60, green: 0.5), size: CGSize(width: 60, height: 60), capturedAt: 0)
+    let card = CGSize(width: 60, height: 60)
+    #expect(ribbonProxyDrawnSize(content) == CGSize(width: 20, height: 20))
+    #expect(ribbonProxyEdgeFill(landed, drawn: ribbonProxyDrawnSize(content), covering: card) != nil)
+    content.contents = landed.contents; content.contentsScale = 1
+    #expect(ribbonProxyEdgeFill(landed, drawn: ribbonProxyDrawnSize(content), covering: card) == nil)
+  }
 
+  /// The card at rest over a red desktop, then its new picture: any red in a frame is the desktop showing through.
+  @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil), arguments: [
+    OpeningCard(name: "smaller", old: 40), OpeningCard(name: "larger", old: 160), OpeningCard(name: "same size", old: 100),
+    OpeningCard(name: "no picture yet", old: nil), OpeningCard(name: "other pixel scale", old: 80, oldScale: 2),
+    OpeningCard(name: "see-through", old: 40, alpha: 0.4),
+  ])
+  @NavigationActor func aCardDissolvesIntoItsNewPictureWithoutShowingTheDesktop(_ card: OpeningCard) throws {
+    let side = 100, bounds = CGRect(x: 0, y: 0, width: side, height: side)
+    let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]; descriptor.storageMode = .shared
+    let texture = try #require(device.makeTexture(descriptor: descriptor))
+    let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
+
+    func picture(_ pixels: Int, scale: CGFloat, green: CGFloat) throws -> WindowPicture {
+      let points = CGFloat(pixels) / scale
+      var picture = WindowPicture(contents: try solidImage(pixels, green: green, alpha: card.alpha),
+        size: CGSize(width: points, height: points), capturedAt: 0)
+      picture.pixelScale = scale
+      return picture
+    }
+    let old = try card.old.map { try picture($0, scale: card.oldScale, green: 0.4) }
+    let new = try picture(side, scale: 1, green: 0.8)
+    let desktop = CALayer(), content = CALayer()
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    desktop.frame = bounds; desktop.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    content.frame = bounds; content.contentsGravity = .topLeft; content.masksToBounds = true
+    content.contents = old?.contents; content.contentsScale = old?.pixelScale ?? 1
+    content.backgroundColor = old.map { ribbonProxyEdgeFill($0, covering: bounds.size) }
+      ?? CGColor(srgbRed: 0, green: 0.4, blue: 0, alpha: 1)
+    desktop.addSublayer(content)
+    renderer.layer = desktop; renderer.bounds = bounds
+    CATransaction.commit(); CATransaction.flush()
+
+    func frame(at time: CFTimeInterval) -> [(red: Int, green: Int)] {
+      renderer.beginFrame(atTime: time, timeStamp: nil)
+      renderer.addUpdate(bounds); renderer.render(); renderer.endFrame()
+      let done = queue.makeCommandBuffer()
+      done?.commit(); done?.waitUntilCompleted()
+      // Inside and outside the old picture, whichever corner the texture starts from.
+      return [(10, 10), (10, 90), (30, 30), (30, 70), (90, 10), (90, 90)].map { x, y in
+        var pixel = [UInt8](repeating: 0, count: 4)
+        texture.getBytes(&pixel, bytesPerRow: 4 * side, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+        return (Int(pixel[2]), Int(pixel[1]))
+      }
+    }
+    let start = CACurrentMediaTime()
+    var previous = frame(at: start)
+    RibbonProxyPresenter(display: 0).show(new, in: content, dissolve: 0.2)
+    CATransaction.flush()
+    let started = CACurrentMediaTime(), opaque = card.alpha == 1
+    for step in 0...24 {
+      let shown = frame(at: started + Double(step) * 0.01)
+      for (before, now) in zip(previous, shown) {
+        if opaque { #expect(now.red < 4, "\(card.name): the desktop shows at \(step * 10) ms") }
+        // One dissolve from the old look to the new one: no cut, no step back.
+        #expect(now.green >= before.green - 2 && now.green - before.green < 25 && now.red <= before.red + 2,
+          "\(card.name): \(before) then \(now) at \(step * 10) ms")
+      }
+      previous = shown
+    }
+    #expect(previous.allSatisfy { abs($0.green - Int(204 * card.alpha)) <= 3 }, "\(card.name): \(previous)")
+  }
+
+  struct OpeningCard: Sendable, CustomTestStringConvertible {
+    var name: String, old: Int?, oldScale: CGFloat = 1, alpha: CGFloat = 1
+    var testDescription: String { name }
+  }
+
+  private func solidImage(_ side: Int, green: CGFloat, alpha: CGFloat = 1) throws -> CGImage {
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0, green: green, blue: 0, alpha: alpha))
+    context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    return try #require(context.makeImage())
+  }
+}
