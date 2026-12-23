@@ -352,7 +352,7 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
     case .pan(let pan):
       let shift = pan.shift(travel: Double(input.x))
       for (layer, rest) in pan.ribbon {
-        layer.removePositionAnimations()
+        layer.removePositionAnimations(keepingDrift: true)
         layer.position = pan.vertical ? CGPoint(x: rest.x, y: rest.y - shift) : CGPoint(x: rest.x + shift, y: rest.y)
       }
     }

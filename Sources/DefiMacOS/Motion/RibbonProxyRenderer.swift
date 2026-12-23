@@ -1537,6 +1537,12 @@ final class RibbonProxyPresenter {
     bounds: ClosedRange<Double>, dimension: Double, stiffness: Double) -> Double? {
     guard case .idle = drag else { return nil }
     let drawn = presenting ? windowLayers.mapValues { ($0.presentation() ?? $0).frame } : [:]
+    let now = CACurrentMediaTime(), running = activeSpring
+    let velocities = presenting ? slides.mapValues { slide in
+      ribbonProxySpringVelocity(from: CGPoint(x: slide.from.midX, y: slide.from.midY),
+        to: CGPoint(x: slide.to.midX, y: slide.to.midY), elapsed: now - slide.start,
+        velocity: slide.positionVelocity, spring: running)
+    } : [:]
     guard begin(windows: windows, viewport: viewport, generation: submission, nativeTargets: [:],
       duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, keepsOffscreen: true, held: true)
     else { return nil }
@@ -1546,17 +1552,18 @@ final class RibbonProxyPresenter {
     // overlay at each frame of it (measured: about one hitch in three frames until then).
     letWindowsDraw(false)
     var rests: [(CALayer, CGPoint)] = []
-    var shift = 0.0
+    // A motion still running continues from where it is drawn: along the gesture's axis the
+    // strip moves as one, across it each window finishes its own way.
+    var offsets: [(id: WindowID, layer: CALayer, offset: CGPoint)] = []
     for window in windows where ribbon.contains(window.id) {
       guard let layer = windowLayers[window.id] else { continue }
       let rest: CGRect = local(window.to, layers.area)
       rests.append((layer, CGPoint(x: rest.midX, y: rest.midY)))
-      // A motion still running continues from where it is drawn, if it only runs along this axis.
-      if window.id == selectedWindowID, let frame = drawn[window.id] {
-        if vertical, abs(frame.minX - rest.minX) < 1 { shift = Double(rest.minY - frame.minY) }
-        if !vertical, abs(frame.minY - rest.minY) < 1 { shift = Double(frame.minX - rest.minX) }
-      }
+      guard let frame = drawn[window.id], ribbonProxyShows(frame, in: layers.root.bounds) else { continue }
+      offsets.append((window.id, layer, CGPoint(x: frame.midX - rest.midX, y: frame.midY - rest.midY)))
     }
+    let leader = (offsets.first { $0.id == selectedWindowID } ?? offsets.first)?.offset ?? .zero
+    let shift = Double(vertical ? -leader.y : leader.x)
     panAnchor = rests.first.map { (layer: $0.0, rest: $0.1) }
     RibbonProxyPointerTrack.shared.set(.pan(RibbonProxyPan(id: id, area: layers.area, ribbon: rests,
       vertical: vertical, start: shift, scale: scale, bounds: ribbonPanBounds(bounds, start: shift),
@@ -1564,6 +1571,10 @@ final class RibbonProxyPresenter {
     // Placed now, in the motion's own commit: the first display refresh may come after the
     // spring begin() started.
     RibbonProxyPointerTrack.shared.move(to: .zero)
+    for (id, layer, offset) in offsets {
+      ribbonProxyDrift(layer, from: vertical ? CGPoint(x: offset.x, y: 0) : CGPoint(x: 0, y: offset.y),
+        velocity: velocities[id] ?? .zero)
+    }
     ribbonProxyCommit(#line)
     ribbonProxyLogger.notice("pan id=\(id) shift=\(Int(shift))")
     return shift
@@ -2481,12 +2492,26 @@ func ribbonProxyRetarget(_ layer: CALayer, to: CGRect, following shift: CGFloat)
   if size != to.size { ribbonProxySpring(layer, "bounds.size", NSValue(size: size), NSValue(size: to.size)) }
 }
 
+/// Finishes, on top of a gesture that places `layer` along one axis, the motion it had across it.
+private func ribbonProxyDrift(_ layer: CALayer, from offset: CGPoint, velocity: CGPoint) {
+  guard hypot(offset.x, offset.y) >= 1 else { return }
+  let spring = ribbonProxySpringAnimation("position")
+  spring.isAdditive = true
+  spring.fromValue = NSValue(point: offset); spring.toValue = NSValue(point: .zero)
+  spring.initialVelocity = ribbonProxyLaunchVelocity(vx: velocity.x, vy: velocity.y,
+    dx: -offset.x, dy: -offset.y, omega: RibbonProxyStore.shared.spring.omega)
+  spring.duration = spring.settlingDuration
+  ribbonProxyStartNow(spring, on: layer, key: ribbonProxyDriftKey)
+}
+
 private let ribbonProxyRetargetKey = "retarget."
+private let ribbonProxyDriftKey = "drift"
 
 extension CALayer {
-  /// The absolute motion and every retarget stacked on it.
-  func removePositionAnimations() {
-    for key in animationKeys() ?? [] where key == "position" || key.hasPrefix(ribbonProxyRetargetKey) {
+  /// The absolute motion and everything stacked on it; a gesture keeps the drift across its axis.
+  func removePositionAnimations(keepingDrift: Bool = false) {
+    for key in animationKeys() ?? [] where key == "position" || key.hasPrefix(ribbonProxyRetargetKey)
+      || key == ribbonProxyDriftKey && !keepingDrift {
       removeAnimation(forKey: key)
     }
   }
