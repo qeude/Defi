@@ -176,7 +176,8 @@ extension MacOSPlatform {
               if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
               usleep(4_000)
             }
-            hold(number)
+            // Never numbered: WindowServer's list tells whether it shows.
+            if number != nil || applicationShownWindowIDs(processID).isSubset(of: shown) { hold(number) }
           }
           // Picture in picture floats above the overlay and never opens a column: holding
           // the screen for its layout froze every window behind it.
