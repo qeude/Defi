@@ -161,7 +161,7 @@ struct MouseButtonHotKeyTests {
     #expect(context.capturedKeyCount == 2)
   }
 
-  @Test(arguments: ["next", "previous"])
+  @Test(arguments: ["next", "previous", "next app"])
   func unmodifiedMouseSwitcherConfirmsOnceOnItsOwnButtonRelease(action: String) throws {
     let invocations = HotKeyInvocationRecorder()
     let key = try #require(MouseButtonKey(accelerator: "mouseback", aliases: [:]))
@@ -172,9 +172,15 @@ struct MouseButtonHotKeyTests {
     #expect(context.intercept(type: press.type, event: press) == nil)
     #expect(context.intercept(type: other.type, event: other) != nil)
     #expect(invocations.commands == ["recent-windows \(action)"])
+    context.setRecentWindowsOpen(true)
+    let letter = try keyEvent(13)
+    #expect(context.intercept(type: letter.type, event: letter) == nil)
     #expect(context.intercept(type: release.type, event: release) == nil)
     #expect(context.intercept(type: release.type, event: release) != nil)
-    #expect(invocations.commands == ["recent-windows \(action)", "recent-windows confirm"])
+    #expect(context.intercept(type: letter.type, event: letter) != nil)
+    #expect(invocations.commands == [
+      "recent-windows \(action)", "recent-windows scope workspace", "recent-windows confirm",
+    ])
     #expect(context.capturedKeyCount == 1)
   }
 
@@ -766,6 +772,49 @@ struct HotKeyTests {
     #expect(invocations.commands.suffix(4) == [
       "recent-windows next", "recent-windows next", "recent-windows previous", "recent-windows cancel",
     ])
+  }
+
+  @Test
+  func `Scope keys follow the layout, only while a shortcut holds the switcher open`() throws {
+    let app = try Key(accelerator: "alt-grave", aliases: aliases)
+    let (context, invocations) = makeContext(bindings: [app: "recent-windows next app"])
+    // As on AZERTY, where A is on key 12 and W on key 6.
+    let french = KeyboardLayout(characters: [[]: [12: "a", 6: "w", 31: "o", 1: "s", 0: "q"]])
+    context.setBindings([app: "recent-windows next app"], recentWindowsScopeKeys: recentWindowsScopeKeys(layout: french))
+    func key(_ code: CGKeyCode) throws -> CGEvent {
+      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+      event.flags = [.maskAlternate]
+      return event
+    }
+    // Opened from the CLI: letters stay with the app.
+    context.setRecentWindowsOpen(true)
+    #expect(context.intercept(type: .keyDown, event: try key(12)) != nil)
+    _ = context.handle(type: .keyDown, event: try key(app.code))
+    for code: CGKeyCode in [12, 31, 6, 1] {
+      #expect(context.intercept(type: .keyDown, event: try key(code)) == nil)
+    }
+    #expect(context.intercept(type: .keyDown, event: try key(0)) != nil)
+    let release = try key(58)
+    release.type = .flagsChanged
+    release.flags = []
+    _ = context.handle(type: .flagsChanged, event: release)
+    #expect(invocations.commands == ["next app", "scope all", "scope monitor", "scope workspace", "scope next", "confirm"]
+      .map { "recent-windows \($0)" })
+  }
+
+  @Test
+  func `Command W as a scope key closes nothing`() throws {
+    let next = try Key(accelerator: "cmd-alt-tab", aliases: aliases), closes = Mutex(0)
+    let (context, invocations) = makeContext(
+      bindings: [next: "recent-windows next"], closeIntent: { _, _ in closes.withLock { $0 += 1 } })
+    let open = try #require(CGEvent(keyboardEventSource: nil, virtualKey: next.code, keyDown: true))
+    open.flags = [.maskCommand, .maskAlternate]
+    _ = context.handle(type: .keyDown, event: open)
+    context.setRecentWindowsOpen(true)
+    let scope = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 13, keyDown: true))
+    scope.flags = open.flags
+    #expect(context.intercept(type: .keyDown, event: scope) == nil)
+    #expect(invocations.commands.last == "recent-windows scope workspace" && closes.withLock { $0 } == 0)
   }
 
   @Test(arguments: [pid_t(0), 4242])

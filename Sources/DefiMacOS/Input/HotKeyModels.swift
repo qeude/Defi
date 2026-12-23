@@ -324,6 +324,7 @@ package struct HotKeyResolution {
   /// Bindings that hold no chord, by accelerator as configured.
   package var inactive: [String: HotKeyInactivity] = [:]
   package var closeWindowKeyCodes = CloseWindowKeyCodes()
+  package var recentWindowsScopeKeys: [CGKeyCode: RecentWindowsAction] = [:]
 }
 
 /// Q and W as Command sees them on this layout; they close a window.
@@ -345,11 +346,23 @@ func closeWindowKeyCodes(layout: KeyboardLayout?) -> CloseWindowKeyCodes {
   return CloseWindowKeyCodes(quit: code("q", physical: 12), close: code("w", physical: 13))
 }
 
+/// Niri's keys for the scope of an open recent windows switcher, where this layout prints them.
+func recentWindowsScopeKeys(layout: KeyboardLayout?) -> [CGKeyCode: RecentWindowsAction] {
+  let keys: [(String, RecentWindowsAction)] = [
+    ("a", .scopeAll), ("o", .scopeMonitor), ("w", .scopeWorkspace), ("s", .scopeNext),
+  ]
+  return Dictionary(keys.map { name, action in
+    let printed = layout?.position(of: name, command: false).flatMap { $0.layer == [] ? $0.code : nil }
+    return (printed ?? acceleratorKeyCodes[name]!, action)
+  }, uniquingKeysWith: { first, _ in first })
+}
+
 /// Each binding offers chords in rank order; sorted by rank, then accelerator, the first free one wins.
 /// 0 digits and arrows, always physical. 1 the character on the base layer. 2 the physical key of a
 /// bracket pair that cannot sit on its characters. 3 the character on Shift or Option, with that
 /// modifier added. 4 the physical key. 5 the free key that is not a letter or digit on the layout, then
-/// a letter, then a digit, so a table name always holds a chord. Literal names (`é`) use ranks 1 and 3
+/// a letter, then a digit, so a table name always holds a chord. `grave` only has its
+/// physical key (6) and then a free one (7), so it moves no other default. Literal names (`é`) use ranks 1 and 3
 /// only. A nil layout is physical. A character or digit claim of a binding the user wrote
 /// (`userWritten`) sorts ahead of every generated claim; fallbacks never do. A written-Shift symbol
 /// first tries its unshifted sibling's key, once the sibling is placed.
@@ -409,7 +422,16 @@ package func resolveHotKeys(
       claim(0, modifiers, physical)
       continue
     }
-    guard layout != nil else { continue }
+    guard let layout else { continue }
+    // A physical key, as macOS uses for its own app window shortcut, where the keyboard has it. It
+    // gives way to every other shortcut.
+    if name == "grave", let physical {
+      if layout.baseCharacter(code: physical, command: modifiers.contains(.maskCommand)) != nil {
+        claim(6, modifiers, physical)
+      }
+      claim(7, modifiers, nil)
+      continue
+    }
     let isLetter = physical != nil && acceleratorSymbolCharacters[name] == nil
     let paired = physicalPairs.contains(accelerator)
     if paired { claim(2, modifiers, physical) }
@@ -456,7 +478,7 @@ package func resolveHotKeys(
       }
     }
   }
-  place(claims.filter { $0.follows == nil })
+  place(claims.filter { $0.follows == nil && $0.rank < 6 })
   let followers = claims.filter { $0.follows != nil }
   var follows: [Claim] = []
   for claim in followers where !follows.contains(where: { $0.accelerator == claim.accelerator }) {
@@ -468,10 +490,12 @@ package func resolveHotKeys(
       code: sibling.code, userFirst: userWritten.contains(claim.accelerator)))
   }
   place(followers + follows)
+  place(claims.filter { $0.rank >= 6 })
   for accelerator in keyboardBindings.keys where placed[accelerator] == nil {
     result.inactive[accelerator] = blockers[accelerator].map { .held(by: $0) } ?? .absentFromLayout
   }
   result.closeWindowKeyCodes = closeWindowKeyCodes(layout: layout)
+  result.recentWindowsScopeKeys = recentWindowsScopeKeys(layout: layout)
   return result
 }
 

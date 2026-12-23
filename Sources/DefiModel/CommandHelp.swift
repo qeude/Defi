@@ -91,7 +91,7 @@ private let commandSummaries: [String: (summary: String, usage: String?)] = [
   "focus-window-or-workspace": ("Focus the window above or below, or the next workspace past the column's edge.", nil),
   "move-window-or-to-workspace": ("Move the window up or down, or to the next workspace past the column's edge.", nil),
   "focus-window-previous": ("Focus the previously focused window.", nil),
-  "recent-windows": ("Step through recently focused windows, as the switcher does.", nil),
+  "recent-windows": ("Step through recently focused windows, or only those of the current app.", "<next|previous> [app]"),
   "move-window-to-workspace": ("Move the focused window to a workspace and follow it.", nil),
   "send-window-to-workspace": ("Send the focused window to a workspace and stay here.", nil),
   "move-column-to-workspace": ("Move the focused column to a workspace and follow it.", nil),
