@@ -138,7 +138,8 @@ public final class FullscreenSwipeHUDController {
     model.progress = state.progress
     model.overpull = state.overpull
     if model.armed != state.armed {
-      withAnimation(.spring(duration: 0.24, bounce: 0.28)) {
+      let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28)) {
         model.armed = state.armed
       }
     }
