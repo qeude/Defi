@@ -526,27 +526,6 @@ func initialSettlementObservation(
     : .stable
 }
 
-private func sameSettlementSize(_ size: CGSize, _ frame: Rect) -> Bool {
-  abs(size.width - frame.width) <= 1 && abs(size.height - frame.height) <= 1
-}
-
-/// An app still loading can accept the second write, so two go out at once; then one a second.
-func initialSettlementSizeIsRefused(
-  _ refusal: InitialSettlementRefusal?, actual: Rect, now: TimeInterval
-) -> Bool {
-  guard let refusal, refusal.repairs >= 2, sameSettlementSize(refusal.size, actual) else { return false }
-  return now - refusal.repairedAt < 1
-}
-
-func updatedInitialSettlementRefusal(
-  _ previous: InitialSettlementRefusal?, actual: Rect, now: TimeInterval
-) -> InitialSettlementRefusal {
-  let repeats = previous.map { sameSettlementSize($0.size, actual) } ?? false
-  return InitialSettlementRefusal(
-    size: CGSize(width: actual.width, height: actual.height),
-    repairs: repeats ? (previous?.repairs ?? 0) + 1 : 1, repairedAt: now)
-}
-
 func initialSettlementRepairIsCurrent(
   expectedGeneration: UInt64,
   currentGeneration: UInt64?,
