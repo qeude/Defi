@@ -842,7 +842,7 @@ final class RibbonProxyPresenter {
             RibbonProxyStore.shared.currentMotion(display) == token
           }
           let undrawn = opening.map(\.window).filter { !drawn.contains($0.id) }
-          undrawn.forEach(ribbonProxyCapture)
+          for window in undrawn { await ribbonProxyCapture(window) }
           return undrawn
         }
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
@@ -2195,16 +2195,16 @@ private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, o
 /// One window captured at once, off the presenter's thread, even while moving.
 func ribbonProxyCaptureNow(_ window: RibbonProxyWindow) {
   Task.detached(priority: .userInitiated) {
-    ribbonProxyCapture(window)
+    await ribbonProxyCapture(window)
     NavigationActor.enqueue { RibbonProxyPresenter.picturesArrived() }
   }
 }
 
 /// Blocks for the capture, some 10 ms: never on the presenter's thread.
-private func ribbonProxyCapture(_ window: RibbonProxyWindow) {
-  let id = window.id
+private func ribbonProxyCapture(_ window: RibbonProxyWindow) async {
+  let id = window.id, frames = await MainActor.run { ribbonProxyNativeFrames([id]) }
   guard RibbonProxyStore.shared.isAuthorized, windowCaptureService.canCapture,
-    let number = CGWindowID(exactly: id.rawValue), let frame = ribbonProxyNativeFrames([id])[id],
+    let number = CGWindowID(exactly: id.rawValue), let frame = frames[id],
     let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
     case .image(let captured) = windowCaptureService.capture(number: number, id: id, processID: window.processID,
       fallbackFrame: frame) else { return }

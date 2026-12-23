@@ -18,6 +18,12 @@ and chunking bounded single sections but could not remove the shared thread.
 - The main thread runs AppKit, NSScreen, event taps, observer run loops, and the
   overlay, because macOS requires it. It must stay microsecond-scale so keyboard
   intake remains responsive whatever applications do.
+- Reads of WindowServer's window list (`CGWindowList…`, SkyLight window queries)
+  belong on the main thread too, some milliseconds each. SkyLight first waits for
+  the last screen update the main thread submitted, and holds a lock meanwhile.
+  From another thread, that update may still sit in a commit which needs the same
+  lock: both threads then stop for half a second, until SkyLight gives up. Snapshots
+  read there, through `SnapshotEngine.onMain`. Captures cannot, at 10 ms each.
 - Accessibility writes run on per-process queues, and a newer frame starts without
   waiting for an application that has not answered the last one, so one slow
   application cannot delay writes to another.

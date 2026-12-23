@@ -937,18 +937,13 @@ final package class WindowCaptureCache {
   private func refreshPictures(afterLanding: Bool) async {
     let store = WindowCaptureStore.shared, ribbon = RibbonProxyStore.shared
     guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
-    // One WindowServer list per pass, off the main thread (which also drives the
-    // drag ticker): it gives native frames, stacking and liveness at once.
+    // One WindowServer list per pass gives native frames, stacking and liveness at once.
     let warm = warmIDs
     warmIDs = []
     let known = store.pictureIDs.union(pendingRefresh.map(\.id))
-    let (onScreen, alive) = await Task.detached(priority: .utility) {
-      let onScreen = ribbonProxyOnScreenWindows()
-      let shown = Set(onScreen.map(\.id))
-      // Hidden and minimized windows are alive but absent from the on-screen list.
-      return (onScreen, shown.union(ribbonProxyNativeFrames(known.subtracting(shown)).keys))
-    }.value
-    guard !ribbon.isMoving else { return deferForMotion(afterLanding: afterLanding) }
+    let onScreen = ribbonProxyOnScreenWindows(), shown = Set(onScreen.map(\.id))
+    // Hidden and minimized windows are alive but absent from the on-screen list.
+    let alive = shown.union(ribbonProxyNativeFrames(known.subtracting(shown)).keys)
     ribbon.onScreen = onScreen
     store.retainPictures(alive)
     pendingRefresh.removeAll { !alive.contains($0.id) }

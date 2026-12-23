@@ -90,6 +90,7 @@ final class SnapshotEngine: @unchecked Sendable {
 
   /// Runs main-actor work from the engine. Joins the main thread when called
   /// off it; executes inline when already there (synchronous test path).
+  /// Reads of WindowServer's window list belong here too: see docs/internals/runtime-isolation.md.
   func onMain<T>(_ work: @MainActor (MacOSPlatform) -> T) -> T {
     precondition(
       host != nil,
@@ -711,15 +712,13 @@ extension SnapshotEngine {
     let sizeConstraints = windowSizeConstraintsForSnapshot(
       previousWindow: previousWindow, overviewActive: self.overviewPresentationActive
     ) {
-      let provider = host!.borderBoundsProvider
-      if !provider.constraintProbeSettled {
-        onMain { platform in
-          if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
-            provider.probe(ownedWindowID: ownedWindowID)
-          }
+      onMain { platform in
+        let provider = platform.borderBoundsProvider
+        if !provider.constraintProbeSettled, let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
+          provider.probe(ownedWindowID: ownedWindowID)
         }
+        return provider.sizeConstraints(for: windowID)
       }
-      return provider.sizeConstraints(for: windowID)
     }
     let monitorID = monitor(containing: frame, monitors: monitors)?.id
     return .discovered(

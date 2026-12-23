@@ -311,17 +311,16 @@ extension SnapshotEngine {
       if let mock = self.discoveryMeasurementAccess?.snapshotCGWindows {
         copied = mock()
       } else if usesOnScreenOnlyCGWindows {
-        copied = copyOnScreenAndKnownCGWindows(
-          knownWindowIDs: incrementalCGWindowKnownIDs(
-            managedWindowIDs: Set(elements.keys).union(self.hiddenWindowIDs),
-            fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
-              .union(self.companionFullscreenHostByCompanionID.keys),
-            hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
-          ),
-          trackedFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+        let known = incrementalCGWindowKnownIDs(
+          managedWindowIDs: Set(elements.keys).union(self.hiddenWindowIDs),
+          fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+            .union(self.companionFullscreenHostByCompanionID.keys),
+          hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
         )
+        let fullscreen = Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+        copied = onMain { _ in copyOnScreenAndKnownCGWindows(knownWindowIDs: known, trackedFullscreenWindowIDs: fullscreen) }
       } else {
-        copied = copyCGWindowsIfAvailable()
+        copied = onMain { _ in copyCGWindowsIfAvailable() }
       }
       let copyDurationMS =
         (ProcessInfo.processInfo.systemUptime - copyStartedAt) * 1_000
@@ -928,7 +927,7 @@ extension SnapshotEngine {
     }
     // A retained window (unlisted or unreadable in AX) keeps a stale frame: WindowServer still knows where it sits.
     lazy var windowServerRecords = self.discoveryMeasurementAccess?.snapshotCGWindows.map { $0() }
-      ?? copyCGWindowsIfAvailable()
+      ?? onMain { _ in copyCGWindowsIfAvailable() }
     for (id, read) in frameCommitReads
     where read.expectation.verification == .requested && snapshotStartedAt >= read.expectation.deadline
       && nextRetainedWindowIDs.contains(id) && nextElements[id] != nil && !nativeFullscreenWindowIDs.contains(id)
