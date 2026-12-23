@@ -68,6 +68,12 @@ public final class MacOSPlatform {
   ) {
     frameCoordinator.writeSettledHandler = { NavigationActor.enqueue(handler) }
   }
+  /// Reports the size a parked window really has when its parking spot assumed another one.
+  public func setParkedSizeHandler(
+    _ handler: @escaping @NavigationActor @Sendable (WindowID, CGSize) -> Void
+  ) {
+    frameCoordinator.parkedSizeHandler = { id, size in NavigationActor.enqueue { handler(id, size) } }
+  }
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {

@@ -95,6 +95,8 @@ public struct DesktopSnapshot: Sendable {
   public let mousePressedDock: Bool
   public let keyboardFocusIntentTimestamp: TimeInterval?
   public let freshFrameObservationIDs: Set<WindowID>
+  /// Windows not read for this snapshot, listed with the frame an earlier one saw.
+  public let cachedWindowIDs: Set<WindowID>
   public let targetMismatches: [FrameMismatch]
   /// Windows WindowServer shows whose app discovery is still retrying.
   public let pendingWindowIDs: Set<WindowID>
@@ -127,6 +129,7 @@ public struct DesktopSnapshot: Sendable {
     mousePressedDock: Bool = false,
     keyboardFocusIntentTimestamp: TimeInterval? = nil,
     freshFrameObservationIDs: Set<WindowID>? = nil,
+    cachedWindowIDs: Set<WindowID> = [],
     targetMismatches: [FrameMismatch] = [],
     pendingWindowIDs: Set<WindowID> = [],
     hiddenWindowIDs: Set<WindowID> = [],
@@ -158,6 +161,7 @@ public struct DesktopSnapshot: Sendable {
     self.keyboardFocusIntentTimestamp = keyboardFocusIntentTimestamp
     self.freshFrameObservationIDs =
       freshFrameObservationIDs ?? Set(windows.map(\.id))
+    self.cachedWindowIDs = cachedWindowIDs
     self.targetMismatches = targetMismatches
     self.pendingWindowIDs = pendingWindowIDs
     self.hiddenWindowIDs = hiddenWindowIDs

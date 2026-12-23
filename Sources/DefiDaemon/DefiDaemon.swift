@@ -331,6 +331,9 @@ final class Daemon {
     platform.setFrameWriteSettledHandler { [weak self] in
       self?.scheduleTick()
     }
+    platform.setParkedSizeHandler { [weak self] windowID, size in
+      self?.acceptParkedSize(size, for: windowID)
+    }
     platform.setDiagnosticAnomalyHandler { [weak diagnostics] uptime, event in
       diagnostics?.recordAnomaly(uptime: uptime, event: event)
     }

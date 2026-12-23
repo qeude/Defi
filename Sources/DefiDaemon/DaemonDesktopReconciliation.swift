@@ -264,6 +264,14 @@ extension Daemon {
     lastTiledSizeMismatches = lastTiledSizeMismatches.filter { state.windows[$0.key] != nil }
   }
 
+  /// The next parking spot follows the size the app really has.
+  func acceptParkedSize(_ size: CGSize, for windowID: WindowID) {
+    guard platform.isWindowHidden(windowID), var frame = state.windows[windowID]?.frame else { return }
+    frame.width = size.width
+    frame.height = size.height
+    state.updateWindowFrame(frame, for: windowID)
+  }
+
   /// The next move or center starts from where macOS left a floating window, not from the frame asked for.
   private func acceptSettledFloatingFrame(_ frame: Rect, for windowID: WindowID) {
     guard !platform.isWindowHidden(windowID) else { return }

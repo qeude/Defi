@@ -1155,6 +1155,7 @@ extension SnapshotEngine {
         pressedWindowID: mouseFocusIntentWindowID, windows: currentCGWindows ?? lastCGWindowInventory ?? []),
       keyboardFocusIntentTimestamp: keyboardFocusIntentTimestamp,
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
+      cachedWindowIDs: cachedSnapshotWindowIDs,
       targetMismatches: targetMismatches,
       pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs
         .union(maskedWindowIDs.subtracting(discoveredWindowIDs)),

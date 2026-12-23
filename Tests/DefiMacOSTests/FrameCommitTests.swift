@@ -492,8 +492,11 @@ struct FrameCommitTests {
       timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: true)
     let schedule = ParkingVerificationSchedule(expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4, monitorFrames: [display])
     coordinator.parkingVerificationSchedules[windowID] = schedule
+    let reported = Mutex<[CGSize]>([])
+    coordinator.parkedSizeHandler = { _, size in reported.withLock { $0.append(size) } }
     coordinator.verifyParkingTarget(windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
     #expect(position.withLock { $0 } == repaired ?? point)
+    #expect(reported.withLock { $0 } == [CGSize(width: 487, height: 714)], "The next spot must use the real size")
     #expect(coordinator.parkingVerificationSchedules[windowID] == nil)
   }
 

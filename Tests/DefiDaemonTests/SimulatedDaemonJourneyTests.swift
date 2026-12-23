@@ -773,6 +773,23 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A size read while parked corrects the next parking spot`() async throws {
+    try await withDesktop { desktop in
+      let first = desktop.openWindow()
+      for _ in 0..<3 { _ = desktop.openWindow() }
+      let real = try #require(desktop.frame(of: first))
+      #expect(desktop.isParked(first) && real.x < 0)
+      // State can still hold the size the window opened at, while snapshots wait for a pause in the commands.
+      desktop.daemon.state.updateWindowFrame(
+        Rect(x: real.x, y: real.y, width: real.width - 200, height: real.height), for: first)
+      desktop.daemon.acceptParkedSize(CGSize(width: real.width, height: real.height), for: first)
+      desktop.daemon.applyCurrentLayout()
+      let parked = try #require(desktop.frame(of: first))
+      #expect(parked.width == real.width && abs(parked.maxX - parkedSliverWidth) < 0.5)
+    }
+  }
+
+  @Test @NavigationActor
   func `Toggling floating centers a tiled window and restores its moved floating frame`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\"]\n") { desktop in
       try desktop.run("workspace a")

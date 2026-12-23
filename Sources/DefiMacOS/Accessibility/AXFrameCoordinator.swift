@@ -51,6 +51,9 @@ final class AXFrameCoordinator: @unchecked Sendable {
   /// Wakes the daemon when a write lands, so focus waiting on it need not poll.
   var writeSettledHandler: (@Sendable () -> Void)?
 
+  /// Reports a parked window's size when its spot assumed another one.
+  var parkedSizeHandler: (@Sendable (WindowID, CGSize) -> Void)?
+
   /// Reports completed geometry so borders cannot outrun window writes.
   var borderLiveGeometryHandler: (@Sendable ([WindowID: Rect]) -> Void)?
 

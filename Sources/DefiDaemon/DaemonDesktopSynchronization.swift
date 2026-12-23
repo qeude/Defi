@@ -346,6 +346,7 @@ extension Daemon {
       explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs.union(windowsClosedWhileStopped),
       pendingWindowIDs: snapshot.pendingWindowIDs,
       hiddenWindowIDs: snapshot.hiddenWindowIDs,
+      cachedWindowIDs: snapshot.cachedWindowIDs,
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
       frontmostProcessID: snapshot.frontmostProcessID,
