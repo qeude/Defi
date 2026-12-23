@@ -556,6 +556,30 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     Object.assign(space, { focus: index, layer: 'tiled' });
   }
 
+  // Focus, move and center act on the focused floating window, as DefiRuntime's applyToFloatingWindow does.
+  function actOnFloating(space, command) {
+    const held = outside === 'scratch' ? scratch.wins[scratch.focus] : !outside && space.layer === 'floating' ? space.floats[space.floatFocus] : null;
+    const [verb, side] = command.split(' ');
+    if (!held || !/^(focus-column|focus-window|move-column|move-window|center-column)$/.test(verb)) return false;
+    const { frame } = held, step = /left|up|first/.test(side) ? -1 : 1, [at, size] = verb.endsWith('window') ? ['y', 'h'] : ['x', 'w'];
+    if (verb === 'center-column') Object.assign(frame, { x: (W - frame.w) / 2, y: MENU + (H - MENU - DOCK - frame.h) / 2 });
+    else if (verb.startsWith('move')) {
+      if (/first|last/.test(side)) return true;
+      const keep = Math.min(75, frame[size] / 4);
+      const [low, high] = at === 'x' ? [keep - frame.w, W - keep] : [MENU, H - DOCK - Math.max(32, keep)];
+      frame[at] = Math.min(high, Math.max(low, frame[at] + 50 * step));
+    } else {
+      const outermost = /first|last/.test(side), center = f => f.frame[at] + f.frame[size] / 2;
+      const distance = f => (outermost ? -step * f.frame[at] : step * (center(f) - center(held)));
+      const age = f => (recent.includes(f.win) ? recent.indexOf(f.win) : recent.length);
+      const [next] = [...space.floats, ...(scratch.shown ? scratch.wins : [])]
+        .filter(f => outermost || distance(f) > 0).sort((a, b) => distance(a) - distance(b) || age(a) - age(b));
+      const kept = scratch.wins.indexOf(next);
+      if (kept >= 0) { outside = 'scratch'; scratch.focus = kept; }
+      else if (next) { outside = null; Object.assign(space, { floatFocus: space.floats.indexOf(next), layer: 'floating' }); }
+    }
+    return true;
+  }
   function act(command) {
     const space = spaces[active];
     const last = space.cols.length - 1;
@@ -564,6 +588,7 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
     const tiled = () => { space.layer = 'tiled'; };
     // The pinned column cannot move, join, float or be maximized; a scratchpad window cannot change workspace.
     if (onPin && /^(move-column|join-window|consume-or-expel|unjoin|toggle-floating|maximize|center-column|toggle-scratchpad-window)/.test(command)) return render();
+    if (actOnFloating(space, command)) return render();
     if (outside === 'scratch' && command.startsWith('move-')) return render();
     if (onPin && space.floats.length && /^(activate-floating|focus-floating)/.test(command)) { outside = null; tiled(); }
     // From the scratchpad, as from any floating window, activate-floating goes back to the columns.
@@ -1322,5 +1347,5 @@ export function mountDesk(root, { reducedMotion, onCommand: report = () => {}, s
   // A phone's Dock is too small to tap; the keypad under the desk does its work.
   root.querySelector('.dock').inert = matchMedia('(hover:none) and (max-width:600px)').matches;
   return { press, pressInOverview, holdModifier, hideSheet, release, cancelSwitcher: closeSwitcher, launch,
-    state: () => { const space = spaces[active], floating = space.layer === 'floating' && space.floats.length > 0, column = outside === 'pin' ? pin.column : floating ? null : space.cols[space.focus], shape = c => [c.w, c.focus, c.tabbed, c.wins.map(w => w.title)]; return { overview, all: JSON.stringify([active, overview, spaces.map(s => [s.focus, s.layer, s.floatFocus, s.scroll, s.cols.map(shape), s.floats.length]), pin && [pin.side, shape(pin.column)], scratch, outside]), pinned: !!pin, shown: scratch.shown, floating, tabbed: !!column?.tabbed, stacked: column?.wins.length > 1, width: column?.w }; } };
+    state: () => { const space = spaces[active], floating = space.layer === 'floating' && space.floats.length > 0, column = outside === 'pin' ? pin.column : floating ? null : space.cols[space.focus], shape = c => [c.w, c.focus, c.tabbed, c.wins.map(w => w.title)]; return { overview, all: JSON.stringify([active, overview, spaces.map(s => [s.focus, s.layer, s.floatFocus, s.scroll, s.cols.map(shape), s.floats.map(f => f.frame)]), pin && [pin.side, shape(pin.column)], scratch, outside]), pinned: !!pin, shown: scratch.shown, floating, tabbed: !!column?.tabbed, stacked: column?.wins.length > 1, width: column?.w }; } };
 }

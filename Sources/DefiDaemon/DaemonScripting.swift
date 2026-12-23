@@ -283,7 +283,8 @@ extension Daemon {
     let previousFloatingFrame = floatingWindowFrames[windowID]
     do {
       let floatingUpdates = try applyLayoutCommand(
-        command, toWindow: windowID, viewports: viewportsByMonitor, floatingFrames: floatingWindowFrames, state: &state)
+        command, toWindow: windowID, viewports: viewportsByMonitor, displays: physicalMonitorFrames,
+        floatingFrames: floatingWindowFrames, state: &state)
       if command == .toggleFloating, window.floating, let previousFloatingFrame {
         state.lastFloatingFrames[windowID] = previousFloatingFrame
       }

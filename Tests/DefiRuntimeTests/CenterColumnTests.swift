@@ -68,8 +68,9 @@ struct CenterColumnTests {
     var floating = makeState()
     floating.monitors[0].workspaces[0].floatingWindows = [wid(9)]
     floating.monitors[0].workspaces[0].focusedLayer = .floating
-    try centered(.centerColumn, in: &floating)
-    #expect(floating.monitors[0].workspaces[0].focusedLayer == .floating && floating.monitors[0].workspaces[0].targetScrollOffset == -0.25)
+    for command in [Command.centerColumn, .centerVisibleColumns] {
+      #expect(try changedState(after: command, on: monitorID, from: floating, viewports: vp) == nil)
+    }
 
     var pinned = makeState()
     pinned.monitors[0].workspaces[0].columns[0].pin = .left

@@ -119,6 +119,9 @@ func updateFloatingWindowFrames(
     )
     for windowID in frames.keys {
       floatingWindowFrames[windowID] = rebasedFrames[windowID]
+      if let frame = rebasedFrames[windowID] {
+        state.windows[windowID]?.floatingWidthRequest?.centerX = frame.x + frame.width / 2
+      }
     }
   }
 
@@ -130,6 +133,13 @@ func updateFloatingWindowFrames(
     windowIDs.compactMap { windowID in
       guard let frame = floatingFrame(for: windowID) else { return nil }
       return FrameAssignment(windowID: windowID, frame: frame)
+    }
+  }
+
+  /// Commands build on the frames asked for, not on ones the apps have yet to reach or are parked at.
+  func adoptFloatingTargets(_ windowIDs: Set<WindowID>) {
+    for windowID in windowIDs {
+      if let frame = floatingWindowFrames[windowID] { state.updateWindowFrame(frame, for: windowID) }
     }
   }
 

@@ -70,6 +70,12 @@ public func resolvedCommand(
   state: RuntimeState,
   monitorFrames: [MonitorID: Rect] = [:]
 ) -> Command {
+  if let monitor = state.monitors.first(where: { $0.id == monitorID }) ?? state.monitors.first,
+    let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
+    let windowID = effectiveSelectedFloatingWindowID(in: workspace)
+  {
+    return resolvedFloatingCommand(command, windowID: windowID, in: workspace, state: state)
+  }
   switch command {
   case .focusColumnOrMonitor(let direction):
     return columnOrMonitorCommand(
@@ -108,7 +114,7 @@ public func resolvedCommand(
     direction == .up
     ? column.focusedWindow <= 0
     : column.focusedWindow >= column.windows.count - 1
-  return atStackEnd && workspace.focusedLayer == .tiled ? crossesWorkspace : inStack
+  return atStackEnd ? crossesWorkspace : inStack
 }
 
 /// Crosses to the neighbouring monitor on the desk only from the strip edge in
@@ -131,15 +137,18 @@ private func columnOrMonitorCommand(
     direction == .left
     ? workspace.focusedColumn == 0
     : workspace.focusedColumn == workspace.columns.count - 1
-  return atStripEdge && workspace.focusedLayer == .tiled ? acrossMonitors : inStrip
+  return atStripEdge ? acrossMonitors : inStrip
 }
 
+/// `monitorFrames` is the desk the user arranged, which monitor commands follow; `displays`
+/// is where macOS has the displays now, which a floating window must not spill onto.
 public func reduce(
   _ command: Command,
   on requestedMonitorID: MonitorID?,
   state: inout RuntimeState,
   monitorFrames: [MonitorID: Rect] = [:],
-  viewports: [MonitorID: Rect] = [:]
+  viewports: [MonitorID: Rect] = [:],
+  displays: [MonitorID: Rect] = [:]
 ) throws {
   guard !state.monitors.isEmpty else {
     throw ReducerError.noMonitor
@@ -178,6 +187,13 @@ public func reduce(
     .flatMap { state.scratchpadWindowIDs.contains($0) ? $0 : nil }
   func tiledWindows(in workspace: Workspace, from windows: [WindowID: Window]) -> [Window] {
     workspace.columns.flatMap(\.windows).compactMap { windows[$0] }
+  }
+  if let index = try? workspaceIndex(state.monitors[monitorIndex]),
+    let windowID = effectiveSelectedFloatingWindowID(in: state.monitors[monitorIndex].workspaces[index]),
+    applyToFloatingWindow(windowID, command, monitorIndex: monitorIndex, workspaceIndex: index,
+      viewport: viewports[monitorID], displays: displays, state: &state)
+  {
+    return
   }
   switch command {
   case .cycleWidth, .maximizeColumn, .setColumnWidth, .expandColumnToAvailableWidth:
@@ -818,7 +834,8 @@ public func changedState(
   on monitorID: MonitorID?,
   from state: RuntimeState,
   monitorFrames: [MonitorID: Rect] = [:],
-  viewports: [MonitorID: Rect] = [:]
+  viewports: [MonitorID: Rect] = [:],
+  displays: [MonitorID: Rect] = [:]
 ) throws -> RuntimeState? {
   var next = state
   try reduce(
@@ -826,7 +843,8 @@ public func changedState(
     on: monitorID,
     state: &next,
     monitorFrames: monitorFrames,
-    viewports: viewports
+    viewports: viewports,
+    displays: displays
   )
   return next == state ? nil : next
 }
@@ -983,7 +1001,7 @@ private func toggleFocusedFloating(
   state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
 }
 
-private func effectiveSelectedFloatingWindowID(in workspace: Workspace) -> WindowID? {
+func effectiveSelectedFloatingWindowID(in workspace: Workspace) -> WindowID? {
   guard workspace.floatingWindows.indices.contains(workspace.focusedFloatingWindow) else {
     return nil
   }

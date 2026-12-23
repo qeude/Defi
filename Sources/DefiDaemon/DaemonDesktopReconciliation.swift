@@ -42,6 +42,11 @@ func tiledSizeAcceptanceCoversTarget(_ acceptance: TiledSizeAcceptance?, target:
     && abs(acceptance.requested.height - target.height) < 1
 }
 
+private func roundsTo(_ target: Rect, _ requested: Rect) -> Bool {
+  abs(target.x - requested.x) < 1 && abs(target.y - requested.y) < 1
+    && abs(target.width - requested.width) < 1 && abs(target.height - requested.height) < 1
+}
+
 func settledTiledSizeClamp(_ current: FrameMismatch, previous: FrameMismatch?) -> Bool {
   guard let previous, previous.windowID == current.windowID,
     previous.target == current.target,
@@ -242,6 +247,13 @@ extension Daemon {
     // reported mismatch rather than the previous snapshot's.
     for mismatch in mismatches {
       let previous = lastTiledSizeMismatches.updateValue(mismatch, forKey: mismatch.windowID)
+      if let requested = floatingWindowFrames[mismatch.windowID] {
+        // A report about an older target must not undo a newer move, such as one waiting for the Overview to close.
+        if mismatch == previous, roundsTo(mismatch.target, requested) {
+          acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID)
+        }
+        continue
+      }
       guard !tiledSizeAcceptanceCoversTarget(
         state.windows[mismatch.windowID]?.tiledSizeAcceptance, target: mismatch.target),
         settledTiledSizeClamp(mismatch, previous: previous)
@@ -250,6 +262,16 @@ extension Daemon {
         mismatch.actual, requested: mismatch.target, for: mismatch.windowID, settled: true)
     }
     lastTiledSizeMismatches = lastTiledSizeMismatches.filter { state.windows[$0.key] != nil }
+  }
+
+  /// The next move or center starts from where macOS left a floating window, not from the frame asked for.
+  private func acceptSettledFloatingFrame(_ frame: Rect, for windowID: WindowID) {
+    guard !platform.isWindowHidden(windowID) else { return }
+    // A refused width settles in `learnPersistentWidthConstraints`, which centers the window again.
+    if let request = state.windows[windowID]?.floatingWidthRequest, request.accepted == nil { return }
+    floatingWindowFrames[windowID] = frame
+    state.updateWindowFrame(frame, for: windowID)
+    platform.acceptObservedFrame(frame, for: windowID)
   }
 
   func learnPersistentWidthConstraints(

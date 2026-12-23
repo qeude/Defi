@@ -519,6 +519,9 @@ extension SnapshotEngine {
       explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
       desktopIsReturning: snapshotStartedAt < self.desktopReturnDeadline
     )
+    self.fullscreenHiddenWindows = (self.lastSnapshotWindows + self.fullscreenHiddenWindows).filter {
+      maskedWindowIDs.contains($0.id) && !discoveredWindowIDs.contains($0.id)
+    }
     nextElements.merge(previousElements.filter { maskedWindowIDs.contains($0.key) }) {
       current, _ in current
     }

@@ -93,7 +93,7 @@ public func singleManagedWindowID(
 /// `centerX` is where the window was centred, kept whatever width the app chooses.
 public struct FloatingWidthRequest: Equatable, Codable, Sendable {
   public let requested: Double
-  public let centerX: Double
+  public var centerX: Double
   public var accepted: Double?
 
   public init(requested: Double, centerX: Double) {

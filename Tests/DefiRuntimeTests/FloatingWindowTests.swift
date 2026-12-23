@@ -70,6 +70,160 @@ struct FloatingWindowTests {
     #expect(state.selectedWindowID(on: monitorID) == wid(44) && state.monitors[0].workspaces[0].focusedLayer == .floating)
   }
 
+  private let area = Rect(x: 0, y: 30, width: 1_000, height: 770)
+
+  /// A column (1) behind floating windows (2, 3, …) at these frames, the first one focused.
+  private func floatingState(_ frames: [Rect]) throws -> RuntimeState {
+    var state = try makeState([window(1)] + frames.indices.map { window(UInt64($0) + 2, floating: true) })
+    for (index, frame) in frames.enumerated() { state.windows[wid(UInt64(index) + 2)]?.frame = frame }
+    focusWindow(wid(2), state: &state)
+    return state
+  }
+
+  private func run(_ command: Command, _ state: inout RuntimeState, displays: [MonitorID: Rect] = [:]) throws {
+    try reduce(command, on: monitorID, state: &state, viewports: [monitorID: area], displays: displays)
+  }
+
+  @Test
+  func `Directional focus goes to the nearest floating center and stops at the last one`() throws {
+    // Centers: 2 (200, 200), 3 (500, 700), 4 (800, 250).
+    var state = try floatingState([
+      Rect(x: 100, y: 100, width: 200, height: 200), Rect(x: 300, y: 600, width: 400, height: 200),
+      Rect(x: 700, y: 200, width: 200, height: 100),
+    ])
+    let steps: [(Command, UInt64)] = [
+      (.focusColumn(.right), 3), (.focusColumn(.right), 4), (.focusColumn(.right), 4), (.focusColumn(.left), 3),
+      (.focusWindow(.up), 4), (.focusWindow(.up), 2), (.focusWindow(.up), 2), (.focusColumn(.left), 2),
+      (.focusWindow(.down), 4), (.focusColumn(.first), 2), (.focusColumn(.last), 4), (.focusWindow(.last), 3),
+      (.focusWindow(.first), 2),
+    ]
+    for (index, (command, expected)) in steps.enumerated() {
+      try run(command, &state)
+      #expect(state.selectedWindowID(on: monitorID) == wid(expected), "step \(index): \(command)")
+      #expect(state.monitors[0].workspaces[0].focusedLayer == .floating)
+    }
+  }
+
+  @Test
+  func `Floating windows alone or on the same center keep the focus`() throws {
+    let frame = Rect(x: 100, y: 100, width: 200, height: 200)
+    for frames in [[frame], [frame, Rect(x: 150, y: 150, width: 100, height: 100)]] {
+      let state = try floatingState(frames)
+      for command in [Command.focusColumn(.left), .focusColumn(.right), .focusWindow(.up), .focusWindow(.down)] {
+        #expect(try changedState(after: command, on: monitorID, from: state) == nil)
+      }
+    }
+    // Two on the same center at the side: the one used last, on top, wins.
+    let side = Rect(x: 600, y: 100, width: 200, height: 200)
+    var tied = try floatingState([frame, side, side])
+    tied.recentWindowIDs = [wid(2), wid(4), wid(3)]
+    try run(.focusColumn(.right), &tied)
+    #expect(tied.selectedWindowID(on: monitorID) == wid(4))
+  }
+
+  @Test
+  func `Directional focus reaches dialogs and scratchpad windows`() throws {
+    var state = try floatingState([
+      Rect(x: 100, y: 100, width: 200, height: 200), Rect(x: 400, y: 100, width: 200, height: 200),
+      Rect(x: 700, y: 100, width: 200, height: 200),
+    ])
+    state.windows[wid(3)]?.transientOwnerID = wid(1)
+    state.scratchpadWindowIDs = [wid(4)]
+    try run(.focusColumn(.right), &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(3))
+    try run(.moveColumn(.left), &state)
+    #expect(state.windows[wid(3)]?.frame.x == 350)
+    try run(.focusColumn(.right), &state)
+    try run(.moveWindow(.down), &state)
+    #expect(state.windows[wid(4)]?.frame.y == 150)
+  }
+
+  @Test
+  func `Move and center act on the floating window and leave the columns`() throws {
+    var state = try floatingState([Rect(x: 100, y: 100, width: 401, height: 300)])
+    let columns = state.monitors[0].workspaces[0].columns
+    let steps: [(Command, Double, Double)] = [
+      (.moveColumn(.right), 150, 100), (.moveWindow(.down), 150, 150), (.moveColumn(.left), 100, 150),
+      (.moveWindow(.up), 100, 100), (.moveColumn(.first), 100, 100), (.moveColumn(.last), 100, 100),
+      (.centerVisibleColumns, 100, 100), (.centerColumn, 300, 265),
+    ]
+    for (command, x, y) in steps {
+      try run(command, &state)
+      #expect(state.windows[wid(2)]?.frame == Rect(x: x, y: y, width: 401, height: 300), "\(command)")
+    }
+    #expect(state.monitors[0].workspaces[0].columns == columns && state.selectedWindowID(on: monitorID) == wid(2))
+
+    // Larger than the usable area: centered from its top left corner, at its own size.
+    state.windows[wid(2)]?.frame = Rect(x: 50, y: 90, width: 1_200, height: 900)
+    try run(.centerColumn, &state)
+    #expect(state.windows[wid(2)]?.frame == Rect(x: 0, y: 30, width: 1_200, height: 900))
+  }
+
+  @Test(arguments: [
+    // As in Niri, 75 points stay on screen, or a quarter of a small window; macOS keeps the title bar in view.
+    (Command.moveColumn(.left), Rect(x: 100, y: 100, width: 400, height: 300), -325.0, 100.0),
+    (.moveColumn(.right), Rect(x: 100, y: 100, width: 400, height: 300), 925, 100),
+    (.moveColumn(.right), Rect(x: 100, y: 100, width: 200, height: 300), 950, 100),
+    (.moveWindow(.down), Rect(x: 100, y: 100, width: 400, height: 300), 100, 725),
+    (.moveWindow(.down), Rect(x: 100, y: 100, width: 400, height: 60), 100, 768),
+    (.moveWindow(.up), Rect(x: 100, y: 100, width: 400, height: 300), 100, 30),
+  ])
+  func `A held move stops while part of the floating window is still on screen`(
+    command: Command, frame: Rect, x: Double, y: Double
+  ) throws {
+    var state = try floatingState([frame])
+    for _ in 0..<40 { try run(command, &state) }
+    #expect(state.windows[wid(2)]?.frame == Rect(x: x, y: y, width: frame.width, height: frame.height))
+    #expect(try changedState(after: command, on: monitorID, from: state, viewports: [monitorID: area]) == nil)
+  }
+
+  @Test
+  func `A floating move never spills onto another display`() throws {
+    let own = Rect(x: 0, y: 0, width: 1_000, height: 800)
+    func moved(_ command: Command, from frame: Rect, beside other: Rect) throws -> Rect? {
+      var state = try floatingState([frame])
+      for _ in 0..<40 { try run(command, &state, displays: [monitorID: own, mid(2): other]) }
+      return state.windows[wid(2)]?.frame
+    }
+    let start = Rect(x: 100, y: 100, width: 400, height: 300)
+    let right = Rect(x: 1_000, y: 0, width: 1_000, height: 800)
+    #expect(try moved(.moveColumn(.right), from: start, beside: right)?.x == 600)
+    #expect(try moved(.moveColumn(.left), from: start, beside: right)?.x == -325)
+    #expect(try moved(.moveWindow(.down), from: start, beside: Rect(x: 0, y: 800, width: 1_000, height: 800))?.y == 500)
+    // A display staircase leaves the side free down to where the next display starts.
+    let stair = Rect(x: 1_000, y: 780, width: 1_000, height: 800)
+    #expect(try moved(.moveColumn(.right), from: start, beside: stair)?.x == 925)
+    let low = Rect(x: 100, y: 600, width: 400, height: 300)
+    #expect(try moved(.moveColumn(.right), from: low, beside: stair) == Rect(x: 600, y: 600, width: 400, height: 300))
+    // Beside the staircase the window stops on its way down rather than jump sideways.
+    #expect(try moved(.moveWindow(.down), from: Rect(x: 925, y: 100, width: 400, height: 300), beside: stair)
+      == Rect(x: 925, y: 450, width: 400, height: 300))
+    // Dragged across by hand: the first move brings it back whole.
+    let across = Rect(x: 800, y: 100, width: 400, height: 300)
+    #expect(try moved(.moveWindow(.down), from: across, beside: right)?.x == 600)
+    // One wider than its display clears the neighbor too, leaves by the free side, and does not come back.
+    let wide = Rect(x: 0, y: 100, width: 1_200, height: 300)
+    #expect(try moved(.moveColumn(.left), from: wide, beside: right)?.x == -1_125)
+    #expect(try moved(.moveColumn(.right), from: Rect(x: -200, y: 100, width: 1_200, height: 300), beside: right)?.x == -200)
+  }
+
+  @Test
+  func `Edge variants cross only when no floating window is on that side`() throws {
+    let state = try floatingState([
+      Rect(x: 100, y: 100, width: 200, height: 200), Rect(x: 600, y: 400, width: 200, height: 200),
+    ])
+    let frames = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800), mid(2): Rect(x: -1_000, y: 0, width: 1_000, height: 800)]
+    let cases: [(Command, Command)] = [
+      (.focusColumnOrMonitor(.right), .focusColumn(.right)), (.focusColumnOrMonitor(.left), .focusMonitor(.left)),
+      (.focusWindowOrWorkspace(.down), .focusWindow(.down)),
+      (.focusWindowOrWorkspace(.up), .focusWorkspace(.relative(.up))),
+      (.moveColumnOrToMonitor(.left), .moveColumn(.left)), (.moveWindowOrToWorkspace(.up), .moveWindow(.up)),
+    ]
+    for (command, expected) in cases {
+      #expect(resolvedCommand(command, on: monitorID, state: state, monitorFrames: frames) == expected)
+    }
+  }
+
   @Test
   func `Toggle floating uses fallback selected floater and clamps remaining selection`() throws {
     var state = try makeState([window(50, floating: true), window(51, floating: true)])

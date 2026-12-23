@@ -155,6 +155,8 @@ struct Storage {
   var lastFocusedWindowByProcess: [pid_t: WindowID] = [:]
   var nativeFullscreenExitDeadlines: [WindowID: TimeInterval] = [:]
   var desktopReturnDeadline: TimeInterval = 0
+  /// Windows a fullscreen Space hides from Accessibility, as last listed.
+  var fullscreenHiddenWindows: [Window] = []
   var nativeFullscreenProcessIDsByWindowID: [WindowID: pid_t] = [:]
   var companionFullscreenHostByCompanionID: [WindowID: WindowID] = [:]
   var lastActiveNativeFullscreenWindowIDs: Set<WindowID> = []

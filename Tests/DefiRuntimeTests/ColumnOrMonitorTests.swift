@@ -72,13 +72,6 @@ struct ColumnOrMonitorTests {
   }
 
   @Test
-  func `A floating selection at the edge returns to the strip first`() {
-    var state = makeState()
-    state.monitors[0].workspaces[0].focusedLayer = .floating
-    #expect(resolved(.focusColumnOrMonitor(.right), state) == .focusColumn(.right))
-  }
-
-  @Test
   func `Moving past the edge inserts after the target's selection and keeps its other columns`()
     throws
   {
