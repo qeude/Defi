@@ -16,6 +16,8 @@ public struct Window: Equatable, Codable, Sendable {
   public var forceTiling: Bool
   public var intrinsicSize: Bool
   public var minimumTiledWidth: Double?
+  /// The part of `minimumTiledWidth` the app declares; anything above it was learned from a refusal.
+  public var declaredMinimumTiledWidth: Double?
   public var maximumTiledWidth: Double?
   public var minimumTiledHeight: Double?
   public var maximumTiledHeight: Double?
@@ -57,6 +59,7 @@ public struct Window: Equatable, Codable, Sendable {
     self.forceTiling = forceTiling
     self.intrinsicSize = intrinsicSize
     self.minimumTiledWidth = minimumTiledWidth
+    self.declaredMinimumTiledWidth = minimumTiledWidth
     self.maximumTiledWidth = maximumTiledWidth
     self.maximumTiledHeight = maximumTiledHeight
     self.minimumTiledHeight = minimumTiledHeight

@@ -520,7 +520,8 @@ final class RibbonProxyPresenter {
     }
     let attachedOwners = owners.filter { attachedIDs.contains($0.key) }
     hasResizedVisible = false
-    let deferResize = !presenting && !held && !holds && releasedPan == nil && isLayoutTransform
+    // From a hold the screen is at rest too: the resize waits for the app's new pixels.
+    let deferResize = (!presenting || isHolding) && !held && !holds && releasedPan == nil && isLayoutTransform
       && shown.contains { window in
         window.picture == nil && !window.appears
           && ribbonProxyShows(local(window.to, area), in: layers.root.bounds)
@@ -1104,6 +1105,9 @@ final class RibbonProxyPresenter {
     ribbonProxyLogger.notice("open-hold pid=\(processID) recaptured=\(aged.count) oldestPicture=\(oldest, format: .fixed(precision: 2))s lastInput=\(input, format: .fixed(precision: 2))s")
   }
 
+  /// Drawn still and opaque, waiting for a layout; false once it fades out.
+  var isHolding: Bool { presenting && holdUntil > CACurrentMediaTime() && layers?.root.opacity == 1 }
+
   /// The held window is not one the ribbon opens (a dialog, a native tab): the screen
   /// moves again now. A layout that already took over the hold is left alone.
   func releaseHold() {
@@ -1460,7 +1464,8 @@ final class RibbonProxyPresenter {
   /// A tiled window started moving under the pointer: from here its proxy follows the
   /// pointer on the overlay, lifted, while the native window moves unseen below.
   func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity, haptics: Bool = false,
-    windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, generation submission: UInt64) {
+    windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, grab: (x: Double, y: Double)? = nil,
+    generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
       nativeTargets: [:], duration: ribbonProxySpringDuration, selectedWindowID: id,
       keepsOffscreen: true, held: true, carriedWindowID: id)
@@ -1516,7 +1521,9 @@ final class RibbonProxyPresenter {
     ownSlot = slot; previewSlot = nil; previewHint = nil
     showSlot(in: layers)
     ribbonProxyCommit(#line)
-    RibbonProxyPointerTrack.shared.set(.carry(id: id, layer: layer, area: layers.area, grab: nil), display: display)
+    // The overlay's y grows upward.
+    RibbonProxyPointerTrack.shared.set(.carry(id: id, layer: layer, area: layers.area,
+      grab: grab.map { CGPoint(x: $0.x, y: -$0.y) }), display: display)
   }
 
   /// Hands this display's ribbon to a scroll gesture: it follows the fingers on the
@@ -1744,9 +1751,11 @@ final class RibbonProxyPresenter {
 
   /// The window dropped from this display now belongs to another one: its picture and
   /// landing zone leave at once instead of gliding back to its old slot as a ghost.
-  /// Returns whether this display was holding it.
-  func release(_ id: WindowID) -> Bool {
+  /// Its native frame may still be here when a reflow of its neighbours lands: that landing waits
+  /// for it as for any window leaving view. Returns whether this display was holding it.
+  func release(_ id: WindowID, to target: Rect?) -> Bool {
     guard drag == .dropping(id) else { return false }
+    if let target, let area = layers?.area, windowProxyVisibleOverlap(target, area) <= 2 { unsettledLeaving.insert(id) }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     windowLayers.removeValue(forKey: id)?.removeFromSuperlayer()
     CATransaction.commit()
@@ -1760,6 +1769,24 @@ final class RibbonProxyPresenter {
     guard case .dropping = drag else { return }
     drag = .idle
     land(generation, timedOut: false)
+  }
+
+  /// The window this display released goes to another one, but its native frame may not have
+  /// moved yet: the overlay stays until it has, or the window would show at its old place.
+  /// `endDrag` bounds the wait.
+  func landDrop(after id: WindowID, reaches target: Rect?) {
+    guard let target else { return landDrop() }
+    let token = generation
+    Task { [weak self] in
+      while let self, generation == token {
+        let native = await MainActor.run { ribbonProxyNativeFrames([id]) }
+        if native[id] == nil || ribbonProxyPositioned(native: native, targets: [id: target], starts: [:]) { break }
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      guard let self, generation == token else { return }
+      unsettledLeaving.remove(id)
+      landDrop()
+    }
   }
 
   /// The pointer track belongs to the display holding the window; a hosting display

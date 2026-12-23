@@ -26,6 +26,8 @@ struct SimulatedWindow: Sendable {
   var frame: Rect
   var minimumSize: CGSize?
   var maximumSize: CGSize?
+  /// Enforced without being declared, as Finder's is.
+  var enforcedMinimumWidth: Double?
   var refusesClose: Bool
   var isHidden: Bool = false
   /// Where macOS puts the window instead of the frame asked for.
@@ -44,6 +46,7 @@ struct SimulatedWindow: Sendable {
       width = min(width, Double(maxSize.width))
       height = min(height, Double(maxSize.height))
     }
+    width = max(width, enforcedMinimumWidth ?? 0)
     let frame = Rect(x: requested.x, y: requested.y, width: width, height: height)
     return placement?(frame) ?? frame
   }
@@ -98,11 +101,14 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var windows: [WindowID: SimulatedWindow] = [:]
   var windowOrder: [WindowID] = []
   var focusedWindowID: WindowID?
+  var nativeFullscreenWindowIDs: Set<WindowID> = []
 
   var writes: [SimulatedFrameWrite] = []
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
   var focusRequests: [(windowID: WindowID, requestID: NativeFocusRequestID)] = []
   var defersFocus = false
+  var widthRequests: [(windowID: WindowID, width: Double)] = []
+  var pendingWidthAnswers: [@NavigationActor () -> Void] = []
   var pendingFocusCompletions: [(
     windowID: WindowID,
     requestID: NativeFocusRequestID,
@@ -303,6 +309,27 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     return true
   }
 
+  func askWidth(
+    _ width: Double, for windowID: WindowID,
+    completion: @escaping @NavigationActor @Sendable (Rect?) -> Void
+  ) {
+    widthRequests.append((windowID, width))
+    pendingWidthAnswers.append { [self] in
+      guard var window = windows[windowID] else { return completion(nil) }
+      window.frame = window.clamped(Rect(x: window.frame.x, y: window.frame.y, width: width, height: window.frame.height))
+      windows[windowID] = window
+      completion(window.frame)
+    }
+  }
+
+  /// The asked apps answer: each takes the width it accepts now.
+  func answerWidthRequests() {
+    let answers = pendingWidthAnswers
+    pendingWidthAnswers.removeAll()
+    for answer in answers { answer() }
+    sync()
+  }
+
   func windowServerFrame(_ windowID: WindowID) -> Rect? {
     windows[windowID]?.frame
   }
@@ -341,12 +368,13 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     maximumHeight: Double? = nil,
     refusesClose: Bool = false,
     on monitorID: MonitorID? = nil,
-    focus: Bool = true
+    focus: Bool = true,
+    processID: pid_t? = nil
   ) -> WindowID {
     let id = WindowID(rawValue: nextWindowRawID)
     nextWindowRawID &+= 1
-    let pid = nextProcessID
-    nextProcessID += 1
+    let pid = processID ?? nextProcessID
+    if processID == nil { nextProcessID += 1 }
     let targetMonitor = monitors.first { $0.id == (monitorID ?? daemon.activeMonitorID) } ?? monitors[0]
     let minSize: CGSize? = (minimumWidth != nil || minimumHeight != nil)
       ? CGSize(width: minimumWidth ?? 0, height: minimumHeight ?? 0) : nil
@@ -386,7 +414,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
 
   @discardableResult
   func send(_ command: String, monitorIndex: Int? = nil) -> CommandResponse {
-    clock += 0.05
+    clock = ProcessInfo.processInfo.systemUptime
     let response = daemon.handle(command, monitorIndex: monitorIndex, receivedAt: clock)
     sync()
     return response
@@ -407,7 +435,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     mouseResizeGestureObserved: Bool = false,
     mouseFocusIntentWindowID: WindowID? = nil
   ) {
-    clock += 0.01
+    clock = ProcessInfo.processInfo.systemUptime
     let modelWindows = windowOrder.compactMap { id -> Window? in
       guard let sim = windows[id] else { return nil }
       let ownerMonitor = daemon.state.monitorID(containing: id)
@@ -419,6 +447,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       DesktopSnapshot(
         monitors: monitors,
         windows: modelWindows,
+        nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
         focusedWindowID: focusedWindowID,
         nativeFocusChanged: nativeFocusChanged,
         externallyChangedFrames: externallyChangedFrames,
@@ -430,6 +459,45 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       ),
       nativeFocusWasPending: nativeFocusChanged
     )
+  }
+
+  /// A snapshot of what macOS reports natively, with the input and activation the tracker holds.
+  func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [],
+    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false,
+    beforeApplying: () -> Void = {}) {
+    for id in removed { windows[id] = nil }
+    windowOrder.removeAll(where: removed.contains)
+    nativeFullscreenWindowIDs.subtract(removed)
+    focusedWindowID = focused
+    let input = daemon.platform.userInputTracker.snapshot
+    let frontmost = focused.flatMap { windows[$0]?.processID }
+    daemon.platform.presentationStatus.frontmostProcessID = frontmost
+    let activation = input.applicationActivation.flatMap { $0.processID == frontmost ? $0 : nil }
+    var mouseWindowID: WindowID?
+    if case .mouse(let id) = input.latestFocusIntent?.source { mouseWindowID = id }
+    let snapshot = DesktopSnapshot(
+      monitors: monitors,
+      windows: desktopHidden ? [] : windowOrder.compactMap { id in
+        windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
+      },
+      nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
+      focusedWindowID: focused,
+      nativeFocusChanged: focusEvent || activation != nil,
+      nativeFocusIsApplicationActivation: activation != nil,
+      applicationActivationTimestamp: activation?.timestamp,
+      removedWindowIDs: removed,
+      explicitlyDestroyedWindowIDs: removed,
+      latestUserInputTimestamp: input.latestEventTimestamp,
+      userInputAfterWindowTopology: inputAfterRemoval,
+      mouseFocusIntentWindowID: mouseWindowID,
+      mouseFocusIntentTimestamp: mouseWindowID == nil ? nil : input.latestFocusIntent?.timestamp,
+      mousePressedDock: pressedDock,
+      keyboardFocusIntentTimestamp: input.latestFocusIntent?.source == .keyboard ? input.latestFocusIntent?.timestamp : nil,
+      pendingWindowIDs: desktopHidden ? Set(windows.keys) : [],
+      frontmostProcessID: frontmost
+    )
+    beforeApplying()
+    daemon.applySnapshot(snapshot)
   }
 
   /// Drags `windowID` to `pointer`, checking preview state while held, then releases.
@@ -448,6 +516,25 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       previewedFrames: lastPreview?.frames,
       rejectedFrame: lastPreview?.rejectedFrame
     )
+  }
+
+  /// Presses inside `windowID` with the modifier held and carries it by the pointer to `pointer`.
+  func holdModDrag(_ windowID: WindowID, from start: CGPoint? = nil, to pointer: CGPoint) throws {
+    let frame = try #require(frame(of: windowID))
+    let start = start ?? CGPoint(x: frame.midX, y: frame.midY)
+    previews.removeAll()
+    daemon.handleModDrag(.pressed(windowID, at: start, timestamp: clock))
+    daemon.handleModDrag(.began)
+    if daemon.state.windows[windowID]?.floating == false {
+      daemon.presentMouseDropPreview(windowID, pointer: (Double(pointer.x), Double(pointer.y)))
+    }
+  }
+
+  func modDrag(_ windowID: WindowID, from start: CGPoint? = nil, to pointer: CGPoint) throws {
+    try holdModDrag(windowID, from: start, to: pointer)
+    sync(leftMouseButtonDown: true)
+    daemon.handleModDrag(.ended(at: pointer))
+    sync()
   }
 
   /// Runs a simulated two-finger scroll pan gesture and returns every detent haptic landing.

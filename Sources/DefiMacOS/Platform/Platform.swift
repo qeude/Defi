@@ -526,10 +526,24 @@ func nativeFullscreenSurfaceProcessIDs(
 func fullscreenMaskedWindowIDs(
   previousWindowIDs: Set<WindowID>,
   nativeFullscreenWindowIDs: Set<WindowID>,
-  explicitlyRemovedWindowIDs: Set<WindowID>
+  explicitlyRemovedWindowIDs: Set<WindowID>,
+  desktopIsReturning: Bool = false
 ) -> Set<WindowID> {
-  guard !nativeFullscreenWindowIDs.isEmpty else { return [] }
+  guard !nativeFullscreenWindowIDs.isEmpty || desktopIsReturning else { return [] }
   return previousWindowIDs.subtracting(explicitlyRemovedWindowIDs)
+}
+
+let nativeFullscreenExitGrace: TimeInterval = 0.75
+
+/// A fullscreen window that closes, as when its app quits, leaves at once, but Accessibility lists
+/// the desktop's windows only once its Space has slid back: until then they are hidden, not closed.
+func desktopReturnDeadline(
+  previous: TimeInterval,
+  previousFullscreenWindowIDs: Set<WindowID>,
+  closedWindowIDs: Set<WindowID>,
+  now: TimeInterval
+) -> TimeInterval {
+  previousFullscreenWindowIDs.isDisjoint(with: closedWindowIDs) ? previous : now + nativeFullscreenExitGrace
 }
 
 func stabilizedNativeFullscreenWindowIDs(
@@ -538,7 +552,7 @@ func stabilizedNativeFullscreenWindowIDs(
   explicitlyRemovedWindowIDs: Set<WindowID>,
   restoredWindowIDs: Set<WindowID> = [],
   now: TimeInterval,
-  exitGrace: TimeInterval = 0.75
+  exitGrace: TimeInterval = nativeFullscreenExitGrace
 ) -> (windowIDs: Set<WindowID>, exitDeadlines: [WindowID: TimeInterval]) {
   // A window back on the desktop at its own size has finished exiting: the grace
   // only held its layout, focus ring and placeholder about a second longer.

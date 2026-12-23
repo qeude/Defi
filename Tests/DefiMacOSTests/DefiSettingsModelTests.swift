@@ -116,12 +116,17 @@ struct DefiSettingsModelTests {
       [keys]
       ctrl-alt-a = "\(relative)"
       ctrl-alt-b = "focus-workspace-name \(name)"
+      mouseback = "focus-workspace-name \(name)"
       """
     try withConfig(toml) { _, model in
       model.renameWorkspace(name, to: "renamed")
       #expect(model.message == nil)
       #expect(model.config.keyOverrides["ctrl-alt-a"] == relative)
       #expect(model.config.keyOverrides["ctrl-alt-b"] == "focus-workspace-name renamed")
+      #expect(model.config.mouseBindings["mouseback"] == "focus-workspace-name renamed")
+      model.set(table: "keys", key: "ctrl-alt-b", value: nil)
+      model.removeWorkspace("renamed")
+      #expect(model.message != nil && model.config.workspaces.names == ["renamed"])
     }
   }
 
@@ -338,6 +343,27 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func theSwitcherMovesToOptionTabFromSettings() throws {
+    try withConfig { _, model in
+      let us = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.US", keyboardType: 91))
+      for (modifiers, command) in [
+        (NSEvent.ModifierFlags.option, "recent-windows next"), ([.option, .shift], "recent-windows previous"),
+      ] {
+        let row = try #require(model.shortcutRows.first { $0.command == command })
+        let recorded = try #require(recordedAccelerator(keyCode: 48, modifiers: modifiers, layout: us))
+        model.saveShortcut(row, accelerator: recorded, command: command)
+        #expect(model.message == nil)
+      }
+      let keys = try configuredHotKeys(model.config, layout: us)
+      let tabs = keys.filter { $0.key.code == 48 }.mapValues(\.command)
+      #expect(tabs == [
+        Key(code: 48, flags: CGEventFlags.maskAlternate.rawValue): "recent-windows next",
+        Key(code: 48, flags: CGEventFlags([.maskAlternate, .maskShift]).rawValue): "recent-windows previous",
+      ])
+    }
+  }
+
+  @Test
   func recordingRejectsAChordHeldUnderAnotherName() throws {
     try withConfig { _, model in
       let french = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.French", keyboardType: 91))
@@ -407,6 +433,73 @@ struct DefiSettingsModelTests {
       model.saveShortcut(respelled, accelerator: original.accelerator, command: respelled.command)
       #expect(model.message == nil && model.config.keys[original.accelerator] == original.command)
       #expect(model.config.keyOverrides.isEmpty && model.config.disabledKeys.isEmpty)
+    }
+  }
+
+  @Test
+  func mouseBindingsSaveEditRejectConflictsAndRemoveWithoutChangingKeyboard() throws {
+    try withConfig("# keep\n[layout]\ngaps = 8\n") { url, model in
+      let keyboardRows = model.shortcutRows
+      model.saveMouseBinding(nil, accelerator: "mouseback", command: "focus-column left")
+      model.saveMouseBinding(nil, accelerator: "mod-mouseforward", command: "focus-column right")
+      #expect(model.message == nil)
+      #expect(model.config.keyOverrides["mouseback"] == "focus-column left")
+      #expect(model.config.keyOverrides["mod-mouseforward"] == "focus-column right")
+      let saved = try Data(contentsOf: url)
+      model.saveMouseBinding(nil, accelerator: "ctrl-alt-mouseforward", command: "toggle-overview")
+      #expect(model.message != nil)
+      try #expect(Data(contentsOf: url) == saved)
+      model.saveMouseBinding("mouseback", accelerator: "shift-mouseback", command: "toggle-overview")
+      #expect(model.message == nil && model.config.mouseBindings["mouseback"] == nil)
+      model.removeMouseBinding("shift-mouseback")
+      #expect(model.config.mouseBindings.count == 1)
+      model.saveMouseBinding(nil, accelerator: "mouse6", command: "not-a-command")
+      #expect(model.message != nil && model.config.mouseBindings.count == 1)
+      #expect(model.shortcutRows == keyboardRows && model.config.layout.gaps == 8)
+      try #expect(String(contentsOf: url, encoding: .utf8).hasPrefix("# keep\n"))
+      try #expect(Config.load(from: url).mouseBindings == model.config.mouseBindings)
+    }
+  }
+
+  @Test(arguments: [("focus-column left", true), ("toggle-overview", true), ("focus-workspace-name dev", true),
+    ("recent-windows cancel", false), ("close-window 123", false), ("focus-monitor prev", false), ("focus-workspace-name gone", false)])
+  func editorShowsOnlyCommandsItsPickersKeepAsWritten(command: String, shown: Bool) throws {
+    #expect(throws: Never.self) { try parseCommand(command) }
+    let picked = SettingsShortcutActions.picked(command, workspaces: ["dev"])
+    #expect((picked != nil) == shown)
+    if let picked {
+      #expect([picked.action, picked.argument].filter { !$0.isEmpty }.joined(separator: " ") == command)
+    }
+  }
+
+  @Test
+  func mouseRecorderUsesCanonicalNamesAndOptionalModifiers() {
+    #expect(recordedMouseAccelerator(buttonNumber: 2, modifiers: []) == "mousemiddle")
+    #expect(recordedMouseAccelerator(buttonNumber: 3, modifiers: []) == "mouseback")
+    #expect(recordedMouseAccelerator(buttonNumber: 4, modifiers: [.control, .option]) == "alt-ctrl-mouseforward")
+    #expect(recordedMouseAccelerator(buttonNumber: 5, modifiers: []) == "mouse6")
+    #expect(recordedMouseAccelerator(buttonNumber: 31, modifiers: []) == "mouse32")
+    #expect(recordedMouseAccelerator(buttonNumber: 1, modifiers: []) == nil)
+  }
+
+  @Test(arguments: [("mod-mousemiddle", "cmd-mousemiddle"),
+    ("mod-shift-mouseback", "cmd-shift-mouseback"), ("ctrl-alt-mousemiddle", "alt-ctrl-mousemiddle")])
+  func editingMouseActionPreservesWrittenModifiersAndFollowsMod(accelerator: String, resolved: String) throws {
+    let source = """
+      mod = "ctrl+alt"
+      [keys]
+      \(accelerator) = "toggle-overview"
+      """
+    try withConfig(source) { url, model in
+      model.saveMouseBinding(accelerator, accelerator: accelerator, command: "focus-column left")
+      #expect(model.message == nil)
+      #expect(model.config.keyOverrides == [accelerator: "focus-column left"])
+      model.set(table: "", key: "mod", value: "\"cmd\"")
+      #expect(model.message == nil)
+      let config = try Config.load(from: url)
+      #expect(config.keyOverrides == [accelerator: "focus-column left"])
+      let written = try #require(config.mouseBindings.keys.first)
+      #expect(normalizedMouseAccelerator(written, aliases: config.modifierAliases) == resolved)
     }
   }
 

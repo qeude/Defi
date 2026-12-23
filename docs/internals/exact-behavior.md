@@ -283,7 +283,9 @@ all, shortcuts are disabled and the failure appears in Settings and in an app
 alert; input observation stays active. Defi also retries a held shortcut when the
 keyboard layout changes. Shortcuts stay silent while another app captures the
 keyboard. A separate filtering tap handles Overview
-navigation, shortcut recording, help dismissal, and pointer routing.
+navigation, shortcut recording, help dismissal, and pointer routing. A second one
+takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
+is held or a press it took is still down, so other clicks never wait on Defi.
 
 ## Keyboard layouts
 
@@ -368,6 +370,17 @@ on the active display, so a brief `mod-tab` goes back to the previous window
 like `focus-window-previous` without showing anything. Moving through the list
 does not focus the windows or change the history.
 
+The switcher always opens on every window. `next app` and `previous app` keep the
+windows of the current app; pressed in an open switcher, they keep those of the
+selected window's app, and plain steps then stay in that app. In a switcher held open
+by a shortcut, `A`, `O`, and `W` list every window, those of the active display, or
+those of its active workspace, floating windows included, and `S` takes the next of
+these scopes; an app filter stays on. A hidden scratchpad window is on no workspace, so only `A` lists it,
+once it has been focused. The letters follow the keyboard layout and win over any
+binding on them. A scope without windows is passed over, and the selection stays or
+moves to the closest window before it, as in Niri. A switcher opened from the CLI
+leaves the letters to the app.
+
 Cards show the window picture the animations and the Overview keep, or the app
 icon when there is none, when Screen Recording is missing, or with
 `[overview].window_previews = false`. A window that closes leaves the list, and
@@ -446,6 +459,21 @@ floating window is already at one of those limits, the side edges of the focused
 and `defi` prints the reason, such as `window keeps its width`. With borders
 off, the red edges show alone, just inside the window, as wide as `width` or 4
 points when it is `0`.
+
+An app can accept a width it once refused, as Finder does after its sidebar
+closes. When only such a learned minimum stops `set-column-width` or
+`cycle-width`, Defi asks that one window for the narrower width, once, with the
+column and its neighbours left in place. While the app answers, the display is
+drawn still from pictures, for at most half a second, so a width it takes shows
+as one motion with the neighbours. A later answer, or one without Screen
+Recording, shows the window narrow at once and the neighbours follow. A refusal
+moves nothing. Dropping the bound and laying out first
+would slide the neighbours in and back, because a refusal takes half a second
+to learn. If the command itself resized the column, the question waits for
+that motion to land. A minimum the app declares is never asked again, nor is a
+learned maximum: macOS also clamps growth at the display's edge, so its answer
+would prove nothing. In a stack only the window with the largest minimum is
+asked.
 
 `expand-column-to-available-width` resizes no other column. The fully visible
 columns stay in view, the ones after it sliding over by its growth, and partly
@@ -615,6 +643,10 @@ add `overview_gesture_focuses_hovered = true`.
   [pinned column](../../CONFIGURATION.md#pinned-columns) into the strip unpins it. When you press on a
   neighboring column, the strip waits for the release before scrolling, so it
   stays still while Defi tells a click from a drag.
+- A drag with `mod` takes the press, the drag, and the release from the app. macOS
+  moves nothing, so the overlay carries the picture and the window gets one
+  Accessibility move, on the drop. Defi never replays a taken click, because that
+  would post synthetic input.
 
 - Scrolling starts after a quarter second within 48 points of the left or right
   edge, and stops at the strip's end or when the pointer moves away. The zone

@@ -4,6 +4,92 @@ import Foundation
 import Testing
 
 struct ConfigTests {
+  @Test(arguments: ["code", "up", "down"])
+  func workspaceEditsPreserveMouseBindingReferences(name: String) throws {
+    let source = """
+      [workspaces]
+      names = ["dev", "web"]
+      [keys]
+      mod-x = "workspace dev"
+      mousemiddle = "focus-column left"
+      mouseback = "focus-workspace-name dev"
+      mouseforward = "move-column-to-workspace dev"
+      mouse6 = "focus-workspace up"
+      mouse7 = "focus-workspace-name web"
+      """
+    var document = LosslessTOMLDocument(source)
+    try document.renameWorkspace("dev", to: name, in: Config.decode(Data(source.utf8)))
+    let renamed = try Config.decode(Data(document.render().utf8))
+    #expect(renamed.keyOverrides["mod-x"] == "workspace \(name)")
+    #expect(renamed.mouseBindings["mouseback"] == "focus-workspace-name \(name)")
+    let move = ["up", "down"].contains(name) ? "move-column-to-workspace-name" : "move-column-to-workspace"
+    #expect(renamed.mouseBindings["mouseforward"] == "\(move) \(name)")
+    #expect(renamed.mouseBindings["mousemiddle"] == "focus-column left")
+    #expect(renamed.mouseBindings["mouse6"] == "focus-workspace up")
+    #expect(renamed.mouseBindings["mouse7"] == "focus-workspace-name web")
+    let references = ["mod-x", "mouseback", "mouseforward"]
+    #expect(renamed.shortcutsReferencingWorkspace(name) == references)
+    let beforeRemoval = document.render()
+    #expect(throws: WorkspaceEditError.referencedByShortcuts(references)) {
+      try document.removeWorkspace(name, in: renamed, clearingRules: true)
+    }
+    #expect(document.render() == beforeRemoval)
+  }
+
+  @Test
+  func mouseBindingsDecodeWithoutAddingDefaultsOrChangingKeyboardBindings() throws {
+    #expect(Config().mouseBindings.isEmpty)
+    let config = try Config.decode(Data("""
+      [keys]
+      mouseback = "focus-column left"
+      mouseforward = "focus-column right"
+      mod-mousemiddle = "toggle-overview"
+      """.utf8))
+    #expect(config.mouseBindings == ["mouseback": "focus-column left", "mouseforward": "focus-column right",
+      "mod-mousemiddle": "toggle-overview"])
+    #expect(config.keyOverrides == config.mouseBindings)
+    #expect(config.keys.filter { config.mouseBindings[$0.key] == nil } == Config().keys)
+    #expect(normalizedMouseAccelerator("mod-shift-mousemiddle", aliases: config.modifierAliases) == "alt-ctrl-shift-mousemiddle")
+    #expect(normalizedMouseAccelerator("option-control-mouseback", aliases: [:]) == "alt-ctrl-mouseback")
+    try Config(keys: ["mouse32": "diagnostic-mark"]).validate()
+  }
+
+  @Test(arguments: ["mouse1", "mouse2", "mouse33", "mouse0", "mouse06", "mouse-6", "mouse", "alt--mouseback", "fn-mouseback", "button4", "space", "return"])
+  func invalidMouseBindingsAreRejected(accelerator: String) {
+    #expect(throws: ConfigError.invalidValue("keys.\(accelerator)")) {
+      try Config(keys: [accelerator: "focus-column left"]).validate()
+    }
+  }
+
+  @Test
+  func mouseBindingsRejectAliasCollisionsInvalidCommandsAndUnknownWorkspaces() {
+    #expect(throws: (any Error).self) {
+      try Config(keys: ["mod-mouseback": "focus-column left", "ctrl-alt-mouseback": "focus-column right"]).validate()
+    }
+    #expect(throws: ConfigError.invalidCommand("not-a-command")) {
+      try Config(keys: ["mouseback": "not-a-command"]).validate()
+    }
+    #expect(throws: ConfigError.unknownWorkspace("missing")) {
+      try Config(keys: ["mouseback": "workspace missing"]).validate()
+    }
+  }
+
+  @Test(arguments: [("mouse3", "mousemiddle"), ("mouse4", "mouseback"), ("mouse5", "mouseforward")])
+  func numberedMouseNamesSuggestTheirCanonicalNames(name: String, suggestion: String) {
+    for prefix in ["", "mod-"] {
+      #expect(throws: ConfigError.invalidValue("keys.\(prefix)\(name) (use \(prefix)\(suggestion) instead)")) {
+        try Config(keys: [prefix + name: "toggle-overview"]).validate()
+      }
+    }
+  }
+
+  @Test(arguments: Array(6...32).map { "mouse\($0)" } + ["mousemiddle", "mouseback", "mouseforward"])
+  func mouseBindingsAllowUnmodifiedButtonsButNotUnmodifiedKeyboardKeys(name: String) throws {
+    try Config(keys: [name: "toggle-overview", "mod-space": "toggle-overview"]).validate()
+    #expect(normalizedAccelerator(name, aliases: [:]) == name)
+    #expect(normalizedMouseAccelerator("mod-space", aliases: Config().modifierAliases) == nil)
+  }
+
   @Test(arguments: ["a", "alt-fn", "typo-left", "-left", "alt--left", "alt-left-", ""])
   func malformedAcceleratorsAreRejectedWithoutReplacingDefaults(accelerator: String) throws {
     let config = Config(keys: [accelerator: "diagnostic-mark"])
@@ -82,6 +168,14 @@ struct ConfigTests {
     #expect(keys["mod-r"] == "cycle-width next")
     #expect(keys["mod-shift-slash"] == "toggle-cheatsheet")
     #expect(!keys.values.contains { $0.hasPrefix("move-workspace-to-monitor") })
+  }
+
+  // Command-` and Command-Shift-` switch between an app's windows in macOS.
+  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("cmd", false), ("shift+cmd", false)])
+  func appSwitcherDefaultLeavesTheMacOSShortcutAlone(mod: String, bound: Bool) {
+    let keys = Config(mod: mod).keys
+    #expect(keys["mod-grave"] == (bound ? "recent-windows next app" : nil))
+    #expect(keys["mod-shift-grave"] == (bound ? "recent-windows previous app" : nil))
   }
 
   @Test
@@ -301,6 +395,8 @@ struct ConfigTests {
     #expect(Config().input.scrollGestureFingers == 2)
     #expect(Config().input.scrollGestureSnap)
     #expect(try !Config.decode(Data("[input]\nscroll_gesture_snap = false".utf8)).input.scrollGestureSnap)
+    #expect(Config().input.modDragMovesWindows)
+    #expect(try !Config.decode(Data("[input]\nmod_drag_moves_windows = false".utf8)).input.modDragMovesWindows)
     #expect(Config().input.haptics)
     #expect(try !Config.decode(Data("[input]\nhaptics = false".utf8)).input.haptics)
     #expect(!Config().input.overviewGesture)

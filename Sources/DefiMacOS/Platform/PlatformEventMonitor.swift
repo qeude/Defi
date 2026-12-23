@@ -109,6 +109,8 @@ final class PlatformEventMonitor {
   }
 
   func start() {
+    // The app already active may be the first to quit.
+    userInputTracker.activeProcessID = positiveProcessID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
     let center = NSWorkspace.shared.notificationCenter
     let defaultCenter = NotificationCenter.default
     func observe(

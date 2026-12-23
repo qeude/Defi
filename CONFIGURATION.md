@@ -26,7 +26,7 @@ setup, with named workspaces, a Hyper `mod`, and app rules.
 - [Config file](#config-file)
 - Layout: [`[layout]`](#layout) · [`[workspaces]`](#workspaces) · [`[[rules]]`](#rules)
 - Keyboard: [`mod`](#mod) · [Cheatsheet](#show_cheatsheet_on_modifier_hold) ·
-  [`[keys]`](#keys) · [Commands](#commands)
+  [`[keys]`](#keys) · [Commands](#commands) · [Recent windows](#recent-windows)
 - Mouse and trackpad: [`[input]`](#input) · [Mouse reordering](#mouse-reordering)
 - Visuals: [`[animation]`](#animation) · [`[overview]`](#overview) ·
   [`[decorations.borders]`](#decorationsborders) · [`[menu_bar]`](#menu_bar)
@@ -487,6 +487,7 @@ alert.
 Write a shortcut as `<modifier>-<modifier>-<key>`, such as `alt-left`,
 `cmd-shift-p`, or `mod-backslash`. Modifiers are the names in the [`mod`](#mod)
 table, or `mod` itself. Order and capitals do not matter.
+Only mouse buttons can be bound without a modifier.
 
 The key is one of these names, or any other single character, such as `é`:
 
@@ -497,6 +498,8 @@ The key is one of these names, or any other single character, such as `é`:
 | Arrows | `left`, `right`, `up`, `down` |
 | Navigation | `return`, `tab`, `space`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
+| Key left of `1` on a US keyboard | `grave` |
+| Mouse buttons | `mousemiddle`, `mouseback`, `mouseforward`, `mouse6` to `mouse32` |
 
 macOS uses `cmd-space` for Spotlight and, with several input sources,
 `ctrl-space` and `ctrl-alt-space` to switch between them. Turn the macOS shortcut
@@ -508,7 +511,7 @@ Shortcuts follow your keyboard layout and update when it changes:
 
 | Key | Where it lands |
 | --- | --- |
-| Digits, arrows, Tab, Space, and navigation keys | Always the same physical key: `ctrl-alt-1` stays on the number row on AZERTY. |
+| Digits, arrows, Tab, Space, `grave`, and navigation keys | Always the same physical key: `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key that prints the letter. If there is none, its place on a US keyboard. |
 | Punctuation | The key that prints it, with Shift or Option if needed: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
 | Other characters | The key that prints it. If there is none, the shortcut is off. |
@@ -529,6 +532,48 @@ shortcut is off.
 
 </details>
 
+### Mouse button bindings
+
+Assign commands in Settings > Mouse & Trackpad > Mouse Buttons, or alongside
+keyboard shortcuts in `[keys]`. No mouse buttons are bound by default.
+
+```toml
+[keys]
+mouseback = "focus-column left"
+mouseforward = "focus-column right"
+mod-mousemiddle = "toggle-overview"
+```
+
+Use `mousemiddle` for the wheel click, `mouseback` and `mouseforward` for the
+back and forward buttons, and `mouse6` through `mouse32` for other buttons.
+`mouse3`, `mouse4`, and `mouse5` are rejected with the correct name to use.
+Left and right clicks cannot be rebound. Use the recorder in Settings to
+identify the buttons your mouse reports. If mouse software translates a button
+to a keyboard shortcut, configure it to send a mouse button instead, or bind
+that shortcut under Keyboard.
+
+The optional modifiers are the same as for keyboard shortcuts, including `mod`.
+Modifiers must match exactly; an unmodified binding does not capture a
+modified click. Each press runs one command on the active monitor, without
+focusing the window under the pointer. Holding a button does not repeat the
+command. Bound presses and releases are consumed so the application does not
+also perform its normal action, such as browser history navigation. Unbound
+buttons keep their normal behavior, and suspending shortcuts also suspends
+mouse bindings. Mouse bindings appear in the cheatsheet but are not registered
+as keyboard hotkeys.
+
+With `recent-windows next` or `recent-windows previous`, releasing the held
+modifiers confirms the selected window. Without modifiers, releasing the mouse
+button confirms instead. Escape cancels the switcher.
+
+In the Overview, supported commands use the same navigation and layout actions
+as keyboard bindings. Other bound commands are consumed without running until
+the Overview closes. The mouse recorder takes priority over existing bindings;
+Escape, switching away from Settings, or closing its window cancels recording.
+Changes reload live.
+Mouse bindings do not introduce new commands: scrolling the strip without
+changing focus is not provided by `focus-column`.
+
 ### Commands
 
 Each command acts on the column, window, or workspace you are on. In command
@@ -546,6 +591,7 @@ names, a display is a `monitor`. A named workspace must be in
 | `focus-window-or-workspace up\|down` | Go to the window above or below or, past the last one, to the next workspace. | unset |
 | `focus-window-previous` | Go back to the window you used before this one, on any workspace or display. | unset |
 | `recent-windows next\|previous` | Open the recent windows switcher, or move its selection forward or backward. | `mod-tab` / `mod-shift-tab` |
+| `recent-windows next app\|previous app` | The same, with only the windows of the current app. | `mod-grave` / `mod-shift-grave` |
 | `recent-windows confirm\|cancel` | Go to the selected window, or close the switcher without changing anything. | unset |
 | `activate-window` | Bring the window forward. For one in [full screen](#native-macos-fullscreen), switch to it, or come back. | `mod-return` |
 | `focus-monitor left\|right\|up\|down\|next\|previous` | Go to the display on that side, or to the next or previous one. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
@@ -658,13 +704,16 @@ between the last two places. Clicks, the Dock, and Command-Tab count too.
 **Recent windows.** Hold `mod` and press Tab to move through your windows, and let
 go to open one. A quick `mod-tab` goes back to the last window without showing the
 list. From the CLI, the list stays open until `recent-windows confirm` or `cancel`.
+To list fewer windows, see [Recent windows](#recent-windows).
 
 **After the last one.** `cycle-width`, `switch-preset-window-height`,
 `focus-floating`, `recent-windows`, and `focus-monitor next|previous` start again.
 `focus-workspace` stops.
 
 **Widths.** When an app refuses a width, the sides of the border flash red and
-`defi` prints the reason. After `set-column-width`, `cycle-width` goes to the
+`defi` prints the reason. Asking again for a narrower width tries the app once
+more, in case it now accepts, as Finder does once its sidebar is closed. After
+`set-column-width`, `cycle-width` goes to the
 nearest width in the list: from `60%`, `next` gives 66% and `previous` 50%.
 
 **Heights.** The windows of a stack share its height evenly until you change it.
@@ -676,6 +725,28 @@ do not fit. If the display shrinks, the windows that no longer fit move to new
 columns on the right.
 
 </details>
+
+### Recent windows
+
+`mod-tab` steps through all your recent windows, and `mod-grave` through those of the
+current app. On a US keyboard, `grave` is the key left of `1`.
+
+While you hold the switcher open, press `W` to list only the windows of this
+workspace, `O` those of this display, `A` all of them again, or `S` for the next of
+these. After `mod-grave`, they still list only that app. The next time, the switcher
+starts from all windows again.
+
+For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
+**Recent windows, backward** in Settings › Keyboard, or write:
+
+```toml
+[keys]
+"alt-tab" = "recent-windows next"
+"alt-shift-tab" = "recent-windows previous"
+```
+
+When `mod` has neither Control nor Option, `mod-grave` is not built in, so
+Command-`` ` `` stays the macOS shortcut.
 
 ### Scripts
 
@@ -705,8 +776,9 @@ use it to borrow those permissions.
 
 ## `[input]`
 
-What the pointer, the trackpad, and the mouse wheel do. Everything here except
-`haptics` is off until you turn it on.
+What the pointer, the trackpad, and the mouse wheel do. Only
+`mod_drag_moves_windows` and `haptics` are on by default. The rest is off until
+you turn it on.
 
 ```toml
 [input]
@@ -723,8 +795,10 @@ overview_gesture = true
 | `focus_follows_mouse_max_scroll_amount` | `0` | `0` to `1` | How far the strip may scroll for this, as a share of the display's width. `0` only focuses windows fully in view. |
 | `focus_follows_mouse_delay_ms` | `50` | `0` to `1000` | How long the pointer must rest first, in milliseconds. |
 | `mouse_follows_focus` | `false` | boolean | Moves the pointer to the window you focus with the keyboard. |
+| `mod_drag_moves_windows` | `true` | boolean | [Moves a window](#mouse-reordering) when you hold `mod` and drag anywhere in it. |
 
-You can turn on both. Only shortcuts move the pointer: clicks, the Dock,
+You can turn on both `focus_follows_mouse` and `mouse_follows_focus`. Only
+shortcuts move the pointer: clicks, the Dock,
 Command-Tab, and `defi` commands do not.
 
 **Swipes along the strip**
@@ -826,15 +900,16 @@ its key, the Dock, or a hot corner.
 
 ## Mouse reordering
 
-Drag a tiled window by its title bar. A band shows where it will land: between two
-columns, or inside a stack. If the stack turns red, the window does not fit there.
+Hold Control and Option (`mod`) and drag a window from anywhere inside it,
+or drag it by its title bar. A band shows where it will land: between two columns,
+or inside a stack. If the stack turns red, the window does not fit there.
 
 To reach a column off screen, hold the window near the left or right edge of the
 display, and the strip scrolls.
 
 > [!TIP]
-> macOS also tiles windows you drag to an edge, so a window may fill the screen
-> for a moment before Defi places it. Turn that off in System Settings › Desktop &
+> macOS also tiles windows you drag by the title bar to an edge, so a window may
+> fill the screen for a moment before Defi places it. Turn that off in System Settings › Desktop &
 > Dock › Windows.
 
 <details>
@@ -846,6 +921,28 @@ display, and the strip scrolls.
 - Resizing a window never changes the order.
 - Without Screen Recording, there is no preview and no scrolling at the edge, but
   dropping works the same.
+
+</details>
+
+<details>
+<summary>Dragging with the modifier</summary>
+
+- Floating windows and the scratchpad move the same way, and stay where you drop
+  them. A pinned column dropped into the strip is no longer pinned.
+- You can release the modifier once the drag has started. Escape cancels it.
+- A click with the modifier and no drag focuses the window. The app never sees it.
+- The app keeps its clicks in native full screen. The Overview has its own drag.
+- Without Screen Recording, or with animations off, the window moves when you
+  release the button.
+
+If your `mod` is Option or Command alone, apps lose Option-click or Command-click.
+To give it back to them, turn off **Drag windows with the modifier** in Settings ›
+Mouse & Trackpad, or in the config file:
+
+```toml
+[input]
+mod_drag_moves_windows = false
+```
 
 </details>
 
@@ -1438,6 +1535,7 @@ focus_follows_mouse = false
 focus_follows_mouse_max_scroll_amount = 0.0
 focus_follows_mouse_delay_ms = 50
 mouse_follows_focus = false
+mod_drag_moves_windows = true
 scroll_gestures = false
 scroll_gesture_modifier = "ctrl+alt"   # follows mod when unset
 scroll_gesture_fingers = 2
@@ -1539,6 +1637,8 @@ show_name_on_switch = false
 "mod-o" = "toggle-overview"
 "mod-tab" = "recent-windows next"
 "mod-shift-tab" = "recent-windows previous"
+"mod-grave" = "recent-windows next app"
+"mod-shift-grave" = "recent-windows previous app"
 "mod-shift-slash" = "toggle-cheatsheet"
 
 # No rules by default.

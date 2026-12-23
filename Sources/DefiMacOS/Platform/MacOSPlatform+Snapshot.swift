@@ -503,12 +503,19 @@ extension SnapshotEngine {
           .subtracting(companionHostWindowIDs),
       now: snapshotStartedAt
     )
+    self.desktopReturnDeadline = desktopReturnDeadline(
+      previous: self.desktopReturnDeadline,
+      previousFullscreenWindowIDs: Set(self.nativeFullscreenExitDeadlines.keys),
+      closedWindowIDs: confirmedRemovedWindowIDs,
+      now: snapshotStartedAt
+    )
     self.nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines
     let nativeFullscreenWindowIDs = stabilizedNativeFullscreen.windowIDs
     let maskedWindowIDs = fullscreenMaskedWindowIDs(
       previousWindowIDs: Set(previousElements.keys),
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
-      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs
+      explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
+      desktopIsReturning: snapshotStartedAt < self.desktopReturnDeadline
     )
     nextElements.merge(previousElements.filter { maskedWindowIDs.contains($0.key) }) {
       current, _ in current
@@ -793,10 +800,7 @@ extension SnapshotEngine {
       }
       $0.lastHiddenWindowIDs = $0.lastHiddenWindowIDs.filter { nextElements[$0] != nil }
     }
-    let leftMouseButtonDown = CGEventSource.buttonState(
-      .combinedSessionState,
-      button: .left
-    )
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     let mouseResizeGestureObserved = self.mouseResizeGesturePending
     let mouseFocusReleaseObserved = self.mouseFocusReleasePending
     let userInput = userInputTracker.snapshot
@@ -1126,10 +1130,13 @@ extension SnapshotEngine {
       mouseFocusIntentWindowID: mouseFocusIntentWindowID,
       mouseFocusIntentTimestamp: mouseFocusIntentTimestamp,
       mousePressedOtherApplication: mousePressedOtherApplication,
+      mousePressedDock: mousePressLandedInDock(
+        pressedWindowID: mouseFocusIntentWindowID, windows: currentCGWindows ?? lastCGWindowInventory ?? []),
       keyboardFocusIntentTimestamp: keyboardFocusIntentTimestamp,
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
       targetMismatches: targetMismatches,
-      pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs,
+      pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs
+        .union(maskedWindowIDs.subtracting(discoveredWindowIDs)),
       frontmostProcessID: frontmostProcessID
     )
   }
@@ -1149,4 +1156,10 @@ func mousePressLandedInOtherApplication(
     let owner = windows.first(where: { UInt64($0.id) == pressedWindowID.rawValue })?.processID
   else { return false }
   return owner != focusedProcessID
+}
+
+/// A menu the Dock opens, as for Quit, sits at the menu level instead.
+func mousePressLandedInDock(pressedWindowID: WindowID?, windows: [CGWindowRecord]) -> Bool {
+  guard let pressedWindowID else { return false }
+  return windows.contains { UInt64($0.id) == pressedWindowID.rawValue && $0.layer == CGWindowLevelForKey(.dockWindow) }
 }

@@ -65,8 +65,10 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case modSymbol
   case focusFollowsPointer
   case pointerFollowsFocus
+  case modDragMovesWindows
   case pointerFocusScroll
   case pointerFocusDelay
+  case mouseButtons
   case scrollGestures
   case scrollGestureFingers
   case scrollGestureModifier
@@ -142,8 +144,10 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .modSymbol: (.keyboard, "mod hyper symbol shortcut display")
     case .focusFollowsPointer: (.input, "input.focus_follows_mouse mouse")
     case .pointerFollowsFocus: (.input, "input.mouse_follows_focus mouse")
+    case .modDragMovesWindows: (.input, "input.mod_drag_moves_windows mouse modifier reorder option command click")
     case .pointerFocusScroll: (.input, "input.focus_follows_mouse_max_scroll_amount mouse")
     case .pointerFocusDelay: (.input, "input.focus_follows_mouse_delay_ms mouse")
+    case .mouseButtons: (.input, "keys mousemiddle mouseback mouseforward mouse button side back forward middle bindings shortcuts")
     case .scrollGestures: (.input, "input.scroll_gestures trackpad swipe gesture wheel")
     case .scrollGestureFingers: (.input, "input.scroll_gesture_fingers trackpad three four fingers swipe gesture")
     case .scrollGestureModifier: (.input, "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier")
@@ -218,8 +222,10 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .modSymbol: "Show mod as ✧"
     case .focusFollowsPointer: "Focus follows pointer"
     case .pointerFollowsFocus: "Move pointer to keyboard focus"
+    case .modDragMovesWindows: "Drag windows with the modifier"
     case .pointerFocusScroll: "Maximum pointer-focus scroll"
     case .pointerFocusDelay: "Pointer-focus delay"
+    case .mouseButtons: "Add Mouse Button Binding…"
     case .scrollGestures: "Move the strip with swipes"
     case .scrollGestureFingers: "Fingers"
     case .scrollGestureModifier: "Only while holding the modifier"

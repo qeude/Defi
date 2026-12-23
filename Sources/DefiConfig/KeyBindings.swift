@@ -9,7 +9,7 @@ public let acceleratorKeyCodes: [String: UInt16] = [
   "rightbracket": 30, "o": 31, "u": 32, "leftbracket": 33,
   "i": 34, "p": 35, "l": 37, "j": 38, "quote": 39,
   "k": 40, "semicolon": 41, "backslash": 42, "comma": 43,
-  "slash": 44, "n": 45, "m": 46, "period": 47,
+  "slash": 44, "n": 45, "m": 46, "period": 47, "grave": 50,
   "return": 36, "tab": 48, "space": 49, "home": 115, "pageup": 116, "end": 119, "pagedown": 121,
   "left": 123, "right": 124, "down": 125, "up": 126,
 ]
@@ -17,7 +17,8 @@ public let acceleratorKeyCodes: [String: UInt16] = [
 /// Return, Tab, Space and the navigation keys, from Home to the arrows, keep their name on every keyboard layout.
 public func acceleratorKeyKeepsName(_ code: UInt16) -> Bool { [36, 48, 49].contains(code) || code >= 115 }
 
-/// Characters behind the punctuation names, so `[` and `leftbracket` are one binding.
+/// Characters behind the punctuation names, so `[` and `leftbracket` are one binding. `grave` names a
+/// physical key instead: many layouts print `` ` `` on a key that other defaults use.
 public let acceleratorSymbolCharacters: [String: String] = [
   "leftbracket": "[", "rightbracket": "]", "backslash": "\\", "slash": "/", "semicolon": ";",
   "quote": "'", "minus": "-", "equal": "=", "comma": ",", "period": ".",
@@ -29,12 +30,14 @@ public func canonicalKeyName(_ character: String) -> String {
 }
 
 /// Shared by default merging and native hotkey parsing so aliases collide consistently.
-/// The key is a table name or one other character, which the keyboard layout may or may not have.
+/// The key is a mouse button, a table name or one other character, which the keyboard layout may or may not have.
 public func normalizedAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
   var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-  guard parts.count > 1, !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
+  guard !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
   key = canonicalKeyName(key.precomposedStringWithCanonicalMapping)
-  guard acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
+  let mouse = mouseButtonNumber(key) != nil
+  guard !parts.isEmpty || mouse else { return nil }
+  guard mouse || acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
     return nil
   }
   let modifiers = parts.flatMap { part in
@@ -50,6 +53,36 @@ public func normalizedAccelerator(_ accelerator: String, aliases: [String: Strin
   }
   guard modifiers.allSatisfy({ ["cmd", "alt", "ctrl", "shift"].contains($0) }) else { return nil }
   return (Set(modifiers).sorted() + [key]).joined(separator: "-")
+}
+
+public func normalizedMouseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
+  guard let normalized = normalizedAccelerator(accelerator, aliases: aliases),
+    let key = normalized.split(separator: "-").last, mouseButtonNumber(String(key)) != nil
+  else { return nil }
+  return normalized
+}
+
+public func mouseButtonName(_ number: Int) -> String? {
+  switch number {
+  case 3: "mousemiddle"
+  case 4: "mouseback"
+  case 5: "mouseforward"
+  case 6...32: "mouse\(number)"
+  default: nil
+  }
+}
+
+public func mouseButtonNumber(_ name: String) -> Int? {
+  switch name {
+  case "mousemiddle": return 3
+  case "mouseback": return 4
+  case "mouseforward": return 5
+  default:
+    guard name.hasPrefix("mouse"), let number = Int(name.dropFirst(5)),
+      (6...32).contains(number), name == "mouse\(number)"
+    else { return nil }
+    return number
+  }
 }
 
 func mergingKeyBindings(
