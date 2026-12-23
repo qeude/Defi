@@ -5,7 +5,7 @@ import Foundation
 
 typealias Scenario = @Sendable (Bench, inout SeededRandom, Int) throws -> Void
 
-/// A system alert covers the windows the camera reads, and answering it is the user's call.
+/// A system alert takes the clicks meant for the window under it, and answering it is the user's call.
 func refuseAlerts() throws {
   let count = try run(["osascript", "-e", "tell application \"System Events\" to count windows of "
     + "(processes whose name is \"UserNotificationCenter\")"]).output
@@ -43,11 +43,13 @@ func workspaceOfWindow(_ layout: JSON) -> [Int: String] {
 func populate(_ bench: Bench, _ fixture: String, _ names: [String], _ workspace: String) throws -> [Int] {
   var numbers: [Int] = []
   for name in names {
-    numbers.append(try bench.create(fixture, name))
-    nap(0.5)
+    let number = try bench.create(fixture, name)
+    numbers.append(number)
+    let deadline = now() + 3
+    while try now() < deadline && !bench.windowIDs().contains(number) { nap(0.02) }
   }
+  nap(0.25)  // status reads settled until the daemon starts on the window
   _ = try bench.waitSettled(15)
-  nap(0.5)
   let place = workspaceOfWindow(try bench.layout())
   for number in numbers {
     bench.check("wrong_workspace", place[number] == workspace,
@@ -206,6 +208,7 @@ func windows(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
 /// A window the user asked for (a click, then the app opens it, as with Command-N) opens in its
 /// slot without first showing where macOS placed it, also while the app's main thread is busy.
 func requested(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  try refuseAlerts()
   for r in 0..<rounds {
     for busy: JSON in [0, 0.35] {
       let focused = try bench.focused()

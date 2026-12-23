@@ -17,13 +17,12 @@ rest.
    a test at the lowest layer that fails, run with `script/dev.sh verify`:
    `RibbonProxyTests` covers the motion plan, `ParkingTests` the parking
    spots, the desktop tests real windows.
-2. Stage the candidate (`DEFI_STAGING_ROOT=DIR script/build_and_run.sh
-   --stage`, with the installed app's signing identity), run it with `script/dev.sh
-   with-build DIR/Defi.app COMMAND`, and confirm the overlay draws: the
-   `ribbon-proxy` log says `present`, not `fallback`.
-3. Film the touched interaction once, at human pace, as a user would use it:
-   `screencapture -v` in COMMAND, or `DEFI_GLITCH_FILM=1` on a bench scenario.
-4. Extract the frames around each motion and look at every one: a window in
+2. Film the touched interaction before and after, at human pace:
+   `script/dev.sh film 'key mod-right; sleep 1.5; key mod-r; sleep 1.5'`.
+   It builds both sides, waits for an idle Mac, presses real keys in real
+   windows, and prints `before-after.mp4` and its `sheet-N.png`. Run it without
+   arguments for the other steps, such as `drag`.
+3. Look at every sheet, the frames around each motion: a window in
    two places, a blank or flashing frame, a jump instead of a slide, motion
    that reverses, a snap at landing, the overlay missing.
 
@@ -42,7 +41,7 @@ when base fails and head passes; it writes `dist/prove/<run>/summary.md`:
   --scenario NAME --kind KIND`. A camera that missed
   motions (`blind actions` in `bench.log`) stops the run with exit 3.
 
-Otherwise film the same sequence on both builds.
+Otherwise `script/dev.sh film`, as above.
 
 ## 3. Motion pipeline or timing: measure
 
@@ -82,15 +81,16 @@ showed. When the cause is a state, write the test first.
 
 ## 4. Show
 
-A before/after embedded by absolute path, one or two lines on what it shows,
+The film embedded by absolute path, one or two lines on what it shows,
 any numbers from step 3, and the lane behind each claim. No script can post
 three- or four-finger gestures: ask the maintainer to try them. Name what you
 could not measure. Show only a video you watched.
 
 ## Traps
 
-- Drive a repro with `$DEFI_CLI` and its windows with
-  `Tests/Fixtures/PerformanceFixture.swift`. Defi ignores focus without human
+- For what `film` cannot stage, run `script/dev.sh with-build DIR/Defi.app
+  COMMAND`, with `$DEFI_CLI` and `Tests/Fixtures/PerformanceFixture.swift`
+  windows. Defi ignores focus without human
   intent: use `focus-window-id ID`, or `GlitchCamera click X Y`, which refuses
   to click anything but a fixture.
 - A fresh daemon has no window pictures until the strip scrolls once.

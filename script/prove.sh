@@ -3,6 +3,7 @@
 # one desktop reservation, waiting until nobody uses this Mac. Proven when it fails on base and passes on head.
 # Usage: script/dev.sh prove --test DesktopE2ETests/testName[,DesktopE2ETests/other] [--base REV]
 #        script/dev.sh prove --scenario NAME [--kind DEFECT] [--base REV]
+# --film STEPS [--config FILE] [--windows N] is script/film.sh: a film of both sides instead of a verdict.
 # --base defaults to main. Head is this checkout as it is, uncommitted changes included (labelled SHA-dirty).
 # --test builds head's Tests/ against base's sources too, so a new regression test runs on both sides; it fails
 # when the test does not compile on base. --scenario fails on base when the scenario shows defects (of DEFECT
@@ -147,7 +148,7 @@ report() { # report: prove.json and summary.md from OUT; returns the exit code
 }
 
 desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under one desktop reservation
-  local start side product
+  local start side product code=0
   echo "desktop_wait $(since "$LOCK_START")" >> "$OUT/times"
   start="$(now)"
   if [[ "$MODE" == test ]]; then
@@ -157,10 +158,14 @@ desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under on
       DEFI_TEST_PRODUCTS="$product" "$ROOT/script/test_desktop.sh" --run-built-tests "$FILTER" > "$OUT/$side/test.log" 2>&1 || true
       grep -aE "^Test Case .*(passed|failed|skipped)|Executed" "$OUT/$side/test.log" || true
     done
+  elif [[ "$MODE" == film ]]; then
+    "$ROOT/script/film.sh" __sides "$OUT" "$1" "$2" "$FILM_CACHE" > "$OUT/film.log" 2>&1 ||
+      { tail -5 "$OUT/film.log" >&2; code=1; }
   else
     "$ROOT/script/glitch.sh" "$OUT/bench" "base=$1" "head=$2" -- --scenarios "$SCENARIO" > "$OUT/bench.log" 2>&1 || true
   fi
   echo "run $(since "$start")" >> "$OUT/times"
+  return "$code"
 }
 
 # Hidden entry points: the locked phases, and report for Tests/Verification.
@@ -171,16 +176,22 @@ case "${1:-}" in
     SCENARIO=$FILTER KIND="$(jq -r '.kind // ""' "$OUT/meta.json")"; report; exit ;;
 esac
 
-MODE="" FILTER="" SCENARIO="" KIND="" BASE=main
+MODE="" FILTER="" SCENARIO="" KIND="" BASE=main STEPS="" EXTRA=/dev/null
+export DEFI_FILM_WINDOWS=3 FILM_CACHE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --test) [[ $# -gt 1 ]] || usage; MODE=test FILTER="${2%\$}"; shift 2 ;;
     --scenario) [[ $# -gt 1 ]] || usage; MODE=scenario SCENARIO=$2; shift 2 ;;
+    --film) MODE=film; shift ;;
+    --config) [[ $# -gt 1 && -f "$2" ]] || usage; EXTRA="$(realpath "$2")"; shift 2 ;;
+    --windows) [[ "${2:-}" =~ ^[0-8]$ ]] || usage; DEFI_FILM_WINDOWS=$2; shift 2 ;;
     --kind) [[ $# -gt 1 ]] || usage; KIND=$2; shift 2 ;;
     --base) [[ $# -gt 1 ]] || usage; BASE=$2; shift 2 ;;
-    *) usage ;;
+    *) [[ "$MODE" == film && -z "$STEPS" && "$1" != -* ]] || usage; STEPS=$1; shift ;;
   esac
 done
+[[ "$MODE" != film || -n "$STEPS" ]] || usage
+[[ ! -f "$STEPS" ]] || STEPS="$(cat "$STEPS")"
 [[ -n "$MODE" ]] || usage
 [[ "$MODE" != test || "$FILTER" == DesktopE2ETests* ]] || { echo "--test must start with DesktopE2ETests" >&2; exit 2; }
 [[ "$MODE" == scenario || -z "$KIND" ]] || usage
@@ -193,6 +204,14 @@ HEAD_LABEL="$HEAD_SHA"
 OUT="$ROOT/dist/prove/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$OUT/base" "$OUT/head" "$CACHE/bundles"
 TARGET="$FILTER"; [[ "$MODE" == test ]] || TARGET="$SCENARIO"
+if [[ "$MODE" == film ]]; then
+  TARGET=steps.sh
+  echo "$STEPS" > "$OUT/steps.sh"
+  bash -n "$OUT/steps.sh" || exit 2
+  cp "$EXTRA" "$OUT/extra.toml"
+  # A film takes the desktop: the base is filmed once per commit, steps, config and way of filming.
+  FILM_CACHE="$CACHE/films/$BASE_SHA-$(cat "$OUT/steps.sh" "$OUT/extra.toml" script/film.sh script/tools/film_kit/*.swift <(echo "$DEFI_FILM_WINDOWS") | shasum | cut -c1-12)"
+fi
 jq -n --arg mode "$MODE" --arg target "$TARGET" --arg kind "$KIND" --arg base "$BASE" --arg base_sha "$BASE_SHA" \
   --arg head_sha "$HEAD_SHA" --arg head_label "$HEAD_LABEL" \
   '{mode: $mode, target: $target, kind: (if $kind == "" then null else $kind end),
@@ -208,9 +227,8 @@ BASE_PRODUCT="$CACHE/bundles/$BASE_SHA/$PRODUCT"
 # Staged bundles of a dirty head are not cached.
 trap '[[ "$HEAD_LABEL" == "$HEAD_SHA" ]] || rm -rf "$OUT/head/$PRODUCT"' EXIT
 
-for side in base head; do
-  product="$BASE_PRODUCT" sha="$BASE_SHA"
-  [[ "$side" == base ]] || product="$HEAD_PRODUCT" sha="$HEAD_LABEL"
+prepare() { # prepare SIDE PRODUCT LABEL: the side's product, from the cache or built
+  local side="$1" product="$2" sha="$3" start
   start="$(now)"
   if [[ -e "$product" ]]; then
     echo "$side: cached $product"
@@ -225,7 +243,13 @@ for side in base head; do
   fi
   [[ ! -e "$product" ]] || touch "$product" "$(dirname "$product")"
   echo "build_$side $(since "$start")" >> "$OUT/times"
-  jq --arg side "$side" --argjson s "$(since "$start")" --argjson cached "$([[ -e "$OUT/$side/build.log" ]] && echo false || echo true)" \
+}
+prepare base "$BASE_PRODUCT" "$BASE_SHA" & builder=$!
+[[ "$BASE_PRODUCT" != "$HEAD_PRODUCT" ]] || wait "$builder"
+prepare head "$HEAD_PRODUCT" "$HEAD_LABEL"
+wait "$builder"
+for side in base head; do
+  jq --arg side "$side" --argjson s "$(awk -v k="build_$side" '$1 == k {print $2}' "$OUT/times")" --argjson cached "$([[ -e "$OUT/$side/build.log" ]] && echo false || echo true)" \
     '.[$side] += {build_seconds: $s, cached: $cached}' "$OUT/meta.json" > "$OUT/meta.tmp" &&
     mv "$OUT/meta.tmp" "$OUT/meta.json"
 done
@@ -236,7 +260,11 @@ done)
 find "$CACHE/bundles" -mindepth 2 -maxdepth 2 -name 'tests-*' ! -name "$PRODUCT" -mmin +120 -exec rm -rf {} +
 
 if [[ ! -e "$OUT/base/build.failed" && ! -e "$OUT/head/build.failed" ]]; then
-  { if [[ "$MODE" == test ]]; then desk_build; else "$ROOT/script/glitch.sh" --build; fi; } &&
+  { case "$MODE" in
+      test) desk_build ;;
+      film) desk_build && "$ROOT/script/dev.sh" film-kit self-test > /dev/null ;;
+      *) "$ROOT/script/glitch.sh" --build ;;
+    esac; } &&
     LOCK_START="$(now)" "$ROOT/script/desktop_lock.sh" --idle --retry \
       "$ROOT/script/prove.sh" __desktop "$OUT" "$MODE" "$FILTER" "$SCENARIO" "$BASE_PRODUCT" "$HEAD_PRODUCT" ||
     touch "$OUT/desktop.failed"
@@ -244,4 +272,17 @@ if [[ ! -e "$OUT/base/build.failed" && ! -e "$OUT/head/build.failed" ]]; then
     "$ROOT/script/dev.sh" glitch-table "base=$OUT/bench/base" "head=$OUT/bench/head" > "$OUT/table.md" || true
 fi
 echo "total $(since "$START")" >> "$OUT/times"
-report
+[[ "$MODE" == film ]] || { report; exit; }
+
+for side in base head; do
+  [[ ! -e "$OUT/$side/build.failed" ]] || { echo "$side did not build: $OUT/$side/build.log" >&2; exit 2; }
+done
+if [[ -e "$OUT/base/done" && ! -e "$FILM_CACHE/done" ]]; then
+  mkdir -p "$FILM_CACHE" && cp "$OUT/base/"{film.mov,events.tsv,done} "$FILM_CACHE/"
+  find "$CACHE/films" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
+fi
+[[ -e "$OUT/base/done" && -e "$OUT/head/done" ]] || { echo "The film stopped: $OUT/film.log" >&2; exit 3; }
+"$ROOT/script/dev.sh" film-kit montage "$OUT/base" "$OUT/head" "$OUT" || exit 3
+echo "Desktop held $(awk '$1 == "run" {print $2}' "$OUT/times") s. Look at every motion before you show the film:"
+find "$OUT" -maxdepth 1 \( -name before-after.mp4 -o -name 'sheet-*.png' \) | sort # a film without actions has no sheet
+[[ ! -e "$OUT/desktop.failed" ]] || { echo "Defi or the session was not restored: $OUT/film.log" >&2; exit 3; }
