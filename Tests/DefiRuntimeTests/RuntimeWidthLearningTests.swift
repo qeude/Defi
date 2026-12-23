@@ -353,4 +353,70 @@ struct RuntimeWidthLearningTests {
     #expect(try changedState(
       after: .setColumnWidth(.adjust(.fraction(0.1))), on: monitorID, from: state, viewports: [monitorID: wide]) == nil)
   }
+
+  // refused: a width the app enforced beyond the one it declares.
+  private func refusedState(width: ColumnWidth = .fraction(0.5)) throws -> (RuntimeState, WindowID) {
+    var (state, id) = try singleWindowState(minimum: 200, width: width)
+    state.windows[id]?.minimumTiledWidth = 600
+    return (state, id)
+  }
+
+  @Test(arguments: [
+    (.setColumnWidth(.set(.fraction(0.3))), true),
+    // From the widest preset, the next one wraps to the narrowest.
+    (.cycleWidth(.next), true),
+    // From the 600 points on screen, not from the half the column stores.
+    (.setColumnWidth(.adjust(.pixels(-50))), true),
+    (.setColumnWidth(.set(.fraction(0.9))), false),
+    (.focusColumn(.right), false),
+  ] as [(Command, Bool)])
+  func `Only a width below the refused one asks the app again`(command: Command, asks: Bool) throws {
+    let (state, id) = try refusedState(width: command == .cycleWidth(.next) ? .fraction(0.8) : .fraction(0.5))
+    var next = state
+    try reduce(command, on: monitorID, state: &next, viewports: vp)
+    let retry = widthRetry(after: command, on: monitorID, from: state, to: next, viewports: vp)
+    #expect((retry != nil) == asks)
+    if let retry { #expect(retry.windowID == id && retry.refusedWidth == 600 && retry.width < 600) }
+    if case .setColumnWidth(.adjust) = command { #expect(retry?.width == 550) }
+
+    var declared = state
+    declared.windows[id]?.declaredMinimumTiledWidth = 600
+    #expect(widthRetry(after: command, on: monitorID, from: declared, to: declared, viewports: vp) == nil)
+  }
+
+  @Test(arguments: [
+    (0.0, 200.0), (7, 200), (100, 0), (400, nil),
+  ] as [(Double, Double?)])
+  func `An app's answer clears, lowers, or keeps the refused width`(beyondAsked: Double, minimum: Double?) throws {
+    var (state, id) = try refusedState()
+    let command = Command.setColumnWidth(.set(.fraction(0.3)))
+    let retry = try #require(widthRetry(after: command, on: monitorID, from: state, to: state, viewports: vp))
+    let before = state, actual = min(retry.width + beyondAsked, 600)
+    let accepted = acceptWidthRetry(retry, actualWidth: actual, state: &state, viewports: vp)
+    guard let minimum else {
+      #expect(!accepted && state == before)
+      return
+    }
+    // 0: the app stopped at a new minimum, the width it took.
+    #expect(accepted && state.windows[id]?.minimumTiledWidth == (minimum == 0 ? actual : minimum))
+    #expect(state.monitors[0].workspaces[0].columns[0].width == .fraction(0.3))
+  }
+
+  @Test
+  func `A stack asks only its widest window, down to what the others accept`() throws {
+    var (state, id) = try refusedState()
+    let other = testWindow(
+      2, appID: "terminal", title: "Terminal", frame: Rect(x: 12, y: 350, width: 600, height: 300),
+      monitorID: monitorID, minimumTiledWidth: 450)
+    try discoverWindow(other, decision: RuleDecision(), state: &state)
+    state.monitors[0].workspaces[0].columns = [
+      Column(windows: [id, other.id], focusedWindow: 1, width: .fraction(0.5))
+    ]
+    state.monitors[0].workspaces[0].focusedColumn = 0
+    let command = Command.setColumnWidth(.set(.fraction(0.2)))
+    let retry = try #require(widthRetry(after: command, on: monitorID, from: state, to: state, viewports: vp))
+    #expect(retry.windowID == id && retry.width == 450)
+    #expect(acceptWidthRetry(retry, actualWidth: 450, state: &state, viewports: vp))
+    #expect(targets(state).values.allSatisfy { $0.width == 450 })
+  }
 }

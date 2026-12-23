@@ -69,6 +69,9 @@ private let defaultRows: [Row] = [
   ("mod-shift-slash", "ctrl-alt-shift-44", "ctrl-alt-shift-47", "ctrl-alt-shift-33", "ctrl-alt-shift-44"),
   ("mod-semicolon", "ctrl-alt-41", "ctrl-alt-43", "ctrl-alt-6", "ctrl-alt-41"),
   ("mod-quote", "ctrl-alt-39", "ctrl-alt-39", "ctrl-alt-12", "ctrl-alt-shift-26"),
+  // French prints `` ` `` on key 42; the default stays on the key macOS uses. JIS keyboards lack it.
+  ("mod-grave", "ctrl-alt-50", "ctrl-alt-50", "ctrl-alt-50", "ctrl-alt-24"),
+  ("mod-shift-grave", "ctrl-alt-shift-50", "ctrl-alt-shift-50", "ctrl-alt-shift-50", "ctrl-alt-shift-24"),
   // Digits, arrows and navigation keys never follow the layout.
   ("mod-1", "ctrl-alt-18", "ctrl-alt-18", "ctrl-alt-18", "ctrl-alt-18"),
   ("mod-cmd-9", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25", "ctrl-alt-cmd-25"),
@@ -195,6 +198,9 @@ struct KeyboardLayoutResolverTests {
           let result = try resolution(config, layout)
           #expect(result.inactive.count == 0, "\(name) \(type) \(config.mod): \(result.inactive)")
           #expect(result.keys.count == config.keys.count, "\(name) \(type) \(config.mod)")
+          let before = try chords(Config(mod: config.mod, disabledKeys: ["mod-grave", "mod-shift-grave"]), layout)
+          let after = try chords(config, layout)
+          #expect(before.allSatisfy { after[$0.key] == $0.value }, "\(name) \(type) \(config.mod): the app switcher moved a default")
         }
       }
     }
@@ -399,8 +405,8 @@ struct KeyboardLayoutLabelTests {
     for code in layoutScannedKeyCodes + [49] {
       guard let accelerator = recordedAccelerator(keyCode: code, modifiers: modifiers, layout: layout) else {
         // Only a key with no table name may stay unrecorded, e.g. French 93 printing a character that
-        // an earlier key already prints.
-        #expect(!acceleratorKeyCodes.values.contains(code), "\(name) \(code)")
+        // an earlier key already prints, or a key this keyboard lacks.
+        #expect(!acceleratorKeyCodes.values.contains(code) || layout.baseCharacter(code: code, command: false) == nil, "\(name) \(code)")
         continue
       }
       let resolved = try resolveHotKeys([accelerator: ""], aliases: [:], layout: layout)

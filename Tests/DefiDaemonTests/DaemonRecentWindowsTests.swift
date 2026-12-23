@@ -37,6 +37,22 @@ struct DaemonRecentWindowsTests {
   }
 
   @Test @NavigationActor
+  func scopeCommandsReachTheSwitcher() async throws {
+    try await withSingleWindowDaemon { daemon in
+      #expect(daemon.handleRecentWindows(.scopeAll).ok && !daemon.recentWindows.isOpen)
+      #expect(daemon.handleRecentWindows(.nextInApp).ok && daemon.recentWindows.scope == .all)
+      #expect(daemon.handleRecentWindows(.scopeWorkspace).ok && daemon.recentWindows.scope == .workspace)
+      #expect(daemon.handleRecentWindows(.scopeAll).ok)
+      #expect(daemon.recentWindows.scope == .all && daemon.recentWindows.isOpen)
+      daemon.closeRecentWindows()
+      // No window: refused, and the release that follows changes nothing.
+      daemon.state.monitors[0].workspaces[0].columns = []
+      #expect(!daemon.handleRecentWindows(.next).ok && !daemon.recentWindows.isOpen)
+      #expect(daemon.handleRecentWindows(.confirm).ok)
+    }
+  }
+
+  @Test @NavigationActor
   func displayEventWithoutChangeKeepsTheSwitcherOpen() async throws {
     try await withSingleWindowDaemon { daemon in
       #expect(daemon.handleRecentWindows(.next).ok)

@@ -886,6 +886,22 @@ public struct RuntimeState: Equatable, Sendable {
     return result
   }
 
+  /// `recentWindowCandidates` within a scope of one monitor, and of one app. A hidden
+  /// scratchpad window is on no workspace, so only `all` lists it.
+  public func recentWindowCandidates(
+    scope: RecentWindowsScope, on monitorID: MonitorID?, appID: String?
+  ) -> [WindowID] {
+    var result = recentWindowCandidates
+    if scope != .all {
+      let monitor = monitors.first { $0.id == monitorID }
+      let workspaces = monitor?.workspaces.filter { scope == .monitor || $0.id == monitor?.activeWorkspace } ?? []
+      let inScope = Set(workspaces.flatMap { $0.columns.flatMap(\.windows) + $0.floatingWindows })
+      result.removeAll { !inScope.contains($0) }
+    }
+    if let appID { result.removeAll { windows[$0]?.appID != appID } }
+    return result
+  }
+
   public mutating func updateWindowFrame(_ frame: Rect, for windowID: WindowID) {
     guard let window = windows[windowID], window.frame != frame else { return }
     windows[windowID]?.frame = frame
@@ -966,7 +982,7 @@ public struct RuntimeState: Equatable, Sendable {
     return locations
   }
 
-  private func activeWorkspace(on monitorID: MonitorID) -> Workspace? {
+  func activeWorkspace(on monitorID: MonitorID) -> Workspace? {
     monitors.first(where: { $0.id == monitorID }).flatMap { monitor in
       monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace })
     }

@@ -170,6 +170,14 @@ struct ConfigTests {
     #expect(!keys.values.contains { $0.hasPrefix("move-workspace-to-monitor") })
   }
 
+  // Command-` and Command-Shift-` switch between an app's windows in macOS.
+  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("cmd", false), ("shift+cmd", false)])
+  func appSwitcherDefaultLeavesTheMacOSShortcutAlone(mod: String, bound: Bool) {
+    let keys = Config(mod: mod).keys
+    #expect(keys["mod-grave"] == (bound ? "recent-windows next app" : nil))
+    #expect(keys["mod-shift-grave"] == (bound ? "recent-windows previous app" : nil))
+  }
+
   @Test
   func disabledBuiltInShortcutLeavesOtherDefaultsAndNamedMonitorAffinity() throws {
     let config = try Config.decode(Data("""
@@ -387,6 +395,8 @@ struct ConfigTests {
     #expect(Config().input.scrollGestureFingers == 2)
     #expect(Config().input.scrollGestureSnap)
     #expect(try !Config.decode(Data("[input]\nscroll_gesture_snap = false".utf8)).input.scrollGestureSnap)
+    #expect(Config().input.modDragMovesWindows)
+    #expect(try !Config.decode(Data("[input]\nmod_drag_moves_windows = false".utf8)).input.modDragMovesWindows)
     #expect(Config().input.haptics)
     #expect(try !Config.decode(Data("[input]\nhaptics = false".utf8)).input.haptics)
     #expect(!Config().input.overviewGesture)

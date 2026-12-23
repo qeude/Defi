@@ -195,10 +195,11 @@ public let commandSpecs: [CommandSpec] = [
   },
   layout("focus-window-previous", .workspace) { _, _ in .focusWindowPrevious },
   layout(
-    "recent-windows", .workspace, .keywords(["next", "previous"])
+    "recent-windows", .workspace, .keywords(["next", "previous", "next app", "previous app"])
   ) { arguments, _ in
-    let value = try argument(arguments, label: "action")
-    guard let action = RecentWindowsAction(rawValue: value == "prev" ? "previous" : value) else {
+    let first = try argument(arguments, label: "action")
+    let value = ([first == "prev" ? "previous" : first] + arguments.dropFirst()).joined(separator: " ")
+    guard let action = RecentWindowsAction(rawValue: value) else {
       throw CommandParseError.invalidDirection(value)
     }
     return .recentWindows(action)

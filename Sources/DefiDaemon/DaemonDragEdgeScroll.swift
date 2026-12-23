@@ -69,7 +69,7 @@ extension Daemon {
 
   /// The release drops the window where the overlay shows it: waiting for Accessibility to
   /// report a window the pointer already placed held a slow app's drop for up to a second.
-  func dropPreviewedWindowOnRelease() {
+  func dropPreviewedWindowOnRelease(movedByMacOS: Bool = true) {
     guard let target = proxyPreviewTarget, let windowID = activelyResizedWindowID,
       state.windows[windowID]?.floating == false else { return }
     let monitorFrames = physicalMonitorFrames, viewports = viewportsByMonitor
@@ -83,7 +83,7 @@ extension Daemon {
     mouseGestureDroppedOnOverlay = true
     platform.recordPerformanceTrace("mouse-drop window=\(windowID.rawValue) target=\(target)")
     platform.endWindowProxyPreview()
-    noticeMacOSTilingOnce()
+    if movedByMacOS { noticeMacOSTilingOnce() }
     if reordered, let destination = state.monitorID(containing: windowID),
       destination != mouseGestureScrollAnchor?.monitorID
     {
