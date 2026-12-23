@@ -302,20 +302,34 @@ final class WindowCornerRadiusProvider {
     @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
 
   private let iteratorCornerRadii: IteratorCornerRadiiFunc? = SkyLight.symbol("SLSWindowIteratorGetCornerRadii")
+  private let read: ((WindowID) -> Double?)?
+  private let clock: () -> TimeInterval
   private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
+  private var squareSince: [WindowID: TimeInterval] = [:]
+
+  init(read: ((WindowID) -> Double?)? = nil,
+    clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    self.read = read
+    self.clock = clock
+  }
 
   /// Windows of another workspace come back: their radius outlives tracking for a while.
   func retain(windowIDs: Set<WindowID>) {
-    let now = ProcessInfo.processInfo.systemUptime
+    let now = clock()
+    squareSince = squareSince.filter { windowIDs.contains($0.key) }
     cache = cache.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
     for windowID in windowIDs { cache[windowID]?.retainedAt = now }
   }
 
   func radius(for windowID: WindowID) -> Double {
     if let cached = cache[windowID] { return cached.radius }
-    let radius = resolvedWindowBorderRadius(nativeRadius: readRadius(for: windowID))
-    cache[windowID] = (radius, ProcessInfo.processInfo.systemUptime)
-    return radius
+    let native = read.map { $0(windowID) } ?? readRadius(for: windowID)
+    if let native, native > 0 { cache[windowID] = (native, clock()) }
+    guard native == 0 else { return resolvedWindowBorderRadius(nativeRadius: native) }
+    // Also what a window reads as until its first frame reaches WindowServer: square only once it lasts.
+    let since = squareSince[windowID] ?? clock()
+    squareSince[windowID] = since
+    return clock() - since >= 1 ? 0 : defaultWindowCornerRadius
   }
 
   private func readRadius(for windowID: WindowID) -> Double? {
@@ -332,7 +346,7 @@ final class WindowCornerRadiusProvider {
       let value = Unmanaged<NSNumber>.fromOpaque(
         UnsafeMutableRawPointer(mutating: rawValue)
       ).takeUnretainedValue().doubleValue
-      return value > 0 && value.isFinite ? value : nil
+      return value >= 0 && value.isFinite ? value : nil
     }
   }
 }

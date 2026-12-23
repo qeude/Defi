@@ -217,7 +217,7 @@ func borderCornerRadius(windowRadius: Double) -> Double {
 package let defaultWindowCornerRadius = 12.0
 
 func resolvedWindowBorderRadius(nativeRadius: Double?) -> Double {
-  guard let nativeRadius, nativeRadius.isFinite, nativeRadius > 0 else {
+  guard let nativeRadius, nativeRadius.isFinite, nativeRadius >= 0 else {
     return defaultWindowCornerRadius
   }
   return nativeRadius
