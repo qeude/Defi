@@ -925,6 +925,22 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A floating window sent to another display before its width settles keeps its new place`() async throws {
+    let config = "[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config, monitors: [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]) { desktop in
+      let window = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 600, height: 300))
+      desktop.windows[window]?.minimumSize = CGSize(width: 500, height: 0)
+      desktop.windows[window]?.declaresSizeLimits = false
+      _ = desktop.daemon.handle("set-column-width 200")
+      _ = desktop.daemon.handle("move-window-to-monitor next")
+      let target = try #require(desktop.daemon.floatingWindowFrames[window])
+      #expect(target.x > 1_440 && target.width == 200)
+      desktop.sync(externallyChangedFrames: [window: try #require(desktop.frame(of: window))])
+      #expect(desktop.frame(of: window) == Rect(x: target.x + 100 - 250, y: 200, width: 500, height: 300))
+    }
+  }
+
+  @Test @NavigationActor
   func `Pinned column stays in place across scrolls, swipes, and workspace switches`() async throws {
     let config = "[workspaces]\nnames = [\"a\", \"b\"]\n[input]\nscroll_gestures = true\nscroll_gesture_modifier = \"ctrl+alt\"\n"
     try await withDesktop(config: config) { desktop in

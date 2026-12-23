@@ -119,6 +119,9 @@ func updateFloatingWindowFrames(
     )
     for windowID in frames.keys {
       floatingWindowFrames[windowID] = rebasedFrames[windowID]
+      if let frame = rebasedFrames[windowID] {
+        state.windows[windowID]?.floatingWidthRequest?.centerX = frame.x + frame.width / 2
+      }
     }
   }
 
