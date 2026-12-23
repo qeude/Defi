@@ -117,9 +117,9 @@ extension Daemon {
     case .panEnded(let id, let travel, let velocity, let timestamp):
       endScrollPan(id, travel: travel, velocity: velocity, timestamp: timestamp)
     case .focusColumn(let direction, let timestamp):
-      _ = handle("focus-column \(direction.rawValue)", inputTimestamp: timestamp)
+      _ = handle("focus-column \(direction.rawValue)", inputTimestamp: timestamp, fromGesture: true)
     case .focusWorkspace(let direction, let timestamp):
-      _ = handle("focus-workspace \(direction.rawValue)", inputTimestamp: timestamp)
+      _ = handle("focus-workspace \(direction.rawValue)", inputTimestamp: timestamp, fromGesture: true)
     }
   }
 
@@ -361,7 +361,7 @@ extension Daemon {
         let command = pan.vertical
           ? "focus-workspace \(target > 0 ? "down" : "up")"
           : "focus-column \(target > 0 ? "right" : "left")"
-        _ = handle(command, inputTimestamp: timestamp)
+        _ = handle(command, inputTimestamp: timestamp, fromGesture: true)
         // Start macOS's Space switch right away in parallel with AX unparking when switching workspaces.
         if pan.vertical,
           let selected = state.selectedWindowID(on: pan.monitorID),
@@ -382,7 +382,7 @@ extension Daemon {
       if target != 0 {
         // The command acts on the active display: make it the one the swipe moved.
         activeMonitorID = pan.monitorID
-        _ = handle("focus-workspace \(target > 0 ? "down" : "up")", inputTimestamp: timestamp)
+        _ = handle("focus-workspace \(target > 0 ? "down" : "up")", inputTimestamp: timestamp, fromGesture: true)
       } else {
         settleScrollPan(on: pan.monitorID)
       }

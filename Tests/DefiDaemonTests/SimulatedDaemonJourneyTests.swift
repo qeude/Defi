@@ -1591,6 +1591,23 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `Swipes and wheel steps leave the pointer alone when the mouse follows focus`() async throws {
+    let config = "[input]\nmouse_follows_focus = true\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+    try await withDesktop(config: config) { desktop in
+      try desktop.run("workspace b")
+      _ = desktop.openWindow()
+      try desktop.run("workspace a")
+      _ = desktop.openWindow()
+      desktop.cursorWarps = []
+      desktop.swipe(vertical: true, steps: 20, deltaPerStep: -40, velocity: -1_500)
+      #expect(desktop.activeWorkspaceID() == "b")
+      desktop.daemon.handleScrollGesture(.focusWorkspace(.up, timestamp: ProcessInfo.processInfo.systemUptime))
+      #expect(desktop.activeWorkspaceID() == "a")
+      #expect(desktop.cursorWarps.isEmpty)
+    }
+  }
+
   @Test(arguments: [true, false]) @NavigationActor
   func `Sweeping back after a keyboard monitor focus focuses the window only if the shortcut moved the pointer`(
     mouseFollowsFocus: Bool

@@ -290,6 +290,19 @@ func moveFocusedSelection(
         state.suspendedTiledPlacements[windowID] = nil
       }
     }
+    if let placement = state.nativeFullscreenTiledPlacements[windowID] {
+      var column = placement.column
+      widthScale.apply(to: &column)
+      var moved = placement.relocated(
+        monitorID: targetMonitorID,
+        workspaceID: state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].id,
+        columnIndex: transferredColumnIndex,
+        column: column
+      )
+      // The offset belongs to the strip it left.
+      moved.scrollOffset = nil
+      state.nativeFullscreenTiledPlacements[windowID] = moved
+    }
     state.windows[windowID]?.monitorID = targetMonitorID
     if state.windows[windowID]?.floating == true,
       let sourceViewport,
