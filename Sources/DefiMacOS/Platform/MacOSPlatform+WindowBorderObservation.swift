@@ -645,21 +645,29 @@ extension MacOSPlatform {
     return false
   }
 
-  /// While borders or dims draw, checks every few seconds that Accessibility is still granted:
-  /// revoked, focus changes stop arriving and the dims would stay on whatever windows they covered.
-  func watchBorderAccessibility() {
+  /// While borders or dims draw, checks that Accessibility is still granted: revoked, focus
+  /// changes stop arriving and the dims would stay on whatever windows they covered.
+  func watchBorderAccessibility(hints center: NotificationCenter = DistributedNotificationCenter.default()) {
     guard borderStyle.drawsAnything else {
       borderTrustTimer?.invalidate()
       borderTrustTimer = nil
+      if let borderTrustHint { center.removeObserver(borderTrustHint) }
+      borderTrustHint = nil
       return
     }
     guard borderTrustTimer == nil else { return }
-    let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+    let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.applyBorderAccessibility(trusted: AccessibilityPermission.isTrusted()) }
     }
     timer.tolerance = 1
     borderTrustTimer = timer
     RunLoop.main.add(timer, forMode: .common)
+    // The notification is undocumented and can come before the grant changes: it only brings the check forward.
+    borderTrustHint = center.addObserver(
+      forName: AccessibilityPermissionMonitor.notification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.borderTrustTimer?.fireDate = Date(timeIntervalSinceNow: 1) }
+    }
   }
 
   func applyBorderAccessibility(trusted: Bool) {

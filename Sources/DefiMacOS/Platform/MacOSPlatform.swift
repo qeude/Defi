@@ -603,6 +603,7 @@ public final class MacOSPlatform {
   /// Accessibility was revoked: focus no longer reaches Defi, so no border or dim shows.
   @MainActor var bordersLackAccessibility = false
   @MainActor var borderTrustTimer: Timer?
+  @MainActor var borderTrustHint: NSObjectProtocol?
   var desiredSelectedWindowID: WindowID?
   /// Pointer focus waits while an app's own menu or palette has focus: moving
   /// out of it would focus another window and close it.

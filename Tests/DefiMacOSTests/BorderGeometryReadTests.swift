@@ -331,18 +331,23 @@ struct BorderGeometryReadTests {
 
   @Test @MainActor func accessibilityWatchRunsOnlyWhileBordersOrDimsDraw() {
     let platform = makeTestPlatform(frameCoordinator: AXFrameCoordinator())
+    let center = NotificationCenter()
     platform.borderStyle = borderStyle(enabled: false, width: 4)
-    platform.watchBorderAccessibility()
+    platform.watchBorderAccessibility(hints: center)
     #expect(platform.borderTrustTimer == nil)
     platform.borderStyle = borderStyle(enabled: false, width: 4, dim: 0.4)
-    platform.watchBorderAccessibility()
+    platform.watchBorderAccessibility(hints: center)
     #expect(platform.borderTrustTimer?.isValid == true)
+    // macOS announces a change of permission: the next check comes at once, not a period later.
+    #expect(platform.borderTrustTimer?.fireDate.timeIntervalSinceNow ?? 0 > 20)
+    center.post(name: AccessibilityPermissionMonitor.notification, object: nil)
+    #expect(platform.borderTrustTimer?.fireDate.timeIntervalSinceNow ?? 30 <= 1)
     platform.borderStyle = borderStyle(enabled: true, width: 4)
-    platform.watchBorderAccessibility()
+    platform.watchBorderAccessibility(hints: center)
     let timer = platform.borderTrustTimer
     #expect(timer?.isValid == true)
     platform.borderStyle = borderStyle(enabled: false, width: 4)
-    platform.watchBorderAccessibility()
+    platform.watchBorderAccessibility(hints: center)
     #expect(platform.borderTrustTimer == nil && timer?.isValid == false)
   }
 
