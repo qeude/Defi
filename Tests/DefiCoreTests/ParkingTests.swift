@@ -74,7 +74,7 @@ struct ParkingTests {
 
   @Test
   func `A free corner beats the edge under a side Dock`() {
-    // Measured in the VM: the staircase puts the second display below-left and moves the Dock to the right.
+    // Measured: the staircase puts the second display below-left and moves the Dock to the right.
     let main = Display(frame: Rect(x: 0, y: 0, width: 1_024, height: 768), visible: Rect(x: 0, y: 30, width: 978, height: 738))
     let below = Rect(x: -1_280, y: 768, width: 1_280, height: 800)
     #expect(park(Rect(x: 169, y: 114, width: 640, height: 714), on: main, among: [Display(frame: below, visible: below)])

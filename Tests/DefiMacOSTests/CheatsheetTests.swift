@@ -110,7 +110,10 @@ struct CheatsheetHotKeyTests {
     #expect(groups.last == ShortcutGroup(title: "Other", rows: [
       ShortcutRow(modifiers: "✧", key: "/", action: "Shortcuts",
         shifted: ShiftedShortcut(modifiers: "✧⇧", action: "Shortcuts")),
+      ShortcutRow(modifiers: "✧", key: "Drag", action: "Move window", shifted: nil),
     ]))
+    #expect(!shortcutGroups(config: Config(input: InputConfig(modDragMovesWindows: false)))
+      .flatMap(\.rows).contains { $0.key == "Drag" })
     #expect(!rows.contains { $0.action == "Column left" && $0.key == "←" })
     #expect(rows.contains { $0.action == "Column left" && $0.key == "H" })
   }

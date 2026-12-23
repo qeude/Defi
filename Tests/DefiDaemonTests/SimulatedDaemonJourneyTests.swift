@@ -12,13 +12,67 @@ import Testing
 
 /// Headless end-to-end journeys exercising the real `Daemon`, `RuntimeState`, layout engine,
 /// parking, focus, drag preview, scroll gestures, and overview against `SimulatedDesktop`.
-/// Replaces the slow VM-only `DesktopDaemonE2ETests` with deterministic millisecond tests.
 /// Overview steps in simulated mode drive `Daemon.editLayoutFromOverview` directly without
 /// ordering `OverviewPanel` on screen.
 struct SimulatedDaemonJourneyTests {
-  private func monitor(_ id: UInt64, x: Double = 0, width: Double = 1_440, height: Double = 900, name: String) -> MonitorSnapshot {
-    MonitorSnapshot(id: MonitorID(rawValue: id), frame: Rect(x: x, y: 25, width: width, height: height - 25),
-      physicalFrame: Rect(x: x, y: 0, width: width, height: height), name: name)
+  private func monitor(_ id: UInt64, x: Double = 0, y: Double = 0, width: Double = 1_440, height: Double = 900,
+    name: String) -> MonitorSnapshot {
+    MonitorSnapshot(id: MonitorID(rawValue: id), frame: Rect(x: x, y: y + 25, width: width, height: height - 25),
+      physicalFrame: Rect(x: x, y: y, width: width, height: height), name: name)
+  }
+
+  /// A desk as arranged in System Settings, the main display first, and what the daemon lays out in: the
+  /// staircase, or the desk itself while System Settings is open.
+  struct Desk: CustomTestStringConvertible, Sendable {
+    let name: String
+    let displays: [Rect]
+    /// Where the second display is, seen from the main one.
+    let direction: String
+    var staircase = true
+    var testDescription: String { name + (staircase ? "" : ", no staircase") }
+
+    static let all: [Desk] = [
+      Desk(name: "same size, right", displays: [size(1_440, 900), size(1_440, 900, x: 1_440)], direction: "right"),
+      Desk(name: "taller, right", displays: [size(1_440, 900), size(2_560, 1_440, x: 1_440, y: -300)], direction: "right"),
+      Desk(name: "smaller, left", displays: [size(2_560, 1_440), size(1_280, 800, x: -1_280, y: 400)], direction: "left"),
+      Desk(name: "narrower, centered below", displays: [size(3_200, 1_800), size(1_920, 860, x: 640, y: 1_800)], direction: "down"),
+      Desk(name: "wider, above", displays: [size(1_440, 900), size(2_560, 1_440, x: -560, y: -1_440)], direction: "up"),
+      Desk(name: "one on each side",
+        displays: [size(1_440, 900), size(1_440, 900, x: 1_440), size(1_440, 900, x: -1_440)], direction: "right"),
+    ].flatMap { desk in
+      var unisolated = desk
+      unisolated.staircase = false
+      return [desk, unisolated]
+    }
+
+    private static func size(_ width: Double, _ height: Double, x: Double = 0, y: Double = 0) -> Rect {
+      Rect(x: x, y: y, width: width, height: height)
+    }
+  }
+
+  @NavigationActor
+  private func withDesktop(_ desk: Desk, config: String = "", _ body: (SimulatedDesktop) async throws -> Void) async throws {
+    let frames = Dictionary(uniqueKeysWithValues: desk.displays.enumerated().map { (MonitorID(rawValue: UInt64($0 + 1)), $1) })
+    let technical = desk.staircase ? isolatedDisplayArrangement(frames, primary: MonitorID(rawValue: 1)) : frames
+    let monitors = technical.sorted { $0.key.rawValue < $1.key.rawValue }.map { id, frame in
+      monitor(id.rawValue, x: frame.x, y: frame.y, width: frame.width, height: frame.height, name: "Display \(id.rawValue)")
+    }
+    try await withDesktop(config: config, monitors: monitors) { desktop in
+      desktop.daemon.displayDeskFrames = frames
+      try await body(desktop)
+    }
+  }
+
+  /// Every hidden window waits outside all displays but its own.
+  @NavigationActor
+  private func expectNoLeak(_ desktop: SimulatedDesktop, _ step: String, sourceLocation: SourceLocation = #_sourceLocation) {
+    for window in desktop.windows.values where window.isHidden {
+      for monitor in desktop.monitors where monitor.id != desktop.monitorID(containing: window.id) {
+        let other = monitor.physicalFrame, frame = window.frame
+        #expect(frame.maxX <= other.x || frame.x >= other.maxX || frame.maxY <= other.y || frame.y >= other.maxY,
+          "\(step): hidden window \(frame) leaked onto \(monitor.name ?? "") \(other)", sourceLocation: sourceLocation)
+      }
+    }
   }
 
   @NavigationActor
@@ -156,6 +210,124 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Dragging with the modifier drops where a title-bar drag would and writes each window once`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\ngaps = 8\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let a = desktop.openWindow(), b = desktop.openWindow(), c = desktop.openWindow()
+      @NavigationActor func frame(_ id: WindowID) throws -> Rect { try #require(desktop.frame(of: id)) }
+      #expect(desktop.selectedWindowID() == c)
+
+      // A click without a drag only focuses.
+      desktop.writes.removeAll(); desktop.focusRequests.removeAll()
+      desktop.daemon.handleModDrag(.pressed(a, at: CGPoint(x: try frame(a).midX, y: 300), timestamp: ProcessInfo.processInfo.systemUptime))
+      #expect(desktop.selectedWindowID() == a && desktop.focusRequests.map(\.windowID) == [a])
+      desktop.daemon.handleModDrag(.ended(at: CGPoint(x: try frame(a).midX, y: 300)))
+      desktop.sync()
+      #expect(desktop.columns(of: "a") == [[a], [b], [c]] && desktop.writes.isEmpty)
+
+      // Held, nothing moves for real; the release writes each window once.
+      let bottomOfC = CGPoint(x: try frame(b).midX, y: try frame(c).maxY - 40)
+      try desktop.holdModDrag(a, to: bottomOfC)
+      desktop.sync(leftMouseButtonDown: true)
+      #expect(!desktop.previews.isEmpty && desktop.writes.isEmpty)
+      #expect(desktop.columns(of: "a") == [[a], [b], [c]])
+      desktop.daemon.handleModDrag(.ended(at: bottomOfC))
+      desktop.sync()
+      #expect(desktop.columns(of: "a") == [[b], [c, a]] || desktop.columns(of: "a") == [[b, a], [c]])
+      #expect(Set(desktop.writes.map(\.windowID)).count == desktop.writes.count, "\(desktop.writes)")
+      #expect(desktop.selectedWindowID() == a && desktop.daemon.modDrag == nil)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Escape, a command, a closed window, a lost display, and the Overview end a modifier drag`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+    try await withDesktop(config: config, monitors: [left, right]) { desktop in
+      try desktop.run("workspace a")
+      let a = desktop.openWindow(on: left.id), b = desktop.openWindow(on: left.id), c = desktop.openWindow(on: left.id)
+      let columns = desktop.columns(of: "a")
+      #expect(columns == [[a], [b], [c]])
+      let away = CGPoint(x: 1_300, y: 300)
+      @NavigationActor func ends(_ label: String, columns expected: [[WindowID]]? = nil, _ end: () throws -> Void) throws {
+        try desktop.holdModDrag(a, to: away)
+        #expect(desktop.daemon.modDrag?.moving == true, "\(label)")
+        try end()
+        #expect(desktop.daemon.modDrag == nil && desktop.daemon.activelyResizedWindowID == nil, "\(label)")
+        // The button comes up later and drops nothing.
+        desktop.daemon.handleModDrag(.ended(at: away))
+        desktop.sync()
+        #expect(desktop.columns(of: "a") == expected ?? columns, "\(label)")
+      }
+      let place = desktop.frame(of: a)
+      try ends("Escape") { desktop.daemon.handleModDrag(.cancelled) }
+      #expect(desktop.frame(of: a) == place)
+      try ends("command") { _ = desktop.daemon.handle("focus-column right", receivedAt: 0) }
+      try ends("Overview") { try desktop.run("toggle-overview") }
+      desktop.daemon.handleModDrag(.pressed(a, at: away, timestamp: 0))
+      #expect(desktop.daemon.modDrag == nil, "The Overview has its own drag")
+      try desktop.run("toggle-overview")
+      try ends("display lost") { desktop.monitors = [left]; desktop.sync(leftMouseButtonDown: true) }
+      try ends("session") {
+        desktop.daemon.handleDesktopSessionActivity(false)
+        desktop.daemon.desktopSessionActive = true
+      }
+      try ends("window closed", columns: [[b], [c]]) {
+        desktop.windows[a] = nil
+        desktop.windowOrder.removeAll { $0 == a }
+        desktop.sync(leftMouseButtonDown: true)
+      }
+    }
+  }
+
+  @Test @NavigationActor
+  func `The modifier drags floating, scratchpad, and pinned windows, across displays too`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+    try await withDesktop(config: config, monitors: [left, right]) { desktop in
+      try desktop.run("workspace a")
+      let pinned = desktop.openWindow(on: left.id), tiled = desktop.openWindow(on: left.id)
+      let floating = desktop.openWindow(on: left.id)
+      try desktop.run("toggle-floating")
+      let before = try #require(desktop.frame(of: floating))
+      let start = CGPoint(x: before.midX, y: before.midY)
+
+      desktop.writes.removeAll()
+      try desktop.modDrag(floating, from: start, to: CGPoint(x: start.x + 60, y: start.y + 30))
+      #expect(desktop.frame(of: floating) == Rect(x: before.x + 60, y: before.y + 30, width: before.width, height: before.height))
+      #expect(desktop.writes.map(\.windowID) == [floating])
+
+      // It stops at the menu bar, and joins the display it is dropped on.
+      try desktop.modDrag(floating, to: CGPoint(x: 2_100, y: 5))
+      #expect(desktop.frame(of: floating)?.y == 25 && desktop.monitorID(containing: floating) == right.id)
+
+      // Nor below the last place macOS accepts: the overlay would wait for a window that never gets there.
+      let grabbed = try #require(desktop.frame(of: floating))
+      try desktop.modDrag(floating, from: CGPoint(x: grabbed.midX, y: grabbed.y + 5), to: CGPoint(x: grabbed.midX, y: right.frame.y + right.frame.height - 2))
+      #expect(desktop.frame(of: floating)?.y == right.frame.y + right.frame.height - 32)
+
+      // The shown scratchpad is a floating window.
+      try desktop.run("focus-window-id \(tiled.rawValue)")
+      try desktop.run("toggle-scratchpad-window")
+      try desktop.run("toggle-scratchpad")
+      let shown = try #require(desktop.frame(of: tiled))
+      try desktop.modDrag(tiled, to: CGPoint(x: shown.midX - 50, y: shown.midY + 20))
+      #expect(desktop.frame(of: tiled)?.x == shown.x - 50)
+      try desktop.run("toggle-scratchpad")
+      #expect(desktop.isParked(tiled))
+
+      // Dropped into the strip, a pinned column comes loose, as from its title bar.
+      let other = desktop.openWindow(on: left.id)
+      try desktop.run("focus-window-id \(pinned.rawValue)")
+      try desktop.run("pin-column left")
+      let otherFrame = try #require(desktop.frame(of: other))
+      try desktop.modDrag(pinned, to: CGPoint(x: otherFrame.maxX - 20, y: 200))
+      #expect(desktop.columns(of: "a") == [[other], [pinned]])
+      #expect(desktop.daemon.state.monitors[0].workspaces.flatMap(\.columns).allSatisfy { $0.pin == nil })
+    }
+  }
+
+  @Test @NavigationActor
   func `Stack constraints reject impossible joins and oversized windows stop resizing`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.4\ngaps = 0\n[workspaces]\nnames = [\"a\"]\n") { desktop in
       try desktop.run("workspace a")
@@ -174,6 +346,183 @@ struct SimulatedDaemonJourneyTests {
       let writesBefore = desktop.writes.count
       for _ in 0..<5 { desktop.sync() }
       #expect(desktop.writeCount(to: huge, since: writesBefore) == 0)
+    }
+  }
+
+  private struct RefusedColumn {
+    let window: WindowID
+    let neighbour: WindowID
+    /// The window's width at 30%, before its app refused it.
+    let narrow: Double
+    let gap: Double
+  }
+
+  /// A focused column at the 700 pt its app enforces and Defi learned, with a neighbour on its right.
+  @NavigationActor
+  private func openRefusingWindow(in desktop: SimulatedDesktop, declaredMinimum: Double? = 316) throws -> RefusedColumn {
+    let window = desktop.openWindow(minimumWidth: declaredMinimum)
+    let neighbour = desktop.openWindow()
+    try desktop.run("focus-column left")
+    try desktop.run("set-column-width 30%")
+    let narrow = try #require(desktop.frame(of: window))
+    let gap = try #require(desktop.frame(of: neighbour)).x - narrow.maxX
+    desktop.windows[window]?.enforcedMinimumWidth = 700
+    var refused = try #require(desktop.frame(of: window))
+    refused.width = 700
+    _ = learnTiledWindowWidthConstraint(
+      window, actualFrame: refused, state: &desktop.daemon.state, viewports: desktop.daemon.viewportsByMonitor)
+    desktop.daemon.applyCurrentLayout()
+    desktop.sync()
+    // The column now rests at the refused width, so a narrower one changes nothing.
+    try desktop.run("set-column-width 30%")
+    desktop.daemon.cancelWidthRetry()
+    desktop.daemon.lastWidthCommand = nil
+    #expect(desktop.frame(of: window)?.width == 700)
+    return RefusedColumn(window: window, neighbour: neighbour, narrow: narrow.width, gap: gap)
+  }
+
+  @NavigationActor
+  private func expectNarrowed(_ column: RefusedColumn, in desktop: SimulatedDesktop) throws {
+    let frame = try #require(desktop.frame(of: column.window))
+    #expect(frame.width == column.narrow)
+    #expect(desktop.frame(of: column.neighbour)?.x == frame.maxX + column.gap)
+    #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 316)
+  }
+
+  @Test @NavigationActor
+  func `A width command below a refused width narrows a window that now accepts it`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      #expect(reply.wasDeferred && desktop.frame(of: column.window)?.width == 700)
+      desktop.answerWidthRequests()
+      #expect(reply.wait(timeout: .now()) == .success("ok"))
+      try expectNarrowed(column, in: desktop)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A window that still refuses is asked once and nothing in the strip moves`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      let state = desktop.daemon.state, writes = desktop.writes.count
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      desktop.sync()
+      desktop.answerWidthRequests()
+      #expect(reply.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+      #expect(desktop.widthRequests.map(\.windowID) == [column.window])
+      #expect(desktop.writes.count == writes)
+      #expect(desktop.daemon.state.monitors == state.monitors)
+      #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 700)
+    }
+  }
+
+  @Test @NavigationActor
+  func `An app still answering keeps its width until it does, and another command calls the question off`() async throws {
+    for superseded in [false, true] {
+      try await withDesktop { desktop in
+        let column = try openRefusingWindow(in: desktop)
+        desktop.windows[column.window]?.enforcedMinimumWidth = nil
+        let reply = DeferredCommandReply()
+        _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+        // The app has taken the width, but its answer has not arrived: a layout must not undo it.
+        desktop.windows[column.window]?.frame.width = column.narrow
+        desktop.daemon.applyCurrentLayout()
+        #expect(desktop.frame(of: column.window)?.width == column.narrow)
+        if superseded { try desktop.run("focus-column right") }
+        desktop.answerWidthRequests()
+        guard superseded else { return try expectNarrowed(column, in: desktop) }
+        #expect(reply.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+        #expect(desktop.frame(of: column.window)?.width == 700)
+        #expect(desktop.daemon.state.windows[column.window]?.minimumTiledWidth == 700)
+      }
+    }
+  }
+
+  @Test @NavigationActor
+  func `A held width key asks the window once`() async throws {
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop)
+      let writes = desktop.writes.count
+      for press in 0..<20 {
+        // macOS waits longer before the first repeat than between the next ones.
+        if press == 1 { desktop.daemon.lastWidthCommand?.at -= 0.5 }
+        _ = desktop.send("set-column-width -10%")
+        desktop.answerWidthRequests()
+      }
+      #expect(desktop.widthRequests.count == 1 && desktop.writes.count == writes)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Another width asked for while the app answers replaces the first`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      let first = DeferredCommandReply(), second = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 40%", deferredResponse: first)
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: second)
+      desktop.answerWidthRequests()
+      #expect(first.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+      #expect(second.wait(timeout: .now()) == .success("ok"))
+      try expectNarrowed(column, in: desktop)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A resize stopped halfway by a refused width asks once it has landed`() async throws {
+    for cancelled in [false, true] {
+      try await withDesktop { desktop in
+        let column = try openRefusingWindow(in: desktop)
+        desktop.windows[column.window]?.enforcedMinimumWidth = nil
+        try desktop.run("set-column-width 80%")
+        try desktop.run("set-column-width 30%")
+        #expect(desktop.frame(of: column.window)?.width == 700 && desktop.widthRequests.isEmpty)
+        if cancelled { try desktop.run("focus-column right") }
+        #expect(desktop.daemon.runScheduledWidthRetry())
+        desktop.answerWidthRequests()
+        guard cancelled else { return try expectNarrowed(column, in: desktop) }
+        #expect(desktop.widthRequests.isEmpty && desktop.frame(of: column.window)?.width == 700)
+      }
+    }
+  }
+
+  @Test @NavigationActor
+  func `A width command given while windows move claims no refusal and asks once they rest`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      desktop.daemon.activelyResizedWindowID = column.neighbour
+      let reply = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: reply)
+      #expect(reply.wait(timeout: .now()) == .success("ok"))
+      #expect(desktop.widthRequests.isEmpty && !desktop.daemon.runScheduledWidthRetry())
+      desktop.daemon.activelyResizedWindowID = nil
+      #expect(desktop.daemon.runScheduledWidthRetry())
+      desktop.answerWidthRequests()
+      try expectNarrowed(column, in: desktop)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Only a width command below a width the app never declared asks again`() async throws {
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop)
+      for command in ["focus-column right", "focus-column left", "focus-workspace down", "focus-workspace up", "center-column",
+        "set-column-width 80%", "set-column-width 60%"]
+      {
+        try desktop.run(command)
+      }
+      desktop.sync()
+      #expect(desktop.widthRequests.isEmpty && desktop.daemon.scheduledWidthRetry == nil)
+    }
+    try await withDesktop { desktop in
+      _ = try openRefusingWindow(in: desktop, declaredMinimum: 700)
+      #expect(try desktop.run("set-column-width 30%") == ResizeRefusal.windowWidth.rawValue)
+      #expect(desktop.widthRequests.isEmpty)
     }
   }
 
@@ -823,18 +1172,45 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
-  @Test @NavigationActor
-  func `Two-display parking never leaks a parked window into the neighbor display`() async throws {
-    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
-    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
-      try desktop.run("workspace a")
-      let wLeft = desktop.openWindow(on: left.id)
-      try desktop.run("workspace b")
-      let parked = try #require(desktop.frame(of: wLeft))
-      #expect(desktop.isParked(wLeft, on: left.id))
-      let overlapX = max(0, min(parked.maxX, right.physicalFrame.maxX) - max(parked.x, right.physicalFrame.x))
-      let overlapY = max(0, min(parked.maxY, right.physicalFrame.maxY) - max(parked.y, right.physicalFrame.y))
-      #expect(overlapX * overlapY == 0, "Parked window \(parked) leaked onto neighbor display \(right.physicalFrame)")
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Hidden windows never leak onto another display`(desk: Desk) async throws {
+    try await withDesktop(desk, config: "[layout]\ndefault_column_width = 0.6\n") { desktop in
+      var visited: Set<MonitorID?> = []
+      for _ in desktop.monitors {
+        try desktop.run("focus-monitor next")
+        let monitor = try #require(desktop.monitors.first { $0.id == desktop.daemon.activeMonitorID })
+        visited.insert(monitor.id)
+        let strip = (0..<4).map { _ in desktop.openWindow(on: monitor.id) }
+        expectNoLeak(desktop, "last column of \(monitor.name ?? "")")
+        #expect(desktop.windows[strip[0]]?.isHidden == true, "The first column has scrolled out of the strip")
+        try desktop.run("focus-column first")
+        expectNoLeak(desktop, "first column of \(monitor.name ?? "")")
+        try desktop.run("focus-workspace down")
+        expectNoLeak(desktop, "next workspace of \(monitor.name ?? "")")
+        for id in strip {
+          let window = try #require(desktop.windows[id])
+          // Between two displays only the bottom edge is free, and macOS keeps the title bar above it.
+          #expect(window.isHidden && (desktop.isParked(id, on: monitor.id) || window.frame.y >= monitor.frame.maxY - 32))
+        }
+      }
+      #expect(visited.count == desktop.monitors.count)
+    }
+  }
+
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Monitor directions follow the desk the user arranged`(desk: Desk) async throws {
+    let back = ["right": "left", "left": "right", "up": "down", "down": "up"][desk.direction]!
+    try await withDesktop(desk) { desktop in
+      let main = desktop.monitors[0].id, other = desktop.monitors[1].id
+      let window = desktop.openWindow(on: main)
+      try desktop.run("move-window-to-monitor \(desk.direction)")
+      #expect(desktop.monitorID(containing: window) == other && desktop.daemon.activeMonitorID == other)
+      try desktop.run("move-column-to-monitor \(back)")
+      #expect(desktop.monitorID(containing: window) == main)
+      try desktop.run("focus-monitor \(desk.direction)")
+      #expect(desktop.daemon.activeMonitorID == other)
+      try desktop.run("focus-monitor \(back)")
+      #expect(desktop.daemon.activeMonitorID == main)
     }
   }
 
@@ -889,23 +1265,27 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
-  @Test @NavigationActor
-  func `Display disconnect migrates workspaces and reconnect returns them cleanly`() async throws {
-    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, width: 1_920, height: 1_080, name: "Right")
-    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n", monitors: [left, right]) { desktop in
-      try desktop.run("workspace a")
-      let wLeft = desktop.openWindow(on: left.id)
-      try desktop.run("focus-monitor right")
-      let wRight = desktop.openWindow(on: right.id)
-      #expect(desktop.monitorID(containing: wLeft) == left.id && desktop.monitorID(containing: wRight) == right.id)
+  @Test(arguments: Desk.all) @NavigationActor
+  func `Display disconnect migrates workspaces and reconnect returns them cleanly`(desk: Desk) async throws {
+    try await withDesktop(desk) { desktop in
+      let monitors = desktop.monitors
+      let windows = monitors.map { desktop.openWindow(on: $0.id) }
+      let homes = monitors.map(\.id)
+      #expect(windows.map { desktop.monitorID(containing: $0) } == homes)
 
-      // Disconnect Right: its workspace migrates to Left without dropping the window.
-      desktop.monitors = [left]; desktop.sync()
-      #expect(desktop.monitorID(containing: wRight) == left.id && desktop.monitorID(containing: wLeft) == left.id)
+      // The workspaces of the lost displays migrate to the main one without dropping a window.
+      desktop.monitors = [monitors[0]]; desktop.sync()
+      #expect(windows.allSatisfy { desktop.monitorID(containing: $0) == homes[0] })
 
-      // Reconnect Right with same identity: workspace returns to Right.
-      desktop.monitors = [left, right]; desktop.sync()
-      #expect(desktop.monitorID(containing: wRight) == right.id && desktop.monitorID(containing: wLeft) == left.id)
+      // Reconnected with the same identity, each display gets its workspace back.
+      desktop.monitors = monitors; desktop.sync()
+      #expect(windows.map { desktop.monitorID(containing: $0) } == homes)
+      for (window, monitor) in zip(windows, monitors) {
+        let frame = try #require(desktop.frame(of: window))
+        #expect(frame.x >= monitor.frame.x && frame.maxX <= monitor.frame.maxX
+          && frame.y >= monitor.frame.y && frame.maxY <= monitor.frame.maxY, "\(frame) must fit \(monitor.name ?? "")")
+      }
+      expectNoLeak(desktop, "reconnected")
     }
   }
 

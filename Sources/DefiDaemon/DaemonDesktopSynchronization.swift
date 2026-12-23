@@ -776,7 +776,17 @@ extension Daemon {
     // A released tiled window glides from where it was dropped into its slot.
     var animatesMouseDrop = false
     var releasedResizeFrame: Rect?
-    if !displayGeometryChanged && mouseResizeGestureActive {
+    if let modDrag, !displayGeometryChanged {
+      // It drives itself; only its window going away ends it here.
+      if state.windows[modDrag.windowID] == nil {
+        platform.releaseCarriedWindow()
+        platform.endWindowProxyPreview()
+        // No drop layout follows, and the picture is of a window that is gone.
+        platform.fadeWindowProxies()
+        finishMouseGestureTracking()
+        mouseGesturePreempted = true
+      }
+    } else if !displayGeometryChanged && mouseResizeGestureActive {
       let physicalMonitorFrames = self.physicalMonitorFrames
       // A Dock or menu bar press is no gesture of the focused window (issue #210).
       let gestureFocusedWindowID = snapshot.mousePressedOtherApplication ? nil : snapshot.focusedWindowID

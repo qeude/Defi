@@ -1,5 +1,7 @@
 import Foundation
+import desktop_presence
 import flight_recorder
+import film_kit
 import fluidity_probe
 import fluidity_report
 import glitch_bench
@@ -13,6 +15,8 @@ let commands: [String: ([String]) throws -> Void] = [
   "glitch-bench": GlitchBench.main,
   "glitch-table": GlitchTable.main,
   "flight-recorder": FlightRecorder.main,
+  "desktop-presence": DesktopPresence.main,
+  "film-kit": FilmKit.main,
 ]
 
 let arguments = CommandLine.arguments.dropFirst()

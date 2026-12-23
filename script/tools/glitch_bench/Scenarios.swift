@@ -1,19 +1,15 @@
+import CoreGraphics
 import Foundation
 
 // MARK: - scenarios
 
 typealias Scenario = @Sendable (Bench, inout SeededRandom, Int) throws -> Void
 
-/// macOS's consent alert for private window capture covers the windows; it is the system's, not Defi's.
-func dismissAlerts(_ bench: Bench) throws {
-  let result = try run(["osascript", "-e", "tell application \"System Events\" to tell process \"UserNotificationCenter\"\n"
-    + "set n to count windows\nrepeat with w in windows\ntry\nclick button \"Allow\" of w\nend try\n"
-    + "end repeat\nreturn n\nend tell"])
-  let count = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-  if count != "" && count != "0" {
-    bench.logEvent("alert-dismissed", ["count": JSON(count)])
-    nap(1)
-  }
+/// A system alert takes the clicks meant for the window under it, and answering it is the user's call.
+func refuseAlerts() throws {
+  let count = try run(["osascript", "-e", "tell application \"System Events\" to count windows of "
+    + "(processes whose name is \"UserNotificationCenter\")"]).output
+  if count.contains(where: { $0.isNumber && $0 != "0" }) { throw Abort("a system alert is on screen: answer it, then rerun") }
 }
 
 func activate(_ pid: Int) throws {
@@ -47,11 +43,13 @@ func workspaceOfWindow(_ layout: JSON) -> [Int: String] {
 func populate(_ bench: Bench, _ fixture: String, _ names: [String], _ workspace: String) throws -> [Int] {
   var numbers: [Int] = []
   for name in names {
-    numbers.append(try bench.create(fixture, name))
-    nap(0.5)
+    let number = try bench.create(fixture, name)
+    numbers.append(number)
+    let deadline = now() + 3
+    while try now() < deadline && !bench.windowIDs().contains(number) { nap(0.02) }
   }
+  nap(0.25)  // status reads settled until the daemon starts on the window
   _ = try bench.waitSettled(15)
-  nap(0.5)
   let place = workspaceOfWindow(try bench.layout())
   for number in numbers {
     bench.check("wrong_workspace", place[number] == workspace,
@@ -67,10 +65,6 @@ func populate(_ bench: Bench, _ fixture: String, _ names: [String], _ workspace:
 }
 
 func setup(_ bench: Bench) throws {
-  for _ in 0..<10 {  // the alert comes a moment after the daemon's first capture
-    try dismissAlerts(bench)
-    nap(0.5)
-  }
   let empty = try must(try bench.monitor()["workspaces"].array.first { $0["windowCount"] == 0 })
   try switchTo(bench, empty["id"].string ?? "", "setup-switch")
   bench.homeWorkspace = empty["id"].string ?? ""
@@ -214,6 +208,7 @@ func windows(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
 /// A window the user asked for (a click, then the app opens it, as with Command-N) opens in its
 /// slot without first showing where macOS placed it, also while the app's main thread is busy.
 func requested(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  try refuseAlerts()
   for r in 0..<rounds {
     for busy: JSON in [0, 0.35] {
       let focused = try bench.focused()
@@ -384,7 +379,7 @@ func fullscreen(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws
       // Restart the daemon while fullscreen, then quit the app.
       start = now()
       bench.logEvent("restart", ["window": JSON(window)])
-      _ = try bench.cliRun("service", "restart", timeout: 60)
+      try bench.restartDaemon()
       nap(3)
       try bench.judge("restart", start, nil, nil)
       start = now()
@@ -415,7 +410,7 @@ func restart(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
     let before = state(try bench.layout())
     let start = now()
     bench.logEvent("restart")
-    _ = try bench.cliRun("service", "restart", timeout: 60)
+    try bench.restartDaemon()
     nap(3)
     let after = state(try bench.judge("restart", start, nil, nil))
     bench.check("restart_state", before == after, ["before": before, "after": after])
@@ -464,6 +459,14 @@ func slow(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
   try activation(bench, &rng, rounds)
 }
 
+/// A window frame on the display Defi does not focus: the bench starts on the main one.
+func secondDisplayFrame() throws -> [Int] {
+  var ids = [CGDirectDisplayID](repeating: 0, count: 8), count: UInt32 = 0
+  guard CGGetActiveDisplayList(8, &ids, &count) == .success else { throw BenchError("no display list") }
+  let bounds = CGDisplayBounds(try must(ids[..<Int(count)].first { $0 != CGMainDisplayID() }, "one display"))
+  return [Int(bounds.minX) + 100, Int(bounds.minY) + 100, 600, 400]
+}
+
 /// A fullscreen window on the second display, while the first one navigates and switches.
 func displays(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
   let monitors = try bench.layout()["monitors"].array
@@ -472,9 +475,7 @@ func displays(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
     return
   }
   let second = try must(monitors.first { !$0["focused"].truthy })
-  // The second display's CG frame from the camera's display records is not known here; the
-  // VM's virtual display sits at (-1280, 768) per Tests/Fixtures/VirtualDisplayFixture.m.
-  let origin = [-1280 + 100, 768 + 100, 600, 400]
+  let origin = try secondDisplayFrame()
   let home = try must(bench.main.first, "IndexError")
   for r in 0..<rounds {
     let name = "d\(r)"
@@ -520,7 +521,7 @@ func displays(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
     } else {
       start = now()
       bench.logEvent("restart", ["window": JSON(window)])
-      _ = try bench.cliRun("service", "restart", timeout: 60)
+      try bench.restartDaemon()
       nap(3)
       try bench.judge("restart", start, nil, nil)
       start = now()
@@ -538,6 +539,10 @@ func displays(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
 
 /// Focus moving to and from System Settings, where Defi lifts its display staircase.
 func settings(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws {
+  if try run(["pgrep", "-x", "System Settings"]).status == 0 {
+    bench.logEvent("lane-not-run", ["reason": "System Settings is open"])  // it is the user's: never quit it
+    return
+  }
   try run(["open", "-a", "System Settings"], capture: false)
   nap(3)
   _ = try bench.waitSettled()
@@ -577,7 +582,7 @@ func appSwitch(_ bench: Bench, _ rng: inout SeededRandom, _ rounds: Int) throws 
     let start = now(), pids = try bench.daemons()
     // Not a defect to record: without the key press there is nothing to judge, so the run stops.
     if try cmdTabKeyReturn(bench, ["cmdtab"]) != 0 {
-      throw Abort("GlitchCamera refused Command-Tab: run the bench inside the defi-e2e VM")
+      throw Abort("GlitchCamera refused Command-Tab: a fixture must be frontmost")
     }
     bench.logEvent("app-switch", ["t": JSON(start), "expected": JSON(workspace)])
     try bench.judge("app-switch", start, nil, pids, until: { try bench.activeID() == workspace })

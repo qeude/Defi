@@ -434,6 +434,7 @@ struct SettingsPageStack: NSViewRepresentable {
     private var closed = false
     /// Long enough for a window closed by mistake to come back whole.
     static var releaseDelay = Duration.seconds(30)
+    static var prebuildPauses = (first: Duration.milliseconds(600), next: Duration.milliseconds(120))
 
     func followWindow() {
       let center = NotificationCenter.default
@@ -504,13 +505,13 @@ struct SettingsPageStack: NSViewRepresentable {
     func prebuildSoon() {
       guard prebuild == nil, !closed else { return }
       prebuild = Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .milliseconds(600))
+        try? await Task.sleep(for: Self.prebuildPauses.first)
         for page in SettingsPage.allCases {
           guard let self, !Task.isCancelled else { return }
           guard self.pages[page] == nil else { continue }
           self.build(page, request: SettingsRevealRequest(destination: .page(page)), visible: false)
             .layoutSubtreeIfNeeded()
-          try? await Task.sleep(for: .milliseconds(120))
+          try? await Task.sleep(for: Self.prebuildPauses.next)
         }
       }
     }

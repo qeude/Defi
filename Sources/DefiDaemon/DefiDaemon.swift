@@ -133,7 +133,6 @@ final class Daemon {
   @MainActor var cheatsheetController: CheatsheetController?
   var cheatsheetHoldTask: Task<Void, Never>?
   var recentWindows = RecentWindowsSwitcher()
-  var recentWindowsMonitorID: MonitorID?
   var recentWindowsVisible = false
   var recentWindowsShowTask: Task<Void, Never>?
   @MainActor var recentWindowsController: RecentWindowsController?
@@ -197,6 +196,11 @@ final class Daemon {
   var targetMismatchObservationState = WidthMismatchObservationState()
   var lastTiledSizeMismatches: [WindowID: FrameMismatch] = [:]
   var activelyResizedWindowID: WindowID?
+  var scheduledWidthRetry: WidthRetry?
+  var activeWidthRetry: ActiveWidthRetry?
+  var widthRetryTask: Task<Void, Never>?
+  var widthRetryCount: UInt64 = 0
+  var lastWidthCommand: (command: Command, at: TimeInterval)?
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
@@ -215,6 +219,8 @@ final class Daemon {
   /// The edge scroll offset the overlay last drew, while it draws one.
   var presentedEdgeScrollOffset: Double?
   var mouseGestureInitialFrame: Rect?
+  /// The press taken from an app because the modifier was held; the window moves once `moving`.
+  var modDrag: ModDrag?
   var mouseGestureScrollAnchor: WorkspaceScrollAnchor?
   var mouseGestureGeneration: UInt64 = 0
   var mouseGestureSettlement: MouseGestureSettlement?
@@ -460,6 +466,7 @@ final class Daemon {
     if active { invalidateDisplayArrangement() }
     displayPointerRouter.setActive(active)
     desktopSessionActive = active
+    hotKeys?.forgetHeldModifiers()
     if !active { handleCheatsheetInput(.dismiss); closeRecentWindows(); cancelScrollPan() }
     desktopSessionGeneration &+= 1
     guard active else {
@@ -483,6 +490,7 @@ final class Daemon {
     supersededDesktopSnapshotRequest = nil
     targetMismatchObservationState = WidthMismatchObservationState()
     lastTiledSizeMismatches.removeAll()
+    cancelWidthRetry()
     needsDesktopSync = false
       followUpTickSignature = nil
       followUpBackoffSteps = 0
@@ -529,7 +537,7 @@ final class Daemon {
       platform.requestFrameRefresh(for: mouseGestureSettlement.windowID)
       needsDesktopSync = true
     }
-    let liveBorderGesture = platform.isLeftMouseButtonDown
+    let liveBorderGesture = platform.isLeftMouseButtonDown || modDrag != nil
     // The overlay stretches the ribbon until release, which learns the width. A snapshot
     // meanwhile waited on the WindowServer, busy with the live resize, while holding the
     // connection the overlay commits through: the stretch froze for half a second.
@@ -560,9 +568,11 @@ final class Daemon {
       } ?? true
     // A selection or a scroll bar held down moves no window: it keeps the follow-up rate.
     let windowGestureLive = liveBorderGesture
-      && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || platform.leftPressMovesWindow)
+      && (dragEdgeScroll != nil || mouseGestureChangedWindowFrame || modDrag?.moving == true
+        || platform.leftPressMovesWindow)
     if windowGestureLive {
       setTimerFrequency(min(activeDisplayRefreshRate, 120))
+      advanceModDrag()
       advanceDragEdgeScroll()
     } else {
       // Defi's own moves under the overlay would bounce back as notifications mid-motion.

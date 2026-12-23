@@ -385,6 +385,28 @@ struct WindowBorderTests {
     #expect(platform.displayedBorderFrame(for: FrameAssignment(windowID: windowID, frame: completed), nativeFrame: nil) == completed)
   }
 
+  /// macOS confirmed Calculator at its new place; a WindowServer sample 51 µs later still had the old one.
+  @Test(arguments: [true, false]) func aLateSampleDoesNotUndoAConfirmedPosition(readBackByTheWrite: Bool) {
+    let coordinator = AXFrameCoordinator()
+    let windowID = WindowID(rawValue: 1)
+    let before = Rect(x: 640, y: 303, width: 230, height: 408), after = Rect(x: 215, y: 126, width: 230, height: 408)
+    coordinator.recordObservedBorderFrame(before, windowID: windowID, sampledAt: 0)
+    coordinator.recordCompletedPosition(CGPoint(x: after.x, y: after.y), windowID: windowID, positionWasReadBack: readBackByTheWrite)
+    if !readBackByTheWrite {
+      let element = AXUIElementCreateApplication(getpid())
+      let target = BorderGeometryReadTarget(windowID: windowID, processID: getpid(), application: element, element: element,
+        bindingRevision: 0)
+      let readBack = BorderGeometryObservation(ticket: BorderGeometryReadTicket(target: target, generation: 0),
+        sampledAt: ProcessInfo.processInfo.systemUptime, frame: after)
+      #expect(coordinator.lock.withLock { coordinator.acceptBorderObservationLocked(readBack, completingWrite: true) })
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    coordinator.recordObservedBorderFrame(before, windowID: windowID, sampledAt: now)
+    #expect(coordinator.latestDisplayedBorderFrame(for: windowID) == after)
+    coordinator.recordObservedBorderFrame(before, windowID: windowID, sampledAt: now + borderWriteFreshnessWindow)
+    #expect(coordinator.latestDisplayedBorderFrame(for: windowID) == before)
+  }
+
   @Test(arguments: [true, false])
   func unverifiedSizeWriteDoesNotChangeBorderGeometry(hasObservation: Bool) {
     let coordinator = AXFrameCoordinator()
@@ -732,10 +754,11 @@ struct WindowBorderTests {
 
   /// Boxed numbers in the array match no window: every lookup failure then read as a close.
   @Test
-  func publicWindowExistenceFindsAListedWindow() throws {
+  func publicWindowExistenceFindsAListedWindow() {
     let listed = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
-    let number = try #require(listed.lazy.compactMap { $0[kCGWindowNumber as String] as? NSNumber }.first)
-    #expect(publicWindowExists(number.uint32Value))
+    let numbers = listed.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+    // Any single window, such as another test's, may close before its lookup.
+    #expect(numbers.contains(where: publicWindowExists))
     #expect(!publicWindowExists(UInt32.max))
   }
 
