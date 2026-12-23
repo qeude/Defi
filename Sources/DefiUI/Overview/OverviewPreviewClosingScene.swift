@@ -89,9 +89,11 @@ final class OverviewPreviewClosingScene {
       }
       layer.addSublayer(item)
       if card.windowID == focusedWindowID, let borderStyle,
-        let ringLayer = overviewFocusRingLayer(size: source.size, isFloating: floatingWindowIDs.contains(card.windowID),
+        // At the window's size, so it lands as wide as the desktop's, not enlarged with the card.
+        let ringLayer = overviewFocusRingLayer(size: target.size, isFloating: floatingWindowIDs.contains(card.windowID),
           style: borderStyle, cornerRadius: self.cornerRadius) {
         ringLayer.position = source.origin
+        ringLayer.transform = CATransform3DMakeScale(source.width / target.width, source.height / target.height, 1)
         ringLayer.opacity = 0
         layer.addSublayer(ringLayer)
         ring = (ringLayer, item)
@@ -140,10 +142,12 @@ final class OverviewPreviewClosingScene {
       let position = overviewBasicAnimation("position", from: NSValue(point: source.origin), to: NSValue(point: target.origin))
       add(overviewAnimationGroup([position, resize, radius]), to: item)
       if let ring, ring.item === item {
+        let grow = overviewBasicAnimation("transform",
+          from: NSValue(caTransform3D: ring.layer.transform), to: NSValue(caTransform3D: CATransform3DIdentity))
         ring.layer.position = target.origin
-        ring.layer.transform = item.transform
+        ring.layer.transform = CATransform3DIdentity
         ring.layer.opacity = 1
-        add(overviewAnimationGroup([position, resize, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
+        add(overviewAnimationGroup([position, grow, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
       }
     }
     if let dim {

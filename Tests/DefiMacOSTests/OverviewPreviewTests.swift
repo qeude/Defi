@@ -122,6 +122,23 @@ struct OverviewPreviewTests {
     }
   }
 
+  @MainActor @Test func theClosingZoomsRingLandsAsWideAsTheDesktops() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let projection = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    let scene = try #require(OverviewPreviewClosingScene(projection: projection, workspaceID: desk.shown.id,
+      screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
+      floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
+    scene.animate(duration: 1)
+    let ring = try #require(scene.layer.sublayers?.first { $0.name == "ring" })
+    #expect(CATransform3DIsIdentity(ring.transform) && ring.bounds.size == CGSize(width: window.width, height: window.height))
+  }
+
   @MainActor @Test func reopeningDuringTheClosingZoomContinuesFromThePoseOnScreen() throws {
     let desk = try UnshownDesk()
     defer { desk.close() }
