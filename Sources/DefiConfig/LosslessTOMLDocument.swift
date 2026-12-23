@@ -1,4 +1,5 @@
 import Foundation
+import TOMLDecoder
 
 package struct LosslessTOMLDocument {
   private var lines: [String]
@@ -95,6 +96,16 @@ package struct LosslessTOMLDocument {
     let text = ([first] + lines[(index + 1)..<valueEnd]).map { multilineString ? $0 : uncommented($0) }
       .joined(separator: "\n")
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Whether the file sets the key in any TOML form. `value` and `set` only see it under its own `[table]` header.
+  package func defines(table: String, key: String) -> Bool {
+    guard var parent = try? TOMLTable(source: render()) else { return false }
+    for name in table.isEmpty ? [] : dottedKey(table) {
+      guard let next = try? parent.table(forKey: name) else { return false }
+      parent = next
+    }
+    return parent.contains(key: key)
   }
 
   package mutating func appendArrayTable(_ table: String, values: [(String, String)]) {

@@ -142,6 +142,18 @@ struct ScriptingTests {
     #expect(try Config.load(from: url).layout.gaps == 12)
   }
 
+  @Test(arguments: ["animation.enabled = true\n", "animation = { enabled = true }\n"])
+  func `Config unset refuses a key it cannot remove instead of calling it unset`(toml: String) throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "defi-cli-\(UUID().uuidString).toml")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try toml.write(to: url, atomically: true, encoding: .utf8)
+    #expect(throws: CLIFailure.self) {
+      try ConfigCommand.run(["--file", url.path, "unset", "animation.enabled"], json: true)
+    }
+    try ConfigCommand.run(["--file", url.path, "unset", "layout.gaps"], json: true)
+    #expect(try String(contentsOf: url, encoding: .utf8) == toml)
+  }
+
   @Test
   func `Config renames and removes a workspace everywhere it is named`() throws {
     let url = FileManager.default.temporaryDirectory.appending(path: "defi-cli-\(UUID().uuidString).toml")

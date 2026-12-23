@@ -246,8 +246,13 @@ enum ConfigCommand {
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
       if isNamed { try requireFile(url) }
       let path = try split(arguments[1])
-      let isSet = try path.key.isEmpty
-        || document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) != nil
+      let document = try document(at: url)
+      let isSet = path.key.isEmpty
+        || document.value(table: path.table, key: path.key, occurrence: path.occurrence) != nil
+      guard isSet || !document.defines(table: path.table, key: path.key) else {
+        throw CLIFailure(
+          code: "failed", message: "\(arguments[1]) is set as a dotted key or in an inline table; remove it from \(url.path) by hand")
+      }
       try write(url, key: arguments[1], value: nil)
       Output.success(isSet ? "unset \(arguments[1])" : "\(arguments[1]) was not set", json: json)
     case "workspace":
