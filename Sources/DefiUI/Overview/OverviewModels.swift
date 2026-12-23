@@ -475,7 +475,9 @@ struct OverviewAppSearchMetadata: Equatable {
 }
 
 
-/// The window focused once `workspace` is back: the selection, unless it was left in another one.
-func overviewLandingFocus(selection: OverviewSelection?, workspace: Workspace) -> WindowID? {
-  selection?.location.workspaceID == workspace.id ? selection?.windowID : workspace.selectedWindowID
+/// The window focused once the desktop is back: the chosen one, or after a cancel the one that kept the focus.
+func overviewLandingFocus(chosen: OverviewSelection?, in snapshot: OverviewSnapshot?) -> WindowID? {
+  if let chosen { return chosen.windowID }
+  let monitor = snapshot?.monitors.first { $0.id == snapshot?.activeMonitorID }
+  return monitor?.workspaces.first { $0.id == monitor?.activeWorkspace }?.selectedWindowID
 }

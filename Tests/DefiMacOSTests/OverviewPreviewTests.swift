@@ -129,6 +129,57 @@ struct OverviewPreviewTests {
     }
   }
 
+  @MainActor @Test func closingZoomsBackAWorkspaceWithATabbedColumn() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      // Both windows as the tabs of one column: the second is hidden behind the first.
+      let column = Column(windows: [desk.tiled, desk.floating], focusedWindow: 0, width: .fraction(0.33), display: .tabbed)
+      let next = desk.addWindow(), last = desk.addWindow()
+      let shown = Workspace(id: desk.shown.id,
+        columns: [column, Column(window: next, width: .fraction(0.33)), Column(window: last, width: .fraction(0.5))])
+      for id in [desk.tiled, next, last] { try desk.place(id, asIn: shown) }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  /// With the scroll settled, then while it runs. The daemon keeps the focused column in view, so a
+  /// scroll that hides it lands back where it was, and one that keeps it lands where it was going.
+  @MainActor @Test(arguments: [2, 0.05], [false, true])
+  func closingZoomsOntoTheStripWhereItRests(drawnAt: TimeInterval, staysInView: Bool) throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let ids = [desk.tiled, desk.floating, desk.addWindow()]
+      var shown = Workspace(id: desk.shown.id, columns: ids.map {
+        Column(window: $0, width: .fraction(staysInView ? 0.4 : 0.8))
+      })
+      shown.focusedColumn = staysInView ? 1 : 0
+      for id in ids { try desk.place(id, asIn: shown) }
+      var committed: [Double?] = []
+      let controller = makeController(notificationCenter: NotificationCenter(),
+        commitScrollOffsets: { committed.append($0[desk.monitorID]?[shown.id]) })
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      controller.handleKey(.right)
+      controller.renderFrame(on: desk.monitorID, at: drawnAt, interval: 1.0 / 120)
+      // The daemon moves the windows after this: they are still where the Overview left them.
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+      let offset = try #require(committed.first ?? nil)
+      #expect(abs(offset - (staysInView ? 0.2 : 0)) < 1e-9)
+    }
+  }
+
   @MainActor @Test func aScrollDuringTheOpeningSlidesTheZoomAlong() throws {
     try withMotion {
       let desk = try UnshownDesk()
@@ -258,12 +309,12 @@ struct OverviewPreviewTests {
     let monitor = MonitorID(rawValue: 1), ids = [1, 2, 3].map { WindowID(rawValue: $0) }
     let shown = Workspace(id: WorkspaceID(rawValue: "shown"),
       columns: [Column(window: ids[0], width: .fraction(0.5)), Column(window: ids[1], width: .fraction(0.5))])
-    let other = WorkspaceID(rawValue: "other")
+    let other = Workspace(id: WorkspaceID(rawValue: "other"), columns: [Column(window: ids[2], width: .fraction(0.5))])
+    let snapshot = OverviewSnapshot(monitors: [Monitor(id: monitor, workspaces: [shown, other], activeWorkspace: shown.id)],
+      monitorFrames: [:], windows: [:], activeMonitorID: monitor)
     #expect(overviewLandingFocus(
-      selection: .window(windowID: ids[1], monitorID: monitor, workspaceID: shown.id), workspace: shown) == ids[1])
-    #expect(overviewLandingFocus(
-      selection: .window(windowID: ids[2], monitorID: monitor, workspaceID: other), workspace: shown) == ids[0])
-    #expect(overviewLandingFocus(selection: nil, workspace: shown) == ids[0])
+      chosen: .window(windowID: ids[1], monitorID: monitor, workspaceID: shown.id), in: snapshot) == ids[1])
+    #expect(overviewLandingFocus(chosen: nil, in: snapshot) == ids[0], "A cancel leaves the focus where it was")
   }
 
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
