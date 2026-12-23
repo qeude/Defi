@@ -431,7 +431,13 @@ extension SnapshotEngine {
               elements: [appElement]
             ) {
               applicationWindowsAfterPreparingTopologyObservation(
-                prepareObservation: { self.observeTopology(of: appElement, processID: processID) },
+                prepareObservation: {
+                  let preparedAppElement = AssumedThreadSafe(appElement)
+onMain { $0.eventMonitor?.prepareForWindowDiscovery(
+                    processID: processID,
+                    application: preparedAppElement.value
+                  ) }
+                },
                 copyWindows: {
                   readDiscoveryApplicationWindows(appElement, processID: processID)
                 }

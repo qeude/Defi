@@ -108,21 +108,6 @@ final class SnapshotEngine: @unchecked Sendable {
     return box.value
   }
 
-  /// Subscribes to an app's windows on the main thread, once it answers here: an app still
-  /// launching held the main thread, and with it the event that hides macOS's own placement
-  /// of its first window.
-  func observeTopology(of application: AXUIElement, processID: pid_t) {
-    guard onMain({ $0.eventMonitor?.needsTopologyObservation(processID) == true }) else { return }
-    if !Thread.isMainThread {
-      _ = AXMessagingTimeoutAccess.shared.withTimeout(observerSubscriptionTimeoutSeconds, elements: [application]) {
-        var role: CFTypeRef?
-        return AXUIElementCopyAttributeValue(application, kAXRoleAttribute as CFString, &role)
-      }
-    }
-    let application = AssumedThreadSafe(application)
-    onMain { $0.eventMonitor?.prepareForWindowDiscovery(processID: processID, application: application.value) }
-  }
-
   /// Like `onMain` without waiting; inline on the main thread (synchronous test path).
   func onMainAsync(_ work: @escaping @MainActor @Sendable (MacOSPlatform) -> Void) {
     guard let host else { preconditionFailure("SnapshotEngine.host must be assigned before snapshotting") }
