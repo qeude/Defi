@@ -235,7 +235,7 @@ func cgWindowDiscoveryClassification(
       && processIDsByWindowID[windowID] == record.processID)
     || (nativeFullscreenProcessIDs.contains(record.processID)
       && monitors.contains(where: {
-        fullscreenFrameMatches(record.frame, $0.physicalFrame)
+        $0.hasFullscreenVideoFrame(record.frame)
       }))
   {
     return (.nativeFullscreen, nil)

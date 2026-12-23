@@ -373,6 +373,8 @@ func elementFullscreenCompanionWindowIDs(
     guard hasSibling else { return nil }
     let matchesFullscreen = fullscreenSpaceWindowIDs.contains(window.id)
       || physicalFrames.contains { fullscreenFrameMatches(window.frame, $0) }
+      // Below a notch, a tiled window has the same frame, but WebKit's video window is a dialog.
+      || window.subrole == kAXDialogSubrole && monitors.contains { $0.hasFullscreenVideoFrame(window.frame) }
     return matchesFullscreen ? window.id : nil
   })
 }
@@ -389,7 +391,7 @@ func elementFullscreenCompanions(
   guard !physicalFrames.isEmpty else { return ([], []) }
   let candidates = cgWindows.filter { record in
     record.layer == 0 && record.title.isEmpty
-      && physicalFrames.contains { fullscreenFrameMatches(record.frame, $0) }
+      && monitors.contains { $0.hasFullscreenVideoFrame(record.frame) }
   }
   guard !candidates.isEmpty else { return ([], []) }
   let candidateIDs = Set(candidates.map { WindowID(rawValue: UInt64($0.id)) })
@@ -399,6 +401,7 @@ func elementFullscreenCompanions(
   } else {
     // Public fallback when SkyLight Space metadata is unavailable: an off-Space untitled
     // full-display layer-0 window whose process also owns another layer-0 window.
+    // Below a notch, a tiled window looks the same: only a window covering the whole display counts.
     let processesWithSiblingWindow = Set(
       cgWindows
         .filter { $0.layer == 0 && !candidateIDs.contains(WindowID(rawValue: UInt64($0.id))) }
@@ -406,7 +409,10 @@ func elementFullscreenCompanions(
     )
     inFullscreenSpace = Set(
       candidates
-        .filter { !$0.isOnscreen && processesWithSiblingWindow.contains($0.processID) }
+        .filter { record in
+          !record.isOnscreen && processesWithSiblingWindow.contains(record.processID)
+            && physicalFrames.contains { fullscreenFrameMatches(record.frame, $0) }
+        }
         .map { WindowID(rawValue: UInt64($0.id)) }
     )
   }
@@ -435,7 +441,7 @@ func returnedCompanionWindowIDs(
   else { return [] }
   return Set(cgWindows.filter { record in
     record.isOnscreen && monitors.contains {
-      !fullscreenDisplays.contains($0.id) && fullscreenFrameMatches(record.frame, $0.physicalFrame)
+      !fullscreenDisplays.contains($0.id) && $0.hasFullscreenVideoFrame(record.frame)
     }
   }.map { WindowID(rawValue: UInt64($0.id)) }).intersection(companionIDs)
 }
@@ -461,6 +467,7 @@ func nativeFullscreenProcessIDs(
 
 func activeNativeFullscreenWindowIDs(
   processIDsByWindowID: [WindowID: pid_t],
+  companionHosts: [WindowID: WindowID] = [:],
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]
 ) -> Set<WindowID> {
@@ -469,8 +476,9 @@ func activeNativeFullscreenWindowIDs(
     cgWindows: onscreenSurfaces,
     monitors: monitors
   )
+  let playingHosts = Set(onscreenSurfaces.compactMap { companionHosts[WindowID(rawValue: UInt64($0.id))] })
   return Set(processIDsByWindowID.compactMap { windowID, processID in
-    if activeProcessIDs.contains(processID) { return windowID }
+    if activeProcessIDs.contains(processID) || playingHosts.contains(windowID) { return windowID }
     guard let surfaceID = CGWindowID(exactly: windowID.rawValue),
       let surface = onscreenSurfaces.first(where: {
         $0.id == surfaceID && $0.processID == processID && $0.layer == 0

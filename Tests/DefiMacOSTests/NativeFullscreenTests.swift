@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import DefiConfig
 import DefiCore
@@ -758,6 +759,51 @@ struct SkyLightSpaceObserverTests {
       cgWindows: [NativeFullscreenTests.surface(20, monitor.physicalFrame, processID: 42, onscreen: false)],
       monitors: [monitor], spaceObserver: observer(shown: 1, video: 4)).isEmpty, "The user went back to the desktop mid-video")
     #expect(fullscreen(Self.offline) == [browser.id], "Without Space metadata, the surface decides as before")
+  }
+
+  @Test
+  func `A video below the notch holds its browser fullscreen, a tiled window there does not`() {
+    let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 38, width: 1728, height: 1079),
+      physicalFrame: Rect(x: 0, y: 0, width: 1728, height: 1117), notchHeight: 32)
+    let belowNotch = Rect(x: 0, y: 32, width: 1728, height: 1085)
+    let browser = WindowID(rawValue: 10), video = WindowID(rawValue: 20)
+    func records(videoOnscreen: Bool) -> [CGWindowRecord] {
+      [NativeFullscreenTests.surface(10, Rect(x: 12, y: 50, width: 800, height: 340), processID: 42, title: "Video"),
+        NativeFullscreenTests.surface(20, belowNotch, processID: 42, onscreen: videoOnscreen)]
+    }
+    func observer(shown: UInt64, video: UInt64) -> SkyLightSpaceObserver {
+      Self.observer(
+        spaces: [SkyLightDisplaySpace(displayUUID: "A", currentSpaceType: nil, currentSpaceID: shown)],
+        types: [1: 0, 4: fullscreenSpaceType], displayUUIDs: [monitor.id: "A"], windowSpaces: [20: [video]])
+    }
+    func companions(_ observer: SkyLightSpaceObserver, videoOnscreen: Bool = true) -> Set<WindowID> {
+      elementFullscreenCompanions(cgWindows: records(videoOnscreen: videoOnscreen), monitors: [monitor],
+        spaceObserver: observer).windowIDs
+    }
+    func returned(shown: UInt64) -> Set<WindowID> {
+      returnedCompanionWindowIDs(among: [video], cgWindows: records(videoOnscreen: true), monitors: [monitor],
+        spaceObserver: observer(shown: shown, video: 4))
+    }
+    func newlyListed(subrole: String) -> Set<WindowID> {
+      elementFullscreenCompanionWindowIDs(
+        windows: [Window(id: browser, appID: "com.apple.Safari", title: "Video", frame: records(videoOnscreen: true)[0].frame, processID: 42),
+          Window(id: video, appID: "com.apple.Safari", title: "", frame: belowNotch, subrole: subrole, processID: 42)],
+        previousWindowIDs: [browser], lastFocusedWindowByProcess: [42: browser], monitors: [monitor])
+    }
+    func active(videoOnscreen: Bool) -> Set<WindowID> {
+      activeNativeFullscreenWindowIDs(processIDsByWindowID: [browser: 42], companionHosts: [video: browser],
+        cgWindows: records(videoOnscreen: videoOnscreen), monitors: [monitor])
+    }
+
+    #expect(companions(observer(shown: 4, video: 4)) == [video])
+    #expect(companions(observer(shown: 1, video: 1)).isEmpty, "A tiled window filling the area below the notch")
+    #expect(companions(Self.offline, videoOnscreen: false).isEmpty, "Without Space metadata, it could be a tiled window")
+    #expect(newlyListed(subrole: kAXDialogSubrole) == [video], "Listed before macOS moves it to its Space")
+    #expect(newlyListed(subrole: kAXStandardWindowSubrole).isEmpty)
+    #expect(returned(shown: 4).isEmpty)
+    #expect(returned(shown: 1) == [video])
+    #expect(active(videoOnscreen: true) == [browser])
+    #expect(active(videoOnscreen: false).isEmpty, "The user went back to the desktop mid-video")
   }
 
   @Test
