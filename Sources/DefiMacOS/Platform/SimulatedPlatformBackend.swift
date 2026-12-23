@@ -24,6 +24,8 @@ package protocol SimulatedPlatformBackend: AnyObject {
 
   func cancelFocus(_ requestID: NativeFocusRequestID) -> Bool
 
+  func warpCursor(toCenterOf frame: Rect)
+
   func pressCloseButton(_ windowID: WindowID) -> Bool
 
   func askWidth(

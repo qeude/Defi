@@ -105,6 +105,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   var writes: [SimulatedFrameWrite] = []
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
   var focusRequests: [(windowID: WindowID, requestID: NativeFocusRequestID)] = []
+  var cursorWarps: [Rect] = []
   var defersFocus = false
   var widthRequests: [(windowID: WindowID, width: Double)] = []
   var pendingWidthAnswers: [@NavigationActor () -> Void] = []
@@ -294,6 +295,10 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     let entry = pendingFocusCompletions.remove(at: index)
     entry.completion?(.cancelled)
     return true
+  }
+
+  func warpCursor(toCenterOf frame: Rect) {
+    cursorWarps.append(frame)
   }
 
   func pressCloseButton(_ windowID: WindowID) -> Bool {

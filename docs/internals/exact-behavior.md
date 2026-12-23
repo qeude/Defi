@@ -47,7 +47,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 - `initial_column_width` does not affect floating windows or `intrinsic_size`.
 - `inactive_dim` darkens every visible tiled window except the focused one and the
   selected window of each other display.
-- `mouse_follows_focus` leaves the pointer alone when it is already inside the window.
+- `mouse_follows_focus` leaves the pointer alone when it is already inside the window,
+  or already on the empty display.
 - An unset `floating_color` follows `color`; `#00000000` hides the ring.
 - With both `[animation].enabled` and `overview.window_previews` off, Defi takes no
   pictures at all.

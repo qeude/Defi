@@ -370,11 +370,46 @@ extension MacOSPlatform {
     preferringTargetFrame: Bool = false
   ) {
     let submission = frameSubmissionGeneration
-    if let requested = requestedCursorWarp, requested.generation == submission, requested.windowID == windowID {
+    if let requested = requestedCursorWarp, requested.generation == submission,
+      requested.windowID == windowID, requested.inputTimestamp == maximumInputTimestamp
+    {
       cursorWarpSkippedCount += 1
       return
     }
-    requestedCursorWarp = (submission, windowID)
+    requestedCursorWarp = (submission, windowID, maximumInputTimestamp)
+    submitCursorWarp(
+      unlessUserInputAfter: maximumInputTimestamp,
+      frame: { [self] in
+        lastHiddenWindowIDs.contains(windowID)
+          ? nil : cursorWarpFrame(for: windowID, preferringTargetFrame: preferringTargetFrame)
+      },
+      completion: { [self] result in
+        // A skipped or failed warp may be asked again in the same submission.
+        if result != .success, let requested = requestedCursorWarp,
+          requested.generation == submission,
+          requested.windowID == windowID, requested.inputTimestamp == maximumInputTimestamp
+        {
+          requestedCursorWarp = nil
+        }
+      }
+    )
+  }
+
+  public func warpCursor(toEmptyDisplay frame: Rect, unlessUserInputAfter maximumInputTimestamp: TimeInterval) {
+    submitCursorWarp(unlessUserInputAfter: maximumInputTimestamp, frame: { frame })
+  }
+
+  private func submitCursorWarp(
+    unlessUserInputAfter maximumInputTimestamp: TimeInterval,
+    frame: @escaping @Sendable () -> Rect?,
+    completion: (@NavigationActor @Sendable (CGError?) -> Void)? = nil
+  ) {
+    if let simulatedBackend {
+      let frame = frame()
+      if let frame { simulatedBackend.warpCursor(toCenterOf: frame) }
+      completion?(frame == nil ? nil : .success)
+      return
+    }
     let generation = cursorWarpGeneration.withLock { $0 }
     DispatchQueue.main.async { [self] in
       let destination: CGPoint? = cursorWarpGeneration.withLock { currentGeneration in
@@ -386,8 +421,8 @@ extension MacOSPlatform {
             mouseButtonDown: leftMouseButtonIsDown() || anyMouseButtonIsDown { button in
               CGEventSource.buttonState(.combinedSessionState, button: button)
             }
-          ), !lastHiddenWindowIDs.contains(windowID),
-          let frame = cursorWarpFrame(for: windowID, preferringTargetFrame: preferringTargetFrame),
+          ),
+          let frame = frame(),
           let currentLocation = CGEvent(source: nil)?.location,
           let destination = cursorWarpDestination(frame: frame, currentLocation: currentLocation)
         else { return nil }
@@ -399,12 +434,7 @@ extension MacOSPlatform {
         if result == nil { cursorWarpSkippedCount += 1 }
         else if result == .success { cursorWarpAppliedCount += 1 }
         else { cursorWarpFailedCount += 1 }
-        // A skipped or failed warp may be asked again in the same submission.
-        if result != .success, let requested = requestedCursorWarp,
-          requested.generation == submission, requested.windowID == windowID
-        {
-          requestedCursorWarp = nil
-        }
+        completion?(result)
       }
     }
   }
