@@ -7,7 +7,9 @@ import DefiUI
 
 @NavigationActor
 extension Daemon {
-  func handleRecentWindows(_ action: RecentWindowsAction) -> CommandResponse {
+  func handleRecentWindows(
+    _ action: RecentWindowsAction, inputTimestamp: TimeInterval? = nil, receivedAt: TimeInterval? = nil
+  ) -> CommandResponse {
     switch action {
     case .next, .previous, .nextInApp, .previousInApp:
       guard !overviewState.isOpen else {
@@ -45,7 +47,7 @@ extension Daemon {
       return .success()
     case .confirm:
       guard let windowID = closeRecentWindows() else { return .success() }
-      return handle("focus-window-id \(windowID.rawValue)")
+      return handle("focus-window-id \(windowID.rawValue)", inputTimestamp: inputTimestamp, receivedAt: receivedAt)
     case .cancel:
       closeRecentWindows()
       return .success()

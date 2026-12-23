@@ -1509,7 +1509,12 @@ struct SimulatedDaemonJourneyTests {
       #expect(press("focus-monitor right") == [empty])
       #expect(press("focus-monitor left") == [rightFrame])
       #expect(press("focus-column-or-monitor left") == [leftFrame])
-
+      #expect(press("recent-windows next").isEmpty)
+      #expect(press("recent-windows confirm") == [rightFrame])
+      _ = press("recent-windows next")
+      desktop.cursorWarps = []
+      try desktop.run("recent-windows confirm")
+      #expect(desktop.daemon.activeMonitorID == displays[0].id && desktop.cursorWarps.isEmpty)
       desktop.cursorWarps = []
       try desktop.run("focus-monitor right")
       #expect(desktop.cursorWarps.isEmpty)
