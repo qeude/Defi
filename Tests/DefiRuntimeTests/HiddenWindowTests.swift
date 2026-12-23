@@ -121,6 +121,18 @@ struct HiddenWindowTests {
   }
 
   @Test
+  func `A column with a pixel width leaves and returns without moving the view`() throws {
+    var desk = Desk(windowCount: 4)
+    desk.viewports = [mid(1): Rect(x: 0, y: 0, width: 1_728, height: 900)]
+    desk.state.monitors[0].workspaces[0].columns[1].width = .pixels(416)
+    #expect(focusWindow(wid(3), state: &desk.state) == false)
+    let before = try #require(desk.workspace("a")).scrollOffset
+    desk.hide(2)
+    desk.restore(2)
+    #expect(abs(try #require(desk.workspace("a")).scrollOffset - before) < 1e-9)
+  }
+
+  @Test
   func `A stack hidden whole returns with its order, heights, and tabs`() throws {
     var desk = Desk(windowCount: 4)
     try desk.run(.joinWindow(.left))
