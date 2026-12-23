@@ -236,11 +236,61 @@ func hotKeyModifierBits(_ flags: CGEventFlags) -> UInt64 {
   flags.rawValue & hotKeyModifierMask.rawValue
 }
 
+/// Device bits of the left and right keys, which macOS reports beside the modifier itself (IOLLEvent.h).
+private let modifierSideBits: [(base: String, flag: CGEventFlags, left: UInt64, right: UInt64)] = [
+  ("ctrl", .maskControl, 0x1, 0x2000), ("alt", .maskAlternate, 0x20, 0x40),
+  ("shift", .maskShift, 0x2, 0x4), ("cmd", .maskCommand, 0x8, 0x10),
+]
+private let modifierSideMask = modifierSideBits.reduce(UInt64(0)) { $0 | $1.left | $1.right }
+
+let shiftModifierBits = CGEventFlags.maskShift.rawValue | 0x2 | 0x4
+
+/// Modifiers with the side of each key held, unlike `hotKeyModifierBits`.
+package func sidedModifierBits(_ flags: CGEventFlags) -> UInt64 {
+  flags.rawValue & (hotKeyModifierMask.rawValue | modifierSideMask)
+}
+
+/// Whether exactly the wanted modifiers are held, on the side they name if any.
+package func modifiersMatch(held: UInt64, wanted: UInt64) -> Bool {
+  hotKeyModifierBits(CGEventFlags(rawValue: held)) == hotKeyModifierBits(CGEventFlags(rawValue: wanted))
+    && held & wanted == wanted
+}
+
+/// A modifier's flags from its config name, with the device bit of the side it names.
+package func modifierFlags(named name: String) -> CGEventFlags? {
+  guard let (base, side) = modifierParts(name), let bits = modifierSideBits.first(where: { $0.base == base }) else { return nil }
+  guard let side else { return bits.flag }
+  return bits.flag.union(CGEventFlags(rawValue: side == "l" ? bits.left : bits.right))
+}
+
+/// The config names of held modifiers, each with its side when `sided` holds its base name.
+package func modifierNames(_ flags: CGEventFlags, sided: Set<String>) -> [String] {
+  modifierSideBits.filter { flags.contains($0.flag) }.map {
+    guard sided.contains($0.base) else { return $0.base }
+    return flags.rawValue & $0.left != 0 ? "l\($0.base)" : flags.rawValue & $0.right != 0 ? "r\($0.base)" : $0.base
+  }
+}
+
+/// Finds the binding a press reaches: one that names a side wins over one for either side.
+struct ModifierSides: Sendable {
+  private let combinations: [UInt64]
+
+  init(_ modifierBits: some Sequence<UInt64>) {
+    combinations = Set(modifierBits.map { $0 & modifierSideMask }).subtracting([0])
+      .sorted { ($1.nonzeroBitCount, $0) < ($0.nonzeroBitCount, $1) }
+  }
+
+  func boundBits(_ flags: CGEventFlags, isBound: (UInt64) -> Bool) -> UInt64 {
+    let bits = hotKeyModifierBits(flags)
+    return combinations.first { flags.rawValue & $0 == $0 && isBound(bits | $0) }.map { bits | $0 } ?? bits
+  }
+}
+
 struct CapturedHotKeyModifierReleaseState: Equatable, Sendable {
   private(set) var heldModifierBits: UInt64 = 0
 
   mutating func capture(modifierBits: UInt64) {
-    heldModifierBits = modifierBits
+    heldModifierBits = hotKeyModifierBits(CGEventFlags(rawValue: modifierBits))
   }
 
   mutating func shouldRecord(flagsChangedTo currentModifierBits: UInt64) -> Bool {
@@ -266,8 +316,11 @@ package struct Key: Hashable, Sendable {
 
   package init(code: CGKeyCode, flags: UInt64) {
     self.code = code
-    modifierBits = hotKeyModifierBits(CGEventFlags(rawValue: flags))
+    modifierBits = sidedModifierBits(CGEventFlags(rawValue: flags))
   }
+
+  /// Carbon cannot reserve such a chord.
+  var namesSide: Bool { modifierBits & modifierSideMask != 0 }
 
   package init(
     accelerator: String,
@@ -292,18 +345,8 @@ package func parseAccelerator(
   guard let name = parts.popLast() else { throw HotKeyError.invalidAccelerator(accelerator) }
   var modifiers: CGEventFlags = []
   for part in parts {
-    switch part {
-    case "cmd", "command":
-      modifiers.insert(.maskCommand)
-    case "alt", "option":
-      modifiers.insert(.maskAlternate)
-    case "ctrl", "control":
-      modifiers.insert(.maskControl)
-    case "shift":
-      modifiers.insert(.maskShift)
-    default:
-      throw HotKeyError.invalidAccelerator(accelerator)
-    }
+    guard let flags = modifierFlags(named: part) else { throw HotKeyError.invalidAccelerator(accelerator) }
+    modifiers.formUnion(flags)
   }
   return (modifiers, name)
 }
@@ -538,10 +581,7 @@ func configuredHotKeys(
 
 extension Key {
   package var modifierNames: Set<String> {
-    let flags = CGEventFlags(rawValue: modifierBits)
-    return Set(
-      [("ctrl", CGEventFlags.maskControl), ("alt", .maskAlternate), ("shift", .maskShift), ("cmd", .maskCommand)]
-        .filter { flags.contains($0.1) }.map(\.0))
+    Set(DefiMacOS.modifierNames(CGEventFlags(rawValue: modifierBits), sided: ["ctrl", "alt", "shift", "cmd"]))
   }
 }
 
@@ -588,7 +628,7 @@ package struct ShortcutResolution {
   /// Digits and navigation keys keep their name; any other key is named for the keycap at its resolved code.
   package func keyName(for key: Key, named name: String) -> String {
     guard let layout, Int(name) == nil, !acceleratorKeyKeepsName(acceleratorKeyCodes[name] ?? 0),
-      let character = layout.baseCharacter(code: key.code, command: key.modifierNames.contains("cmd"))
+      let character = layout.baseCharacter(code: key.code, command: key.modifierBits & CGEventFlags.maskCommand.rawValue != 0)
     else { return name }
     return canonicalKeyName(character)
   }

@@ -676,6 +676,67 @@ struct HotKeyTests {
     #expect(context.handle(type: .flagsChanged, event: modifierRelease)?.takeUnretainedValue() === modifierRelease)
   }
 
+  // Real presses carry the device bit of the key beside the modifier: left Option 0x20, right Option 0x40.
+  @Test(arguments: [
+    (0x20, false, false, ["focus-column left"], true),
+    (0x40, false, false, [], false),
+    (0x60, false, false, ["focus-column left"], true),
+    (0, false, false, [], false),
+    (0x20, true, false, [], false),
+    (0x20, false, true, [], false),
+  ] as [(UInt64, Bool, Bool, [String], Bool)])
+  func `A chord on one side is taken from the app, and the other side types`(
+    side: UInt64, captured: Bool, secure: Bool, commands: [String], taken: Bool
+  ) throws {
+    let invocations = HotKeyInvocationRecorder()
+    let context = makeInputMonitor(
+      bindings: [try Key(accelerator: "mod-h", aliases: ["mod": "lalt"]): "focus-column left"],
+      deliver: { invocations.append($0) }, keyboardCaptured: { captured }, secureInputEnabled: { secure }, registered: true)
+    let event = try keyEvent(4, flags: CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | side))
+    let passed = context.intercept(type: .keyDown, event: event) != nil
+    // The passive tap sees only what the filtering tap lets through.
+    if passed { _ = context.handle(type: .keyDown, event: event) }
+    #expect(passed == !taken)
+    #expect(invocations.commands == commands)
+  }
+
+  @Test
+  func `A chord naming a side wins over one for either side`() throws {
+    let (context, invocations) = makeContext(bindings: [
+      try Key(accelerator: "lalt-h", aliases: [:]): "focus-column left",
+      try Key(accelerator: "alt-h", aliases: [:]): "focus-column right",
+    ])
+    for side: UInt64 in [0x20, 0x40] {
+      let event = try keyEvent(4, flags: CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | side))
+      if context.intercept(type: .keyDown, event: event) != nil { _ = context.handle(type: .keyDown, event: event) }
+    }
+    #expect(invocations.commands == ["focus-column left", "focus-column right"])
+  }
+
+  @Test
+  func `Only the named side shows the cheatsheet, and its release confirms the switcher`() throws {
+    let alias = ["mod": "lalt"], inputs = Mutex<[CheatsheetInput]>([]), invocations = HotKeyInvocationRecorder()
+    let context = makeInputMonitor(
+      bindings: [try Key(accelerator: "mod-tab", aliases: alias): "recent-windows next"],
+      cheatsheetModifierBits: try Key(accelerator: "mod-a", aliases: alias).modifierBits,
+      deliverCheatsheet: { input in inputs.withLock { $0.append(input) } }, deliver: { invocations.append($0) }, registered: true)
+    func flags(_ side: UInt64) throws {
+      let event = try keyEvent(58, flags: CGEventFlags(rawValue: (side == 0 ? 0 : CGEventFlags.maskAlternate.rawValue) | side))
+      event.type = .flagsChanged
+      _ = context.handle(type: .flagsChanged, event: event)
+    }
+    try flags(0x40)
+    try flags(0x20)
+    #expect(inputs.withLock { $0 } == [
+      .modifiersChanged(matches: false, released: false), .modifiersChanged(matches: true, released: false)])
+    let tab = try keyEvent(48, flags: CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20))
+    #expect(context.intercept(type: .keyDown, event: tab) == nil)
+    try flags(0x60)
+    #expect(invocations.commands == ["recent-windows next"])
+    try flags(0x40)
+    #expect(invocations.commands == ["recent-windows next", "recent-windows confirm"])
+  }
+
   @Test
   func replacedBindingsDispatchOnTheNewChordAtOnce() throws {
     let old = try Key(accelerator: "hyper-f", aliases: aliases)
@@ -873,6 +934,19 @@ struct ModDragTapTests {
     #expect(fixture.names == ["pressed", "began", "ended"])
     #expect(try !fixture.takes(.leftMouseDown, flags: []))
     #expect(try !fixture.takes(.leftMouseUp, flags: []))
+  }
+
+  @Test
+  func `A mod on one side leaves clicks with the other side to the app`() throws {
+    let monitor = makeInputMonitor(modDragModifierBits: try Key(accelerator: "lalt-a", aliases: [:]).modifierBits, registered: true)
+    func takes(_ side: UInt64) throws -> Bool {
+      let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+        mouseCursorPosition: CGPoint(x: 100, y: 7), mouseButton: .left))
+      event.flags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | side)
+      return monitor.interceptModDrag(type: .leftMouseDown, event: event) == nil
+    }
+    #expect(try !takes(0x40))
+    #expect(try takes(0x20))
   }
 
   @Test

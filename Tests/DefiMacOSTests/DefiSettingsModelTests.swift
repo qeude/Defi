@@ -332,8 +332,42 @@ struct DefiSettingsModelTests {
       #expect(key.code == code && key.modifierBits == expectedBits)
     }
     #expect(recordedAccelerator(keyCode: 0, modifiers: []) == nil)
+    let rightOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40)
+    #expect(recordedAccelerator(keyCode: 0, modifiers: rightOption) == "alt-a")
+    #expect(recordedAccelerator(keyCode: 0, modifiers: rightOption, sided: ["alt"]) == "ralt-a")
+    #expect(shortcutKeyLabel("mod-h", aliases: ["mod": "lalt"]) == "ʟ⌥H")
+    #expect(shortcutKeyLabel("mod-l", aliases: ["mod": "ctrl+ralt"]) == "⌃\u{2009}ʀ⌥L")
     #expect(recordedAccelerator(keyCode: 0, modifiers: [.shift]) == nil)
     #expect(recordedAccelerator(keyCode: 53, modifiers: [.command]) == nil)
+  }
+
+  @Test
+  func aShortcutTakesASideAndGoesBackToItsDefault() throws {
+    try withConfig("") { _, model in
+      let row = try #require(model.shortcutRows.first { $0.accelerator == "mod-o" })
+      #expect(model.modifiers(of: row).map(\.name) == ["ctrl", "alt"])
+      model.setSide(.right, of: "alt", in: row)
+      #expect(model.config.keys["ctrl-ralt-o"] == "toggle-overview" && model.config.keys["mod-o"] == nil)
+      let moved = try #require(model.shortcutRows.first { $0.accelerator == "ctrl-ralt-o" })
+      #expect(model.side(of: "alt", in: moved) == .right && model.side(of: "ctrl", in: moved) == .either)
+      model.setSide(.either, of: "alt", in: moved)
+      #expect(model.config.keys["mod-o"] == "toggle-overview" && model.config.keys["ctrl-ralt-o"] == nil)
+    }
+  }
+
+  @Test
+  func eachModModifierKeepsItsOwnSide() throws {
+    try withConfig("mod = \"ctrl+lalt\"\n") { _, model in
+      let selection = ModKeySelection(model: model)
+      selection.set("ctrl", side: .right)
+      #expect(model.config.mod == "rctrl+lalt")
+      selection.set("cmd", held: true)
+      #expect(model.config.mod == "rctrl+lalt+cmd")
+      selection.set("alt", side: .either)
+      selection.set("cmd", held: false)
+      selection.set("ctrl", side: .either)
+      #expect(model.config.mod == Config.defaultMod)
+    }
   }
 
   @Test

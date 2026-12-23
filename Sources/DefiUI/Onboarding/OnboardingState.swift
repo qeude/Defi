@@ -228,7 +228,7 @@ public final class OnboardingState {
   }
 
   public var modSymbolText: String {
-    modCaps.map(\.symbol).joined()
+    modifierSymbols(Set(modCaps.map(\.token)))
   }
 
   public var requiredModFlags: NSEvent.ModifierFlags {
@@ -236,19 +236,23 @@ public final class OnboardingState {
   }
 
   public func updateModifiers(_ flags: NSEvent.ModifierFlags) {
-    let relevant = flags.intersection([.control, .option, .shift, .command])
-    activeModifiers = relevant
+    activeModifiers = flags
     guard step == .modKey else {
       cancelModHold()
       playgroundCheatsheetVisible = false
       return
     }
-    if relevant == requiredModFlags, !requiredModFlags.isEmpty {
+    if holdsMod(flags) {
       startModHoldIfNeeded()
     } else {
       cancelModHold()
       playgroundCheatsheetVisible = false
     }
+  }
+
+  private func holdsMod(_ flags: NSEvent.ModifierFlags) -> Bool {
+    !requiredModFlags.isEmpty
+      && modifiersMatch(held: UInt64(flags.rawValue), wanted: UInt64(requiredModFlags.rawValue))
   }
 
   /// Handles `mod + key` actions inside the Step 3 fake-strip playground.
@@ -260,8 +264,7 @@ public final class OnboardingState {
     modifiers: NSEvent.ModifierFlags
   ) -> Bool {
     guard step == .modKey else { return false }
-    let relevant = modifiers.intersection([.control, .option, .shift, .command])
-    guard relevant == requiredModFlags, !requiredModFlags.isEmpty else { return false }
+    guard holdsMod(modifiers) else { return false }
 
     // Pressing a chord dismisses the hold-cheatsheet just like the real daemon.
     cancelModHold()
@@ -347,14 +350,20 @@ public final class OnboardingState {
     guard let normalized = normalizedAccelerator("mod-a", aliases: config.modifierAliases) else {
       return defaultCaps
     }
-    let tokens = Set(normalized.split(separator: "-").dropLast().map(String.init))
+    let tokens = normalized.split(separator: "-").dropLast().map(String.init)
     let ordered: [OnboardingModifierCap] = [
       OnboardingModifierCap(token: "ctrl", symbol: "⌃", label: "control", flag: .control),
       OnboardingModifierCap(token: "alt", symbol: "⌥", label: "option", flag: .option),
       OnboardingModifierCap(token: "shift", symbol: "⇧", label: "shift", flag: .shift),
       OnboardingModifierCap(token: "cmd", symbol: "⌘", label: "command", flag: .command),
     ]
-    let matched = ordered.filter { tokens.contains($0.token) }
+    let matched = ordered.flatMap { cap in
+      tokens.filter { modifierParts($0)?.base == cap.token }.map { token in
+        guard let side = modifierParts(token)?.side, let flags = modifierFlags(named: token) else { return cap }
+        return OnboardingModifierCap(token: token, symbol: cap.symbol,
+          label: side == "l" ? "left \(cap.label)" : "right \(cap.label)", flag: NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue)))
+      }
+    }
     return matched.isEmpty ? defaultCaps : matched
   }
 

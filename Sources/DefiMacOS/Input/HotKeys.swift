@@ -383,8 +383,12 @@ public final class HotKeyManager {
 final class InputMonitor: @unchecked Sendable {
   private static let commandTabKeyCode = CGKeyCode(48)
 
-  private var bindings: [Key: String]
+  private var bindings: [Key: String] {
+    didSet { keySides = ModifierSides(bindings.keys.map(\.modifierBits)) }
+  }
+  private var keySides: ModifierSides
   private let mouseBindings: [MouseButtonKey: String]
+  private let mouseSides: ModifierSides
   private var mouseButtonsEnabled = true
   private var capturedMouseButtons = Set<Int>()
   private var closeWindowKeyCodes = CloseWindowKeyCodes()
@@ -498,6 +502,8 @@ final class InputMonitor: @unchecked Sendable {
     uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) {
     self.bindings = bindings
+    keySides = ModifierSides(bindings.keys.map(\.modifierBits))
+    mouseSides = ModifierSides(mouseBindings.keys.map(\.modifierBits))
     self.secureInputEnabled = secureInputEnabled
     self.uptime = uptime
     self.textInputFocused = textInputFocused
@@ -751,7 +757,7 @@ final class InputMonitor: @unchecked Sendable {
     let isKeyDown = type == .keyDown
     if isKeyDown { noteKeyboardType(of: event) }
     if isKeyDown || type == .flagsChanged {
-      let bits = hotKeyModifierBits(event.flags)
+      let bits = sidedModifierBits(event.flags)
       lock.withLock { announcedModifierBits = bits }
       updateModDragTap()
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
@@ -794,10 +800,11 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     if type == .flagsChanged {
-      let bits = hotKeyModifierBits(event.flags)
+      let bits = sidedModifierBits(event.flags)
       deliverCheatsheet(.modifiersChanged(
-        matches: hasRegisteredHotKeys && bits != 0 && bits == cheatsheetModifierBits && !keyboardCaptured(),
-        released: bits == 0
+        matches: hasRegisteredHotKeys && hotKeyModifierBits(event.flags) != 0
+          && cheatsheetModifierBits.map { modifiersMatch(held: bits, wanted: $0) } == true && !keyboardCaptured(),
+        released: hotKeyModifierBits(event.flags) == 0
       ))
     } else if type == .keyDown || eventIsMouseButtonDown(type) {
       // Without a modifier held or the sheet shown, a key or a click changes nothing in its
@@ -811,7 +818,7 @@ final class InputMonitor: @unchecked Sendable {
       return Unmanaged.passUnretained(event)
     }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-    let key = Key(code: code, flags: event.flags.rawValue)
+    let key = boundKey(code, event.flags)
     let (overviewModeEnabled, cheatsheetVisible, bindings, closeWindowKeyCode) = lock.withLock {
       (self.overviewModeEnabled, self.cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
     }
@@ -841,6 +848,11 @@ final class InputMonitor: @unchecked Sendable {
       sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
         .flatMap { $0 == 0 ? nil : $0 })
     return Unmanaged.passUnretained(event)
+  }
+
+  private func boundKey(_ code: CGKeyCode, _ flags: CGEventFlags) -> Key {
+    let (bindings, sides) = lock.withLock { (self.bindings, keySides) }
+    return Key(code: code, flags: sides.boundBits(flags) { bindings[Key(code: code, flags: $0)] != nil })
   }
 
   /// Main thread: Carbon reports every registered chord, which the tap thread runs only under Secure Event Input.
@@ -999,7 +1011,7 @@ final class InputMonitor: @unchecked Sendable {
       cancelModDrag()
       return nil
     }
-    let key = Key(code: code, flags: event.flags.rawValue)
+    let key = boundKey(code, event.flags)
     let (overview, cheatsheet, bindings, closeWindowKeyCode) = lock.withLock {
       (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
     }
@@ -1050,6 +1062,12 @@ final class InputMonitor: @unchecked Sendable {
         return nil
       }
     }
+    // Nothing reserves this chord, so the app must not get it. The passive tap no longer sees it either:
+    // it is handled here.
+    if key.namesSide, hasRegisteredHotKeys, !keyboardCaptured(), !secureInputEnabled() {
+      _ = handle(type: type, event: event)
+      return nil
+    }
     return Unmanaged.passUnretained(event)
   }
 
@@ -1074,13 +1092,15 @@ final class InputMonitor: @unchecked Sendable {
       record(button, event.flags.rawValue)
       return nil
     }
+    let modifierBits = mouseSides.boundBits(event.flags) {
+      mouseBindings[MouseButtonKey(buttonNumber: button, flags: $0)] != nil
+    }
     guard lock.withLock({ mouseButtonsEnabled }), !keyboardCaptured(), !ShortcutCapture.capturesKeyboard,
-      let command = mouseBindings[MouseButtonKey(buttonNumber: button, flags: event.flags.rawValue)]
+      let command = mouseBindings[MouseButtonKey(buttonNumber: button, flags: modifierBits)]
     else { return Unmanaged.passUnretained(event) }
     _ = lock.withLock { capturedMouseButtons.insert(button) }
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
-    let modifierBits = hotKeyModifierBits(event.flags)
     if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
       deliverCheatsheet(.keyDown(modifiersHeld: modifierBits != 0))
     }
@@ -1145,7 +1165,8 @@ final class InputMonitor: @unchecked Sendable {
 
   private func modDragWindowID(_ event: CGEvent) -> WindowID? {
     let (announced, overview) = lock.withLock { (announcedModifierBits, overviewModeEnabled) }
-    guard hotKeyModifierBits(event.flags) | announced == modDragModifierBits, !overview, hasRegisteredHotKeys, !keyboardCaptured()
+    guard let modDragModifierBits, modifiersMatch(held: sidedModifierBits(event.flags) | announced, wanted: modDragModifierBits),
+      !overview, hasRegisteredHotKeys, !keyboardCaptured()
     else { return nil }
     return modDragWindow(event.location)
   }
@@ -1160,7 +1181,7 @@ final class InputMonitor: @unchecked Sendable {
 
   /// Call with `lock` held.
   private var modDragTapWanted: Bool {
-    modDrag != nil || (modDragModifierBits != nil && modDragModifierBits != 0 && announcedModifierBits == modDragModifierBits)
+    modDrag != nil || modDragModifierBits.map { $0 != 0 && modifiersMatch(held: announcedModifierBits, wanted: $0) } == true
   }
 
   private func updateModDragTap() {
@@ -1384,7 +1405,7 @@ final class InputMonitor: @unchecked Sendable {
 /// The modifiers whose release confirms a switcher opened with them: Shift only steps
 /// backward. Nil without a modifier: such a switcher stays open until confirmed.
 func recentWindowsHoldModifiers(_ modifierBits: UInt64) -> UInt64? {
-  let held = modifierBits & ~CGEventFlags.maskShift.rawValue
+  let held = modifierBits & ~shiftModifierBits
   if held != 0 { return held }
   return modifierBits == 0 ? nil : modifierBits
 }

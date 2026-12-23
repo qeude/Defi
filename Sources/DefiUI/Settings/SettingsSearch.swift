@@ -78,6 +78,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case overviewGesture
   case overviewGestureFocusesHovered
   case modKey
+  case modKeySide
   case customShortcut
   case cheatsheet
   case keyboardShortcuts
@@ -157,6 +158,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .overviewGesture: (.input, "input.overview_gesture input.overview_gesture_fingers trackpad swipe gesture three four fingers mission control")
     case .overviewGestureFocusesHovered: (.input, "input.overview_gesture_focuses_hovered trackpad swipe gesture overview close hover mouse mission control")
     case .modKey: (.keyboard, "mod modifier keyboard hyper prefix")
+    case .modKeySide: (.keyboard, "mod lalt ralt lcmd rcmd lctrl rctrl lshift rshift")
     case .customShortcut: (.keyboard, "custom command keybinding keyboard binding")
     case .cheatsheet: (.keyboard, "show_cheatsheet_on_modifier_hold shortcut guide cheatsheet")
     case .keyboardShortcuts: (.keyboard, "keys keybinding bindings record reset actions")
@@ -235,6 +237,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .overviewGesture: "Overview swipe"
     case .overviewGestureFocusesHovered: "Swipe down focuses the window under the pointer"
     case .modKey: "Mod key"
+    case .modKeySide: "Side of the keyboard"
     case .customShortcut: "Add Custom Shortcut"
     case .cheatsheet: "Show cheatsheet when holding the main modifier"
     case .keyboardShortcuts: "Keyboard shortcuts"

@@ -3,12 +3,8 @@ import DefiConfig
 import DefiMacOS
 import SwiftUI
 
-func recordedMouseAccelerator(buttonNumber: Int, modifiers: NSEvent.ModifierFlags) -> String? {
-  var parts: [String] = []
-  if modifiers.contains(.control) { parts.append("ctrl") }
-  if modifiers.contains(.option) { parts.append("alt") }
-  if modifiers.contains(.shift) { parts.append("shift") }
-  if modifiers.contains(.command) { parts.append("cmd") }
+func recordedMouseAccelerator(buttonNumber: Int, modifiers: NSEvent.ModifierFlags, sided: Set<String> = []) -> String? {
+  var parts = modifierNames(CGEventFlags(rawValue: UInt64(modifiers.rawValue)), sided: sided)
   guard let button = mouseButtonName(buttonNumber + 1) else { return nil }
   parts.append(button)
   return normalizedMouseAccelerator(parts.joined(separator: "-"), aliases: [:])
@@ -18,7 +14,7 @@ func mouseButtonLabel(_ accelerator: String, aliases: [String: String]) -> Strin
   guard let normalized = normalizedMouseAccelerator(accelerator, aliases: aliases) else { return accelerator }
   let parts = normalized.split(separator: "-").map(String.init)
   guard let last = parts.last, let number = mouseButtonNumber(last) else { return accelerator }
-  let modifiers = modifierOrder.filter { parts.dropLast().contains($0.name) }.map(\.symbol).joined()
+  let modifiers = modifierSymbols(Set(parts.dropLast()))
   let name = switch last {
   case "mousemiddle": String(localized: "Mouse Middle")
   case "mouseback": String(localized: "Mouse Back")
@@ -111,7 +107,7 @@ final class MouseButtonRecorderButton: NSButton {
   }
 
   private func record(buttonNumber: Int, modifiers: NSEvent.ModifierFlags) {
-    guard let accelerator = recordedMouseAccelerator(buttonNumber: buttonNumber, modifiers: modifiers) else { return }
+    guard let accelerator = recordedMouseAccelerator(buttonNumber: buttonNumber, modifiers: modifiers, sided: modifiersModPinsToASide()) else { return }
     stopRecording()
     onRecord?(accelerator)
   }

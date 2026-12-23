@@ -58,7 +58,8 @@ struct PointerSettingsView: View {
               LabeledContent {
                 Text(SettingsSearchCatalog.commandTitle(model.config.mouseBindings[accelerator] ?? ""))
               } label: {
-                Text(mouseButtonLabel(accelerator, aliases: model.config.modifierAliases))
+                keyLabelText(mouseButtonLabel(accelerator, aliases: model.config.modifierAliases),
+                  size: NSFont.systemFontSize, weight: .regular)
               }
             }
             .buttonStyle(.plain)

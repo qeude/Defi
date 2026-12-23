@@ -3,11 +3,19 @@ import DefiConfig
 import SwiftUI
 import DefiMacOS
 
+/// The modifiers `mod` wants on one side. A recording names the side pressed for them, so that it is
+/// compared with the `mod` shortcuts it would replace.
+@MainActor func modifiersModPinsToASide() -> Set<String> {
+  let aliases = (DefiSettingsRuntimeStatus.shared.lastValidConfig ?? Config()).modifierAliases
+  let names = normalizedAccelerator("mod-a", aliases: aliases)?.split(separator: "-").dropLast() ?? []
+  return Set(names.compactMap { modifierParts(String($0)) }.filter { $0.side != nil }.map(\.base))
+}
+
 /// Without a layout, uses the same physical key codes as the global hotkey engine. With one, records
 /// the first name that resolves back to the pressed chord on that layout: a digit or arrow by name,
 /// else the key's character, else its table name.
 func recordedAccelerator(
-  keyCode: UInt16, modifiers: NSEvent.ModifierFlags, layout: KeyboardLayout? = nil
+  keyCode: UInt16, modifiers: NSEvent.ModifierFlags, layout: KeyboardLayout? = nil, sided: Set<String> = []
 ) -> String? {
   guard !modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
   let physical = acceleratorKeyCodes.first(where: { $0.value == keyCode })?.key
@@ -18,11 +26,7 @@ func recordedAccelerator(
     let pinned = physical.map { Int($0) != nil || acceleratorKeyKeepsName(keyCode) } ?? false
     names = pinned ? names : [character].compactMap { $0 } + names
   }
-  var parts: [String] = []
-  if modifiers.contains(.control) { parts.append("ctrl") }
-  if modifiers.contains(.option) { parts.append("alt") }
-  if modifiers.contains(.shift) { parts.append("shift") }
-  if modifiers.contains(.command) { parts.append("cmd") }
+  let parts = modifierNames(CGEventFlags(rawValue: UInt64(modifiers.rawValue)), sided: sided)
   for name in names {
     guard let accelerator = normalizedAccelerator((parts + [name]).joined(separator: "-"), aliases: [:])
     else { continue }
@@ -94,7 +98,7 @@ struct SettingsShortcutField: View {
       }
       .animation(Self.morph, value: label)
       .accessibilityLabel("Record shortcut for \(command)")
-      .accessibilityValue(recording ? String(localized: "Recording") : label)
+      .accessibilityValue(recording ? String(localized: "Recording") : spokenKeyLabel(label))
   }
 
   /// An invisible copy of the target content sizes the capsule, so its width springs to the new face at
@@ -139,7 +143,7 @@ struct SettingsShortcutField: View {
       case .unset:
         Text("Add")
       case .label(let label):
-        Text(label).font(.system(size: NSFont.systemFontSize, weight: .medium, design: .monospaced))
+        keyLabelText(label, size: NSFont.systemFontSize, weight: .medium, design: .monospaced)
       }
     }
     .font(.callout.weight(face == .recording || face == .saved ? .semibold : .regular))
@@ -335,7 +339,8 @@ final class ShortcutRecorderButton: NSButton {
     }
     guard
       let accelerator = recordedAccelerator(
-        keyCode: keyCode, modifiers: modifiers, layout: currentKeyboardLayout()
+        keyCode: keyCode, modifiers: modifiers, layout: currentKeyboardLayout(),
+        sided: modifiersModPinsToASide()
       )
     else {
       setAccessibilityValue(String(localized: "Use ⌃, ⌥ or ⌘ + key"))

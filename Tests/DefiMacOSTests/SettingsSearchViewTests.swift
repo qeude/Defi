@@ -47,6 +47,30 @@ struct SettingsSearchViewTests {
       charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
   }
 
+  @Test
+  func aShortcutMenuOffersEachSideOnce() async throws {
+    var picked = ModifierSide.either
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = NSHostingView(rootView: Color.clear.frame(width: 200, height: 100).contentShape(Rectangle())
+      .contextMenu {
+        ModifierSidePicker(modifier: ("alt", "⌥", "Option"), side: Binding(get: { picked }, set: { picked = $0 }))
+      }
+      .toggleStyle(SettingsRowToggleStyle()))
+    window.contentView = content
+    let event = try #require(NSEvent.mouseEvent(
+      with: .rightMouseDown, location: NSPoint(x: 100, y: 50), modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    var menu: NSMenu?
+    #expect(await converge { menu = content.menu(for: event); return menu?.items.isEmpty == false })
+    let sides = try #require(menu?.items.first?.submenu)
+    sides.update()
+    #expect(sides.items.map(\.title) == ["Left or right ⌥", "Left ⌥", "Right ⌥"])
+    sides.performActionForItem(at: 2)
+    #expect(await converge { picked == .right })
+  }
+
   private func isVisibleInViewport(_ view: NSView) -> Bool {
     guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
       let scroll = view.enclosingScrollView else { return false }
