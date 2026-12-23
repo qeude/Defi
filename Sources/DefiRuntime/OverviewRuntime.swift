@@ -102,20 +102,36 @@ public func applyOverviewLayoutCommand(
   var edited = next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
   // Selecting a window on an inactive workspace activates it in `next`, which carries the
   // monitor's pinned column and shown scratchpad there; they stay where they were.
-  let originalWindows = Set(original.columns.flatMap(\.windows) + original.floatingWindows)
+  let originalWindows = Set(
+    original.columns.flatMap(\.windows) + original.floatingWindows + (original.scratchpadWindows ?? []))
   if let pinned = pinnedColumnIndices(edited.columns).values.first,
     !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
   {
     _ = removePinnedColumn(from: &edited)
   }
+  // Pinning the edited column put the carried one back in this strip.
+  for windowID in edited.columns.flatMap(\.windows) where !originalWindows.contains(windowID) {
+    removeWindow(windowID, from: &edited, settings: next.layout(on: intent.sourceMonitorID))
+  }
   let selectedFloating = edited.focusedFloatingWindowID
   edited.floatingWindows.removeAll { !originalWindows.contains($0) && $0 != intent.windowID }
   edited.focusedFloatingWindow = selectedFloating.flatMap(edited.floatingWindows.firstIndex(of:)) ?? 0
+  let parked = edited.scratchpadWindows?.filter(originalWindows.contains) ?? []
+  edited.scratchpadWindows = parked.isEmpty ? nil : parked
+  // The monitor has one pinned column: the edited one takes over from the active workspace's.
+  if original.id != state.monitors[source.monitorIndex].activeWorkspace, !pinnedColumnIndices(edited.columns).isEmpty,
+    let active = state.workspaceLocation(for: state.monitors[source.monitorIndex].activeWorkspace),
+    let pinned = pinnedColumnIndices(
+      state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns).values.first
+  {
+    state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns[pinned].pin = nil
+  }
   state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] = edited
   state.windows = next.windows
   state.pendingNativeFullscreenWidthResetWindowIDs = next.pendingNativeFullscreenWidthResetWindowIDs
   state.suspendedTiledPlacements[intent.windowID] = next.suspendedTiledPlacements[intent.windowID]
   state.lastFloatingFrames = next.lastFloatingFrames
+  state.maintainWorkspaceLifecycle()
   return floatingFrames
 }
 

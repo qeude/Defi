@@ -589,4 +589,15 @@ struct DefiSettingsModelTests {
       #expect(model.message?.contains("changed outside Settings") == true)
     }
   }
+
+  @Test(arguments: [1e20, -1e20, .infinity])
+  func `A number too large to store is refused with the range it must be in`(typed: Double) throws {
+    try withConfig("") { url, model in
+      model.set(table: "input", key: "focus_follows_mouse_delay_ms", value: wholeNumber(typed))
+      #expect(model.message?.contains("focus_follows_mouse_delay_ms") == true, "\(model.message ?? "none")")
+      let saved = try String(contentsOf: url, encoding: .utf8)
+      #expect(saved.isEmpty)
+    }
+    #expect(wholeNumber(119.6) == "120")
+  }
 }

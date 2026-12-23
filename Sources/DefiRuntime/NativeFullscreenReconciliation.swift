@@ -142,8 +142,13 @@ private func resumeNativeFullscreenWindow(
     state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
     return
   }
-  guard let placement = state.nativeFullscreenTiledPlacements.removeValue(forKey: windowID),
-    let monitorIndex = state.monitors.firstIndex(where: { $0.id == placement.monitorID }),
+  guard var placement = state.nativeFullscreenTiledPlacements.removeValue(forKey: windowID) else { return }
+  // The window can change workspace while fullscreen: its pinned column rides the active one.
+  if let location = state.location(containing: windowID), location.workspaceID != placement.workspaceID {
+    placement = placement.relocated(monitorID: location.monitorID, workspaceID: location.workspaceID)
+    placement.scrollOffset = nil
+  }
+  guard let monitorIndex = state.monitors.firstIndex(where: { $0.id == placement.monitorID }),
     let workspaceIndex = state.monitors[monitorIndex].workspaces.firstIndex(
       where: { $0.id == placement.workspaceID }
     )

@@ -6,6 +6,13 @@ import DefiRuntime
 func wid(_ raw: UInt64) -> WindowID { WindowID(rawValue: raw) }
 func mid(_ raw: UInt64) -> MonitorID { MonitorID(rawValue: raw) }
 
+/// The workspaces that hold a window: more than one lays it out twice, which stops the daemon.
+func homes(of windowID: WindowID, in state: RuntimeState) -> [WorkspaceID] {
+  state.monitors.flatMap(\.workspaces).filter {
+    ($0.columns.flatMap(\.windows) + $0.floatingWindows + ($0.scratchpadWindows ?? [])).contains(windowID)
+  }.map(\.id)
+}
+
 func makeSingleMonitorState(
   _ monitorID: MonitorID = MonitorID(rawValue: 1),
   config: Config = Config()

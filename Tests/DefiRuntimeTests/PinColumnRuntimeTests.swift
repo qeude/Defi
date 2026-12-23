@@ -183,6 +183,51 @@ struct PinColumnRuntimeTests {
     ).first { $0.windowID == windowID }?.frame)
   }
 
+  @Test
+  func `A pinned window leaves fullscreen on the workspace it was carried to`() throws {
+    var state = try makeState(windowCount: 2)
+    let pinned = wid(2)
+    let windows = [1, 2].compactMap { state.windows[wid($0)] }
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    reconcileWindows(windows, config: Config(), nativeFullscreenWindowIDs: [pinned], state: &state)
+    try reduce(.focusWorkspace(.relative(.down)), on: monitorID, state: &state, viewports: viewports)
+    reconcileWindows(windows, config: Config(), state: &state)
+
+    #expect(homes(of: pinned, in: state) == [state.monitors[0].activeWorkspace])
+    let active = try #require(state.monitors[0].workspaces.first { $0.id == state.monitors[0].activeWorkspace })
+    #expect(active.columns.map(\.pin) == [.left])
+  }
+
+  @Test
+  func `Pinning a window of an inactive workspace takes over from the pinned column`() throws {
+    var state = try makeState(windowCount: 3)
+    let taken = wid(1), previous = wid(3), active = state.monitors[0].activeWorkspace
+    try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: viewports)
+    try reduce(
+      .moveWindowToWorkspaceTarget(.relative(.down), follow: false), on: monitorID, state: &state, viewports: viewports)
+    _ = focusWindow(previous, state: &state)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+
+    try applyLayoutCommand(.pinColumn(.left), toWindow: taken, viewports: viewports, state: &state)
+
+    #expect(state.monitors[0].activeWorkspace == active)
+    for window in [taken, wid(2), previous] { #expect(homes(of: window, in: state) == [active]) }
+    let columns = state.monitors[0].workspaces[0].columns
+    #expect(columns.filter { $0.pin != nil }.map(\.windows) == [[taken]])
+    #expect(state.monitors[0].workspaces.map(\.kind) == [.ordinary, .trailing])
+  }
+
+  @Test
+  func `Unpinning a named window over the empty workspace leaves another empty one below`() throws {
+    var state = try makeState(windowCount: 1)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.focusWorkspace(.relative(.down)), on: monitorID, state: &state, viewports: viewports)
+
+    try applyLayoutCommand(.pinColumn(.left), toWindow: wid(1), viewports: viewports, state: &state)
+
+    #expect(state.monitors[0].workspaces.map(\.kind) == [.ordinary, .trailing])
+  }
+
   private func makeState(windowCount: Int) throws -> RuntimeState {
     try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }

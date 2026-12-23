@@ -26,7 +26,7 @@ struct PointerSettingsView: View {
             value: Double(input.focusFollowsMouseDelayMS),
             range: 0...1_000, step: 10, unit: "ms",
             info: "How long the pointer must rest on a window before it takes focus. 0 ms focuses at once.",
-            onChange: { model.set(table: "input", key: "focus_follows_mouse_delay_ms", value: String(Int($0.rounded()))) }
+            onChange: { model.set(table: "input", key: "focus_follows_mouse_delay_ms", value: wholeNumber($0)) }
           )
             .settingsSearchTarget(.pointerFocusDelay)
           SettingsNumberRow(

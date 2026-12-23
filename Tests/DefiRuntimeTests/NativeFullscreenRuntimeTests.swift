@@ -264,6 +264,28 @@ struct NativeFullscreenRuntimeTests {
     #expect(colIDs(state) == [[UInt64(closed == 1 ? 2 : 1)], [3], [4], [5]])
   }
 
+  @Test
+  func `A fullscreen window sent to another display by its dialog returns there, scaled to it`() throws {
+    let other = mid(2)
+    let frames = [monitorID: viewport, other: Rect(x: 1_000, y: 0, width: 2_000, height: 800)]
+    var state = makeTwoMonitorState()
+    state.retainMonitors([monitorID, other], nextViewports: frames)
+    var windows = [testWindow(1, processID: 1)]
+    reconcile(&state, windows: windows)
+    state.monitors[0].workspaces[0].columns[0].width = .pixels(400)
+    reconcile(&state, windows: windows, fullscreen: [1])
+    windows.append(testWindow(2, processID: 1, transientOwnerID: wid(1), isModal: true, floating: true, floatingOrigin: .automatic))
+    reconcile(&state, windows: windows, fullscreen: [1])
+    _ = focusWindow(wid(2), state: &state)
+    try reduce(.moveWindowToMonitor(.right), on: monitorID, state: &state, monitorFrames: frames, viewports: frames)
+    reconcile(&state, windows: windows.map { var window = $0; window.monitorID = other; return window })
+
+    let destination = try #require(state.monitors.first { $0.id == other })
+    #expect(homes(of: wid(1), in: state) == [destination.activeWorkspace])
+    let column = destination.workspaces.flatMap(\.columns).first { $0.windows == [wid(1)] }
+    #expect(column?.width == .pixels(800))
+  }
+
   private func reconcile(
     _ state: inout RuntimeState, windows: [Window]? = nil, config: Config = Config(),
     fullscreen: Set<UInt64> = [], removed: Set<UInt64> = []
