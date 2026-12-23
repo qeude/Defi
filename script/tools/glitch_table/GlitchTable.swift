@@ -2,17 +2,17 @@
 // Usage: script/dev.sh glitch-table [--floors FILE] BASE=RUN_DIR CAND=RUN_DIR [...]   (RUN_DIR holds summary.json)
 //        script/dev.sh glitch-table noise [--out FILE] RUN_DIR RUN_DIR [...]
 // `noise` reads A/A runs (one build, several trials) and writes each scenario's spread of every defect kind
-// and counter to FILE, by default ~/Library/Caches/defi-dev/floors/glitch.json: one file per machine,
+// and counter to FILE, by default ~/Library/Caches/defi-dev/floors/glitch-desktop.json: one file per machine,
 // shared by every worktree. With floors (that file when present), each candidate gets a verdict against the
 // first run from a single trial each: worse or better only beyond the floor and outside the A/A range, so derive
 // floors from the current base (6 or more runs: 3 flagged noise as regressions). A kind or counter never seen
-// in the A/A runs has a floor of 0. Runs whose hostload.txt (script/glitch_vm.sh) rose above the host's
-// core count get a warning: other agents' VM runs load the host and inflate defects.
+// in the A/A runs has a floor of 0. Runs whose hostload.txt (script/glitch.sh) rose above the host's
+// core count get a warning: other agents' builds load the host and inflate defects.
 import Foundation
 
 public enum GlitchTable {
   static let defaultFloors = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Caches/defi-dev/floors/glitch.json").path
+    .appendingPathComponent("Library/Caches/defi-dev/floors/glitch-desktop.json").path
 
   public static func main(_ arguments: [String]) throws {
     var args = arguments

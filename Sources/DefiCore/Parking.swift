@@ -14,7 +14,7 @@ let shortestTitleBarHeight = 32.0
 ///
 /// macOS keeps a window's title bar between the menu bar and the visible bottom
 /// of the display under most of its width, so a spot under another display that
-/// shares its rows would be pulled onto it. Measured in the VM: a spot wholly above
+/// shares its rows would be pulled onto it. Measured: a spot wholly above
 /// or below that display, such as beside a display centered under a wider one, stays.
 public func parkedFrame(
   _ frame: Rect, display: Rect, visibleFrame: Rect, otherDisplays: [Rect]

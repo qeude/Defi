@@ -23,6 +23,20 @@ private struct DesktopPreflightFailure: Error, CustomStringConvertible {
 /// events exits `swiftpm-testing-helper`'s `CFMainExecutor` with status 0 mid-suite.
 @MainActor
 final class DesktopE2ETests: XCTestCase {
+  nonisolated override class func tearDown() {
+    MainActor.assumeIsolated {
+      do { try DesktopFocusFixturePair.stop() } catch { XCTFail("\(error)") }
+    }
+    super.tearDown()
+  }
+
+  override func tearDown() async throws {
+    let held = CGEventSource.flagsState(.hidSystemState)
+      .intersection([.maskControl, .maskAlternate, .maskCommand, .maskShift])
+    XCTAssertEqual(held.rawValue, 0, "A posted shortcut left its modifiers held on this Mac")
+    releaseModifiers()
+  }
+
   // MARK: Focus
 
   func testFullscreenPlaceholderReceivesDesktopClicks() throws {
@@ -131,6 +145,9 @@ final class DesktopE2ETests: XCTestCase {
     window.title = "Defi fullscreen fixture"
     application.activate()
     window.makeKeyAndOrderFront(nil)
+    // macOS can open it on the main display instead.
+    window.setFrameOrigin(CGPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.minY + 40))
+    XCTAssertTrue(pumpApplicationEvents(until: { window.screen == screen }, timeout: 2), "The fixture must open on its display")
     defer {
       if window.styleMask.contains(.fullScreen) {
         window.toggleFullScreen(nil)
@@ -150,20 +167,31 @@ final class DesktopE2ETests: XCTestCase {
       ], selectedWindowID: windowID, stackingWindowID: nil, suppressedMonitorIDs: suppressed,
         fullscreenWindows: [windowID: getpid()], accentColor: 0xffc0_99ff)
     }
+    // The slide out of an earlier fullscreen Space outlasts its window, and no desktop anchor is placed meanwhile.
+    XCTAssertTrue(pumpApplicationEvents(until: { monitorsShowingFullscreenSpace([:]).isEmpty }, timeout: 5),
+      "The display must show its desktop")
     if placeholderShownFirst {
       sync(suppressed: [])
     } else {
       // The daemon syncs on every tick, with no placeholder before the first fullscreen window.
       manager.sync([], selectedWindowID: nil, stackingWindowID: nil, accentColor: 0xffc0_99ff)
     }
-    pumpApplicationEvents(until: { false }, timeout: 0.5)
+    XCTAssertTrue(pumpApplicationEvents(until: {
+      let onScreen = Set(copyCGWindows(options: [.optionOnScreenOnly]).map(\.id))
+      return !manager.transparentSurfaceWindowIDs.isEmpty && manager.transparentSurfaceWindowIDs.isSubset(of: onScreen)
+        && manager.visibleWindowIDs == (placeholderShownFirst ? [windowID] : [])
+    }, timeout: 2), "The desktop anchor must be on screen")
 
+    let entered = DesktopValue(false)
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+    ) { _ in MainActor.assumeIsolated { entered.value = true } }
+    defer { NotificationCenter.default.removeObserver(observer) }
     window.toggleFullScreen(nil)
     XCTAssertTrue(pumpApplicationEvents(until: {
-      window.styleMask.contains(.fullScreen)
+      entered.value && window.styleMask.contains(.fullScreen)
         && !monitorsShowingFullscreenSpace([windowID: getpid()], matchingProcess: false).isEmpty
     }, timeout: 10), "The fixture must show its fullscreen Space")
-    pumpApplicationEvents(until: { false }, timeout: 1)
     sync(suppressed: [monitorID])
 
     manager.focus(windowID, leavingFullscreenSpace: true)
@@ -404,6 +432,7 @@ final class DesktopE2ETests: XCTestCase {
     key.post(tap: .cghidEventTap)
     key.type = .keyUp
     key.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { textValue(of: tiledField).map { $0 != tiledText } == true }, timeout: 1),
       "A global ordinary key must reach the tiled fixture's editable field")
     XCTAssertEqual(textValue(of: floatingField), "Editable native focus fixture",
@@ -669,6 +698,7 @@ final class DesktopE2ETests: XCTestCase {
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.008)
       }
+      releaseModifiers()
     }
 
     swipe([.maskControl, .maskAlternate])
@@ -691,6 +721,7 @@ final class DesktopE2ETests: XCTestCase {
       wheel1: -1, wheel2: 0, wheel3: 0))
     wheel.flags = [.maskControl, .maskAlternate]
     wheel.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { actions.list.withLock { $0.count } == 3 }, timeout: 1))
     guard case .focusWorkspace(.down, _)? = actions.list.withLock({ $0.last }) else {
       return XCTFail("A modified wheel notch down must focus the workspace below; actions=\(actions.list.withLock { $0 })")
@@ -713,6 +744,7 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertEqual(actions.list.withLock { $0 }, [])
     // The modified wheel still steps.
     wheel.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { actions.list.withLock { $0.count } == 1 }, timeout: 1))
     pumpRunLoop(for: 0.1)
     XCTAssertEqual(passed.count, 11, "A modified wheel notch must not scroll the app")
@@ -831,6 +863,7 @@ final class DesktopE2ETests: XCTestCase {
       key.post(tap: .cghidEventTap)
       key.type = .keyUp
       key.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
 
     try pressShortcut()
@@ -874,8 +907,17 @@ final class DesktopE2ETests: XCTestCase {
       CFPreferencesAppSynchronize(inputMenuDomain)
     }
     [abc, dvorak, japanese, kana].forEach { TISEnableInputSource($0) }
-    XCTAssertEqual(TISSelectInputSource(abc), noErr)
-    pumpRunLoop(for: 0.5)
+    // The observer reports each change twice, the second time once TIS surely returns the new source.
+    let layoutReports = DesktopValue(0)
+    let layoutObserver = KeyboardLayoutObserver { layoutReports.value += 1 }
+    defer { withExtendedLifetime(layoutObserver) {} }
+    func select(_ source: TISInputSource) {
+      let before = layoutReports.value
+      guard !CFEqual(TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), source) else { return }
+      XCTAssertEqual(TISSelectInputSource(source), noErr)
+      XCTAssertTrue(pumpRunLoop(until: { layoutReports.value >= before + 2 }, timeout: 2), "macOS must report the new layout")
+    }
+    select(abc)
 
     let log = CommandLog()
     let manager = onNavigation { HotKeyManager(
@@ -891,28 +933,29 @@ final class DesktopE2ETests: XCTestCase {
       key.post(tap: .cghidEventTap)
       key.type = .keyUp
       key.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     // Built-in bindings stay merged in, so the other key may run its own command
     // (Dvorak prints U there); only maximize-column is counted.
     func maximized() -> Int { log.all.filter { $0 == "maximize-column" }.count }
+    var fired = 0
     func assertFires(onlyOn expected: CGKeyCode, not other: CGKeyCode, _ message: String) throws {
-      let before = maximized()
-      try press(other)
-      pumpRunLoop(for: 0.3)
-      XCTAssertEqual(maximized(), before, "\(message): key code \(other) must not maximize")
+      // Commands keep the order of the keys, so the wrong key would have counted before the last one.
       try press(expected)
-      XCTAssertTrue(pumpRunLoop(until: { maximized() == before + 1 }, timeout: 2), "\(message): key code \(expected) must fire")
+      try press(other)
+      try press(expected)
+      fired += 2
+      XCTAssertTrue(pumpRunLoop(until: { maximized() >= fired }, timeout: 2), "\(message): key code \(expected) must fire")
+      pumpRunLoop(for: 0.05)
+      XCTAssertEqual(maximized(), fired, "\(message): key code \(other) must not maximize")
     }
 
     try assertFires(onlyOn: 3, not: 16, "ABC prints F on the home row")
-    XCTAssertEqual(TISSelectInputSource(dvorak), noErr)
-    pumpRunLoop(for: 0.5)
+    select(dvorak)
     try assertFires(onlyOn: 16, not: 3, "Dvorak prints F on the top row")
-    XCTAssertEqual(TISSelectInputSource(kana), noErr)
-    pumpRunLoop(for: 0.5)
+    select(kana)
     try assertFires(onlyOn: 16, not: 3, "Japanese input keeps the ASCII layout in use")
-    XCTAssertEqual(TISSelectInputSource(abc), noErr)
-    pumpRunLoop(for: 0.5)
+    select(abc)
     try assertFires(onlyOn: 3, not: 16, "Returning to ABC moves the shortcut back")
   }
 
@@ -974,6 +1017,7 @@ final class DesktopE2ETests: XCTestCase {
       event.post(tap: .cghidEventTap)
       event.type = .keyUp
       event.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     func captureEnabled() -> Bool { onNavigation { manager.isHotKeyCaptureEnabled } }
 
@@ -1051,6 +1095,7 @@ final class DesktopE2ETests: XCTestCase {
       event.post(tap: .cghidEventTap)
       event.type = .keyUp
       event.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     try press(key)
     try press(earlier)
@@ -1089,6 +1134,7 @@ final class DesktopE2ETests: XCTestCase {
     arrow.post(tap: .cghidEventTap)
     arrow.type = .keyUp
     arrow.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { tracker.latestEventTimestamp > 0 }, timeout: 1))
     XCTAssertEqual(commands.count, 5)
   }
@@ -1368,142 +1414,6 @@ final class DesktopE2ETests: XCTestCase {
     let finalHidden = await waitUntil(timeout: 2) { panels().allSatisfy { !$0.isVisible } }
     XCTAssertTrue(finalHidden)
     controller.prepare(windowPreviewsEnabled: false)
-  }
-
-  func testStripSwipeScrollsTheOverviewUnderThePointer() async throws {
-    _ = try preflight()
-    let screen = try XCTUnwrap(NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
-    let monitorID = try XCTUnwrap(self.monitorID(of: screen))
-    let windows = (0..<3).map { index in
-      Window(id: WindowID(rawValue: UInt64(index + 1)), appID: "test", title: "Swiped window \(index)",
-        frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
-    }
-    let workspaces = windows.map { window in
-      Workspace(id: WorkspaceID(rawValue: "swiped-\(window.id.rawValue)"),
-        columns: [Column(window: window.id, width: .fraction(0.5))])
-    }
-    let snapshot = OverviewSnapshot(
-      monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: workspaces[1].id)],
-      monitorFrames: [monitorID: Rect(x: 0, y: 0, width: screen.frame.width, height: screen.visibleFrame.height)],
-      windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), activeMonitorID: monitorID)
-    let controller = OverviewController(focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
-      drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in }, commitScrollOffsets: { _ in })
-    controller.open(snapshot: snapshot, layout: LayoutSettings(), windowPreviewsEnabled: false)
-    defer { controller.close() }
-    let view = try XCTUnwrap(NSApp.windows.compactMap { $0.contentView.flatMap(findOverviewView) }.first)
-    let minY = { self.accessibilityMinY(in: view, label: "Swiped window 1") }
-    let faded = await waitUntil(timeout: 1) { view.window?.alphaValue == 1 }
-    XCTAssertTrue(faded)
-    let before = try XCTUnwrap(minY())
-    // One workspace of travel upward: the workspace below comes into view.
-    controller.handleSwipe(.scrolled(dx: 0, dy: -scrollPanWorkspaceTravel))
-    let stride = overviewWorkspaceStride(boundsHeight: view.projectionBounds.height, zoom: 0.5)
-    let moved = await waitUntil(timeout: 1) { minY().map { abs($0 - before - stride) <= 1 } == true }
-    XCTAssertTrue(moved, "A workspace of travel must scroll one workspace, from \(before) by \(stride), now \(String(describing: minY()))")
-  }
-
-  func testOverviewNavigationResumesFromDisplayedPosition() async throws {
-    _ = try preflight()
-    let screen = try XCTUnwrap(NSScreen.main)
-    let monitorID = try XCTUnwrap(self.monitorID(of: screen))
-    let windows = (0..<5).map { index in
-      Window(id: WindowID(rawValue: UInt64(index + 1)), appID: "test", title: "Vertical window \(index)",
-        frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
-    }
-    let workspaces = windows.enumerated().map { index, window in
-      Workspace(id: WorkspaceID(rawValue: "vertical-\(index)"),
-        columns: [Column(window: window.id, width: .fraction(0.5))])
-    }
-    func snapshot(_ active: Int) -> OverviewSnapshot {
-      OverviewSnapshot(monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: workspaces[active].id)],
-        monitorFrames: [monitorID: Rect(x: 0, y: 0, width: screen.frame.width, height: screen.visibleFrame.height)],
-        windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), activeMonitorID: monitorID)
-    }
-    var nativeSelections: [WindowID] = []
-    let controller = OverviewController(focusWindow: { id, _, _, _ in nativeSelections.append(id) },
-      focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
-      openStateChanged: { _ in }, commitScrollOffsets: { _ in })
-    controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
-    defer { controller.close(); controller.close() }
-    let input = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
-    let minY = { self.accessibilityMinY(in: input, label: "Vertical window 2") }
-    func moved(from origin: CGFloat) -> Bool { minY().map { abs($0 - origin) > 1 } == true }
-    let faded = await waitUntil(timeout: 1) { input.window?.alphaValue == 1 }
-    XCTAssertTrue(faded)
-    let before = try XCTUnwrap(minY())
-    controller.handleKey(.down)
-    let animating = await waitUntil(timeout: 0.2) { moved(from: before) }
-    XCTAssertTrue(animating, "Vertical keyboard navigation must animate before native activation completes")
-    let awaitingActivation = try XCTUnwrap(minY())
-    XCTAssertTrue(nativeSelections.isEmpty, "Overview arrows must not move native windows")
-    controller.update(snapshot: snapshot(2), layout: LayoutSettings())
-    XCTAssertEqual(try XCTUnwrap(minY()), awaitingActivation, accuracy: 1, "An unchanged runtime snapshot must preserve deferred navigation")
-    controller.update(snapshot: snapshot(3), layout: LayoutSettings())
-    XCTAssertEqual(try XCTUnwrap(minY()), awaitingActivation, accuracy: 1, "Activating the workspace must preserve the displayed source position")
-    let resumed = await waitUntil(timeout: 0.2) { moved(from: awaitingActivation) }
-    XCTAssertTrue(resumed, "Activation must preserve the ongoing animation timeline")
-    let intermediate = try XCTUnwrap(minY())
-    controller.handleKey(.up)
-    controller.update(snapshot: snapshot(2), layout: LayoutSettings())
-    XCTAssertEqual(try XCTUnwrap(minY()), intermediate, accuracy: 1, "Repeated arrows must resume from the displayed position")
-    let returned = await waitUntil(timeout: 1) {
-      controller.update(snapshot: snapshot(2), layout: LayoutSettings())
-      return !moved(from: before)
-    }
-    XCTAssertTrue(returned, "Snapshot refreshes must not prevent the transition from finishing")
-    controller.handleKey(.down)
-    controller.handleKey(.up)
-    controller.update(snapshot: snapshot(2), layout: LayoutSettings())
-    // Proving that no superseded destination appears needs the full animation duration.
-    try await Task.sleep(for: .milliseconds(200))
-    XCTAssertEqual(try XCTUnwrap(minY()), before, accuracy: 1, "A reversal before the first refresh must cancel the superseded destination")
-    controller.handleKey(.down)
-    let started = await waitUntil(timeout: 0.2) { moved(from: before) }
-    XCTAssertTrue(started)
-    controller.update(snapshot: snapshot(1), layout: LayoutSettings())
-    let bounds = input.projectionBounds
-    let target = projectOverview(snapshot: snapshot(1), monitorID: monitorID,
-      bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
-      viewport: OverviewViewport(), layout: LayoutSettings(), zoom: 0.5)
-    let card = try XCTUnwrap(target.workspaces.flatMap(\.windows).first { $0.windowID == windows[2].id }).frame
-    let expected = try XCTUnwrap(input.window).convertToScreen(input.convert(
-      NSRect(x: card.x, y: card.y, width: card.width, height: card.height), to: nil)).minY
-    let superseded = await waitUntil(timeout: 1) { minY().map { abs($0 - expected) <= 1 } == true }
-    XCTAssertTrue(superseded, "An unrelated workspace activation must supersede the predicted destination")
-
-    func cards() -> [NSAccessibilityElement] {
-      ((input.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement })
-        .filter { $0.accessibilityRole() == .button }
-    }
-    func query(_ view: NSView) -> String? {
-      (view.accessibilityChildren() ?? []).compactMap { $0 as? OverviewFilterField }.first?.accessibilityValue() as? String
-    }
-    XCTAssertEqual(query(input), "", "The filter field must invite typing before the first key")
-    let field = try XCTUnwrap((input.accessibilityChildren() ?? []).compactMap { $0 as? OverviewFilterField }.first)
-    XCTAssertLessThanOrEqual(field.frame.maxY, input.projectionBounds.minY, "The field must sit in the band above the cards")
-    controller.handleKey(.filter(.text("window")))
-    controller.handleKey(.filter(.text(" 4")))
-    let shown = await waitUntil(timeout: 1) { query(input) == "window 4" }
-    XCTAssertTrue(shown, "The filter field must show the query")
-    let glided = await waitUntil(timeout: 1) {
-      cards().first { $0.isAccessibilitySelected() }?.accessibilityLabel() == "Vertical window 4"
-    }
-    XCTAssertTrue(glided, "The selection must glide to the only card matching every word")
-    XCTAssertEqual(cards().filter { $0.accessibilityHelp()?.contains("does not match") == true }.count,
-      cards().count - 1, "Every other card must dim")
-    controller.handleKey(.escape)
-    let cleared = await waitUntil(timeout: 1) { query(input) == "" }
-    XCTAssertTrue(cleared, "Escape must clear the filter first")
-    XCTAssertTrue(controller.isOpen, "The first Escape must keep the Overview open")
-    XCTAssertTrue(nativeSelections.isEmpty, "Filtering must not move native windows")
-
-    controller.handleKey(.filter(.text("window")))
-    let refiltered = await waitUntil(timeout: 1) { query(input) == "window" }
-    XCTAssertTrue(refiltered)
-    controller.close()
-    controller.open(snapshot: snapshot(2), layout: LayoutSettings(), windowPreviewsEnabled: false)
-    let reopened = try XCTUnwrap(NSApp.windows.filter(\.isVisible).compactMap { $0.contentView.flatMap(findOverviewView) }.first)
-    XCTAssertEqual(query(reopened), "", "A new Overview session must not show the last session's filter")
   }
 
   // MARK: Two-display lane
@@ -1809,9 +1719,13 @@ final class DesktopE2ETests: XCTestCase {
     (view as? OverviewView) ?? view.subviews.lazy.compactMap(findOverviewView(in:)).first
   }
 
-  private func accessibilityMinY(in view: OverviewView, label: String) -> CGFloat? {
-    view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }
-      .first { $0.accessibilityLabel() == label }?.accessibilityFrame().minY
+  /// macOS keeps the modifiers of the last posted key as held, and the next real key would carry them.
+  private func releaseModifiers() {
+    guard let release = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+      virtualKey: CGKeyCode(kVK_Control), keyDown: false) else { return }
+    release.type = .flagsChanged
+    release.flags = []
+    release.post(tap: .cghidEventTap)
   }
 
   /// One loud preflight replaces per-test silent skips.
@@ -1856,7 +1770,7 @@ final class DesktopE2ETests: XCTestCase {
 
   private func openFixtures(_ platform: MacOSPlatform) throws -> DesktopFocusFixturePair {
     frontmostBeforeFixtures = NSWorkspace.shared.frontmostApplication
-    return try DesktopFocusFixturePair(platform: platform) { self.pumpRunLoop(until: $0, timeout: $1) }
+    return try DesktopFocusFixturePair(platform: platform)
   }
 
   /// What can block a pointer hit test, front to back.

@@ -754,10 +754,11 @@ struct WindowBorderTests {
 
   /// Boxed numbers in the array match no window: every lookup failure then read as a close.
   @Test
-  func publicWindowExistenceFindsAListedWindow() throws {
+  func publicWindowExistenceFindsAListedWindow() {
     let listed = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
-    let number = try #require(listed.lazy.compactMap { $0[kCGWindowNumber as String] as? NSNumber }.first)
-    #expect(publicWindowExists(number.uint32Value))
+    let numbers = listed.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+    // Any single window, such as another test's, may close before its lookup.
+    #expect(numbers.contains(where: publicWindowExists))
     #expect(!publicWindowExists(UInt32.max))
   }
 

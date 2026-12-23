@@ -65,6 +65,7 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
   }
 
   func act(_ name: String, _ pause: Double, _ body: () throws -> Void) throws {
+    if interrupted != 0 { throw ProbeError("interrupted") }
     let counted = try counters()
     let before = try usage(pid)
     marks.append((wallClock(), name))
@@ -483,7 +484,7 @@ func probe(_ arguments: [String]) throws {
     guard let eq = $0.firstIndex(of: "=") else { throw ProbeError("--bundle wants LABEL=path, got \($0)") }
     return (String($0[..<eq]), String($0[$0.index(after: eq)...]))
   }
-  if try !locked() { usageError("run under script/desktop_lock.sh --wait") }
+  if try !locked() { usageError("run under script/desktop_lock.sh --idle --wait") }
   try waitForIdle(timeout: 60)
   let absolute = URL(fileURLWithPath: output).standardizedFileURL.path
   if FileManager.default.fileExists(atPath: absolute) { throw ProbeError("File exists: \(absolute)") }
@@ -507,6 +508,7 @@ func probe(_ arguments: [String]) throws {
   try session("start")
   var results: [JSON] = []
   signal(SIGINT) { _ in interrupted = 1 }
+  signal(SIGTERM) { _ in interrupted = 1 }  // desktop_lock.sh --idle, when someone comes back
   var failure: Error?
   do {
     for index in 0..<trials {

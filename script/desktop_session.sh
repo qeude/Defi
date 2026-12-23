@@ -37,10 +37,16 @@ daemons() {
 }
 
 stop() {
+  local try quiet=0
   cli service stop >/dev/null || return 1
-  local try
   for ((try = 0; try < ATTEMPTS; try++)); do
-    [[ "$(daemons)" -eq 0 ]] && return 0
+    if [[ "$(daemons)" -eq 0 ]]; then
+      # macOS's menu bar relaunches an app that quits a second after its launch: wait until it stays gone.
+      (( ++quiet < 3 )) || return 0
+    else
+      (( quiet == 0 )) || cli service stop >/dev/null
+      quiet=0
+    fi
     sleep "$POLL"
   done
   echo "Daemon still running; refusing to replace session stores" >&2

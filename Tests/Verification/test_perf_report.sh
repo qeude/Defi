@@ -36,7 +36,7 @@ run_dir() { # run_dir NAME: a fresh run with builds a and b
   CURRENT=$1
   dir="$SCRATCH/$1"
   mkdir -p "$dir/out"
-  printf '%s\n' '{"builds": {"a": {"ref": "x"}, "b": {"ref": "y"}}, "vm": "vm", "host": "h", "guest": "g",' \
+  printf '%s\n' '{"builds": {"a": {"ref": "x"}, "b": {"ref": "y"}}, "host": "h",' \
     '"measured_at": "t", "rounds": 3, "navigations": 120, "windows": 6}' > "$dir/meta.json"
 }
 moves() { # moves STEM [first=MS] [last=MS] [EXTRA...]: one command whose windows move FIRST and LAST ms later, 2 unless given; last=- moves nothing
@@ -111,7 +111,7 @@ check "no regression" equal "$(json '.regressions')" '[]'
 check "improvement" contains "$(cat "$dir/report.md")" 'input to last window move P95: 21.00 → 10.00 ms'
 
 run_dir label-excludes-longer-label
-printf '%s\n' '{"builds": {"v0.8.0": {}, "v0.8.0-3-gabc": {}}, "vm": "", "host": "", "guest": "",' \
+printf '%s\n' '{"builds": {"v0.8.0": {}, "v0.8.0-3-gabc": {}}, "host": "",' \
   '"measured_at": "", "rounds": "", "navigations": "", "windows": ""}' > "$dir/meta.json"
 for name in v0.8.0-1 v0.8.0-2 v0.8.0-3-gabc-1; do status > "$dir/out/$name.status"; moves "$name"; done
 report v0.8.0 v0.8.0-3-gabc

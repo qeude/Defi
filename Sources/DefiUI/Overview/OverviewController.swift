@@ -132,6 +132,9 @@ public final class OverviewController: NSObject {
     return String(format: "%.1fHz/frames:%d/late:%d/maxGapMs:%.2f/meanFrameMs:%.2f",
       hz, renderedFrames, lateRenderedRefreshes, maximumRenderedGap * 1_000, drawMS)
   }
+  /// Set by a test before opening: panels stay off screen, the application inactive, and `renderFrame` draws at this time.
+  var offscreenClock: (() -> TimeInterval)?
+  private var now: TimeInterval { offscreenClock?() ?? CACurrentMediaTime() }
   nonisolated(unsafe) private var viewportDisplayLinks: [MonitorID: CADisplayLink] = [:]
   private var pendingViewportFrames = Set<MonitorID>()
   private var displayLinkMonitorIDs: [ObjectIdentifier: MonitorID] = [:]
@@ -345,7 +348,7 @@ public final class OverviewController: NSObject {
       guard let screen = screenForMonitor(monitorID) else { continue }
       let panel = OverviewPanel(
         monitorID: monitorID, screen: screen,
-        usesCapturedDesktop: !usesWorkspaceParking, delegate: self
+        usesCapturedDesktop: !usesWorkspaceParking, offscreen: offscreenClock != nil, delegate: self
       )
       panel.view.animatesSelection = animationsEnabled
       panel.view.showsSearchBar = showsSearchBar
@@ -1390,9 +1393,10 @@ public final class OverviewController: NSObject {
 
   private func updatePanels(
     scheduleCaptures: Bool = true, only requestedMonitorID: MonitorID? = nil,
-    at now: TimeInterval = CACurrentMediaTime()
+    at time: TimeInterval? = nil
   ) {
     guard let snapshot else { return }
+    let now = time ?? self.now
     var projections = self.projections.filter { panels[$0.key] != nil }
     let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
     let previewOpacities = Dictionary(uniqueKeysWithValues: previews.keys.map {
@@ -1700,7 +1704,7 @@ public final class OverviewController: NSObject {
       return
     }
     viewportAnimations[monitorID] = OverviewViewportAnimation(
-      from: current, to: target, startedAt: CACurrentMediaTime(), duration: overviewTransitionDuration
+      from: current, to: target, startedAt: now, duration: overviewTransitionDuration
     )
     projectionAnimations[monitorID] = nil
     link.isPaused = false
@@ -1718,7 +1722,7 @@ public final class OverviewController: NSObject {
       return
     }
     projectionAnimations[monitorID] = OverviewProjectionAnimation(
-      from: source, to: target, startedAt: CACurrentMediaTime(), duration: overviewTransitionDuration
+      from: source, to: target, startedAt: now, duration: overviewTransitionDuration
     )
     link.isPaused = false
     beginMotion(on: monitorID)
@@ -1731,7 +1735,7 @@ public final class OverviewController: NSObject {
     let refreshRate = Float(max(screen.maximumFramesPerSecond, 1))
     link.preferredFrameRateRange = CAFrameRateRange(
       minimum: refreshRate, maximum: refreshRate, preferred: refreshRate)
-    link.add(to: .main, forMode: .common)
+    if offscreenClock == nil { link.add(to: .main, forMode: .common) }
     viewportDisplayLinks[monitorID] = link
     displayLinkMonitorIDs[ObjectIdentifier(link)] = monitorID
     return link
@@ -1754,19 +1758,23 @@ public final class OverviewController: NSObject {
       link.isPaused = true
       return
     }
+    // Poses for the refresh this frame lands on, not the moment the callback runs.
+    renderFrame(on: monitorID, at: link.targetTimestamp, interval: link.targetTimestamp - link.timestamp)
+  }
+
+  func renderFrame(on monitorID: MonitorID, at frameTime: TimeInterval, interval: TimeInterval) {
+    guard let link = viewportDisplayLinks[monitorID], !link.isPaused else { return }
     let started = CACurrentMediaTime()
     let view = panels[monitorID]?.view
     let rendersBefore = view?.renderCount ?? 0
     let edgeScrolled = advanceEdgeScroll(on: monitorID, now: started)
-    let pinched = advancePinch(on: monitorID, interval: link.targetTimestamp - link.timestamp)
+    let pinched = advancePinch(on: monitorID, interval: interval)
     let geometryChanged = pendingViewportFrames.remove(monitorID) != nil
       || edgeScrolled
       || pinched
       || viewportAnimations[monitorID] != nil
       || projectionAnimations[monitorID] != nil
     let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
-    // Poses for the refresh this frame lands on, not the moment the callback runs.
-    let frameTime = link.targetTimestamp
     if let animation = viewportAnimations[monitorID] {
       let elapsed = frameTime - animation.startedAt
       if !animationsEnabled || reduceMotion || elapsed >= animation.duration {
@@ -1858,7 +1866,7 @@ public final class OverviewController: NSObject {
       syncFilterInputFocusState()
       return
     }
-    if activateApplication && !NSApplication.shared.isActive, !nativeFullscreenSpaceShown.withLock({ $0 }) {
+    if activateApplication, offscreenClock == nil, !NSApplication.shared.isActive, !nativeFullscreenSpaceShown.withLock({ $0 }) {
       // macOS routes HID keys and NSTextInputContext (IME) only to the active app's key window.
       // Over a fullscreen Space, activating would switch to the desktop: the event tap types instead.
       NSApplication.shared.activate()
