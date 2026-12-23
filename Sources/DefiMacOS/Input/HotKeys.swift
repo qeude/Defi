@@ -891,7 +891,11 @@ final class InputMonitor: @unchecked Sendable {
       deliverOverview(action)
       return
     }
-    guard hasRegisteredHotKeys, let command = bindings[key], !keyboardCaptured() else { return }
+    // Carbon does not say which side is held, so the press may belong to a chord that names one.
+    let mayNameSide = bindings.keys.contains {
+      $0.namesSide && $0.code == key.code && hotKeyModifierBits(CGEventFlags(rawValue: $0.modifierBits)) == key.modifierBits
+    }
+    guard hasRegisteredHotKeys, let command = bindings[key], !mayNameSide, !keyboardCaptured() else { return }
     dispatch(command, modifierBits: key.modifierBits, timestamp: timestamp, sourceProcessID: nil)
     // As the tap records a key-down once its shortcut is resolved.
     userInputTracker.record(timestamp: timestamp, typing: typing, press: true)

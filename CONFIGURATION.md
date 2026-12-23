@@ -422,7 +422,7 @@ right-click a shortcut to choose its own.
 <summary>Shortcuts on one side</summary>
 
 - The names work in `[keys]` too, such as `"rcmd-j"`. When `lalt-h` and `alt-h` are
-  both bound, the left key runs `lalt-h`.
+  both bound, the left key runs `lalt-h`, and both pause in password fields.
 - macOS cannot reserve a shortcut for one side, so Defi takes these keys itself.
   They pause while an app protects the keyboard, as password fields do, and they
   never show "Held by another app".

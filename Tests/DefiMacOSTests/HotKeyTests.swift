@@ -714,6 +714,19 @@ struct HotKeyTests {
   }
 
   @Test
+  func `Secure input never runs the chord for either side in place of one naming a side`() throws {
+    let invocations = HotKeyInvocationRecorder()
+    let either = try Key(accelerator: "alt-h", aliases: [:]), other = try Key(accelerator: "alt-j", aliases: [:])
+    let context = makeInputMonitor(
+      bindings: [either: "focus-column right", other: "focus-window down",
+                 try Key(accelerator: "lalt-h", aliases: [:]): "focus-column left"],
+      deliver: { invocations.append($0) }, secureInputEnabled: { true }, registered: true)
+    context.handleCarbonHotKey(either)
+    context.handleCarbonHotKey(other)
+    #expect(invocations.commands == ["focus-window down"])
+  }
+
+  @Test
   func `Only the named side shows the cheatsheet, and its release confirms the switcher`() throws {
     let alias = ["mod": "lalt"], inputs = Mutex<[CheatsheetInput]>([]), invocations = HotKeyInvocationRecorder()
     let context = makeInputMonitor(
