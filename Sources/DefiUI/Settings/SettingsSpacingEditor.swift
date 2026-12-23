@@ -165,6 +165,8 @@ struct SpacingEditor: View {
     return TextField(
       label,
       value: Binding(get: { value }, set: {
+        // A field also commits as it loses focus: an untouched one must not write the inherited value.
+        guard $0 != value else { return }
         if case .reserved = zone { commit(min(max($0, 0), 512), to: zone) } else { commit(min(max($0, 0), 256), to: zone) }
       }),
       format: .number.precision(.fractionLength(0...1))

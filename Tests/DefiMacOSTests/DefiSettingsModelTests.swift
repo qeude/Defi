@@ -36,7 +36,10 @@ struct DefiSettingsModelTests {
 
   @Test
   func windowGapKeepsScreenEdgesWhereTheyWere() throws {
-    try withConfig("[layout]\ngaps = 6\nouter_left_gap = 10\n") { url, model in
+    let source = "[layout]\ngaps = 6\nouter_left_gap = 10\n"
+    try withConfig(source) { url, model in
+      model.setWindowGap(6)
+      try #expect(String(contentsOf: url, encoding: .utf8) == source, "Leaving the field as it was writes nothing")
       model.setWindowGap(20)
       let reloaded = DefiSettingsModel(configURL: url)
       #expect(reloaded.config.layout.gaps == 20)

@@ -14,7 +14,8 @@ struct SettingsNumberRow: View {
   let onChange: (Double) -> Void
 
   private var valueBinding: Binding<Double> {
-    Binding(get: { value }, set: { onChange($0) })
+    // A field also commits as it loses focus: an untouched one must not write the default.
+    Binding(get: { value }, set: { if $0 != value { onChange($0) } })
   }
 
   var body: some View {
