@@ -30,6 +30,8 @@ struct SimulatedWindow: Sendable {
   var enforcedMinimumWidth: Double?
   var refusesClose: Bool
   var isHidden: Bool = false
+  /// Where macOS puts the window instead of the frame asked for.
+  var placement: (@Sendable (Rect) -> Rect)?
   /// Off for an app that enforces a size its window metadata does not declare.
   var declaresSizeLimits = true
 
@@ -45,7 +47,8 @@ struct SimulatedWindow: Sendable {
       height = min(height, Double(maxSize.height))
     }
     width = max(width, enforcedMinimumWidth ?? 0)
-    return Rect(x: requested.x, y: requested.y, width: width, height: height)
+    let frame = Rect(x: requested.x, y: requested.y, width: width, height: height)
+    return placement?(frame) ?? frame
   }
 
   func asModelWindow(monitorID: MonitorID) -> Window {
@@ -450,6 +453,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   func sync(
     nativeFocusChanged: Bool = false,
     externallyChangedFrames: [WindowID: Rect] = [:],
+    targetMismatches: [FrameMismatch] = [],
     leftMouseButtonDown: Bool = false,
     mouseResizeGestureObserved: Bool = false,
     mouseFocusIntentWindowID: WindowID? = nil
@@ -474,6 +478,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         mouseResizeGestureObserved: mouseResizeGestureObserved,
         mouseFocusIntentWindowID: mouseFocusIntentWindowID,
         keyboardFocusIntentTimestamp: nativeFocusChanged ? clock : nil,
+        targetMismatches: targetMismatches,
         hiddenWindowIDs: hiddenWindowIDs.intersection(windows.keys)
       ),
       nativeFocusWasPending: nativeFocusChanged

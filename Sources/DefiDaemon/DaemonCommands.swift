@@ -445,6 +445,12 @@ extension Daemon {
       } else {
         commandMonitorID = activeMonitorID ?? state.monitors.first?.id
       }
+      if let commandMonitorID,
+        state.selectedWindowID(on: commandMonitorID).map({ state.windows[$0]?.floating == true }) != false
+      {
+        adoptFloatingTargets(
+          floatingWindowIDsForWorkspaceMutation(monitors: state.monitors, monitorID: commandMonitorID))
+      }
       let command = resolvedCommand(
         parsedCommand, on: commandMonitorID, state: state, monitorFrames: routingMonitorFrames)
       if !floatingFramesRefreshed, platform.hasPendingMouseResizeGesture,
@@ -544,18 +550,9 @@ extension Daemon {
       }
       let intendedWorkspaceID = workspaceTargetID(for: command, on: commandMonitorID, state: state)
       let verticalTransitionIntent = workspaceTransitionIntent(targetWorkspaceID: intendedWorkspaceID, state: state)
-      var commandState = state
-      let resizedFloatingWindowID = command.resizesFloatingWindow
-        ? commandMonitorID.flatMap { state.selectedWindowID(on: $0) }
-          .flatMap { state.windows[$0]?.floating == true ? $0 : nil }
-        : nil
-      // A repeated command builds on the frame asked for, not on one the app has yet to reach.
-      if let windowID = resizedFloatingWindowID, let frame = floatingWindowFrames[windowID] {
-        commandState.updateWindowFrame(frame, for: windowID)
-      }
       let validationState = try changedState(
-        after: command, on: commandMonitorID, from: commandState,
-        monitorFrames: routingMonitorFrames, viewports: commandViewports
+        after: command, on: commandMonitorID, from: state,
+        monitorFrames: routingMonitorFrames, viewports: commandViewports, displays: physicalMonitorFrames
       )
       let workspaceFocusMonitorID = intendedWorkspaceID.flatMap { id in
         state.workspaceLocation(for: id).map { state.monitors[$0.monitorIndex].id }
@@ -570,7 +567,7 @@ extension Daemon {
           .map { platform.isWindowNativelyFocused($0) }
       ) {
         preserveFocusIntentAfterNoOp(at: commandInputTimestamp)
-        let refusal = resizeRefusal(command, on: commandMonitorID, state: commandState, viewports: commandViewports)
+        let refusal = resizeRefusal(command, on: commandMonitorID, state: state, viewports: commandViewports)
         if refusal != nil,
           let retry = widthRetry(
             after: command, on: commandMonitorID, from: state, to: state, viewports: commandViewports),
@@ -625,7 +622,13 @@ extension Daemon {
       let switchesWorkspace = commandActivatesWorkspace(command, state: state)
       let mutatesWorkspaceWindows = command.movesWindowBetweenWorkspaces
       let movesAcrossMonitors = command.movesWindowsAcrossMonitors
-      let animatesManagedLayout = command.animatesManagedLayout
+      // A floating window the command moved in place; one that changed display moves with the display rules.
+      let steppedFloatingWindowIDs = Set(state.windows.compactMap { id, window in
+        validationState?.windows[id].flatMap { next in
+          window.floating && next.floating && next.frame != window.frame ? id : nil
+        }
+      })
+      let animatesManagedLayout = command.animatesManagedLayout || !steppedFloatingWindowIDs.isEmpty
       let speculativeRibbonNavigation = isSpeculativeRibbonNavigation(command)
       if switchesWorkspace || mutatesWorkspaceWindows || movesAcrossMonitors
         || animatesManagedLayout || speculativeRibbonNavigation
@@ -721,12 +724,14 @@ extension Daemon {
           state.updateWindowFrame(frame, for: windowID)
         }
       }
-      if let windowID = resizedFloatingWindowID, let frame = state.windows[windowID]?.frame {
-        floatingWindowFrames[windowID] = frame
-        displayMovedFloatingWindowIDs.remove(windowID)
+      for windowID in steppedFloatingWindowIDs { floatingWindowFrames[windowID] = state.windows[windowID]?.frame }
+      if command.resizesFloatingWindow { displayMovedFloatingWindowIDs.subtract(steppedFloatingWindowIDs) }
+      if overviewState.isOpen {
+        overviewFloatingFrameWriteIDs.formUnion(steppedFloatingWindowIDs)
+        if let commandMonitorID, !steppedFloatingWindowIDs.isEmpty { overviewEditedMonitorIDs.insert(commandMonitorID) }
       }
       let forcedFloatingWindowIDs = movedFloatingWindowIDs
-        .union(resizedFloatingWindowID.map { [$0] } ?? [])
+        .union(steppedFloatingWindowIDs)
         .union(joinedScratchpadWindowIDs)
         .union(newlyFloatingWindowIDs)
       let commandTransfersFocus: Bool

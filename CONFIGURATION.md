@@ -632,10 +632,25 @@ names, a display is a `monitor`. A named workspace must be in
 When a workspace is named `up` or `down`, use `move-column-to-workspace-name
 <name>` or `move-window-to-workspace-name <name>`.
 
-A floating window has no column: when one is focused, the column commands move
-that window alone, and `set-column-width` and `cycle-width` resize it around its
-center. Its widths are shares of the display's width, outer gaps included.
-`maximize-column` and `expand-column-to-available-width` do nothing on it.
+A floating window has no column. While one is focused:
+
+- `focus-column` and `focus-window` go to the nearest floating window on that
+  side, and stay put when there is none. `first` and `last` go to the outermost
+  one.
+- `move-column` and `move-window` move it 50 points. Part of it always stays on
+  screen, and it never spills onto another display. `first` and `last` do
+  nothing.
+- `center-column` centers it on its display. `center-visible-columns` does
+  nothing.
+- `focus-column-or-monitor` and `focus-window-or-workspace` go to the next
+  display or workspace when no floating window is on that side.
+  `move-column-or-to-monitor` and `move-window-or-to-workspace` only move it 50
+  points.
+- The commands that take a column to a workspace or a display take that window
+  alone.
+- `set-column-width` and `cycle-width` resize it around its center. Its widths are
+  shares of the display's width, outer gaps included. `maximize-column` and
+  `expand-column-to-available-width` do nothing.
 
 **Widths and stacks**
 
@@ -648,7 +663,7 @@ center. Its widths are shares of the display's width, outer gaps included.
 | `set-window-height <N%\|+N%\|-N%\|points>` | Set the height of a stacked window: `50%` of the column, `400` points, or a change such as `+10%`. | unset |
 | `switch-preset-window-height` | Go to the next height in [`preset_window_heights`](#layout). | unset |
 | `reset-window-height` | Give the windows of the column equal heights again. | unset |
-| `center-column` | Center the column. | `mod-c` |
+| `center-column` | Center the column, or the floating window. | `mod-c` |
 | `center-visible-columns` | Center the columns in view, as a group. | unset |
 | `pin-column left\|right` | [Pin](#pinned-columns) the column to that edge, or return it to the strip. | `mod-p` / `mod-shift-p` |
 | `toggle-column-tabbed-display` | Show the column's windows as [tabs](#tabbed-columns), or stack them again. | `mod-w` |

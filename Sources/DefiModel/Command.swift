@@ -153,6 +153,13 @@ public enum Command: Equatable, Codable, Sendable {
   }
 
   public var editsSelectedLayout: Bool { effects.editsSelectedLayout }
+  /// The layout edits that move a selected floating window in place.
+  public var movesFloatingWindow: Bool {
+    switch self {
+    case .moveColumn, .moveWindow: true
+    default: false
+    }
+  }
   /// The width commands that resize a selected floating window; the others leave it alone, as in Niri.
   public var resizesFloatingWindow: Bool {
     switch self {
@@ -160,6 +167,8 @@ public enum Command: Equatable, Codable, Sendable {
     default: false
     }
   }
+  /// The layout edits a selected floating window takes in place.
+  public var editsFloatingFrame: Bool { movesFloatingWindow || resizesFloatingWindow }
   public var animatesManagedLayout: Bool { effects.editsSelectedLayout || effects.resizesManagedLayout }
   public var activatesWorkspace: Bool { effects.activatesWorkspace }
   public var movesWindowBetweenWorkspaces: Bool { effects.movesWindowBetweenWorkspaces }

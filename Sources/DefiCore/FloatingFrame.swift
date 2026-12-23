@@ -35,3 +35,38 @@ public func toggledFloatingFrame(
   }
   return centeredFloatingFrame(tiledFrame ?? currentFrame, in: viewport)
 }
+
+/// How far one move command takes a floating window, as in Niri.
+private let floatingMoveStep = 50.0
+
+/// `frame` one step further. As in Niri, it may leave the usable area until 75 points of it, or
+/// a quarter of a small window, remain. Its title bar stays where macOS keeps one, below the
+/// menu bar and above the visible bottom, and it never spills onto another display.
+public func movedFloatingFrame(
+  _ frame: Rect, toward direction: Direction, in viewport: Rect, otherDisplays: [Rect]
+) -> Rect {
+  let step: (x: Double, y: Double)
+  switch direction {
+  case .left: step = (-floatingMoveStep, 0)
+  case .right: step = (floatingMoveStep, 0)
+  case .up: step = (0, -floatingMoveStep)
+  case .down: step = (0, floatingMoveStep)
+  case .previous, .next, .first, .last: return frame
+  }
+  func onScreen(_ length: Double) -> Double { min(max(length / 4, 10), 75) }
+  let right = viewport.x + viewport.width, bottom = viewport.y + viewport.height
+  func placed(_ x: Double, _ y: Double) -> Rect { Rect(x: x, y: y, width: frame.width, height: frame.height) }
+  let target = placed(
+    min(max(frame.x + step.x, viewport.x - frame.width + onScreen(frame.width)), right - onScreen(frame.width)),
+    min(max(frame.y + step.y, viewport.y), bottom - max(onScreen(frame.height), shortestTitleBarHeight)))
+  let inside = constrainedFloatingFrame(target, to: viewport)
+  // Stopping at the edge must not send a window already past it, under a Dock, backwards.
+  func stop(_ from: Double, _ edge: Double, _ step: Double) -> Double { step > 0 ? max(from, edge) : min(from, edge) }
+  let stopped = step.x != 0
+    ? placed(stop(frame.x, inside.x, step.x), target.y) : placed(target.x, stop(frame.y, inside.y, step.y))
+  let fallback = placed(inside.x, inside.y)
+  // A window wider than its display clears a neighbor on the right only by its right edge.
+  return [target, stopped, frame, fallback, placed(right - frame.width, inside.y)].first { candidate in
+    otherDisplays.allSatisfy { intersectionArea(candidate, $0) == 0 }
+  } ?? fallback
+}

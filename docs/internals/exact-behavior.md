@@ -398,9 +398,8 @@ next` opens the switcher until `recent-windows confirm` or `cancel`.
 
 `focus-window-or-workspace` gives the new workspace its remembered selection. It
 also switches workspace with no tiled window selected, stops at the first
-workspace without wrapping, and moves a floating selection beside tiled columns
-to the tiled layer like `focus-window`. `move-window-or-to-workspace` follows the
-same rules for when it crosses, and a window alone in its column crosses at once.
+workspace without wrapping. `move-window-or-to-workspace` follows the same rules
+for when it crosses, and a window alone in its column crosses at once.
 
 **Centering.** `center-column` keeps the column centered until you select another
 one; the strip then stays put while the next selection is fully in view.
@@ -417,6 +416,14 @@ to its last floating position. `close-window` works on tiled, stacked, and
 floating windows; an app that asks to save first keeps the window, and Defi keeps
 it in place.
 
+With a floating window focused, the focus, move, and center commands follow Niri's
+floating layer and leave the columns alone. A side is judged by window centers;
+among equals, the window used last wins. A move builds on the frame last asked for,
+so a held key does not wait for slow apps, until macOS settles the window
+elsewhere: that place becomes its frame. Unlike in Niri, the title bar stays below
+the menu bar and above the visible bottom, where macOS would put it back, and a
+window stops at the edge of another display.
+
 **Swapping.** `swap-window` takes the window at the same row of the adjacent
 column, or its last window when that column is shorter. Columns keep their widths.
 
@@ -431,8 +438,7 @@ it gets the default width.
 and workspace positions do not. `move-workspace-to-monitor` remembers the display.
 
 **Columns or displays.** `focus-column-or-monitor` also switches display from an
-empty workspace, and that display keeps its remembered selection. A floating
-selection returns to the tiled layer like `focus-column`.
+empty workspace, and that display keeps its remembered selection.
 `move-column-or-to-monitor` lands the column after the other display's focused
 column and keeps the focus. With no display in that direction, both behave
 exactly like `focus-column` and `move-column`.

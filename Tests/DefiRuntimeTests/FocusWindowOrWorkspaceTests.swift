@@ -70,14 +70,14 @@ struct FocusWindowOrWorkspaceTests {
   }
 
   @Test
-  func `A floating selection beside tiled columns behaves as focus-window`() throws {
+  func `A lone floating selection crosses and never returns to the columns`() throws {
     var state = makeState()
     state.monitors[0].workspaces[1].floatingWindows = [wid(99)]
     state.monitors[0].workspaces[1].focusedLayer = .floating
     state.monitors[0].workspaces[1].columns[0].focusedWindow = 1
-    #expect(resolved(.down, state) == .focusWindow(.down))
+    #expect(resolved(.down, state) == .focusWorkspace(.relative(.down)))
     try reduce(.focusWindowOrWorkspace(.down), on: monitorID, state: &state)
-    #expect(active(state) == second && state.monitors[0].workspaces[1].focusedLayer == .tiled)
+    #expect(active(state) != second && state.monitors[0].workspaces[1].focusedLayer == .floating)
   }
 
   @Test

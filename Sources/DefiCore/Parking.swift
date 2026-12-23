@@ -3,6 +3,9 @@ import DefiModel
 /// How much higher than predicted an app with a tall title bar may stop.
 public let parkingVerticalSlack = 60.0
 
+/// The shortest title bar macOS keeps above the visible bottom.
+let shortestTitleBarHeight = 32.0
+
 /// Where a hidden window waits: at its own size and height, one point inside
 /// the side edge of its display nearest to it, so any uncovered motion is a
 /// short horizontal slide. Corners, then the bottom edge, are the fallback when
@@ -19,8 +22,7 @@ public func parkedFrame(
   let sliver = parkedSliverWidth
   let left = display.x, right = display.x + display.width
   let top = visibleFrame.y
-  // The shortest title bar macOS keeps above the visible bottom.
-  let bottom = visibleFrame.y + visibleFrame.height - 32
+  let bottom = visibleFrame.y + visibleFrame.height - shortestTitleBarHeight
   let width = frame.width, height = frame.height
   let y = min(max(frame.y, top), bottom)
   let rightX = right - sliver, leftX = left - width + sliver
@@ -52,7 +54,7 @@ private func horizontalOverlap(_ lhs: Rect, _ rhs: Rect) -> Double {
   max(min(lhs.x + lhs.width, rhs.x + rhs.width) - max(lhs.x, rhs.x), 0)
 }
 
-private func intersectionArea(_ lhs: Rect, _ rhs: Rect) -> Double {
+func intersectionArea(_ lhs: Rect, _ rhs: Rect) -> Double {
   let height = min(lhs.y + lhs.height, rhs.y + rhs.height) - max(lhs.y, rhs.y)
   return horizontalOverlap(lhs, rhs) * max(height, 0)
 }

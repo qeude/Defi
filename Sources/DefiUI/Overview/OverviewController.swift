@@ -924,7 +924,8 @@ public final class OverviewController: NSObject {
     guard isOpen, !selectionCommitPending, let snapshot, let selection,
       let windowID = selection.windowID, let window = snapshot.windows[windowID],
       command == .closeWindow(nil) || (!snapshot.nativeFullscreenWindowIDs.contains(windowID)
-        && window.transientOwnerID == nil && (!window.floating || command == .toggleFloating || command.resizesFloatingWindow))
+        && window.transientOwnerID == nil && (!window.floating || command == .toggleFloating
+          || command.editsFloatingFrame))
     else { return nil }
     hasDeferredSelection = true
     return (windowID, window.appID, selection.location.monitorID, selection.location.workspaceID)

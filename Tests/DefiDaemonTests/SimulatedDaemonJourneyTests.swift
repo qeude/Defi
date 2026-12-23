@@ -613,6 +613,103 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Focus, move, and center commands act on the focused floating window`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.5\n") { desktop in
+      let tiles = (0..<3).map { _ in desktop.openWindow() }
+      let floats = (0..<2).map { _ in desktop.openWindow() }
+      for (index, id) in floats.enumerated() {
+        try desktop.run("focus-window-id \(id.rawValue)")
+        try desktop.run("toggle-floating")
+        let frame = Rect(x: 100 + Double(index) * 700, y: 200, width: 400, height: 300)
+        desktop.windows[id]?.frame = frame
+        desktop.sync(externallyChangedFrames: [id: frame])
+      }
+      let (left, right) = (floats[0], floats[1])
+      try desktop.run("focus-window-id \(left.rawValue)")
+      let tiledFrames = tiles.map { desktop.frame(of: $0) }
+
+      try desktop.run("focus-column right")
+      #expect(desktop.selectedWindowID() == right && desktop.focusedWindowID == right)
+      let requests = desktop.focusRequests.count
+      try desktop.run("focus-column right")
+      #expect(desktop.selectedWindowID() == right && desktop.focusRequests.count == requests)
+
+      try desktop.run("move-column left")
+      #expect(desktop.frame(of: right) == Rect(x: 750, y: 200, width: 400, height: 300))
+      try desktop.run("move-window down")
+      #expect(desktop.frame(of: right) == Rect(x: 750, y: 250, width: 400, height: 300))
+      let write = desktop.writes.count
+      desktop.sync()
+      #expect(desktop.writeCount(to: right, since: write) == 0)
+
+      // A held key builds on the frame asked for, though the app still reports an older one.
+      let stale = try #require(desktop.frame(of: right))
+      for _ in 0..<3 {
+        #expect(desktop.daemon.handle("move-column left").ok)
+        desktop.daemon.state.updateWindowFrame(stale, for: right)
+      }
+      #expect(desktop.frame(of: right)?.x == 600)
+      desktop.sync()
+
+      try desktop.run("center-column")
+      #expect(desktop.frame(of: right)?.x == 520)
+      #expect(tiles.map { desktop.frame(of: $0) } == tiledFrames && desktop.selectedWindowID() == right)
+
+      // The next move starts from where macOS left the window, and nothing fights it.
+      desktop.windows[right]?.placement = { Rect(x: max($0.x, 500), y: $0.y, width: $0.width, height: $0.height) }
+      try desktop.run("move-column left")
+      let mismatch = FrameMismatch(windowID: right, actual: try #require(desktop.frame(of: right)),
+        target: try #require(desktop.daemon.floatingWindowFrames[right]))
+      #expect(mismatch.actual.x == 500 && mismatch.target.x == 470)
+      let settledWrites = desktop.writes.count
+      for _ in 0..<3 { desktop.sync(targetMismatches: [mismatch]) }
+      #expect(desktop.writeCount(to: right, since: settledWrites) == 0)
+      #expect(desktop.frame(of: right)?.x == 500 && desktop.daemon.floatingWindowFrames[right]?.x == 500)
+      try desktop.run("move-column right")
+      #expect(desktop.frame(of: right)?.x == 550)
+
+      // Another window, without focus; then the Overview, which queues the move for its exit.
+      let y = try #require(desktop.frame(of: left)?.y)
+      try desktop.run("on-window \(left.rawValue) move-window up")
+      #expect(desktop.frame(of: left)?.y == y - 50 && desktop.selectedWindowID() == right)
+      try desktop.run("toggle-overview")
+      try desktop.run("move-column right")
+      try desktop.run("center-column")
+      try desktop.run("move-column right")
+      #expect(desktop.daemon.floatingWindowFrames[right]?.x == 570 && desktop.selectedWindowID() == right)
+      #expect(desktop.daemon.overviewFloatingFrameWriteIDs == [right])
+      // A late report about the frame asked for before the move leaves the move alone.
+      let late = FrameMismatch(windowID: right, actual: mismatch.actual,
+        target: try #require(desktop.frame(of: right)))
+      for _ in 0..<3 { desktop.sync(targetMismatches: [late]) }
+      #expect(desktop.daemon.floatingWindowFrames[right]?.x == 570)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A floating window stops at the next display and crosses only with a display command`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    try await withDesktop(monitors: [left, right]) { desktop in
+      let tile = desktop.openWindow(on: left.id), floating = desktop.openWindow(on: left.id)
+      try desktop.run("toggle-floating")
+      for _ in 0..<40 { try desktop.run("move-column-or-to-monitor right") }
+      let frame = try #require(desktop.frame(of: floating))
+      // Frames land on whole points.
+      #expect((0..<1).contains(right.physicalFrame.x - frame.maxX) && desktop.monitorID(containing: floating) == left.id)
+      #expect(desktop.selectedWindowID() == floating && desktop.columns(of: "__defi_dynamic_1") == [[tile]])
+
+      try desktop.run("focus-column-or-monitor right")
+      #expect(desktop.daemon.activeMonitorID == right.id)
+      try desktop.run("focus-column-or-monitor left")
+      #expect(desktop.daemon.activeMonitorID == left.id && desktop.selectedWindowID() == floating)
+      try desktop.run("move-column-to-monitor right")
+      #expect(desktop.monitorID(containing: floating) == right.id && desktop.selectedWindowID() == floating)
+      for _ in 0..<40 { try desktop.run("move-column left") }
+      #expect(desktop.frame(of: floating)?.x == right.physicalFrame.x)
+    }
+  }
+
+  @Test @NavigationActor
   func `Toggling floating on a tiled window with a stale parked frame keeps it on screen`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace a")
@@ -785,12 +882,25 @@ struct SimulatedDaemonJourneyTests {
       #expect(try desktop.run("set-column-width 550") == "ok")
       #expect(desktop.frame(of: stubborn)?.width == 550)
 
+      // Moved before the app settles, the window keeps the center of the new place.
+      try desktop.run("set-column-width 600")
+      let center = try #require(desktop.frame(of: stubborn)).x + 300
+      _ = desktop.daemon.handle("set-column-width 200")
+      _ = desktop.daemon.handle("move-column right")
+      desktop.sync(externallyChangedFrames: [stubborn: try #require(desktop.frame(of: stubborn))])
+      #expect(desktop.frame(of: stubborn) == Rect(x: center + 50 - 250, y: 200, width: 500, height: 300))
+      try desktop.run("move-column left")
+      try desktop.run("set-column-width 550")
+
       // Refused outright, the app reports no change: the lasting mismatch settles it.
       desktop.windows[stubborn]?.minimumSize = CGSize(width: 550, height: 0)
       #expect(try desktop.run("set-column-width 200") == "ok")
       let target = try #require(desktop.daemon.floatingWindowFrames[stubborn])
       let mismatch = FrameMismatch(
         windowID: stubborn, actual: try #require(desktop.frame(of: stubborn)), target: target)
+      // Two early reports leave the width for the lasting mismatch to settle.
+      desktop.daemon.acceptSettledTiledSizeClamps([mismatch])
+      desktop.daemon.acceptSettledTiledSizeClamps([mismatch])
       desktop.daemon.learnPersistentWidthConstraints(
         [mismatch], previous: [mismatch], observedSince: [stubborn: 0], now: 10)
       #expect(desktop.daemon.floatingWindowFrames[stubborn] == Rect(x: 125, y: 200, width: 550, height: 300))
@@ -811,6 +921,22 @@ struct SimulatedDaemonJourneyTests {
       #expect(try desktop.run("set-column-width -10") == ResizeRefusal.windowWidth.rawValue)
       #expect(try desktop.run("set-column-width +20") == "ok")
       #expect(desktop.frame(of: stubborn)?.width == 570)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A floating window sent to another display before its width settles keeps its new place`() async throws {
+    let config = "[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config, monitors: [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]) { desktop in
+      let window = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 600, height: 300))
+      desktop.windows[window]?.minimumSize = CGSize(width: 500, height: 0)
+      desktop.windows[window]?.declaresSizeLimits = false
+      _ = desktop.daemon.handle("set-column-width 200")
+      _ = desktop.daemon.handle("move-window-to-monitor next")
+      let target = try #require(desktop.daemon.floatingWindowFrames[window])
+      #expect(target.x > 1_440 && target.width == 200)
+      desktop.sync(externallyChangedFrames: [window: try #require(desktop.frame(of: window))])
+      #expect(desktop.frame(of: window) == Rect(x: target.x + 100 - 250, y: 200, width: 500, height: 300))
     }
   }
 
