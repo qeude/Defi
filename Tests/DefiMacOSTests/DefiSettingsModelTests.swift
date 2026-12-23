@@ -576,6 +576,19 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func anUnreadableConfigurationIsNeverReplaced() throws {
+    try withConfig("# mine\nmod = \"alt\"\n") { url, _ in
+      try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: url.path)
+      let model = DefiSettingsModel(configURL: url)
+      #expect(model.message?.contains("NSCocoaErrorDomain") == false)
+      model.setWindowGap(20)
+      #expect(model.message != nil)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      #expect(try String(contentsOf: url, encoding: .utf8) == "# mine\nmod = \"alt\"\n")
+    }
+  }
+
+  @Test
   func externalReplacementRefreshesAndWinsOverPendingWrite() throws {
     try withConfig("[layout]\ngaps = 8\n") { url, model in
       try Data("[layout]\ngaps = 10\n".utf8).write(to: url, options: .atomic)
