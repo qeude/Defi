@@ -14,6 +14,9 @@ struct ActiveWidthRetry {
 extension Daemon {
   /// Longer than the gap between two repeats of a held key, so a hold asks once, at its end.
   static let widthRetryDelay: TimeInterval = 0.3
+  /// Longer than macOS's default 0.5 s before a held key first repeats.
+  /// shortcut: a longer pause set in System Settings asks twice, pass the autorepeat flag if it shows.
+  static let heldKeyPause: TimeInterval = 0.6
 
   /// Asks once the command's own motion has landed. A newer command replaces it.
   func scheduleWidthRetry(_ retry: WidthRetry) {
@@ -44,12 +47,14 @@ extension Daemon {
   /// Answers a width command that changed nothing: true when the app is asked, and `answer`
   /// then reports what it said. False means refuse now.
   func retriesRefusedWidth(
-    _ retry: WidthRetry, at now: TimeInterval, answer: @escaping @NavigationActor (Bool) -> Void
+    _ retry: WidthRetry, for command: Command, at now: TimeInterval,
+    answer: @escaping @NavigationActor (Bool) -> Void
   ) -> Bool {
-    let repeats = now - lastRefusedWidthCommandAt < Self.widthRetryDelay
-    lastRefusedWidthCommandAt = now
+    let repeats = lastWidthCommand.map { $0.command == command && now - $0.at < Self.heldKeyPause } ?? false
+    lastWidthCommand = (command, now)
     if scheduledWidthRetry == nil {
-      guard !repeats, activeWidthRetry == nil else { return false }
+      guard !repeats, activeWidthRetry?.retry != retry else { return false }
+      cancelWidthRetry()
       if canAskWidth(retry) {
         startWidthRetry(retry, answer: answer)
         return true

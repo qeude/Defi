@@ -562,7 +562,7 @@ extension Daemon {
         if refusal != nil,
           let retry = widthRetry(
             after: command, on: commandMonitorID, from: state, to: state, viewports: commandViewports),
-          retriesRefusedWidth(retry, at: commandStartedAt, answer: { accepted in
+          retriesRefusedWidth(retry, for: command, at: commandStartedAt, answer: { accepted in
             deferredResponse?.perform { .success(accepted ? "ok" : refusal?.rawValue ?? "ok") }
           })
         {
@@ -647,7 +647,10 @@ extension Daemon {
         widthRetry(after: command, on: commandMonitorID, from: state, to: $0, viewports: commandViewports)
       }
       if let validationState { state = validationState }
-      if let retry { scheduleWidthRetry(retry) }
+      if let retry {
+        lastWidthCommand = (command, commandStartedAt)
+        scheduleWidthRetry(retry)
+      }
       let toggledToTiledWindowIDs = preCommandFloatingWindowIDs.subtracting(
         Set(state.windows.filter(\.value.floating).keys))
       for windowID in toggledToTiledWindowIDs {

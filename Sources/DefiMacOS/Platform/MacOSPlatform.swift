@@ -360,6 +360,7 @@ public final class MacOSPlatform {
   public internal(set) var heldBackWindowIDs: Set<WindowID> = []
   /// When the latest window opening began holding the screen: only its check releases the hold.
   var latestOpening: TimeInterval = 0
+  var widthAskedAt: TimeInterval = 0
   nonisolated let snapshotEngine: SnapshotEngine
 
 

@@ -989,15 +989,21 @@ extension MacOSPlatform {
       return simulatedBackend.askWidth(width, for: windowID, completion: completion)
     }
     guard let binding = snapshotEngine.borderGeometryTargets(for: [windowID]).first else { return completion(nil) }
+    let asked = ProcessInfo.processInfo.systemUptime
+    widthAskedAt = asked
     holdWindowProxies(asking: windowID)
     frameCoordinator.askWidth(
       width, refusedWidth: refusedWidth, binding: binding,
       enhancedUIWasEnabled: snapshotEngine.enhancedUIByProcess[binding.processID] == true
     ) { [weak self] frame in
       NavigationActor.enqueue {
+        // A later question, or a window opening since, holds the screen for itself.
+        let releaseHold = {
+          if let self, self.widthAskedAt == asked, self.latestOpening < asked { RibbonProxyPresenter.releaseHolds() }
+        }
         guard let frame, frame.width < refusedWidth - 0.5 else {
           // First, so the refusal flashes on a ring already back.
-          RibbonProxyPresenter.releaseHolds()
+          releaseHold()
           return completion(frame)
         }
         if let self {
@@ -1009,7 +1015,7 @@ extension MacOSPlatform {
         }
         completion(frame)
         // A layout that started a motion took the hold over: this then does nothing.
-        RibbonProxyPresenter.releaseHolds()
+        releaseHold()
       }
     }
   }

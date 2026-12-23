@@ -132,6 +132,7 @@ struct SimulatedDaemonJourneyTests {
     // The column now rests at the refused width, so a narrower one changes nothing.
     try desktop.run("set-column-width 30%")
     desktop.daemon.cancelWidthRetry()
+    desktop.daemon.lastWidthCommand = nil
     #expect(desktop.frame(of: window)?.width == 700)
     return RefusedColumn(window: window, neighbour: neighbour, narrow: narrow.width, gap: gap)
   }
@@ -202,11 +203,28 @@ struct SimulatedDaemonJourneyTests {
     try await withDesktop { desktop in
       _ = try openRefusingWindow(in: desktop)
       let writes = desktop.writes.count
-      for _ in 0..<20 {
+      for press in 0..<20 {
+        // macOS waits longer before the first repeat than between the next ones.
+        if press == 1 { desktop.daemon.lastWidthCommand?.at -= 0.5 }
         _ = desktop.send("set-column-width -10%")
         desktop.answerWidthRequests()
       }
       #expect(desktop.widthRequests.count == 1 && desktop.writes.count == writes)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Another width asked for while the app answers replaces the first`() async throws {
+    try await withDesktop { desktop in
+      let column = try openRefusingWindow(in: desktop)
+      desktop.windows[column.window]?.enforcedMinimumWidth = nil
+      let first = DeferredCommandReply(), second = DeferredCommandReply()
+      _ = desktop.daemon.handle("set-column-width 40%", deferredResponse: first)
+      _ = desktop.daemon.handle("set-column-width 30%", deferredResponse: second)
+      desktop.answerWidthRequests()
+      #expect(first.wait(timeout: .now()) == .success(ResizeRefusal.windowWidth.rawValue))
+      #expect(second.wait(timeout: .now()) == .success("ok"))
+      try expectNarrowed(column, in: desktop)
     }
   }
 
