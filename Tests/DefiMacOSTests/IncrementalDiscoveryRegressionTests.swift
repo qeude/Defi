@@ -250,6 +250,76 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(snapshot(away: true).hiddenWindowIDs.isEmpty, "It closed while Defi was stopped")
   }
 
+  /// Issue #583: the desktop's windows are unlisted during a video's fullscreen, and an app too busy to
+  /// answer as it ends still has only that empty list cached.
+  @MainActor @Test(arguments: [true, false])
+  func slowNeighborKeepsItsPlaceWhenVideoFullscreenEnds(closesInstead: Bool) throws {
+    let (platform, reads, browser, element) = fixture()
+    let engine = platform.snapshotEngine
+    defer { withExtendedLifetime(platform) {} }
+    let tiledBrowser = {
+      var window = browser
+      (window.floating, window.floatingOrigin) = (false, nil)
+      return window
+    }()
+    let slowElement = AXUIElementCreateApplication(-61002)
+    let slow = Window(id: WindowID(rawValue: 4102), appID: "measurement", title: "slow", frame: reads.frame,
+      role: kAXWindowRole, subrole: kAXStandardWindowSubrole, processID: 42)
+    engine.primeCachedWindows(
+      processIDs: [41, 42], appID: { _ in "measurement" }, windows: [tiledBrowser, slow],
+      elementsByID: [browser.id: element, slow.id: slowElement], applicationWindows: [41: [element], 42: [slowElement]]
+    )
+    engine.processIDs = [browser.id: 41, slow.id: 42]
+    reads.windowsByHash[CFHash(slowElement)] = slow
+    let config = Config()
+    var state = RuntimeState(config: config)
+    state.attachMonitor(MonitorID(rawValue: 1))
+    for window in [tiledBrowser, slow] { try discoverWindow(window, decision: RuleDecision(), state: &state) }
+    let stack = Column(windows: [browser.id, slow.id], focusedWindow: 0, width: .fraction(0.5))
+    state.monitors[0].workspaces[0].columns = [stack]
+
+    func snap(desktopShown: Bool, listed slowIsListed: Bool = true) {
+      var access = reads.access()
+      access.nativeFocus = { _ in nil }
+      access.snapshotCGWindows = {
+        (slowIsListed ? [tiledBrowser, slow] : [tiledBrowser]).map {
+          CGWindowRecord(id: UInt32($0.id.rawValue), processID: $0.processID!, layer: 0, title: $0.title,
+            frame: $0.frame, isOnscreen: desktopShown)
+        }
+      }
+      engine.discoveryMeasurementAccess = access
+      engine.recordObservation(.windows, processID: 42)
+      let snapshot = engine.snapshot(config: config, forceFullWindowRefresh: false, forceWindowListRefresh: true)
+      reconcileWindows(snapshot.windows, config: config, nativeFullscreenWindowIDs: snapshot.nativeFullscreenWindowIDs,
+        explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs,
+        pendingWindowIDs: snapshot.pendingWindowIDs, state: &state)
+    }
+    reads.windowLists = [41: [element], 42: []]
+    for now in [0.0, 1] {
+      engine.nativeFullscreenExitDeadlines = [browser.id: .infinity]
+      reads.state.withLock { $0.now = now }
+      snap(desktopShown: false)
+    }
+    #expect(state.nativeFullscreenWindowIDs == [browser.id])
+    #expect(engine.lastSnapshotWindows.map(\.id) == [browser.id])
+    reads.failsProcess = 42
+    for _ in 1...3 { snap(desktopShown: true) }
+    #expect(state.nativeFullscreenWindowIDs.isEmpty)
+    #expect(engine.lastSnapshotWindows.contains { $0.id == slow.id }, "The overlay draws the windows of the last snapshot")
+    #expect(state.monitors[0].workspaces[0].columns.map { $0.windows } == [stack.windows])
+
+    if closesInstead {
+      snap(desktopShown: true, listed: false)
+      #expect(state.monitors[0].workspaces[0].columns.map { $0.windows } == [[browser.id]])
+    } else {
+      reads.failsProcess = nil
+      reads.windowLists = [41: [element], 42: [slowElement]]
+      snap(desktopShown: true)
+      #expect(engine.lastSnapshotWindows.contains { $0.id == slow.id })
+      #expect(state.monitors[0].workspaces[0].columns.map { $0.windows } == [stack.windows])
+    }
+  }
+
   @MainActor @Test func inventoryRefreshReadsCachedProcessOnce() {
     let processID: pid_t = 61_003
     let platform = makeTestPlatform()

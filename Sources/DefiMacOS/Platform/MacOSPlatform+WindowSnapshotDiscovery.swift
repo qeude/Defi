@@ -130,12 +130,18 @@ extension SnapshotEngine {
           CFHash(element), default: []
         ].append(windowID)
       }
+      // Back on screen as fullscreen ends, before their app lists them again: one too busy to answer
+      // still has the empty list read during fullscreen, which does not mean they closed.
+      let returningWindows = self.fullscreenHiddenWindows.filter { window in
+        publicCGWindows()?.contains { UInt64($0.id) == window.id.rawValue && $0.isOnscreen } == true
+      }
+      let previousWindows = self.lastSnapshotWindows + returningWindows
       let previousWindowsByProcess = Dictionary(
-        grouping: self.lastSnapshotWindows,
+        grouping: previousWindows,
         by: \.processID
       )
       let previousWindowsByID = Dictionary(
-        self.lastSnapshotWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        previousWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
       )
       var nextElements: [WindowID: AXUIElement] = [:]
       var nextProcessIDs: [WindowID: pid_t] = [:]
@@ -186,7 +192,7 @@ extension SnapshotEngine {
         applicationWindows[processID] = cachedApplicationWindows
         windows.append(contentsOf: cachedWindows)
         nextRetainedWindowIDs.formUnion(retainedWindowIDsForCachedWindows(
-          cachedWindows, previousRetainedWindowIDs: self.retainedWindowIDs
+          cachedWindows, previousRetainedWindowIDs: self.retainedWindowIDs.union(returningWindows.map(\.id))
         ))
         cachedSnapshotWindowIDs.formUnion(cachedWindows.lazy.map(\.id))
         for (windowID, element) in cachedElements {
