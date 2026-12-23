@@ -1265,6 +1265,60 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `Keyboard monitor focus brings the pointer along when the mouse follows focus`() async throws {
+    let displays = [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right"), monitor(3, x: 2_880, name: "Empty")]
+    try await withDesktop(config: "[input]\nmouse_follows_focus = true\n", monitors: displays) { desktop in
+      let left = desktop.openWindow(on: displays[0].id), right = desktop.openWindow(on: displays[1].id)
+      desktop.daemon.activeMonitorID = displays[0].id
+      @NavigationActor func press(_ command: String) -> [Rect] {
+        desktop.cursorWarps = []
+        #expect(desktop.daemon.handle(command, inputTimestamp: ProcessInfo.processInfo.systemUptime).ok)
+        return desktop.cursorWarps
+      }
+      let leftFrame = try #require(desktop.frame(of: left)), rightFrame = try #require(desktop.frame(of: right))
+      let empty = try #require(desktop.daemon.viewportsByMonitor[displays[2].id])
+
+      #expect(press("focus-monitor right") == [rightFrame])
+      #expect(press("focus-monitor right") == [empty])
+      #expect(press("focus-monitor left") == [rightFrame])
+      #expect(press("focus-column-or-monitor left") == [leftFrame])
+
+      desktop.cursorWarps = []
+      try desktop.run("focus-monitor right")
+      #expect(desktop.cursorWarps.isEmpty)
+
+      // The app answers after the next key press: its window no longer has the focus.
+      desktop.defersFocus = true
+      #expect(press("focus-monitor left").isEmpty)
+      #expect(press("focus-monitor previous") == [empty])
+      desktop.resolvePendingFocus()
+      #expect(desktop.cursorWarps == [empty])
+    }
+  }
+
+  @Test(arguments: [true, false]) @NavigationActor
+  func `Sweeping back after a keyboard monitor focus focuses the window only if the shortcut moved the pointer`(
+    mouseFollowsFocus: Bool
+  ) async throws {
+    let displays = [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]
+    let config = "[input]\nfocus_follows_mouse = true\nmouse_follows_focus = \(mouseFollowsFocus)\n"
+    try await withDesktop(config: config, monitors: displays) { desktop in
+      let left = desktop.openWindow(on: displays[0].id), right = desktop.openWindow(on: displays[1].id)
+      desktop.daemon.activeMonitorID = displays[0].id
+      @NavigationActor func hoverLeft() {
+        desktop.daemon.applyPointerMotion(
+          PointerMotionInvocation(windowID: left, timestamp: ProcessInfo.processInfo.systemUptime), pointerWindowID: left)
+      }
+      hoverLeft()
+      #expect(desktop.focusedWindowID == left)
+      #expect(desktop.daemon.handle("focus-monitor right", inputTimestamp: ProcessInfo.processInfo.systemUptime).ok)
+      #expect(desktop.focusedWindowID == right)
+      hoverLeft()
+      #expect(desktop.focusedWindowID == (mouseFollowsFocus ? left : right))
+    }
+  }
+
   @Test(arguments: Desk.all) @NavigationActor
   func `Display disconnect migrates workspaces and reconnect returns them cleanly`(desk: Desk) async throws {
     try await withDesktop(desk) { desktop in

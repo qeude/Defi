@@ -106,7 +106,12 @@ extension MacOSPlatform {
         completion?(.superseded)
         return nil
       }
-      return simulatedBackend.focusWindow(windowID, completion: completion)
+      return simulatedBackend.focusWindow(windowID) { [weak self] result in
+        self?.warpCursorAfterFocus(
+          windowID, result: result, requestedTimestamp: cursorWarpInputTimestamp,
+          prefersTargetFrame: cursorWarpPrefersTargetFrame, isCurrent: cursorWarpIsCurrent)
+        completion?(result)
+      }
     }
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID
     if activatesNativeFullscreen { nativeFullscreenActivationWindowID = nil }
@@ -168,6 +173,19 @@ extension MacOSPlatform {
       restoresFallbackOnFailure: restoresPreviousFocusOnFailure,
       completion: completion
     )
+  }
+
+  private func warpCursorAfterFocus(
+    _ windowID: WindowID,
+    result: NativeFocusResult,
+    requestedTimestamp: TimeInterval?,
+    prefersTargetFrame: Bool,
+    isCurrent: (@NavigationActor @Sendable () -> Bool)?
+  ) {
+    guard let timestamp = cursorWarpTimestampAfterNativeFocus(result: result, requestedTimestamp: requestedTimestamp),
+      isCurrent?() ?? true
+    else { return }
+    warpCursor(to: windowID, unlessUserInputAfter: timestamp, preferringTargetFrame: prefersTargetFrame)
   }
 
   private func hasFullscreenCompanion(processID: pid_t, companionIDs: Set<WindowID>) -> Bool {
@@ -411,16 +429,9 @@ extension MacOSPlatform {
             $0.presentScheduleWindowBorderStackingRefresh()
             $0.presentRevealWindowBordersIfReady()
           }
-          if let cursorWarpInputTimestamp = cursorWarpTimestampAfterNativeFocus(
-            result: result,
-            requestedTimestamp: cursorWarpInputTimestamp
-          ), cursorWarpIsCurrent?() ?? true {
-            self?.warpCursor(
-              to: windowID,
-              unlessUserInputAfter: cursorWarpInputTimestamp,
-              preferringTargetFrame: cursorWarpPrefersTargetFrame
-            )
-          }
+          self?.warpCursorAfterFocus(
+            windowID, result: result, requestedTimestamp: cursorWarpInputTimestamp,
+            prefersTargetFrame: cursorWarpPrefersTargetFrame, isCurrent: cursorWarpIsCurrent)
         case .frameSuperseded, .superseded, .supersededAfterMutation,
           .cancelled:
           break
