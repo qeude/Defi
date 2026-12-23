@@ -45,6 +45,7 @@ public enum OnboardingTutorialMission: Int, CaseIterable, Identifiable, Sendable
 @Observable
 public final class OnboardingState {
   public static let completedKey = "hasCompletedOnboarding"
+  static let startedKey = "hasStartedOnboarding"
 
   public var step: OnboardingStep = .welcome
   /// +1 moving forward, -1 moving back, used for directional spring transitions.
@@ -143,8 +144,9 @@ public final class OnboardingState {
     conflictingWindowManagers = checkConflictingWindowManagers()
   }
 
-  /// Auto-opens only on a genuine first launch of the packaged app, never for existing users
-  /// updating from a previous version, CLI runs, or automated E2E tests.
+  /// Auto-opens on the packaged app's first launch and until it is finished, because macOS restarts Defi
+  /// to grant Screen Recording. Never for existing users updating from a previous version, CLI runs, or
+  /// automated E2E tests.
   public static func shouldShowOnFirstLaunch(
     defaults: UserDefaults = .standard,
     isAppBundle: Bool = Bundle.main.bundleURL.pathExtension == "app",
@@ -152,7 +154,10 @@ public final class OnboardingState {
   ) -> Bool {
     guard isAppBundle, !isE2E else { return false }
     guard !defaults.bool(forKey: completedKey) else { return false }
-    return defaults.string(forKey: SupportPrompt.lastVersionKey) == nil
+    guard defaults.bool(forKey: startedKey) || defaults.string(forKey: SupportPrompt.lastVersionKey) == nil
+    else { return false }
+    defaults.set(true, forKey: startedKey)
+    return true
   }
 
   public func markCompleted() {

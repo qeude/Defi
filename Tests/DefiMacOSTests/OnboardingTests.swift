@@ -19,14 +19,17 @@ struct OnboardingTests {
     let (defaults, suite) = isolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
 
-    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
-    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: false, isE2E: false))
-    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: true))
-
     defaults.set("0.14.0", forKey: SupportPrompt.lastVersionKey)
     #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
 
     defaults.removeObject(forKey: SupportPrompt.lastVersionKey)
+    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: false, isE2E: false))
+    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: true))
+    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
+
+    // The same launch records its version; macOS then restarts Defi before the last step.
+    defaults.set("0.14.0", forKey: SupportPrompt.lastVersionKey)
+    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
     defaults.set(true, forKey: OnboardingState.completedKey)
     #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
   }
