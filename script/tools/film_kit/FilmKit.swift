@@ -1,5 +1,6 @@
 // What script/film.sh needs to film a before/after: a recorder, real input for its own windows, and the montage.
 // Usage: defi-dev film-kit record OUT.mov      records the main display until stdin closes; prints "ready"
+//        defi-dev film-kit rate                prints the frames a second it records on this display
 //        defi-dev film-kit mark TEXT           shows TEXT above the picture from now on
 //        defi-dev film-kit key mod-right       presses a shortcut as a person would
 //        defi-dev film-kit click X Y           clicks; X and Y are fractions of the main display
@@ -165,6 +166,9 @@ private func drag(_ points: [Double], _ chord: Chord) throws {
   }
 }
 
+/// The main display's refresh rate, up to 120 frames a second.
+private func frameRate() -> Int { min(120, max(60, NSScreen.screens.first?.maximumFramesPerSecond ?? 60)) }
+
 // MARK: - recorder
 
 private final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -179,7 +183,7 @@ private final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     input = AVAssetWriterInput(mediaType: .video, outputSettings: [
       AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-      AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 20_000_000],
+      AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 40_000_000],
     ])
     input.expectsMediaDataInRealTime = true
     writer.add(input)
@@ -208,7 +212,7 @@ private final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     let configuration = SCStreamConfiguration()
     configuration.width = display.width & ~1
     configuration.height = display.height & ~1
-    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+    configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate()))
     configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     configuration.queueDepth = 6
     let stream = SCStream(filter: SCContentFilter(display: display, excludingApplications: alerts, exceptingWindows: []), configuration: configuration, delegate: self)
@@ -332,7 +336,7 @@ private func montage(_ sides: [Side], to url: URL) async throws {
   let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
   let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
     AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(frame.width), AVVideoHeightKey: Int(frame.height),
-    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 8_000_000],
+    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 16_000_000],
   ])
   let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -342,12 +346,14 @@ private func montage(_ sides: [Side], to url: URL) async throws {
   guard writer.startWriting() else { throw writer.error ?? FilmError("cannot write \(url.path)") }
   writer.startSession(atSourceTime: .zero)
   var bars: [String: CIImage] = [:]
-  for tick in 0..<Int((sides.map(\.length).max() ?? 0) * 60) {
-    let time = Double(tick) / 60
+  let rate = frameRate()
+  for tick in 0..<Int((sides.map(\.length).max() ?? 0) * Double(rate)) {
+    let time = Double(tick) / Double(rate)
     var image = CIImage(color: .black).cropped(to: frame)
     for (index, side) in sides.enumerated() {
       let x = cell * Double(index)
-      if let picture = players[index].picture(at: side.start + min(time, side.length)) {
+      // The nearest frame, not the last one: a frame a hair late would show the one before twice.
+      if let picture = players[index].picture(at: side.start + min(time, side.length) + 0.5 / Double(rate)) {
         let scale = cell / picture.extent.width
         image = picture.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(.init(translationX: x, y: 0)))
           .cropped(to: CGRect(x: x, y: 0, width: cell, height: height)).composited(over: image)
@@ -365,7 +371,7 @@ private func montage(_ sides: [Side], to url: URL) async throws {
     CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
     guard let buffer else { throw FilmError("no pixel buffer") }
     context.render(image, to: buffer)
-    adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(tick), timescale: 60))
+    adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(tick), timescale: CMTimeScale(rate)))
   }
   input.markAsFinished()
   await writer.finishWriting()
@@ -432,6 +438,7 @@ public enum FilmKit {
     switch (arguments.first, rest.count) {
     case ("self-test", 0): try selfTest()
     case ("record", 1): try record(rest[0])
+    case ("rate", 0): print(frameRate())
     case ("begin", 0), ("end", 0): try log(arguments[0])
     case ("mark", 1): try log("action", rest[0])
     case ("key", 1):
@@ -460,7 +467,7 @@ public enum FilmKit {
         } catch { fail(error) }
       }
       dispatchMain()
-    default: throw FilmError("usage: defi-dev film-kit record|mark|key|click|drag|montage ...; see script/dev.sh film")
+    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|drag|montage ...; see script/dev.sh film")
     }
   }
 }
