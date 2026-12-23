@@ -779,7 +779,7 @@ overview_gesture = true
 | `focus_follows_mouse` | `false` | boolean | Focuses the window under the pointer. |
 | `focus_follows_mouse_max_scroll_amount` | `0` | `0` to `1` | How far the strip may scroll for this, as a share of the display's width. `0` only focuses windows fully in view. |
 | `focus_follows_mouse_delay_ms` | `50` | `0` to `1000` | How long the pointer must rest first, in milliseconds. |
-| `mouse_follows_focus` | `false` | boolean | Moves the pointer to the window you focus with the keyboard. |
+| `mouse_follows_focus` | `false` | boolean | Moves the pointer to the window you focus with the keyboard, or to the middle of an empty display you focus. |
 | `mod_drag_moves_windows` | `true` | boolean | [Moves a window](#mouse-reordering) when you hold `mod` and drag anywhere in it. |
 
 You can turn on both `focus_follows_mouse` and `mouse_follows_focus`. Only

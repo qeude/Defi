@@ -510,6 +510,10 @@ extension Daemon {
       }
       let routingMonitorFrames = self.routingMonitorFrames
       let commandViewports = viewportsByMonitor
+      // Only `defi` commands carry receivedAt; a replayed one also has an input timestamp.
+      let cursorWarpInputTimestamp = keyboardCursorWarpTimestamp(
+        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: receivedAt == nil ? inputTimestamp : nil
+      )
       if case .focusMonitor(let direction) = command {
         guard let sourceMonitorID = commandMonitorID,
           let targetMonitorID = spatialMonitor(from: sourceMonitorID, toward: direction, frames: routingMonitorFrames)
@@ -524,8 +528,16 @@ extension Daemon {
         focus.queueWorkspace(nil)
         preemptMouseGesture()
         activeMonitorID = targetMonitorID
+        let generation = commandGeneration
+        // The warp takes the pointer out of the last hovered window; going back there must focus it.
+        if cursorWarpInputTimestamp != nil { rearmPointerFocusTransition() }
         if let windowID = state.selectedWindowID(on: targetMonitorID) {
-          _ = platform.focus(windowID, unlessUserInputAfter: commandInputTimestamp)
+          _ = platform.focus(
+            windowID, unlessUserInputAfter: commandInputTimestamp,
+            cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestamp,
+            cursorWarpIsCurrent: { [weak self] in self?.commandGeneration == generation })
+        } else if let cursorWarpInputTimestamp, let viewport = commandViewports[targetMonitorID] {
+          platform.warpCursor(toEmptyDisplay: viewport, unlessUserInputAfter: cursorWarpInputTimestamp)
         }
         updateMenuBar()
         return .success()
@@ -605,9 +617,6 @@ extension Daemon {
         generation: currentCommandGeneration, inputTimestamp: focusInputTimestamp
       )
       platform.beginCommandPerformance(commandPerformance)
-      let cursorWarpInputTimestamp = keyboardCursorWarpTimestamp(
-        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: inputTimestamp
-      )
       latestCommandInputTimestamp = resolvedLatestCommandInputTimestamp(
         previousTimestamp: latestCommandInputTimestamp, capturedInputTimestamp: inputTimestamp,
         commandHandledAt: commandStartedAt
