@@ -440,7 +440,8 @@ enum ConfigCommand {
     }
     guard updated != original ?? Data() else { return result }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try updated.write(to: url, options: .atomic)
+    // An atomic write to a link would replace it with a plain file.
+    try updated.write(to: url.resolvingSymlinksInPath(), options: .atomic)
     return result
   }
 

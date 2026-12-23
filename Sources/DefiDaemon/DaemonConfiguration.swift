@@ -249,6 +249,7 @@ extension Daemon {
       || previous.input.scrollGestures != next.input.scrollGestures
       || previous.scrollGestureModifier != next.scrollGestureModifier
       || previous.input.scrollGestureFingers != next.input.scrollGestureFingers
+      || previous.input.scrollGestureSpeed != next.input.scrollGestureSpeed
       || previous.input.overviewGestureActive != next.input.overviewGestureActive
       || previous.input.overviewGestureFingers != next.input.overviewGestureFingers
       || previous.overview.pinchZoom != next.overview.pinchZoom

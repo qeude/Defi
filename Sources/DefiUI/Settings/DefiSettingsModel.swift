@@ -221,7 +221,10 @@ public final class DefiSettingsModel {
     let inherited = inheritedBindings
     var rows = config.keys.filter { normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == nil }
       .sorted { $0.key < $1.key }.map { accelerator, command in
-      let defaultAccelerator = inherited.keys.sorted().first { inherited[$0] == command }
+      // A command can have two defaults, such as `mod-h` and `mod-left`: a moved one came from the disabled one.
+      let defaults = inherited.keys.sorted().filter { inherited[$0] == command }
+      let defaultAccelerator = defaults.first { sameAccelerator($0, accelerator) }
+        ?? defaults.first(where: isDisabledKey) ?? defaults.first
       let isOverride = config.keyOverrides[accelerator] != nil
       return SettingsShortcutRow(
         accelerator: accelerator, command: command, defaultAccelerator: defaultAccelerator,
@@ -920,7 +923,8 @@ public final class DefiSettingsModel {
       try FileManager.default.createDirectory(
         at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true
       )
-      try updatedData.write(to: configURL, options: .atomic)
+      // An atomic write to the link itself would replace it with a plain file.
+      try updatedData.write(to: configURL.resolvingSymlinksInPath(), options: .atomic)
       lastWrittenData = updatedData
       config = updatedConfig
       message = nil

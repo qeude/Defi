@@ -140,6 +140,7 @@ public final class DisplayArrangementController {
       pending = true
       return false
     }
+    let showedDesk = suspended && !suspensionChanged && status == "suspended"
     suspensionChanged = false
     defer { saveArrangement() }
     // A failed apply can leave fewer applied frames than identities.
@@ -157,8 +158,9 @@ public final class DisplayArrangementController {
     }
     // macOS already restores its own arrangement for each set of displays, so a new
     // set or a new native arrangement is the desk. Resolution and main-display
-    // changes keep desk relationships.
-    if !sameDisplays || (!sizesChanged && !translatedOnly) {
+    // changes keep desk relationships, unless the desk was showing: macOS has then
+    // moved the neighbors of the resized display itself.
+    if !sameDisplays || (!translatedOnly && (!sizesChanged || showedDesk)) {
       deskFrames = desk(for: current, primary: primary)
     }
     if let anchor = deskFrames[primary] {

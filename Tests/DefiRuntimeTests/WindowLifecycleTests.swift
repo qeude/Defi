@@ -202,6 +202,26 @@ struct WindowLifecycleTests {
     #expect(state.selectedWindowID(on: monitorID) == wid(expected))
   }
 
+  @Test(arguments: [UInt64(1), 4])
+  func `Closing a window returns to its opener after either one switches native tabs`(switching: UInt64) {
+    let config = Config(), tab = wid(9)
+    var state = makeSingleMonitorState(monitorID, config: config)
+    let window = { (id: UInt64) in testWindow(id, processID: 7, monitorID: self.monitorID) }
+    var windows = [window(1), window(2), window(3)]
+    reconcileWindows(windows, config: config, appliesOpenFocus: false, state: &state)
+    focusWindow(wid(1), state: &state)
+    windows.append(window(4))
+    reconcileWindows(windows, config: config, frontmostProcessID: 7, state: &state)
+
+    windows = windows.map { $0.id == wid(switching) ? window(9) : $0 }
+    reconcileWindows(
+      windows, config: config, windowIDReplacements: [wid(switching): tab], frontmostProcessID: 7, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == (switching == 4 ? tab : wid(4)))
+    windows.removeLast()
+    reconcileWindows(windows, config: config, frontmostProcessID: 7, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == (switching == 1 ? tab : wid(1)))
+  }
+
   @Test
   func `Only a floating window the app in use opens appears on the active monitor`() {
     let second = mid(2), config = Config()
@@ -327,6 +347,7 @@ struct WindowLifecycleTests {
     try discoverWindow(original, decision: RuleDecision(), state: &state)
     state.monitors[0].workspaces[0].columns[0].width = .fraction(0.8)
     state.monitors[0].workspaces[0].targetScrollOffset = 240
+    state.windows[original.id]?.minimumTiledHeight = 400
     let replacement = testWindow(2, appID: original.appID, title: "Second", frame: original.frame, monitorID: monitorID)
     reconcileWindows(
       [replacement, replacement], config: config, windowIDReplacements: [original.id: replacement.id], state: &state)
@@ -335,6 +356,7 @@ struct WindowLifecycleTests {
     #expect(ws.columns[0].width == .fraction(0.8) && ws.targetScrollOffset == 240)
     #expect(state.selectedWindowID(on: monitorID) == replacement.id)
     #expect(state.windows[original.id] == nil && state.windows[replacement.id]?.maximumTiledHeight == nil)
+    #expect(state.windows[replacement.id]?.minimumTiledHeight == 400)
   }
 
   @Test

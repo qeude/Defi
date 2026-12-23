@@ -395,6 +395,19 @@ struct DisplayArrangementControllerTests {
     #expect(controller.reconcile())
     #expect(controller.status == "suspended")
     #expect(current[second] == Rect(x: 1_000, y: 0, width: 1_200, height: 800))
+
+    // A wider main display chosen in the pane: macOS moves its neighbor along, and Defi leaves it there.
+    let chosen = [
+      first: Rect(x: 0, y: 0, width: 1_300, height: 900),
+      second: Rect(x: 1_300, y: 0, width: 1_200, height: 800),
+    ]
+    current = chosen
+    controller.invalidate()
+    #expect(!controller.reconcile())
+    #expect(current == chosen && controller.deskFrames == chosen)
+    #expect(controller.setSuspended(false))
+    #expect(controller.reconcile())
+    #expect(isDisplayStaircase(current, primary: first) && controller.deskFrames == chosen)
   }
 
   @Test

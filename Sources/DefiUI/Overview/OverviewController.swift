@@ -1417,6 +1417,12 @@ public final class OverviewController: NSObject {
       let projection = displayedProjection(target: target, on: monitorID, now: now, reduceMotion: reduceMotion)
       projections[monitorID] = projection
       panel.moveDissolvingScene(to: projection)
+      // The cards can move under a still pointer: an edge scroll, the wheel, a window that closes.
+      if let drag, drag.targetMonitorID == monitorID {
+        let point = panel.localPoint(fromScreen: drag.screenPoint)
+        self.drag?.target = overviewDropTarget(at: OverviewPoint(x: point.x, y: point.y),
+          sourceWindowID: drag.windowID, projection: projection, snapshot: snapshot)
+      }
       panel.view.surfaceWindowIDs = surfaceWindowIDs
       panel.view.filter = filterPresentation(snapshot: snapshot)
       panel.setFilterDimmed(panel.view.filter.dimmedWindowIDs, animated: panel.view.animatesSelection && !reduceMotion)

@@ -97,6 +97,12 @@ struct ScriptingTests {
     try ConfigCommand.write(url, key: "layout.gaps", value: nil)
     #expect(try !String(contentsOf: url, encoding: .utf8).contains("gaps"))
 
+    let link = url.appendingPathExtension("link")
+    defer { try? FileManager.default.removeItem(at: link) }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+    try ConfigCommand.write(link, key: "layout.gaps", value: "14")
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == url.path)
+    #expect(try String(contentsOf: url, encoding: .utf8).contains("gaps = 14"))
     try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: url.path)
     #expect(throws: CLIFailure.self) { try ConfigCommand.write(url, key: "mod", value: "\"ctrl\"") }
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

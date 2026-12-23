@@ -491,6 +491,7 @@ struct OverviewNavigationTests {
   private final class OffscreenOverview {
     private(set) var time = 0.0
     private(set) var focused: [WindowID] = []
+    private(set) var drops: [OverviewDropTarget] = []
     private(set) var controller: OverviewController!
     private let screen: NSScreen
     private let monitorID: MonitorID
@@ -505,7 +506,8 @@ struct OverviewNavigationTests {
           frame: Rect(x: 0, y: 0, width: 700, height: 700), processID: getpid())
       }
       controller = OverviewController(focusWindow: { [weak self] id, _, _, _ in self?.focused.append(id) },
-        focusWorkspace: { _, _ in }, drop: { _, _, _, _, _ in }, activateMonitor: { _ in },
+        focusWorkspace: { _, _ in }, drop: { [weak self] _, _, _, _, target in self?.drops.append(target) },
+        activateMonitor: { _ in },
         openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
       controller.offscreenClock = { [weak self] in self?.time ?? 0 }
     }
@@ -582,6 +584,24 @@ struct OverviewNavigationTests {
     overview.play(1)
     let stride = overviewWorkspaceStride(boundsHeight: view.projectionBounds.height, zoom: 0.5)
     #expect(abs(try overview.minY(1) - before - stride) <= 1, "A workspace of travel must scroll one workspace")
+  }
+
+  @Test func aDropLandsUnderThePointerAfterTheOverviewScrolled() throws {
+    let overview = try OffscreenOverview(windowCount: 3, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 1)
+    defer { controller.close(); controller.close() }
+    let view = try overview.view()
+    let card = try #require(overview.cards(view).first { $0.accessibilityLabel() == "Offscreen window 0" }).accessibilityFrame()
+    let screenHeight = try #require(view.window).frame.maxY
+    let pointer = NSPoint(x: card.midX, y: min(card.minY + 40, screenHeight - 80))
+    controller.overviewView(view, beganDragging: WindowID(rawValue: 1), at: pointer)
+    // The pointer holds still while the next workspace comes under it.
+    let stride = overviewWorkspaceStride(boundsHeight: view.projectionBounds.height, zoom: 0.5)
+    controller.overviewView(view, scrolled: NSPoint(x: 0, y: -stride), hasPreciseScrollingDeltas: true,
+      scrollsStrip: false, at: .zero)
+    overview.play(0.1)
+    controller.overviewView(view, endedDraggingAt: pointer)
+    #expect(overview.drops.map(\.location.workspaceID) == [WorkspaceID(rawValue: "offscreen-1")])
   }
 
   @Test func navigationResumesFromTheDisplayedPosition() throws {

@@ -295,6 +295,8 @@ struct ScrollGestureTests {
     #expect(!takes(0))
     _ = swipe.update(at(3), time: 0)
     #expect(takes(0, phase: 2))
+    #expect(!takes(0), "A wheel turned while the fingers rest, or after a lift Defi never saw, still scrolls")
+    #expect(takes(0, phase: 2))
     _ = swipe.update([], time: 0)
     // The scroll's end can reach Defi after the lift; its momentum stays the swipe's.
     #expect(takes(0, phase: 4))
