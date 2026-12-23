@@ -115,6 +115,17 @@ struct HotKeyRetryTests {
   }
 
   @Test @NavigationActor
+  func `A new swipe speed reaches the event tap, which scales swipes in the Overview`() async throws {
+    try await withTap(failures: 0) { daemon, tap in
+      daemon.installHotKeys()
+      try "[input]\nscroll_gesture_speed = 2\n".write(to: daemon.configURL, atomically: true, encoding: .utf8)
+      daemon.reloadConfiguration()
+      await daemon.configReloadTask?.value
+      #expect(tap.attempts == 2)
+    }
+  }
+
+  @Test @NavigationActor
   func retryDuringOnboardingKeepsShortcutsSuspended() async throws {
     try await withTap(failures: 1) { daemon, tap in
       daemon.installHotKeys()
