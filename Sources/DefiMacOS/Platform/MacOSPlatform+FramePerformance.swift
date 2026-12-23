@@ -353,6 +353,12 @@ extension MacOSPlatform {
     presentationStatus.lifecycleReliable
   }
 
+  /// Any key, click, scroll, or pointer motion, unlike the input tracker.
+  public nonisolated var latestHumanInputAt: TimeInterval {
+    ProcessInfo.processInfo.systemUptime
+      - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+  }
+
   public var recommendedApplicationInventoryRefreshInterval: TimeInterval {
     reliableObservationRefreshInterval(
       reliableObservation: hasReliableApplicationLifecycleObservation

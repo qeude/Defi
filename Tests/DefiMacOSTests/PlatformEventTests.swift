@@ -943,6 +943,33 @@ struct PlatformEventTests {
   }
 
   @Test
+  func watchdogsRestOnlyWhileNothingHappens() {
+    var rest = ObservationWatchdogRest()
+    var refreshes: [TimeInterval] = []
+    func tick(until end: TimeInterval, changesAt: TimeInterval? = nil, eventCount: Int = 0, inputAt: TimeInterval = -1) {
+      var now = (refreshes.last ?? 0) + 30
+      while now <= end {
+        if !rest.holds(at: now, eventCount: eventCount, latestInputAt: inputAt) {
+          rest.recordRefresh(at: now, foundChange: now == changesAt, eventCount: eventCount, latestInputAt: inputAt)
+          refreshes.append(now)
+        }
+        now += 30
+      }
+    }
+    tick(until: 1_200)
+    #expect(refreshes == [30, 60, 120, 240, 480, 780, 1_080])
+    // Input, an event, or a change found brings the usual pace back.
+    tick(until: 1_200, inputAt: 1_085)
+    #expect(refreshes.suffix(3) == [1_110, 1_140, 1_170])
+    tick(until: 1_350, inputAt: 1_085)
+    #expect(refreshes.suffix(2) == [1_230, 1_350])
+    tick(until: 1_410, eventCount: 1, inputAt: 1_085)
+    #expect(refreshes.suffix(2) == [1_380, 1_410])
+    tick(until: 1_530, changesAt: 1_440, eventCount: 1, inputAt: 1_085)
+    #expect(refreshes.suffix(3) == [1_440, 1_470, 1_500])
+  }
+
+  @Test
   func unreliableCoverageImmediatelyClampsSnapshotWatchdogs() {
     #expect(boundedSnapshotRefreshDeadline(current: 15, now: 10, interval: 0.3, reset: false) == 10.3)
     #expect(boundedSnapshotRefreshDeadline(current: 10.1, now: 10, interval: 0.3, reset: false) == 10.1)

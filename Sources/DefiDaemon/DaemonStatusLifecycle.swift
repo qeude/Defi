@@ -292,6 +292,21 @@ extension Daemon {
     return min(max(refreshRate, 30), 240)
   }
 
+  /// Puts off due watchdogs while the Mac is left alone. The tick itself stays, to notice its return.
+  func restWatchdogs(now: TimeInterval) {
+    let due = min(nextPeriodicWindowRefreshAt, nextWindowListRefreshAt, nextApplicationInventoryRefreshAt)
+    guard now >= due, platform.hasReliableDesktopObservation,
+      platform.hasReliableApplicationLifecycleObservation,
+      platform.recommendedGlobalWindowListRefreshInterval >= 1,
+      watchdogRest.holds(
+        at: now, eventCount: observedPlatformEventCount, latestInputAt: platform.latestHumanInputAt)
+    else { return }
+    let next = now + reliableObservationRefreshInterval(reliableObservation: true)
+    nextPeriodicWindowRefreshAt = max(nextPeriodicWindowRefreshAt, next)
+    nextWindowListRefreshAt = max(nextWindowListRefreshAt, next)
+    nextApplicationInventoryRefreshAt = max(nextApplicationInventoryRefreshAt, next)
+  }
+
   func scheduleIdleTick() {
     let now = ProcessInfo.processInfo.systemUptime
     let userInputAt = platform.userInputTracker.latestEventTimestamp
@@ -308,7 +323,7 @@ extension Daemon {
           platform.recommendedApplicationInventoryRefreshInterval),
       ]
     )
-    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(30))
+    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(Int(max(30, delay * 100))))
     timerFrequencyHz = 0
   }
 

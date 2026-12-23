@@ -59,6 +59,31 @@ public func observationWatchdogReadyAt(
   return min(max(deadline, latestInputAt + 5), deadline + 120)
 }
 
+/// Spaces out the watchdog refreshes of a Mac nobody uses. They repair missed notifications, so
+/// after two that found nothing, the next one waits longer, until something happens again.
+public struct ObservationWatchdogRest: Sendable {
+  private var unchangedRefreshes = 0
+  private var refreshedAt: TimeInterval = 0
+  private var eventCount = 0
+
+  public init() {}
+
+  public mutating func recordRefresh(
+    at now: TimeInterval, foundChange: Bool, eventCount: Int, latestInputAt: TimeInterval
+  ) {
+    let nothingHappened = !foundChange && eventCount == self.eventCount && latestInputAt <= refreshedAt
+    unchangedRefreshes = nothingHappened ? unchangedRefreshes + 1 : 0
+    refreshedAt = now
+    self.eventCount = eventCount
+  }
+
+  public func holds(at now: TimeInterval, eventCount: Int, latestInputAt: TimeInterval) -> Bool {
+    guard unchangedRefreshes >= 2, eventCount == self.eventCount, latestInputAt <= refreshedAt
+    else { return false }
+    return now < refreshedAt + min(reliableObservationWatchdogInterval * Double(1 << min(unchangedRefreshes - 1, 4)), 300)
+  }
+}
+
 func unmatchedWindowRetryIsPending(
   attempts: Int,
   maximumAttempts: Int = 3

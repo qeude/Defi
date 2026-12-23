@@ -168,6 +168,7 @@ final class Daemon {
   var nextPeriodicWindowRefreshAt: TimeInterval = 0
   var nextWindowListRefreshAt: TimeInterval = 0
   var nextApplicationInventoryRefreshAt: TimeInterval = 0
+  var watchdogRest = ObservationWatchdogRest()
   var activeMonitorID: MonitorID?
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
@@ -548,6 +549,7 @@ final class Daemon {
       needsDesktopSync = true
     }
     let now = ProcessInfo.processInfo.systemUptime
+    restWatchdogs(now: now)
     if platform.requestDueFrameCommitVerification(now: now) {
       needsDesktopSync = true
     }

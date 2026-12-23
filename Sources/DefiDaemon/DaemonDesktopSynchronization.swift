@@ -357,6 +357,13 @@ extension Daemon {
       now: snapshotCompletedAt,
       state: &state
     )
+    if forceWindowListRefresh || forceApplicationInventoryRefresh {
+      watchdogRest.recordRefresh(
+        at: snapshotCompletedAt,
+        foundChange: displayGeometryChanged || state.windows.mapValues(\.frame) != previousObservedWindowFrames,
+        eventCount: observedPlatformEventCount, latestInputAt: platform.latestHumanInputAt
+      )
+    }
     scheduleLateTitleReads(for: Set(state.lateTitleRuleCandidates.keys).subtracting(lateTitleRuleCandidateIDs))
     // A window hidden while parked is observed off screen: keep the frame it returns to.
     for index in state.hiddenWindows.indices {
