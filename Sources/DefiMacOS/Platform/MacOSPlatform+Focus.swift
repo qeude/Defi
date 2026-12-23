@@ -90,6 +90,7 @@ extension MacOSPlatform {
   public func focus(
     _ windowID: WindowID,
     unlessUserInputAfter maximumUserInputTimestamp: TimeInterval? = nil,
+    onlyRequestsCancel: Bool = false,
     focusRecoveryFallbackWindowID: WindowID? = nil,
     cursorWarpUnlessPointerMovedAfter cursorWarpInputTimestamp: TimeInterval? = nil,
     cursorWarpPrefersTargetFrame: Bool = false,
@@ -98,6 +99,13 @@ extension MacOSPlatform {
     completion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)? = nil
   ) -> NativeFocusRequestID? {
     if let simulatedBackend {
+      if let maximumUserInputTimestamp,
+        !FocusInputGuard(tracker: userInputTracker, maximumTimestamp: maximumUserInputTimestamp,
+          onlyRequestsCancel: onlyRequestsCancel).isCurrent
+      {
+        completion?(.superseded)
+        return nil
+      }
       return simulatedBackend.focusWindow(windowID, completion: completion)
     }
     let activatesNativeFullscreen = nativeFullscreenActivationWindowID == windowID
@@ -151,6 +159,7 @@ extension MacOSPlatform {
     return submitFocus(
       windowID,
       unlessUserInputAfter: maximumUserInputTimestamp,
+      onlyRequestsCancel: onlyRequestsCancel,
       suppressesNativeFocusEvent: true,
       focusRecoveryFallbackWindowID: focusRecoveryFallbackWindowID,
       cursorWarpUnlessPointerMovedAfter: cursorWarpInputTimestamp,
@@ -262,6 +271,7 @@ extension MacOSPlatform {
   private func submitFocus(
     _ windowID: WindowID,
     unlessUserInputAfter maximumUserInputTimestamp: TimeInterval?,
+    onlyRequestsCancel: Bool = false,
     suppressesNativeFocusEvent: Bool,
     focusRecoveryFallbackWindowID: WindowID? = nil,
     cursorWarpUnlessPointerMovedAfter cursorWarpInputTimestamp: TimeInterval? = nil,
@@ -360,7 +370,8 @@ extension MacOSPlatform {
         inputGuard: maximumUserInputTimestamp.map {
           FocusInputGuard(
             tracker: userInputTracker,
-            maximumTimestamp: $0
+            maximumTimestamp: $0,
+            onlyRequestsCancel: onlyRequestsCancel
           )
         },
         recoveryRequest: focusRecoveryRequest,
