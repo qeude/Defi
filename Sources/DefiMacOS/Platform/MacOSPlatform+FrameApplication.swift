@@ -689,10 +689,13 @@ extension MacOSPlatform {
       }
       let owned = monitor.windowIDs
       let presenter = RibbonProxyPresenter.on(display)
-      let released = windowProxyDroppedWindowID.map { !owned.contains($0) && presenter.release($0) } ?? false
+      let releasedTarget = assignments.first { $0.windowID == windowProxyDroppedWindowID }?.frame
+      let released = windowProxyDroppedWindowID.flatMap {
+        !owned.contains($0) && presenter.release($0, to: releasedTarget) ? $0 : nil
+      }
       // Its windows are absent from this layout's ribbon, not leaving it.
       guard monitor.laidOut else {
-        if released { presenter.landDrop() }
+        if let released { presenter.landDrop(after: released, reaches: releasedTarget) }
         if monitor.workspaceShift != nil { slid = false }
         continue
       }
@@ -711,9 +714,10 @@ extension MacOSPlatform {
         toggledScratchpad: toggled, movedFloats: movedFloats, isLifecycle: source == "window-lifecycle-animation",
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
-          hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan,
+          hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
+            || windowProxyDroppedWindowID.map(owned.contains) == true,
           workspaceShift: monitor.workspaceShift))
-      if released, !shown { presenter.landDrop() }
+      if let released, !shown { presenter.landDrop(after: released, reaches: releasedTarget) }
       if monitor.workspaceShift != nil, !shown { slid = false }
     }
     return slid

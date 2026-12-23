@@ -75,10 +75,7 @@ extension AXFrameCoordinator {
   }
 
   func verifyInitialSettlementTarget(windowID: WindowID) {
-    let leftMouseButtonDown = CGEventSource.buttonState(
-      .combinedSessionState,
-      button: .left
-    )
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     guard let settlementTarget: InitialSettlementTarget = lock.withLock({
       guard let target = initialSettlementTargets[windowID],
         ProcessInfo.processInfo.systemUptime < target.deadline,
@@ -225,7 +222,7 @@ extension AXFrameCoordinator {
     windowID: WindowID,
     generation: UInt64
   ) -> Bool {
-    let leftMouseButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+    let leftMouseButtonDown = leftMouseButtonIsDown()
     return lock.withLock {
       guard let currentTarget = initialSettlementTargets[windowID],
         ProcessInfo.processInfo.systemUptime < currentTarget.deadline
@@ -363,6 +360,7 @@ extension AXFrameCoordinator {
       let now = ProcessInfo.processInfo.systemUptime
       borderGeometryWrittenAt[windowID] = now
       if positionWasReadBack, let geometry = borderGeometries[windowID] {
+        notePositionBeforeWriteLocked(windowID, movedTo: point)
         borderGeometries[windowID] = (
           Rect(x: point.x, y: point.y, width: geometry.frame.width, height: geometry.frame.height),
           now

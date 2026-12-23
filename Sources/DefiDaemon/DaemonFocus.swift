@@ -166,7 +166,7 @@ extension Daemon {
       else if timestamp <= max(latestCommandInputTimestamp, input.latestCapturedCommandTimestamp) { "command" }
       else if processID == nil { "unknown-window" }
       else if let processID, platform.internalFocusIsRecent(processID: processID) { "internal-focus" }
-      else if CGEventSource.buttonState(.combinedSessionState, button: .left) { "button-down" }
+      else if platform.isLeftMouseButtonDown { "button-down" }
       else { nil }
     if let skipped {
       return platform.recordPerformanceTrace("activation-skipped window=\(windowID.rawValue) reason=\(skipped)")

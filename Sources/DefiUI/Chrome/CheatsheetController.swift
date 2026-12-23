@@ -400,9 +400,17 @@ func shortcutGroups(
         .inserted
     }
 
+  let otherSection = String(localized: shortcutSectionTitle(for: .other))
+  let dragRow = config.input.modDragMovesWindows
+    ? normalizedAccelerator("mod-a", aliases: config.modifierAliases).map {
+      ShortcutRow(modifiers: label(Set($0.split(separator: "-").dropLast().map(String.init))),
+        key: String(localized: "Drag", comment: "The key cap for dragging a window with the mouse"),
+        action: String(localized: "Move window"), shifted: nil)
+    } : nil
   let groups = shortcutSections.compactMap { title -> ShortcutGroup? in
     let section = entries.filter { $0.binding.section == title }
-    guard !section.isEmpty else { return nil }
+    let drag = title == otherSection ? [dragRow].compactMap { $0 } : []
+    guard !section.isEmpty || !drag.isEmpty else { return nil }
     var rows: [(rank: Int, order: String, row: ShortcutRow)] = []
     let families = Dictionary(grouping: section) {
       "\($0.binding.modifiers.sorted())|\($0.binding.verb)|\($0.shifted?.verb ?? "")"
@@ -450,7 +458,7 @@ func shortcutGroups(
     }
     return ShortcutGroup(title: title, rows: rows.sorted {
       ($0.rank, $0.row.modifiers, $0.order) < ($1.rank, $1.row.modifiers, $1.order)
-    }.map(\.row))
+    }.map(\.row) + drag)
   }
   return groups
 }

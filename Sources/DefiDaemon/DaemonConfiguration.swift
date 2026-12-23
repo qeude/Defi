@@ -178,10 +178,12 @@ extension Daemon {
       if !nextConfig.workspaces.showNameOnSwitch { workspaceNameController?.close() }
     }
     if hotKeyConfigurationChanged(from: previousConfig, to: nextConfig) {
+      let holdsModDrag = hotKeys?.holdsModDrag == true
       hotKeys?.stop()
       hotKeys = nil
       pendingHotKeyCommands.removeAll(keepingCapacity: true)
       installHotKeys()
+      if holdsModDrag { hotKeys?.swallowHeldPress() }
       hotKeys?.overviewModeSetter(overviewState.isOpen)
     }
     if previousConfig.menuBar != nextConfig.menuBar {
@@ -243,6 +245,7 @@ extension Daemon {
       || previous.showCheatsheetOnModifierHold != next.showCheatsheetOnModifierHold
       || previous.input.focusFollowsMouse != next.input.focusFollowsMouse
       || previous.input.mouseFollowsFocus != next.input.mouseFollowsFocus
+      || previous.input.modDragMovesWindows != next.input.modDragMovesWindows
       || previous.input.scrollGestures != next.input.scrollGestures
       || previous.scrollGestureModifier != next.scrollGestureModifier
       || previous.input.scrollGestureFingers != next.input.scrollGestureFingers
@@ -256,6 +259,7 @@ extension Daemon {
     guard windowManagementStarted, !shouldShutdown else { return }
     // The new tap starts without the running gesture.
     cancelScrollPan()
+    cancelModDrag()
     let generation = hotKeyGeneration.withLock { value in
       value &+= 1
       return value
@@ -308,6 +312,10 @@ extension Daemon {
       scrollGestureHandler: { [weak self] action in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
         self.handleScrollGesture(action)
+      },
+      modDragHandler: { [weak self] event in
+        guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }
+        self.handleModDrag(event)
       },
       registrationHandler: { [weak self] enabled, error, held in
         guard let self, self.hotKeyGeneration.withLock({ $0 == generation }) else { return }

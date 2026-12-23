@@ -34,6 +34,7 @@ public final class HotKeyManager {
     @NavigationActor @Sendable (TimeInterval, pid_t?) -> Void
   public typealias ScrollGestureHandler =
     @NavigationActor @Sendable (ScrollGestureAction) -> Void
+  public typealias ModDragHandler = @NavigationActor @Sendable (ModDragEvent) -> Void
 
   private let bindings: [Key: (accelerator: String, command: String)]
   private let mouseBindings: [MouseButtonKey: String]
@@ -52,6 +53,7 @@ public final class HotKeyManager {
   private let cheatsheetHandler: @NavigationActor @Sendable (CheatsheetInput) -> Void
   private let cheatsheetModifierBits: UInt64?
   private let scrollGestureHandler: ScrollGestureHandler?
+  private let modDragHandler: ModDragHandler?
   private let scrollGestureModifierBits: UInt64
   private let scrollGestureFingers: Int
   private let scrollGestureSpeed: Double
@@ -105,6 +107,7 @@ public final class HotKeyManager {
     overviewSwipeHandler: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
     cheatsheetHandler: @escaping @NavigationActor @Sendable (CheatsheetInput) -> Void = { _ in },
     scrollGestureHandler: ScrollGestureHandler? = nil,
+    modDragHandler: ModDragHandler? = nil,
     registrationHandler: @escaping @NavigationActor @Sendable (Bool, HotKeyError?, [String]) -> Void = { _, _, _ in },
     handler: @escaping Handler
   ) {
@@ -125,6 +128,7 @@ public final class HotKeyManager {
       accelerator: "mod-a",
       aliases: config.modifierAliases
     ).modifierBits
+    self.modDragHandler = config.input.modDragMovesWindows ? modDragHandler : nil
     scrollGestureFingers = config.input.scrollGestureFingers
     scrollGestureSpeed = config.input.scrollGestureSpeed
     overviewGestureFingers = config.input.overviewGestureActive ? config.input.overviewGestureFingers : nil
@@ -199,6 +203,7 @@ public final class HotKeyManager {
     let overviewHandler = self.overviewHandler
     let cheatsheetHandler = self.cheatsheetHandler
     let scrollGestureHandler = self.scrollGestureHandler
+    let modDragHandler = self.modDragHandler
     let context = InputMonitor(
       bindings: bindings.mapValues(\.command),
       mouseBindings: mouseBindings,
@@ -221,6 +226,10 @@ public final class HotKeyManager {
       deliverOverviewSwipe: overviewSwipeHandler,
       deliverScrollGesture: { action in
         NavigationActor.enqueue { scrollGestureHandler?(action) }
+      },
+      modDragModifierBits: modDragHandler == nil ? nil : cheatsheetModifierBits,
+      deliverModDrag: { event in
+        NavigationActor.enqueue { modDragHandler?(event) }
       }
     ) { invocation in
       NavigationActor.enqueue {
@@ -264,9 +273,17 @@ public final class HotKeyManager {
     do {
       if let displayPointerRouter {
         try context.installTap(options: .defaultTap, mask: pointerMask, callback: interceptorCallback,
-          routesPointer: true)
+          role: .pointerRouting)
         displayPointerRouter.onRoutingChange { [weak context] in context?.setPointerRouting($0) }
       }
+      // Installed with the option off too: a reload may have to keep a held press's release from the app.
+      let buttonMask = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        .reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
+      try context.installTap(options: .defaultTap, mask: buttonMask, callback: { _, type, event, userInfo in
+        guard let userInfo else { return Unmanaged.passUnretained(event) }
+        return Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+          .interceptModDrag(type: type, event: event)
+      }, role: .modDrag)
       try context.installTap(options: inputMonitorTapOptions, mask: mask, callback: callback)
     } catch {
       context.stop()
@@ -326,6 +343,15 @@ public final class HotKeyManager {
     context?.setRecentWindowsOpen(open)
   }
 
+  /// A press taken from the app is still down.
+  public var holdsModDrag: Bool { context?.holdsModDrag ?? false }
+
+  /// A new manager replaces one holding a press: the app never saw that press, so not its release either.
+  public func swallowHeldPress() { context?.swallowHeldPress() }
+
+  /// Modifiers released while the session was away must not count as held.
+  public func forgetHeldModifiers() { context?.forgetHeldModifiers() }
+
   public func setShortcutsSuspended(_ suspended: Bool) {
     guard shortcutsSuspended != suspended else { return }
     shortcutsSuspended = suspended
@@ -380,7 +406,18 @@ final class InputMonitor: @unchecked Sendable {
     let context: Unmanaged<InputMonitor>
   }
   private var taps: [Tap] = []
+  enum TapRole { case always, pointerRouting, modDrag }
   private var pointerTap: Tap?
+  /// On only while the modifier or a press it took is held: other clicks never wait for Defi.
+  private var modDragTap: Tap?
+  private let modDragModifierBits: UInt64?
+  private let deliverModDrag: @Sendable (ModDragEvent) -> Void
+  private let modDragWindow: @Sendable (CGPoint) -> WindowID?
+  /// The press taken from the app, until its release: its drags and release stay Defi's
+  /// even once `cancelled`.
+  private var modDrag: (start: CGPoint, moving: Bool, cancelled: Bool)? {
+    didSet { modDragHoldsLeftButton.store(modDrag?.cancelled == false, ordering: .relaxed) }
+  }
   private var routesPointer = false
   private var registeredHotKeys = false
   private var keyboardType: Int64 = 0
@@ -446,6 +483,9 @@ final class InputMonitor: @unchecked Sendable {
     overviewPinch: Bool = false,
     deliverOverviewSwipe: @escaping @Sendable (OverviewSwipeEvent) -> Void = { _ in },
     deliverScrollGesture: @escaping @Sendable (ScrollGestureAction) -> Void = { _ in },
+    modDragModifierBits: UInt64? = nil,
+    deliverModDrag: @escaping @Sendable (ModDragEvent) -> Void = { _ in },
+    modDragWindow: @escaping @Sendable (CGPoint) -> WindowID? = modDraggableWindow,
     deliver: @escaping @Sendable (HotKeyInvocation) -> Void,
     deliverOverview: @escaping @Sendable (OverviewKeyAction) -> Void,
     deliverPointerMotion: @escaping @Sendable (PointerMotionInvocation) -> Void,
@@ -468,6 +508,9 @@ final class InputMonitor: @unchecked Sendable {
     self.deliverCheatsheet = deliverCheatsheet
     self.scrollGestureModifierBits = scrollGestureModifierBits
     self.deliverScrollGesture = deliverScrollGesture
+    self.modDragModifierBits = modDragModifierBits
+    self.deliverModDrag = deliverModDrag
+    self.modDragWindow = modDragWindow
     self.scrollGestureFingers = scrollGestureFingers
     self.scrollGestureSpeed = scrollGestureSpeed
     fingerSwipe = FingerSwipe(fingers: scrollGestureFingers)
@@ -489,7 +532,7 @@ final class InputMonitor: @unchecked Sendable {
 
   @discardableResult
   func installTap(
-    options: CGEventTapOptions, mask: CGEventMask, callback: CGEventTapCallBack, routesPointer: Bool = false
+    options: CGEventTapOptions, mask: CGEventMask, callback: CGEventTapCallBack, role: TapRole = .always
   ) throws -> CFMachPort {
     let reference = Unmanaged.passRetained(self)
     guard let port = CGEvent.tapCreate(
@@ -505,11 +548,13 @@ final class InputMonitor: @unchecked Sendable {
       throw HotKeyError.eventTapUnavailable
     }
     let tap = Tap(port: port, source: source, context: reference)
-    if routesPointer {
-      CGEvent.tapEnable(tap: port, enable: false)
-      lock.withLock { pointerTap = tap }
-    } else {
-      lock.withLock { taps.append(tap) }
+    if role != .always { CGEvent.tapEnable(tap: port, enable: false) }
+    lock.withLock {
+      switch role {
+      case .always: taps.append(tap)
+      case .pointerRouting: pointerTap = tap
+      case .modDrag: modDragTap = tap
+      }
     }
     return port
   }
@@ -524,9 +569,9 @@ final class InputMonitor: @unchecked Sendable {
 
   func run() {
     let runLoop = CFRunLoopGetCurrent()!
-    let (taps, pointerTap, routesPointer) = lock.withLock {
+    let (taps, pointerTap, routesPointer, modDragTap) = lock.withLock {
       self.runLoop = runLoop
-      return (self.taps, self.pointerTap, self.routesPointer)
+      return (self.taps, self.pointerTap, self.routesPointer, self.modDragTap)
     }
     guard !taps.isEmpty else { ready.signal(); return }
     for tap in taps {
@@ -537,6 +582,7 @@ final class InputMonitor: @unchecked Sendable {
       CFRunLoopAddSource(runLoop, pointerTap.source, .commonModes)
       CGEvent.tapEnable(tap: pointerTap.port, enable: routesPointer)
     }
+    if let modDragTap { CFRunLoopAddSource(runLoop, modDragTap.source, .commonModes) }
     ready.signal()
     CFRunLoopRun()
   }
@@ -635,8 +681,8 @@ final class InputMonitor: @unchecked Sendable {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       let timestamp = Double(event.timestamp) / 1_000_000_000
       let taps = lock.withLock { () -> [Tap] in
-        // The pointer tap is off on purpose while nothing needs routing.
-        let disabled = (self.taps + (routesPointer ? [pointerTap].compactMap { $0 } : []))
+        // The other taps are off on purpose while nothing needs them.
+        let disabled = (self.taps + [routesPointer ? pointerTap : nil, modDragTapWanted ? modDragTap : nil].compactMap { $0 })
           .filter { !CGEvent.tapIsEnabled(tap: $0.port) }
         guard !disabled.isEmpty else { return [] }
         reenables += 1
@@ -655,6 +701,9 @@ final class InputMonitor: @unchecked Sendable {
       userInputTracker.invalidate(at: timestamp)
       pointerMotionTracker.invalidate(at: timestamp)
       for tap in taps { CGEvent.tapEnable(tap: tap.port, enable: true) }
+      // Its release may have been missed.
+      cancelModDrag()
+      updateModDragTap()
       deliverCheatsheet(.dismiss)
       // The release that would confirm may have been missed: nothing changes.
       if recentWindowsHoldBits != nil || lock.withLock({ recentWindowsMouseButton != nil }) {
@@ -704,6 +753,7 @@ final class InputMonitor: @unchecked Sendable {
     if isKeyDown || type == .flagsChanged {
       let bits = hotKeyModifierBits(event.flags)
       lock.withLock { announcedModifierBits = bits }
+      updateModDragTap()
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
         recentWindowsHoldBits = nil
@@ -943,6 +993,12 @@ final class InputMonitor: @unchecked Sendable {
     let targetPID = pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID))
     if targetPID == getpid(), textInputFocused() { return Unmanaged.passUnretained(event) }
     let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+    if code == 53, lock.withLock({ modDrag?.moving == true && modDrag?.cancelled == false }) {
+      capturedModifierReleaseState.reset()
+      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+      cancelModDrag()
+      return nil
+    }
     let key = Key(code: code, flags: event.flags.rawValue)
     let (overview, cheatsheet, bindings, closeWindowKeyCode) = lock.withLock {
       (overviewModeEnabled, cheatsheetVisible, self.bindings, closeWindowKeyCodes.close)
@@ -1042,6 +1098,88 @@ final class InputMonitor: @unchecked Sendable {
           .flatMap { $0 == 0 ? nil : $0 }, mouseButton: button)
     }
     return nil
+  }
+
+  /// Tap thread, only while the modifier or a press it took is held.
+  func interceptModDrag(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    let timestamp = Double(event.timestamp) / 1_000_000_000
+    switch type {
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+      return handle(type: type, event: event)
+    case .leftMouseDown:
+      lock.withLock { modDrag = nil }
+      guard let windowID = modDragWindowID(event) else { break }
+      lock.withLock { modDrag = (event.location, false, false) }
+      // The passive tap and the mouse monitor never see this press: what they record happens here.
+      wakeKeepWarmOnInput()
+      capturedModifierReleaseState.reset()
+      event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID.rawValue))
+      recordGeneralUserInput(type: type, event: event, isDefiTextInput: false)
+      deliverCheatsheet(.dismiss)
+      // NSEvent's `.touch` subtype.
+      leftDragFromTrackpad.store(event.getIntegerValueField(.mouseEventSubtype) == 3, ordering: .relaxed)
+      deliverModDrag(.pressed(windowID, at: event.location, timestamp: timestamp))
+      return nil
+    case .leftMouseDragged:
+      guard let drag = lock.withLock({ modDrag }) else { break }
+      pointerMotionTracker.record(timestamp: timestamp)
+      if !drag.moving, !drag.cancelled,
+        hypot(event.location.x - drag.start.x, event.location.y - drag.start.y) > leftPressDragThreshold
+      {
+        lock.withLock { modDrag?.moving = true }
+        deliverModDrag(.began)
+      }
+      return nil
+    case .leftMouseUp:
+      guard let drag = lock.withLock({
+        defer { modDrag = nil }
+        return modDrag
+      }) else { break }
+      updateModDragTap()
+      if !drag.cancelled { deliverModDrag(.ended(at: event.location)) }
+      return nil
+    default: break
+    }
+    return Unmanaged.passUnretained(event)
+  }
+
+  private func modDragWindowID(_ event: CGEvent) -> WindowID? {
+    let (announced, overview) = lock.withLock { (announcedModifierBits, overviewModeEnabled) }
+    guard hotKeyModifierBits(event.flags) | announced == modDragModifierBits, !overview, hasRegisteredHotKeys, !keyboardCaptured()
+    else { return nil }
+    return modDragWindow(event.location)
+  }
+
+  private func cancelModDrag() {
+    let running = lock.withLock {
+      defer { modDrag?.cancelled = true }
+      return modDrag?.cancelled == false
+    }
+    if running { deliverModDrag(.cancelled) }
+  }
+
+  /// Call with `lock` held.
+  private var modDragTapWanted: Bool {
+    modDrag != nil || (modDragModifierBits != nil && modDragModifierBits != 0 && announcedModifierBits == modDragModifierBits)
+  }
+
+  private func updateModDragTap() {
+    let (tap, wanted) = lock.withLock { (modDragTap, modDragTapWanted) }
+    guard let tap, CGEvent.tapIsEnabled(tap: tap.port) != wanted else { return }
+    CGEvent.tapEnable(tap: tap.port, enable: wanted)
+  }
+
+  var holdsModDrag: Bool { lock.withLock { modDrag != nil } }
+
+  func swallowHeldPress() {
+    lock.withLock { modDrag = (.zero, false, true) }
+    updateModDragTap()
+  }
+
+  func forgetHeldModifiers() {
+    lock.withLock { announcedModifierBits = 0 }
+    cancelModDrag()
+    updateModDragTap()
   }
 
   private func swipeTakesScroll(_ event: CGEvent) -> Bool {
@@ -1219,9 +1357,11 @@ final class InputMonitor: @unchecked Sendable {
 
   func stop() {
     let (taps, runLoop) = lock.withLock {
-      let taps = self.taps + [pointerTap].compactMap { $0 }
+      let taps = self.taps + [pointerTap, modDragTap].compactMap { $0 }
       self.taps = []
       pointerTap = nil
+      modDragTap = nil
+      modDrag = nil
       registeredHotKeys = false
       return (taps, self.runLoop)
     }
