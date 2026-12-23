@@ -2,6 +2,7 @@ import AppKit
 import DefiConfig
 import DefiModel
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import DefiMacOS
@@ -32,6 +33,17 @@ struct DefiSettingsModelTests {
     #expect(uninstalledRuleIndices(rules) { $0 == "com.example.here" } == [0])
     // A rule naming a suffix of an installed app still matches it.
     #expect(uninstalledRuleIndices([Rule(appID: "apple.Notes")], known: ["com.apple.Notes"]) { _ in false }.isEmpty)
+  }
+
+  @Test
+  func numberFieldLeftAsItWasCommitsNothing() {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+    var commits: [Double] = []
+    let field = fieldBinding(100.0 / 3, format: format) { commits.append($0) }
+    field.wrappedValue = 33.33
+    #expect(commits.isEmpty, "Losing focus commits the rounded value the field shows")
+    field.wrappedValue = 33.34
+    #expect(commits == [33.34])
   }
 
   @Test
