@@ -46,40 +46,55 @@ for bundle in ${all[@]+"${all[@]}"}; do
   stale "$name" "$( { echo "$inputs"; digest < "$bundle/Contents/MacOS/$name"; } | digest)" && bundles+=("$name")
 done
 "$ROOT/script/check_test_waits.sh" || exit 1
-workflow=()
-stale workflow "$(files_digest script Tests/Verification Sources Support)" && workflow=(workflow)
-
-workflow_log="$(mktemp)" settings_log="$(mktemp)"
-trap 'rm -f "$workflow_log" "$settings_log" "$PASSED"/*.next.$$' EXIT
-start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
-swift="" settings=""
-if [[ ${#bundles[@]} -gt 0 ]]; then
-  # Some toolchains build one package bundle, whose name matches no test: filter only to skip.
-  filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
-  DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --skip DesktopE2ETests --skip SettingsSearchViewTests \
-    ${filter[@]+"${filter[@]}"} &
-  swift=$!
-  # These tests lay out the whole Settings window on the main thread, which every other AppKit test needs
-  # too. In a process of their own they run at the same time; neither writes to the build, so neither
-  # waits for SwiftPM's lock.
-  if [[ ${#all[@]} -eq 1 || " ${bundles[*]} " == *" DefiMacOSTests "* ]]; then
-    DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --filter SettingsSearchViewTests > "$settings_log" 2>&1 &
-    settings=$!
-  fi
+# Defi works with System Integrity Protection on and injects no code: neither may appear in what ships.
+if grep -rnIE 'csrutil|csr_check|csr_get|TCC\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\.apple\.private\.|com\.apple\.security\.(cs\.disable|get-task-allow)' \
+  Sources Support script/install.sh script/package_release.sh 2>/dev/null; then
+  echo "Shipped code must not depend on disabled SIP or code injection" >&2
+  exit 1
 fi
+workflow=()
+stale workflow "$(files_digest script Tests/Verification Support .agents AGENTS.md)" && workflow=(workflow)
+
+logs="$(mktemp -d)"
+trap 'rm -rf "$logs" "$PASSED"/*.next.$$' EXIT
+start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
+lanes=()
+lane() { # lane NAME ARGUMENTS...: a test process of its own; none writes to the build, so none waits for SwiftPM's lock
+  DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --skip DesktopE2ETests "${@:2}" > "$logs/$1" 2>&1 &
+  lanes+=($!)
+}
+# AppKit tests queue for their process's main thread, so the slowest of DefiMacOSTests get processes of their own.
+settings='DefiMacOSTests\.SettingsSearchViewTests' models='DefiMacOSTests\.(DefiSettingsModelTests|SettingsSearchTests|KeyboardLayoutResolverTests)'
+if [[ ${#bundles[@]} -gt 0 ]] && [[ ${#all[@]} -eq 1 || "$(sysctl -n hw.ncpu)" -lt 8 ]]; then
+  # Few cores, as on CI, slow down when more processes share them.
+  # Some toolchains build one package bundle, whose name matches no test: filter only to leave bundles out.
+  filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
+  lane swift ${filter[@]+"${filter[@]}"} --skip "$settings"
+  [[ ${#all[@]} -gt 1 && " ${bundles[*]} " != *" DefiMacOSTests "* ]] || lane settings --filter "$settings"
+else
+  for name in ${bundles[@]+"${bundles[@]}"}; do
+    if [[ "$name" == DefiMacOSTests ]]; then
+      lane "$name" --filter "^$name\." --skip "$settings" --skip "$models"
+      lane settings --filter "$settings"
+      lane models --filter "$models"
+    else
+      lane "$name" --filter "^$name\."
+    fi
+  done
+fi
+
 workflow_pid=""
 if [[ ${#workflow[@]} -gt 0 ]]; then
-  bash Tests/Verification/test_verification.sh > "$workflow_log" 2>&1 &
+  bash Tests/Verification/test_verification.sh > "$logs/workflow" 2>&1 &
   workflow_pid=$!
 fi
-( sleep "$CEILING"; for pid in $swift $settings $workflow_pid; do kill_tree "$pid"; done ) &
+( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
 watchdog=$!
 swift_code=0 workflow_code=0
-[[ -z "$swift" ]] || { wait "$swift"; swift_code=$?; }
-[[ -z "$settings" ]] || wait "$settings" || swift_code=1
+for pid in ${lanes[@]+"${lanes[@]}"}; do wait "$pid" || swift_code=1; done
 [[ -z "$workflow_pid" ]] || { wait "$workflow_pid"; workflow_code=$?; }
 { kill_tree "$watchdog"; wait "$watchdog"; } 2>/dev/null
-cat "$settings_log" "$workflow_log"
+cat "$logs"/* < /dev/null # with nothing to run there is no log, and cat would wait on the terminal
 elapsed=$(perl -MTime::HiRes=time -e "printf '%.1f', time - $start")
 if perl -e "exit !($elapsed >= $CEILING)"; then
   echo "tests stopped at the ${CEILING}s ceiling; find the slow one with swift test --no-parallel" >&2

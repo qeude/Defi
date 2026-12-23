@@ -80,7 +80,7 @@ await_idle() {
     fi
     [[ "$announced" -eq 1 ]] || echo "Waiting until nobody uses this Mac…" >&2
     announced=1
-    sleep 2
+    sleep "${DEFI_DESKTOP_POLL:-2}"
   done
 }
 [[ "$idle" -eq 0 ]] || await_idle
