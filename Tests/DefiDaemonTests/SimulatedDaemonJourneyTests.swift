@@ -165,7 +165,7 @@ struct SimulatedDaemonJourneyTests {
 
       // A click without a drag only focuses.
       desktop.writes.removeAll(); desktop.focusRequests.removeAll()
-      desktop.daemon.handleModDrag(.pressed(a, at: CGPoint(x: try frame(a).midX, y: 300), timestamp: 0))
+      desktop.daemon.handleModDrag(.pressed(a, at: CGPoint(x: try frame(a).midX, y: 300), timestamp: ProcessInfo.processInfo.systemUptime))
       #expect(desktop.selectedWindowID() == a && desktop.focusRequests.map(\.windowID) == [a])
       desktop.daemon.handleModDrag(.ended(at: CGPoint(x: try frame(a).midX, y: 300)))
       desktop.sync()
