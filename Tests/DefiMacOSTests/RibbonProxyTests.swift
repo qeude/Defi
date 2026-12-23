@@ -614,6 +614,22 @@ struct RibbonProxyTests {
     #expect(ribbonColumnSwap(selected: top, windows: windows, area: area)?.direction == 1)
   }
 
+  @Test func onlyAWindowLargerThanALinkBubbleHoldsTheScreen() {
+    func holds(_ sizes: [CGSize?]) -> Bool {
+      var time = 0.0, reads = sizes[...]
+      return outgrowsBubble(until: 3, bounds: {
+        let size = reads.count > 1 ? reads.removeFirst() : reads.first!
+        return size.map { CGRect(origin: .zero, size: $0) }
+      }, now: { time }, pause: { time += 1 })
+    }
+    let bubble = CGSize(width: 1142, height: 43), window = CGSize(width: 800, height: 600)
+    #expect(!holds([bubble]))
+    #expect(holds([window]))
+    #expect(holds([CGSize(width: 1, height: 1), window]))
+    #expect(holds([.zero]))
+    #expect(holds([nil]))
+  }
+
   @Test func landingFadeDurationReflectsResizedAndVeiledWindows() {
     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: false) == 0.06)
     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: true) == 0.11)
