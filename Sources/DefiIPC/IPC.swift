@@ -1,4 +1,5 @@
 import Darwin
+import DefiCore
 import DefiModel
 import Foundation
 
@@ -156,6 +157,12 @@ public struct WorkspaceWindowSnapshot: Codable, Equatable, Sendable {
   public let nativeFullscreen: Bool
   /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
   public var tab: String? = nil
+  /// The column's width, as `set-column-width` takes it; nil for floating windows.
+  public var columnWidth: String? = nil
+  /// The share of a stacked column the window asks for, as `set-window-height` takes it.
+  public var windowHeight: String? = nil
+  /// `left` or `right` in the pinned column, as `pin-column` takes it.
+  public var pinEdge: String? = nil
 }
 
 public func makeWorkspaceStateSnapshot(
@@ -167,6 +174,7 @@ public func makeWorkspaceStateSnapshot(
   nativeFullscreenWindowIDs: Set<WindowID> = [],
   scratchpadWindowIDs: Set<WindowID> = [],
   overviewOpen: Bool = false,
+  layout: (MonitorID) -> LayoutSettings = { _ in LayoutSettings() },
   geometry: WorkspaceGeometry? = nil
 ) -> WorkspaceStateSnapshot {
   WorkspaceStateSnapshot(
@@ -185,17 +193,23 @@ public func makeWorkspaceStateSnapshot(
           let active = workspace.id == monitor.activeWorkspace
           let selectedWindow =
             active ? workspace.selectedWindowID.flatMap { windows[$0] } : nil
-          let presentation = workspaceWindowPresentation(workspace)
+          let settings = layout(monitor.id)
+          let presentations = workspaceWindowPresentations(
+            workspace, nativeFullscreenWindowIDs: nativeFullscreenWindowIDs, settings: settings)
           var workspaceWindows: [WorkspaceWindowSnapshot] = []
           forEachWorkspaceWindow(in: workspace) { windowID, column, row in
             guard let window = windows[windowID] else { return }
+            let presentation = presentations[windowID]
             workspaceWindows.append(WorkspaceWindowSnapshot(
               id: windowID.rawValue, appID: window.appID, column: column, row: row,
               floating: column == nil, scratchpad: scratchpadWindowIDs.contains(windowID),
-              pinned: presentation.pinned.contains(windowID),
+              pinned: presentation?.pinEdge != nil,
               selected: windowID == selectedWindow?.id,
               nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
-              tab: presentation.tabs[windowID]
+              tab: presentation?.tab,
+              columnWidth: presentation?.columnWidth,
+              windowHeight: presentation?.windowHeight,
+              pinEdge: presentation?.pinEdge
             ))
           }
           // The pinned column and the scratchpad ride every workspace, so they occupy none.
@@ -217,7 +231,7 @@ public func makeWorkspaceStateSnapshot(
             var fraction: Double?, points: Double?
             switch column.width {
             case .fraction(let value): fraction = value
-            case .pixels(let value): points = value
+            case .pixels(let value): points = windowPoints(value, in: column, settings: settings)
             }
             return ColumnSnapshot(
               index: offset + 1, windows: column.windows.map(\.rawValue),
@@ -246,24 +260,52 @@ extension MonitorWorkspaceSnapshot {
   }
 }
 
-/// What a workspace's columns add to each window beyond its placement.
+/// What a workspace's columns add to each of their windows beyond its placement.
 struct WorkspaceWindowPresentation {
-  let pinned: Set<WindowID>
-  let tabs: [WindowID: String]
+  let tab: String?
+  let columnWidth: String
+  let windowHeight: String?
+  let pinEdge: String?
 }
 
-func workspaceWindowPresentation(_ workspace: Workspace) -> WorkspaceWindowPresentation {
-  WorkspaceWindowPresentation(
-    pinned: Set(workspace.columns.filter { $0.pin != nil }.flatMap(\.windows)),
-    tabs: Dictionary(
-      workspace.columns.filter(\.isTabbed).flatMap { column in
-        column.windows.enumerated().map {
-          ($0.element, $0.offset == column.focusedWindow ? "shown" : "hidden")
-        }
-      },
-      uniquingKeysWith: { first, _ in first }
-    )
-  )
+func workspaceWindowPresentations(
+  _ workspace: Workspace, nativeFullscreenWindowIDs: Set<WindowID>, settings: LayoutSettings
+) -> [WindowID: WorkspaceWindowPresentation] {
+  var result: [WindowID: WorkspaceWindowPresentation] = [:]
+  for column in workspace.columns {
+    let width = switch column.width {
+    case .fraction(let value): commandNumber(value * 100) + "%"
+    case .pixels(let value): commandNumber(windowPoints(value, in: column, settings: settings))
+    }
+    // The windows height commands act on: a tab or a lone window fills the column.
+    let stack = column.isTabbed ? [] : column.windows.filter { !nativeFullscreenWindowIDs.contains($0) }
+    let shares = stack.count > 1
+      ? stackWindowShares(
+        stack, proportions: column.windowHeights, windowsByID: [:], viewport: nil, settings: settings) : []
+    let heights = Dictionary(zip(stack, shares), uniquingKeysWith: { first, _ in first })
+    for (row, windowID) in column.windows.enumerated() {
+      result[windowID] = WorkspaceWindowPresentation(
+        tab: column.isTabbed ? (row == column.focusedWindow ? "shown" : "hidden") : nil,
+        columnWidth: width,
+        windowHeight: heights[windowID].map { commandNumber($0 * 100) + "%" },
+        pinEdge: column.pin?.rawValue)
+    }
+  }
+  return result
+}
+
+/// The window width `set-column-width` takes; a stored point width includes the column's gaps.
+private func windowPoints(_ stored: Double, in column: Column, settings: LayoutSettings) -> Double {
+  withoutRoundingNoise(stored - columnHorizontalGaps(column, settings: settings))
+}
+
+/// `55`, not `55.00000000000001`.
+private func withoutRoundingNoise(_ value: Double) -> Double { (value * 10_000).rounded() / 10_000 }
+
+/// Digits a size command parses back.
+private func commandNumber(_ value: Double) -> String {
+  let rounded = withoutRoundingNoise(value)
+  return rounded == rounded.rounded() ? String(format: "%.0f", rounded) : String(rounded)
 }
 
 /// Monitors in AppKit display order, each with its 1-based display index.

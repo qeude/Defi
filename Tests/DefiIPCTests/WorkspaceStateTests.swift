@@ -124,6 +124,7 @@ struct WorkspaceStateTests {
       windows: windows, displayOrder: [firstMonitor], focusedMonitorID: nil
     ).monitors[0].workspaces[0]
     #expect(pinned.windows.map(\.pinned) == [true])
+    #expect(pinned.windows.map(\.pinEdge) == ["left"] && pinned.windows.map(\.columnWidth) == ["30%"])
     #expect(!pinned.occupied)
     #expect(pinned.applications.isEmpty)
     #expect(pinned.windows.map(\.tab) == [nil])

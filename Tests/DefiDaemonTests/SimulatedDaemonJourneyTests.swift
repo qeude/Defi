@@ -1171,6 +1171,106 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `on-window keeps the scroll position, the shown tabs, and a floating selection's column`() async throws {
+    let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\"]\n"
+      + "[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config) { desktop in
+      @NavigationActor func workspace() throws -> Workspace {
+        try #require(desktop.daemon.state.monitors[0].workspaces.first { $0.id.rawValue == "a" })
+      }
+      @NavigationActor func shownTab() throws -> WindowID {
+        let column = try #require(try workspace().columns.last)
+        return column.windows[column.focusedWindow]
+      }
+      try desktop.run("workspace a")
+      let columns = (0..<5).map { _ in desktop.openWindow() }
+      let tab = desktop.openWindow()
+      try desktop.run("join-window left")
+      try desktop.run("toggle-column-tabbed-display")
+      try desktop.run("focus-window-id \(columns[2].rawValue)")
+
+      try desktop.run("on-window \(columns[4].rawValue) set-column-width 40%")
+      #expect(try workspace().columns.last?.width == .fraction(0.4))
+      #expect(try shownTab() == tab)
+      #expect(desktop.selectedWindowID() == columns[2] && desktop.activeWorkspaceID() == "a")
+
+      // Joining a tabbed column brings the window in as a hidden tab.
+      try desktop.run("on-window \(columns[3].rawValue) join-window right")
+      #expect(try workspace().columns.last?.windows == [columns[4], tab, columns[3]])
+      #expect(try shownTab() == tab)
+
+      // A swap leaves the tab on screen in the column it takes the window from.
+      try desktop.run("on-window \(columns[3].rawValue) swap-window left")
+      #expect(try workspace().columns.last?.windows == [columns[4], tab, columns[2]])
+      #expect(desktop.selectedWindowID() == columns[2])
+      try desktop.run("on-window \(columns[3].rawValue) swap-window right")
+      #expect(desktop.selectedWindowID() == columns[2])
+
+      let floating = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 400, height: 300))
+      try desktop.run("focus-window-id \(floating.rawValue)")
+      let focusedTile = try workspace().focusedTiledWindowID
+      try desktop.run("on-window \(columns[0].rawValue) set-column-width 40%")
+      #expect(desktop.selectedWindowID() == floating)
+      #expect(try workspace().focusedTiledWindowID == focusedTile)
+
+
+      // The column behind the floating selection stays when the edited window leaves it.
+      try desktop.run("on-window \(columns[1].rawValue) join-window left")
+      try desktop.run("focus-window-id \(columns[1].rawValue)")
+      try desktop.run("focus-window-id \(floating.rawValue)")
+      // Its selected window also holds it when a swap takes the other one away.
+      try desktop.run("on-window \(columns[2].rawValue) swap-window left")
+      #expect(desktop.columns(of: "a").first == [columns[2], columns[1]])
+      #expect(try workspace().focusedTiledWindowID == columns[1])
+      try desktop.run("on-window \(columns[2].rawValue) swap-window right")
+      try desktop.run("on-window \(columns[1].rawValue) unjoin-windows")
+      #expect(desktop.columns(of: "a").prefix(2) == [[columns[0]], [columns[1]]])
+      #expect(try workspace().focusedTiledWindowID == columns[0])
+
+      #expect(desktop.send("on-window \(columns[0].rawValue) set-column-width 50%", monitorIndex: 1).code == "usage")
+      #expect(try workspace().columns.first?.width == .fraction(0.4))
+
+      // With the pinned column selected, the strip stays instead of revealing the edited window.
+      try desktop.run("focus-window-id \(columns[0].rawValue)")
+      try desktop.run("pin-column left")
+      let offset = try workspace().targetScrollOffset
+      try desktop.run("on-window \(tab.rawValue) set-column-width 30%")
+      #expect(try workspace().columns.last?.width == .fraction(0.3))
+      #expect(try workspace().targetScrollOffset == offset)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Sizes from list-windows restore a layout when passed back`() async throws {
+    try await withDesktop(config: "[layout]\ngaps = 16\n[workspaces]\nnames = [\"a\"]\n") { desktop in
+      @NavigationActor func entry(_ id: WindowID) throws -> WindowSnapshot {
+        let list = try JSONDecoder().decode(
+          WindowListSnapshot.self, from: Data(try desktop.run("list-windows --json").utf8))
+        return try #require(list.windows.first { $0.id == id.rawValue })
+      }
+      try desktop.run("workspace a")
+      _ = desktop.openWindow()
+      let second = desktop.openWindow()
+      try desktop.run("join-window left")
+      try desktop.run("set-column-width 600")
+      try desktop.run("set-window-height 40%")
+      let saved = try entry(second)
+      #expect(saved.columnWidth == "600" && saved.windowHeight == "40%")
+      let state = try JSONDecoder().decode(
+        WorkspaceStateSnapshot.self, from: Data(try desktop.run("list-workspaces --json").utf8))
+      #expect(state.monitors[0].workspaces.first { $0.id == "a" }?.columns.map(\.widthPoints) == [600])
+      let frame = desktop.frame(of: second)
+
+      try desktop.run("set-column-width 30%")
+      try desktop.run("reset-window-height")
+      try desktop.run("on-window \(second.rawValue) set-column-width \(try #require(saved.columnWidth))")
+      try desktop.run("on-window \(second.rawValue) set-window-height \(try #require(saved.windowHeight))")
+      #expect(desktop.frame(of: second) == frame)
+      #expect(try entry(second).columnWidth == "600")
+    }
+  }
+
+  @Test @NavigationActor
   func `on-window on an inactive workspace leaves the pinned column and scratchpad alone`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace b")

@@ -75,7 +75,7 @@ let package = Package(
     ),
     .target(
       name: "DefiIPC",
-      dependencies: ["DefiModel"]
+      dependencies: ["DefiModel", "DefiCore"]
     ),
     .target(
       name: "DefiMacOS",
@@ -124,7 +124,7 @@ let package = Package(
     ),
     .testTarget(
       name: "DefiIPCTests",
-      dependencies: ["DefiIPC", "DefiModel"]
+      dependencies: ["DefiIPC", "DefiModel", "DefiCore"]
     ),
     .testTarget(
       name: "DefiCLITests",
