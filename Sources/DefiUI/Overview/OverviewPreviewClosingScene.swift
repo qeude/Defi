@@ -10,7 +10,9 @@ import DefiMacOS
 @MainActor
 final class OverviewPreviewClosingScene {
   let layer = CALayer()
-  private let entries: [(CALayer, CGRect, CGRect)]
+  private let entries: [(id: WindowID?, item: CALayer, card: CGRect, target: CGRect)]
+  /// Where cards leave from when not from their place in the open Overview, and how open it was.
+  private var starts: [WindowID: CGRect] = [:], openness: Float = 1
   /// Inactive dims the closing zoom fades in, to the opacity the desktop draws on arrival.
   private var arrivingDims: [(CALayer, Float)] = []
   /// The focused card's ring, posed like it, fading in toward the desktop's own.
@@ -22,9 +24,10 @@ final class OverviewPreviewClosingScene {
   private var dim: CALayer?
   var zoomsWallpaper: Bool { endsSquare }
 
+  /// `movingWindowIDs`: windows still on their way to their target, which only their size vouches for.
   init?(projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
     previews: [WindowID: WindowPicture], wallpaper: NSImage? = nil, cornerRadius: Double = 12,
-    targets: [FrameAssignment], windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil,
+    targets: [FrameAssignment], movingWindowIDs: Set<WindowID> = [], windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil,
     floatingWindowIDs: Set<WindowID> = [], borderStyle: WindowBorderStyle? = nil) {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID })
     else { return nil }
@@ -57,7 +60,7 @@ final class OverviewPreviewClosingScene {
       item.addSublayer(dim)
       self.dim = dim
       layer.addSublayer(item)
-      entries = [(item, source, layer.bounds)]
+      entries = [(nil, item, source, layer.bounds)]
       return
     }
     guard !desired.isEmpty else { return nil }
@@ -68,10 +71,11 @@ final class OverviewPreviewClosingScene {
     layer.frame = CGRect(origin: .zero, size: screen.frame.size)
     layer.isGeometryFlipped = true
     layer.masksToBounds = true
-    var entries: [(CALayer, CGRect, CGRect)] = []
+    var entries: [(id: WindowID?, item: CALayer, card: CGRect, target: CGRect)] = []
     for card in workspace.windows where desired[card.windowID] != nil {
       guard let target = desired[card.windowID], let actual = observed[card.windowID],
-        abs(actual.minX - target.minX) <= 2, abs(actual.minY - target.minY) <= 2,
+        movingWindowIDs.contains(card.windowID)
+          || (abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2),
         abs(actual.width - target.width) <= 2, abs(actual.height - target.height) <= 2,
         card.frame.width > 0, card.frame.height > 0 else { return nil }
       let source = CGRect(x: card.frame.x, y: card.frame.y,
@@ -98,7 +102,7 @@ final class OverviewPreviewClosingScene {
         layer.addSublayer(ringLayer)
         ring = (ringLayer, item)
       }
-      entries.append((item, source, target.offsetBy(dx: -origin.x, dy: -origin.y)))
+      entries.append((card.windowID, item, source, target.offsetBy(dx: -origin.x, dy: -origin.y)))
     }
     guard entries.count == desired.count else { return nil }
     self.entries = entries
@@ -115,6 +119,12 @@ final class OverviewPreviewClosingScene {
     item.masksToBounds = true
   }
 
+  /// Takes over from an opening zoom that shows its cards at `frames`, `openness` of the way in.
+  func start(from frames: [WindowID: CGRect], openness: Double) {
+    starts = frames
+    self.openness = Float(min(max(openness, 0), 1))
+  }
+
   /// `fromRest` false: the fingers let the zoom go mid-motion, and it eases out from their speed.
   func animate(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
     let timing = CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut)
@@ -124,7 +134,8 @@ final class OverviewPreviewClosingScene {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for (item, source, target) in entries {
+    for (id, item, source, target) in entries {
+      let start = id.flatMap { starts[$0] } ?? source
       item.position = target.origin
       let resize: CAAnimation
       if endsSquare {
@@ -135,19 +146,21 @@ final class OverviewPreviewClosingScene {
       } else {
         item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
         resize = overviewBasicAnimation("transform",
-          from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: item.transform))
+          from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / source.width, start.height / source.height, 1)),
+          to: NSValue(caTransform3D: item.transform))
       }
       item.cornerRadius = endsSquare ? 0 : cornerRadius * source.width / target.width
-      let radius = overviewBasicAnimation("cornerRadius", from: cornerRadius, to: item.cornerRadius)
-      let position = overviewBasicAnimation("position", from: NSValue(point: source.origin), to: NSValue(point: target.origin))
+      let radius = overviewBasicAnimation("cornerRadius", from: cornerRadius * source.width / start.width, to: item.cornerRadius)
+      let position = overviewBasicAnimation("position", from: NSValue(point: start.origin), to: NSValue(point: target.origin))
       add(overviewAnimationGroup([position, resize, radius]), to: item)
       if let ring, ring.item === item {
         let grow = overviewBasicAnimation("transform",
-          from: NSValue(caTransform3D: ring.layer.transform), to: NSValue(caTransform3D: CATransform3DIdentity))
+          from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / target.width, start.height / target.height, 1)),
+          to: NSValue(caTransform3D: CATransform3DIdentity))
         ring.layer.position = target.origin
         ring.layer.transform = CATransform3DIdentity
         ring.layer.opacity = 1
-        add(overviewAnimationGroup([position, grow, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
+        add(overviewAnimationGroup([position, grow, overviewBasicAnimation("opacity", from: 1 - openness)]), to: ring.layer)
       }
     }
     if let dim {
@@ -156,7 +169,7 @@ final class OverviewPreviewClosingScene {
     }
     for (shade, opacity) in arrivingDims {
       shade.opacity = opacity
-      add(overviewBasicAnimation("opacity", from: 0), to: shade)
+      add(overviewBasicAnimation("opacity", from: opacity * (1 - openness)), to: shade)
     }
     CATransaction.commit()
   }

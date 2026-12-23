@@ -38,7 +38,7 @@ struct OverviewPreviewTests {
     #expect(CATransform3DIsIdentity(item.transform))
   }
 
-  /// One tiled and one floating window that exist for WindowServer but are never ordered in, on the real display.
+  /// One tiled and one floating window, described on the real display without existing there.
   @MainActor
   private final class UnshownDesk {
     let screen: NSScreen
@@ -47,7 +47,7 @@ struct OverviewPreviewTests {
     let tiled: WindowID, floating: WindowID
     let shown: Workspace
     private(set) var windows: [WindowID: Window]
-    private let natives: [NSWindow]
+    private var frames: [WindowID: Rect] = [:]
 
     init() throws {
       screen = try #require(NSScreen.main)
@@ -55,14 +55,7 @@ struct OverviewPreviewTests {
       monitorID = MonitorID(rawValue: number.uint64Value)
       let origin = overviewScreenOrigin(screen)
       display = Rect(x: origin.x, y: origin.y, width: screen.frame.width, height: screen.frame.height)
-      natives = (0..<2).map { _ in
-        let native = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
-          styleMask: [.borderless], backing: .buffered, defer: false)
-        native.isReleasedWhenClosed = false
-        return native
-      }
-      let ids = natives.map { WindowID(rawValue: UInt64($0.windowNumber)) }
-      (tiled, floating) = (ids[0], ids[1])
+      (tiled, floating) = (WindowID(rawValue: 9_000_001), WindowID(rawValue: 9_000_002))
       shown = Workspace(id: WorkspaceID(rawValue: "shown"),
         columns: [Column(window: tiled, width: .fraction(0.5))], floatingWindows: [floating])
       windows = [
@@ -71,17 +64,31 @@ struct OverviewPreviewTests {
           frame: Rect(x: display.x + 80, y: display.y + 90, width: 400, height: 300), processID: getpid()),
       ]
       windows[floating]?.floating = true
-      let column = try #require(computeLayout(workspace: shown, viewport: display, windows: Array(windows.values),
-        settings: LayoutSettings()).first?.frame)
-      for (native, frame) in zip(natives, [column, try #require(windows[floating]?.frame)]) {
-        native.setFrame(NSRect(x: frame.x, y: (NSScreen.screens.first?.frame.height ?? 0) - frame.y - frame.height,
-          width: frame.width, height: frame.height), display: false)
-      }
-      // Their frames reach WindowServer with the commit.
-      CATransaction.flush()
+      frames[floating] = windows[floating]?.frame
+      overviewWindowDescriptions = { [unowned self] in $0.compactMap(describe) }
+      try place(tiled, asIn: shown)
     }
 
-    func close() { for native in natives { native.close() } }
+    private func describe(_ number: CGWindowID) -> NSDictionary? {
+      frames[WindowID(rawValue: UInt64(number))].map { frame in
+        [kCGWindowNumber: number, kCGWindowOwnerPID: getpid(),
+          kCGWindowBounds: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height).dictionaryRepresentation]
+      }
+    }
+
+    func addWindow() -> WindowID {
+      let id = WindowID(rawValue: floating.rawValue + UInt64(windows.count))
+      windows[id] = Window(id: id, appID: "test", title: "Added", frame: display, processID: getpid())
+      return id
+    }
+
+    /// Moves a window to where `workspace` lays it out.
+    func place(_ id: WindowID, asIn workspace: Workspace) throws {
+      frames[id] = try #require(computeLayout(workspace: workspace, viewport: display, windows: Array(windows.values),
+        settings: LayoutSettings()).first { $0.windowID == id }?.frame)
+    }
+
+    func close() { overviewWindowDescriptions = ribbonProxyWindowDescriptions }
 
     func snapshot(_ workspaces: [Workspace]) -> OverviewSnapshot {
       OverviewSnapshot(monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: shown.id)],
@@ -120,6 +127,70 @@ struct OverviewPreviewTests {
       controller.close()
       #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
     }
+  }
+
+  @MainActor @Test func aScrollDuringTheOpeningSlidesTheZoomAlong() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let shown = Workspace(id: desk.shown.id, columns: [desk.tiled, desk.floating].map {
+        Column(window: $0, width: .fraction(0.8))
+      })
+      for id in [desk.tiled, desk.floating] { try desk.place(id, asIn: shown) }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      // Left open, its motion would hold back the frame reads of every later test.
+      defer { controller.close(); controller.releaseIdleOverviewResources() }
+      controller.handleKey(.right)
+      controller.renderFrame(on: desk.monitorID, at: 0.05, interval: 1.0 / 120)
+      #expect(!controller.openingTransitionHistory.contains("interrupted"), "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  @MainActor @Test func aCarriedPictureMovesAsFarAsItsCard() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let scene = try desk.zoomScene(), picture = try #require(scene.layer.sublayers?.first)
+    func card(_ projection: OverviewProjection) throws -> Rect {
+      try #require(projection.workspaces.first?.windows.first { $0.windowID == desk.tiled }).frame
+    }
+    func projection(zoom: Double) -> OverviewProjection {
+      projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+        bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+        viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: zoom)
+    }
+    let scrolled = projection(zoom: 0.5)
+    #expect(scene.canCarry(to: scrolled) && !scene.canCarry(to: projection(zoom: 0.4)))
+    scene.carry(to: scrolled)
+    let slide = try #require(picture.animation(forKey: "overview-carry") as? CABasicAnimation)
+    let moved = try #require(slide.toValue as? NSValue).pointValue, distance = try card(scrolled).x - card(scene.projection).x
+    #expect(slide.isAdditive && distance != 0 && moved == NSPoint(x: distance, y: 0))
+  }
+
+  @MainActor @Test func closingDuringTheOpeningLeavesFromThePoseOnScreen() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let opening = try desk.zoomScene()
+    let desktop = try #require(opening.shownFrames[desk.floating])
+    panel.presentSurfaceScene(opening, windowIDs: [desk.tiled, desk.floating])
+    // Slow enough that the zoom has barely left the desktop when the closing replaces it.
+    panel.finishSurfaceOpening(duration: 600)
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    let closing = try #require(OverviewPreviewClosingScene(projection: opening.projection, workspaceID: desk.shown.id,
+      screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
+      floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
+    panel.hidePreviewScene(closing, duration: 600, fromRest: true)
+    let ring = try #require(closing.layer.sublayers?.first { $0.name == "ring" })
+    let zoom = try #require(ring.animation(forKey: "overview-preview-close") as? CAAnimationGroup)
+    let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }
+      .first { $0.keyPath == "transform" }?.fromValue as? NSValue).caTransform3DValue
+    #expect(abs(start.m11 * window.width - desktop.width) < 2, "The card must not jump to its place in the Overview")
   }
 
   @MainActor @Test func theClosingZoomsRingLandsAsWideAsTheDesktops() throws {
@@ -176,9 +247,9 @@ struct OverviewPreviewTests {
     let rest = picture.position
     let scrolled = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
       bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
-      viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: 0.5)
+      viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: 0.4)
     panel.invalidateSurfaceScene(ifProjectionChanged: scrolled)
-    panel.moveDissolvingScene(to: scrolled)
+    panel.moveScene(to: scrolled)
     let card = try #require(scrolled.workspaces.first?.windows.first { $0.windowID == desk.tiled }).frame
     #expect(picture.position == CGPoint(x: card.x, y: card.y) && picture.position != rest)
   }
@@ -214,13 +285,14 @@ struct OverviewPreviewTests {
   @MainActor
   private func makeController(
     idlePreparationRequested: (@MainActor () -> Void)? = nil,
-    notificationCenter: NotificationCenter = .default
+    notificationCenter: NotificationCenter = .default,
+    commitScrollOffsets: @escaping OverviewController.ScrollCommitHandler = { _ in }
   ) -> OverviewController {
     OverviewController(
       focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
       drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in },
       idlePreparationRequested: idlePreparationRequested ?? {},
-      notificationCenter: notificationCenter, commitScrollOffsets: { _ in })
+      notificationCenter: notificationCenter, commitScrollOffsets: commitScrollOffsets)
   }
 
   private func waitForQueued(_ limiter: OverviewCaptureLimiter) async {

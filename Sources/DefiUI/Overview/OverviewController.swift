@@ -356,6 +356,10 @@ public final class OverviewController: NSObject {
       panel.openingTransitionChanged = { [weak self] event in
         self?.recordOpeningTransition(event, monitorID: monitorID)
       }
+      panel.openingFinished = { [weak self] in
+        guard let self, isOpen else { return }
+        updatePanels(scheduleCaptures: false, only: monitorID)
+      }
       panel.view.filterField.onAction = { [weak self] action in
         self?.handleKey(action)
       }
@@ -1416,7 +1420,7 @@ public final class OverviewController: NSObject {
       attemptedPreviewWindowIDs.subtract(invalidated)
       let projection = displayedProjection(target: target, on: monitorID, now: now, reduceMotion: reduceMotion)
       projections[monitorID] = projection
-      panel.moveDissolvingScene(to: projection)
+      panel.moveScene(to: projection)
       // The cards can move under a still pointer: an edge scroll, the wheel, a window that closes.
       if let drag, drag.targetMonitorID == monitorID {
         let point = panel.localPoint(fromScreen: drag.screenPoint)

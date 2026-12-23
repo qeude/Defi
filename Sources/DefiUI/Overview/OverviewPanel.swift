@@ -55,6 +55,8 @@ final class OverviewPanel {
   private var invalidatedSurfaceWindowIDs = Set<WindowID>()
   private var surfaceGeneration: UInt64 = 0
   var openingTransitionChanged: ((String) -> Void)?
+  /// The cards take over from a zoom that a scroll carried.
+  var openingFinished: (() -> Void)?
   private var openingTransitionInProgress = false {
     // Captures and window reads load the WindowServer that composites the zoom.
     didSet {
@@ -304,6 +306,7 @@ final class OverviewPanel {
         scene.layer.removeFromSuperlayer()
         surfaceScene = nil
       }
+      if scene.isCarried { openingFinished?() }
       CATransaction.commit()
       surfaceTask = nil
     }
@@ -382,7 +385,11 @@ final class OverviewPanel {
   func hidePreviewScene(_ scene: OverviewPreviewClosingScene, duration: TimeInterval, fromRest: Bool) {
     // The same compositor hold as the surface zoom's, unless a swipe already moved the scene.
     let lead = fromRest && !openingTransitionInProgress ? zoomLead : 0
+    // Closing an opening still under way leaves from the poses on screen, not from the open Overview.
+    let shownGlass = openingTransitionInProgress ? closingProgress : nil
+    if let shownGlass, let surfaceScene { scene.start(from: surfaceScene.shownFrames, openness: shownGlass) }
     cancelSurfaceTransition()
+    if let shownGlass { glassView.alphaValue = shownGlass }
     previewClosingScene = scene
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
@@ -515,7 +522,9 @@ final class OverviewPanel {
     guard !surfaceHeld else { return [] }
     var ids = invalidatedSurfaceWindowIDs
     invalidatedSurfaceWindowIDs = []
-    if let surfaceScene, surfaceScene.projection != projection {
+    // A scroll carries a zoom under way; it hands over to the cards once it has opened.
+    if let surfaceScene, surfaceScene.projection != projection,
+      !openingTransitionInProgress || !surfaceScene.canCarry(to: projection) {
       ids.formUnion(dropSurfaceScene(surfaceScene, reason: "projection-changed"))
     }
     return ids
@@ -553,8 +562,11 @@ final class OverviewPanel {
     return ids
   }
 
-  func moveDissolvingScene(to projection: OverviewProjection) {
+  func moveScene(to projection: OverviewProjection) {
     dissolvingScene?.follow(projection)
+    if openingTransitionInProgress, !surfaceHeld, let surfaceScene, surfaceScene.isCarried || surfaceScene.projection != projection {
+      surfaceScene.carry(to: projection)
+    }
   }
 
   func discardImages() {

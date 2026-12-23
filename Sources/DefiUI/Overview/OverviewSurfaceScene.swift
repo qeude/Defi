@@ -31,6 +31,8 @@ final class OverviewSurfaceScene {
   private let borderStyle: WindowBorderStyle?
   /// The focused window's ring, fading with the zoom: the desktop draws it at either end.
   private var ring: (id: WindowID, layer: CALayer)?
+  /// A scroll moved the cards during the zoom: the pictures no longer sit where they were laid out.
+  private(set) var isCarried = false
 
   init?(
     projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
@@ -227,18 +229,58 @@ final class OverviewSurfaceScene {
     CATransaction.commit()
   }
 
+  /// Whether the zoom under way can slide with these cards: they moved, and kept their size.
+  func canCarry(to projection: OverviewProjection) -> Bool {
+    let cards = overviewCardFrames(projection)
+    return entries.allSatisfy { id, _, _, target in
+      cards[id].map { abs($0.width - target.width) < 0.5 && abs($0.height - target.height) < 0.5 } ?? true
+    }
+  }
+
+  /// Slides each picture by as much as the card it opens onto moved since the zoom was laid out.
+  func carry(to projection: OverviewProjection) {
+    let cards = overviewCardFrames(projection)
+    let moves = entries.map { id, _, _, target in
+      cards[id].map { NSPoint(x: $0.x - target.minX, y: $0.y - target.minY) }
+    }
+    // A column that left the view slides on with the strip.
+    let strip = zip(entries, moves).first { $1 != nil && !floatingWindowIDs.contains($0.0) }?.1
+    for ((id, item, _, _), move) in zip(entries, moves) {
+      guard let move = move ?? strip else { continue }
+      isCarried = true
+      for layer in [item, ring?.id == id ? ring?.layer : nil].compactMap({ $0 }) {
+        // Added to the zoom's own motion, which keeps its clock.
+        let slide = overviewBasicAnimation("position", from: NSValue(point: move), to: NSValue(point: move))
+        slide.isAdditive = true
+        slide.duration = 1_000
+        layer.add(slide, forKey: "overview-carry")
+      }
+    }
+  }
+
+  /// Where the zoom shows each picture now, in the panel's top-left coordinates.
+  var shownFrames: [WindowID: CGRect] {
+    Dictionary(uniqueKeysWithValues: entries.map { id, item, _, _ in
+      let shown = item.presentation() ?? item
+      return (id, CGRect(x: shown.position.x, y: shown.position.y,
+        width: shown.bounds.width * shown.transform.m11, height: shown.bounds.height * shown.transform.m22))
+    })
+  }
+
   /// Keeps each picture on the card it dissolves into, which already moves.
   func follow(_ projection: OverviewProjection) {
-    let cards = Dictionary(projection.workspaces.flatMap(\.windows).map { ($0.windowID, $0.frame) }) { first, _ in first }
+    let cards = overviewCardFrames(projection)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (id, item, source, _) in entries {
+      item.removeAnimation(forKey: "overview-carry")
       item.isHidden = cards[id] == nil
       if let card = cards[id] {
         item.position = CGPoint(x: card.x, y: card.y)
         item.transform = CATransform3DMakeScale(card.width / source.width, card.height / source.height, 1)
       }
       if let ring, ring.id == id {
+        ring.layer.removeAnimation(forKey: "overview-carry")
         ring.layer.isHidden = item.isHidden
         ring.layer.position = item.position
         ring.layer.transform = item.transform
@@ -324,18 +366,26 @@ final class OverviewSurfaceScene {
   }
 }
 
+private func overviewCardFrames(_ projection: OverviewProjection) -> [WindowID: Rect] {
+  Dictionary(projection.workspaces.flatMap(\.windows).map { ($0.windowID, $0.frame) }) { first, _ in first }
+}
+
 @MainActor
 func overviewScreenOrigin(_ screen: NSScreen) -> CGPoint {
   let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
   return CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
 }
 
+/// Where the zooms read the windows; tests describe their own.
+@MainActor var overviewWindowDescriptions: ([CGWindowID]) -> [NSDictionary] = ribbonProxyWindowDescriptions
+
+@MainActor
 func observedOverviewWindowFrames(
   for ids: some Sequence<WindowID>,
   expectedOwner: (WindowID) -> Int32?,
   offset: CGPoint = .zero
 ) -> (frames: [WindowID: CGRect], owners: [WindowID: Int32], mismatchedOwner: Bool) {
-  let infos = ribbonProxyWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) })
+  let infos = overviewWindowDescriptions(ids.compactMap { CGWindowID(exactly: $0.rawValue) })
   var frames: [WindowID: CGRect] = [:]
   var owners: [WindowID: Int32] = [:]
   var mismatchedOwner = false
