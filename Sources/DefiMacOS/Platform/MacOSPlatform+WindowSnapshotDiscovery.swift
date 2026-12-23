@@ -154,6 +154,8 @@ extension SnapshotEngine {
       var nextNativeTabHiddenMembers: [WindowID: Set<WindowID>] = [:]
       var tabbedWindowIDs = Set<WindowID>()
       var nextRetainedWindowIDs = Set<WindowID>()
+      // An app can drop a minimized window from its Accessibility list.
+      var unlistedMinimizedWindowIDs = Set<WindowID>()
       var windowIDReplacements: [WindowID: WindowID] = [:]
       var cachedSnapshotWindowIDs = Set<WindowID>()
   
@@ -355,7 +357,7 @@ extension SnapshotEngine {
         nextApplications[processID] = appElement
         nextApplicationIDs[processID] = appID
         if facts?.hidden == true {
-          ignoredProcessReasonsByProcess[processID] = "application-hidden"
+          ignoredProcessReasonsByProcess[processID] = applicationHiddenReason
           refreshedProcessIDs.insert(processID)
           applicationWindows[processID] = []
           self.unmatchedWindowElementsByProcess[processID] = nil
@@ -676,6 +678,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
         } else {
           cachedWindowState = { windowID in
             guard let element = previousElements[windowID] else { return (.invalidUIElement, nil) }
+            if let read = self.discoveryMeasurementAccess?.cachedWindowState { return read(element) }
             return AXMessagingTimeoutAccess.shared.withTimeout(
               accessibilityReadTimeoutSeconds,
               elements: [element]
@@ -698,7 +701,13 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           cgWindows: retentionCGWindows,
           previousElements: previousElements,
           discoveredElements: nextElements,
-          cachedWindowState: cachedWindowState
+          cachedWindowState: cachedWindowState.map { read in
+            { windowID in
+              let state = read(windowID)
+              if state.minimized == true { unlistedMinimizedWindowIDs.insert(windowID) }
+              return state
+            }
+          }
         )
         let confirmedWindowIDs = retentionConfirmedWindowIDs(
           processID: processID,
@@ -874,7 +883,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
       ignoredProcessReasonsByProcess: ignoredProcessReasonsByProcess,
       minimizedWindowIDs: Set(allIgnoredReasons.compactMap {
         $0.value == "AX-minimized" ? $0.key : nil
-      }),
+      }).union(unlistedMinimizedWindowIDs),
       unresolvedOutcomesByProcess: unresolvedOutcomesByProcess,
       refreshedProcessIDs: refreshedProcessIDs,
       attemptedFrameWindowIDs: attemptedFrameWindowIDs

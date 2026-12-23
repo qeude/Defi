@@ -333,6 +333,10 @@ extension Daemon {
       snapshot.activeNativeFullscreenWindowIDs.contains { state.monitorID(containing: $0) == monitorID }
         ? nil : monitorID
     }
+    let restoredWindows = state.hiddenWindows.filter { hidden in
+      snapshot.windows.contains { $0.id == hidden.window.id && state.isReturningHiddenWindow($0) }
+    }
+    let restoredWindowIDs = Set(restoredWindows.map(\.window.id))
     let relocatedTransientIDs = reconcileWindows(
       snapshot.windows,
       config: config,
@@ -341,6 +345,7 @@ extension Daemon {
       nativeFullscreenWindowIDs: snapshot.nativeFullscreenWindowIDs,
       explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs.union(windowsClosedWhileStopped),
       pendingWindowIDs: snapshot.pendingWindowIDs,
+      hiddenWindowIDs: snapshot.hiddenWindowIDs,
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
       frontmostProcessID: snapshot.frontmostProcessID,
@@ -350,6 +355,11 @@ extension Daemon {
       now: snapshotCompletedAt,
       state: &state
     )
+    // A window hidden while parked is observed off screen: keep the frame it returns to.
+    for index in state.hiddenWindows.indices {
+      guard let frame = floatingWindowFrames[state.hiddenWindows[index].window.id] else { continue }
+      state.hiddenWindows[index].window.frame = frame
+    }
     var forcedOpeningFocusWindowID: WindowID?
     // New floating windows placed on another display than the one they opened on, by that display.
     var ruleRelocatedFloatingMonitorIDs: [WindowID: MonitorID] = [:]
@@ -360,7 +370,8 @@ extension Daemon {
     // A late title rule places a window as an opening would, but its focus was settled when it opened.
     let lateTitleRuledWindowIDs = lateTitleRuleCandidateIDs.intersection(relocatedTransientIDs)
     for windowID in snapshot.windows.map(\.id)
-    where !previouslyManagedWindowIDs.contains(windowID) || lateTitleRuledWindowIDs.contains(windowID) {
+    where (!previouslyManagedWindowIDs.contains(windowID) && !restoredWindowIDs.contains(windowID))
+      || lateTitleRuledWindowIDs.contains(windowID) {
       guard let window = state.windows[windowID] else { continue }
       let decision = config.decision(for: window)
       // Windows already open when Defi starts, or returning from minimize or hide, stay where
@@ -453,6 +464,13 @@ extension Daemon {
       from: snapshot.windows, externallyChangedFrames: snapshot.externallyChangedFrames,
       displayGeometryChanged: displayGeometryChanged, mouseResizeGestureActive: mouseResizeGestureActive
     )
+    for hidden in restoredWindows where hidden.window.floating {
+      let viewport = state.monitorID(containing: hidden.window.id).flatMap { viewportsByMonitor[$0] }
+      floatingWindowFrames[hidden.window.id] =
+        if let previous = hidden.viewport, let viewport, previous != viewport {
+          rebasedFloatingFrame(hidden.window.frame, from: previous, to: viewport)
+        } else { hidden.window.frame }
+    }
     if !relocatedFloatingWindowIDs.isEmpty {
       rebaseFloatingWindowFrames(
         previousViewports: previousViewports, nextViewports: viewportsByMonitor,
@@ -616,8 +634,12 @@ extension Daemon {
         commandFocusInFlight: commandFocusInFlight,
         overviewOpen: overviewOpenedAt != nil
       )
+      // The focus event can come before discovery sees the restored window; the press that
+      // restored it still counts, unless a command followed it.
+      let restoredByUser = restoredWindowIDs.contains(focusedWindowID) && !snapshot.leftMouseButtonDown
+        && liveInput.latestPress > latestFocusIntentTimestamp
       let nativeFocusAccepted =
-        nativeFocusMutationIsReady(
+        (restoredByUser || nativeFocusMutationIsReady(
           nativeFocusChanged: snapshot.nativeFocusChanged,
           mouseInteractionEnded: mouseInteractionEnded,
           leftMouseButtonDown: snapshot.leftMouseButtonDown,
@@ -630,7 +652,7 @@ extension Daemon {
           applicationActivationTimestamp: activationTimestamp,
           latestCommandInputTimestamp: latestFocusIntentTimestamp,
           sameApplicationFocusIntentCurrent: sameApplicationFocusIntentCurrent
-        )
+        ))
         && !preservesSelectionOverNativeFocus
         && !nativeActivationLacksHumanIntent(
           applicationActivation: activationTimestamp != nil,
@@ -1095,7 +1117,7 @@ extension Daemon {
       ),
       forceFloatingFrameWrites: displayGeometryChanged,
       forcingFloatingFrameWritesFor: relocatedFloatingWindowIDs.union(
-        ruleRelocatedFloatingMonitorIDs.keys),
+        ruleRelocatedFloatingMonitorIDs.keys).union(restoredWindowIDs),
       workspaceTransition: nativeWorkspaceTransition,
       source: nativeWorkspaceTransition != nil ? "workspace-transition" : animatesNativeFocus
         ? "native-focus-animation"

@@ -167,6 +167,10 @@ workspace.
 - A dialog or sheet stays with the window that opened it. Another floating window
   that the app in use opens appears on the focused display, not where the app
   last left it, unless the app's other windows are all on another display.
+- A minimized window, or one of a hidden app, returns to its workspace, place, and
+  width, or to its floating frame, and Defi goes there when macOS focuses it. A
+  workspace that went away because it was empty comes back. If its display is gone,
+  the window opens on another one.
 - Workspaces, focus, widths, and scroll positions survive a restart of Defi
   within the same macOS login session.
 - Command arguments are split on spaces, so a name with a space cannot be used in

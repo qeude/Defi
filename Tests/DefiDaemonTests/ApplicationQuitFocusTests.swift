@@ -208,6 +208,28 @@ struct ApplicationQuitFocusTests {
     }
   }
 
+  /// The app macOS activates after the quit has only a minimized window.
+  @Test @NavigationActor
+  func `A minimized window restored after a quit returns to its workspace and focus follows`() async throws {
+    try await withDesktop { desktop in
+      let scene = try Scene(desktop)
+      desktop.hiddenWindowIDs = [scene.other]
+      desktop.syncNative(focused: desktop.focusedWindowID, focusEvent: false)
+      #expect(desktop.columns(of: "b").isEmpty)
+      scene.press(.commandQ)
+      scene.app.exit()
+      scene.activateNext()
+      desktop.syncNative(focused: nil, removing: scene.closing)
+      #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == scene.neighbor)
+      scene.tracker.record(timestamp: ProcessInfo.processInfo.systemUptime,
+        focusIntent: .mouse(windowID: WindowID(rawValue: 9_998)), press: true)
+      desktop.hiddenWindowIDs = []
+      desktop.syncNative(focused: scene.other, pressedDock: true)
+      #expect(desktop.columns(of: "b") == [[scene.other]])
+      #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == scene.other)
+    }
+  }
+
   @Test(arguments: Switch.allCases, [false, true]) @NavigationActor
   func `Typing right after a switch around a quit keeps the switch`(
     gesture: Switch, macOSPicksAnotherFirst: Bool

@@ -677,6 +677,11 @@ public final class MacOSPlatform {
     missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
   }
 
+  /// Hidden windows the session store knew: the next snapshot drops those that closed.
+  public func restoreHiddenWindows(_ windowIDs: Set<WindowID>) {
+    snapshotEngine.hiddenWindowIDs.formUnion(windowIDs)
+  }
+
   /// Accessibility lists a fullscreen window only while its Space shows, so a restart keeps
   /// the ones the session store knew; snapshots drop those whose surface no longer covers a display.
   public func restoreNativeFullscreenWindows(_ processIDsByWindowID: [WindowID: pid_t]) {
