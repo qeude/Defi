@@ -407,18 +407,19 @@ test_session_start_retries_a_refused_launch() {
 }
 
 test_session_checkpoint_stops_a_relaunched_daemon() {
-  local dir
-  case_dir session-relaunch
-  session_fakes "$dir"
-  touch "$dir/running" "$dir/relaunch" "$dir/state/workspace-topology.json"
-  # The daemon looks gone once, then is back.
-  fake "$dir/bin" pgrep "[ -f \"$dir/running\" ] && { echo 123; exit 0; }
-[ -f \"$dir/relaunch\" ] && { rm \"$dir/relaunch\"; touch \"$dir/running\"; }
-exit 1"
-  in_session "$dir" "$ROOT/script/desktop_session.sh" checkpoint "$dir/saved" > "$dir/run.out" 2>&1
-  check "checkpoint succeeds" equal "$?" 0
-  check "the relaunched daemon is stopped too" equal "$(tr '\n' ' ' < "$dir/events")" "stop stop "
-  check "no daemon is left" test ! -e "$dir/running"
+  local dir seen
+  # The daemon looks gone once, then is back; or is back before anyone looks.
+  for seen in "exit 1" true; do
+    case_dir "session-relaunch-${seen% *}"
+    session_fakes "$dir"
+    touch "$dir/running" "$dir/relaunch" "$dir/state/workspace-topology.json"
+    fake "$dir/bin" pgrep "[ ! -f \"$dir/running\" ] && [ -f \"$dir/relaunch\" ] && { rm \"$dir/relaunch\"; touch \"$dir/running\"; $seen; }
+[ -f \"$dir/running\" ] && echo 123; [ -f \"$dir/running\" ]"
+    in_session "$dir" "$ROOT/script/desktop_session.sh" checkpoint "$dir/saved" > "$dir/run.out" 2>&1
+    check "checkpoint succeeds" equal "$?" 0
+    check "the relaunched daemon is stopped too" equal "$(tr '\n' ' ' < "$dir/events")" "stop stop "
+    check "no daemon is left" test ! -e "$dir/running"
+  done
 }
 
 test_failed_install_recovers_old_bundle_and_service() {
