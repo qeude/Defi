@@ -196,6 +196,11 @@ final class Daemon {
   var targetMismatchObservationState = WidthMismatchObservationState()
   var lastTiledSizeMismatches: [WindowID: FrameMismatch] = [:]
   var activelyResizedWindowID: WindowID?
+  var scheduledWidthRetry: WidthRetry?
+  var activeWidthRetry: ActiveWidthRetry?
+  var widthRetryTask: Task<Void, Never>?
+  var widthRetryCount: UInt64 = 0
+  var lastWidthCommand: (command: Command, at: TimeInterval)?
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
@@ -481,6 +486,7 @@ final class Daemon {
     supersededDesktopSnapshotRequest = nil
     targetMismatchObservationState = WidthMismatchObservationState()
     lastTiledSizeMismatches.removeAll()
+    cancelWidthRetry()
     needsDesktopSync = false
       followUpTickSignature = nil
       followUpBackoffSteps = 0

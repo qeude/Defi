@@ -696,7 +696,9 @@ To list fewer windows, see [Recent windows](#recent-windows).
 `focus-workspace` stops.
 
 **Widths.** When an app refuses a width, the sides of the border flash red and
-`defi` prints the reason. After `set-column-width`, `cycle-width` goes to the
+`defi` prints the reason. Asking again for a narrower width tries the app once
+more, in case it now accepts, as Finder does once its sidebar is closed. After
+`set-column-width`, `cycle-width` goes to the
 nearest width in the list: from `60%`, `next` gives 66% and `previous` 50%.
 
 **Heights.** The windows of a stack share its height evenly until you change it.

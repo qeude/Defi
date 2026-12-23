@@ -520,7 +520,8 @@ final class RibbonProxyPresenter {
     }
     let attachedOwners = owners.filter { attachedIDs.contains($0.key) }
     hasResizedVisible = false
-    let deferResize = !presenting && !held && !holds && releasedPan == nil && isLayoutTransform
+    // From a hold the screen is at rest too: the resize waits for the app's new pixels.
+    let deferResize = (!presenting || isHolding) && !held && !holds && releasedPan == nil && isLayoutTransform
       && shown.contains { window in
         window.picture == nil && !window.appears
           && ribbonProxyShows(local(window.to, area), in: layers.root.bounds)
@@ -1103,6 +1104,9 @@ final class RibbonProxyPresenter {
     let input = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     ribbonProxyLogger.notice("open-hold pid=\(processID) recaptured=\(aged.count) oldestPicture=\(oldest, format: .fixed(precision: 2))s lastInput=\(input, format: .fixed(precision: 2))s")
   }
+
+  /// Drawn still and opaque, waiting for a layout; false once it fades out.
+  var isHolding: Bool { presenting && holdUntil > CACurrentMediaTime() && layers?.root.opacity == 1 }
 
   /// The held window is not one the ribbon opens (a dialog, a native tab): the screen
   /// moves again now. A layout that already took over the hold is left alone.
