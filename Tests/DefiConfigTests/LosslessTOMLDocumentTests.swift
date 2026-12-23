@@ -131,4 +131,12 @@ struct LosslessTOMLDocumentTests {
     )
   }
 
+  @Test
+  func removingAKeyFromAMissingTableChangesNothing() {
+    let source = "[layout]\ngaps = 8\n"
+    var document = LosslessTOMLDocument(source)
+    document.set(table: "animation", key: "enabled", value: nil)
+    #expect(document.render() == source)
+  }
+
 }
