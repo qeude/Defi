@@ -117,7 +117,10 @@ extension AXFrameCoordinator {
       clearInitialSettlementTarget(windowID: windowID, matchingGeneration: settlementTarget.generation)
       return
     case .stable:
-      lock.withLock { initialSettlementDriftSamples[windowID] = nil }
+      lock.withLock {
+        initialSettlementDriftSamples[windowID] = nil
+        initialSettlementTargets[windowID]?.refusal = nil
+      }
       return
     case .drifted:
       break
@@ -150,10 +153,11 @@ extension AXFrameCoordinator {
       generation: settlementTarget.generation
     ) else { return }
 
-    let sizeChanged = abs(actual.width - target.width) > 1
-      || abs(actual.height - target.height) > 1
+    let sizeChanged = (abs(actual.width - target.width) > 1 || abs(actual.height - target.height) > 1)
+      && !initialSettlementSizeIsRefused(settlementTarget.refusal, actual: actual, now: observationTime)
     let positionChanged = abs(actual.x - target.x) > 1
       || abs(actual.y - target.y) > 1
+    guard sizeChanged || positionChanged else { return }
     let repairSucceeded = AXMessagingTimeoutAccess.shared.withTimeout(
       minimumFrameReadbackTimeout,
       elements: [write.application, write.element]
@@ -199,6 +203,10 @@ extension AXFrameCoordinator {
     }
     lock.withLock {
       initialSettlementDriftSamples[windowID] = nil
+      if sizeChanged, initialSettlementTargets[windowID]?.generation == settlementTarget.generation {
+        initialSettlementTargets[windowID]?.refusal = updatedInitialSettlementRefusal(
+          settlementTarget.refusal, actual: actual, now: observationTime)
+      }
       repairedInitialSettlementDrifts += 1
       appendTraceLocked(
         "initial-repair wid=\(windowID.rawValue) dx=\(String(format: "%.1f", actual.x - target.x)) dy=\(String(format: "%.1f", actual.y - target.y)) dw=\(String(format: "%.1f", actual.width - target.width)) dh=\(String(format: "%.1f", actual.height - target.height))"

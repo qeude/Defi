@@ -224,8 +224,16 @@ func frameMatchesRecentInternalWrite(
 
 struct InitialSettlementTarget: @unchecked Sendable {
   let generation: UInt64
-  let write: AsyncPositionWrite
+  var write: AsyncPositionWrite
   let deadline: TimeInterval
+  var refusal: InitialSettlementRefusal?
+}
+
+/// The size an app came back to after a repair, and how many repairs in a row met it.
+struct InitialSettlementRefusal: Equatable, Sendable {
+  var size: CGSize
+  var repairs: Int
+  var repairedAt: TimeInterval
 }
 
 struct QueuedPositionFrame: @unchecked Sendable {

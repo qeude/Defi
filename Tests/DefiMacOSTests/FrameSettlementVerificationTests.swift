@@ -172,6 +172,28 @@ struct FrameSettlementVerificationTests {
     #expect(frame(of: id, in: reads) == column)
   }
 
+  /// Each repair makes an app with a minimum width lay out its content again.
+  @MainActor @Test func settlementStopsRepeatingASizeTheAppRefuses() async {
+    let (platform, reads, id, start) = await fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let coordinator = platform.frameCoordinator
+    platform.snapshotEngine.initialFrameSettlementDeadlines[id] = start + 60
+    await apply([FrameAssignment(windowID: id, frame: Rect(x: 8, y: 37, width: 640, height: 902))],
+      platform: platform, positionsOnly: false)
+    let refused = Rect(x: 8, y: 37, width: 663, height: 902), before = coordinator.asynchronousSizeWriteCount
+    for _ in 1...5 {
+      setFrame(refused, id: id, reads: reads)
+      settle(id, on: coordinator)
+    }
+    #expect(coordinator.asynchronousSizeWriteCount == before + 2)
+    setFrame(Rect(x: 40, y: 37, width: 663, height: 902), id: id, reads: reads)
+    settle(id, on: coordinator)
+    #expect(frame(of: id, in: reads) == refused, "Its position is still repaired")
+    setFrame(Rect(x: 8, y: 37, width: 900, height: 902), id: id, reads: reads)
+    settle(id, on: coordinator)
+    #expect(frame(of: id, in: reads)?.width == 640, "Another size is not the refused one")
+  }
+
   @MainActor @Test(arguments: [false, true])
   func silentRollbackIsReadAfterQuarantine(earlyMatch: Bool) async {
     let (platform, reads, id, start) = await fixture()

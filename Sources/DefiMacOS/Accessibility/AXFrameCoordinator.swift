@@ -184,9 +184,9 @@ final class AXFrameCoordinator: @unchecked Sendable {
         if let previous = initialSettlementTargets[windowID],
           sameFrameTarget(previous.write, write), previous.deadline == deadline
         {
-          nextTargets[windowID] = InitialSettlementTarget(
-            generation: previous.generation, write: write, deadline: deadline
-          )
+          var kept = previous
+          kept.write = write
+          nextTargets[windowID] = kept
         } else {
           nextInitialSettlementGeneration &+= 1
           let target = InitialSettlementTarget(
