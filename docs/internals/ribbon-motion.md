@@ -47,6 +47,22 @@ controls. The probe now also judges cadence: the share of render gaps of at most
 between runs than within one, so a gain counts only when every trial lies beyond
 every pooled base trial (`script/tools/fluidity_report`).
 
+## A new window
+
+macOS shows a new window at its own size and place before Defi can move it. The
+overlay holds the previous picture of the screen from that moment, then the
+neighbours make room at once, and the window opens inside its slot when its app
+has drawn it at the slot's size: 34 to 131 ms after the neighbours start, over ten
+openings. Opening it at once instead showed its first size in a corner of the slot,
+over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms opens
+with the picture it has. An app blocked while it launches keeps the screen still
+for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
+
+WindowServer reports the window about 1 ms after it is ordered in, so a window
+ordered in just before a refresh can still show for one frame at macOS's placement.
+Holding before Defi knows what the window is would hold the screen for every
+popover.
+
 ## Lead before a motion from rest
 
 The compositor drops frames in the first 50 ms after the commit, while the
