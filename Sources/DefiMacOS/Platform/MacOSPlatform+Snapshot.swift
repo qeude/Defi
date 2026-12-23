@@ -521,8 +521,14 @@ extension SnapshotEngine {
     )
     self.nativeFullscreenExitDeadlines = stabilizedNativeFullscreen.exitDeadlines
     let nativeFullscreenWindowIDs = stabilizedNativeFullscreen.windowIDs
+    // WindowServer keeps the surface of some closed windows, so only a minimized window or a
+    // hidden app counts, not mere absence.
+    let leftScreenWindowIDs = Set(previousElements.keys.filter { id in
+      discovery.minimizedWindowIDs.contains(id)
+        || previousProcessIDs[id].flatMap { discovery.ignoredProcessReasonsByProcess[$0] } == applicationHiddenReason
+    }).subtracting(nativeFullscreenWindowIDs)
     let maskedWindowIDs = fullscreenMaskedWindowIDs(
-      previousWindowIDs: Set(previousElements.keys),
+      previousWindowIDs: Set(previousElements.keys).subtracting(leftScreenWindowIDs),
       nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
       explicitlyRemovedWindowIDs: confirmedRemovedWindowIDs,
       desktopIsReturning: snapshotStartedAt < self.desktopReturnDeadline
@@ -675,12 +681,7 @@ extension SnapshotEngine {
     let removedWindowIDs = Set(previousElements.keys)
       .subtracting(nextWindowIDs)
       .subtracting(windowIDReplacements.keys)
-    // WindowServer keeps the surface of some closed windows, so only a minimized window or a
-    // hidden app counts, not mere absence.
-    self.hiddenWindowIDs.formUnion(removedWindowIDs.filter { id in
-      discovery.minimizedWindowIDs.contains(id)
-        || previousProcessIDs[id].flatMap { discovery.ignoredProcessReasonsByProcess[$0] } == applicationHiddenReason
-    })
+    self.hiddenWindowIDs.formUnion(removedWindowIDs.intersection(leftScreenWindowIDs))
     self.hiddenWindowIDs.subtract(nextWindowIDs.union(confirmedRemovedWindowIDs))
     if windowIDReplacements.isEmpty == false {
       let replacements = windowIDReplacements.sorted {

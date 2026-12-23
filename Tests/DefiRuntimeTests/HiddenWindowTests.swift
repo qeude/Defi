@@ -12,6 +12,7 @@ struct HiddenWindowTests {
     var state: RuntimeState
     var windows: [Window]
     var hidden: Set<WindowID> = []
+    var fullscreen: Set<WindowID> = []
     var viewports: [MonitorID: Rect] = [:]
 
     init(windowCount: UInt64, config: Config? = nil, monitors: [MonitorID] = [mid(1)]) {
@@ -30,8 +31,8 @@ struct HiddenWindowTests {
           frontmostProcessID: window.processID, state: &state)
       }
       reconcileWindows(
-        windows.filter { !hidden.contains($0.id) }, config: config, hiddenWindowIDs: hidden,
-        viewports: viewports, state: &state)
+        windows.filter { !hidden.contains($0.id) }, config: config,
+        nativeFullscreenWindowIDs: fullscreen, hiddenWindowIDs: hidden, viewports: viewports, state: &state)
     }
 
     mutating func hide(_ ids: UInt64...) {
@@ -287,6 +288,23 @@ struct HiddenWindowTests {
     desk.sync()
     desk.restore(1)
     #expect(desk.columns("a") == [[1], [2]] && desk.columns("b") == [])
+  }
+
+  @Test
+  func `A window hidden while another is fullscreen leaves no blank column, and returns to its place`() throws {
+    var desk = Desk(windowCount: 3)
+    desk.fullscreen = [wid(3)]
+    desk.sync()
+    desk.hide(1)
+    #expect(desk.columns("a") == [[2], [3]])
+    desk.restore(1)
+    #expect(desk.columns("a") == [[1], [2], [3]])
+
+    desk.hide(1)
+    desk.fullscreen = []
+    desk.sync()
+    desk.restore(1)
+    #expect(desk.columns("a") == [[1], [2], [3]])
   }
 
   @Test
