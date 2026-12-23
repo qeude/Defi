@@ -91,6 +91,25 @@ struct WorkspaceTests {
     #expect(rejWS == before)
   }
 
+  @Test(arguments: [
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(0.5)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .pixels(420)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(1), preMaximizedWidth: .fraction(0.5)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+  ], [ColumnPin?.none, .left, .right])
+  func `A window leaving a column keeps its width`(column: Column, pin: ColumnPin?) throws {
+    var source = column
+    source.pin = pin
+    for direction in [Direction.left, .right] {
+      var ws = makeWorkspace([source])
+      try consumeOrExpelFocusedWindow(direction, in: &ws, settings: settings)
+      let expelled = ws.columns[ws.focusedColumn]
+      #expect(expelled == Column(window: wid(2), width: source.width, preMaximizedWidth: source.preMaximizedWidth))
+      let left = try #require(ws.columns.first { $0.windows == [wid(1)] })
+      #expect(left.width == source.width && left.preMaximizedWidth == source.preMaximizedWidth && left.pin == pin)
+    }
+  }
+
   @Test
   func `Maximized column restores pixel width`() {
     var col = Column(window: wid(1), width: .pixels(420))

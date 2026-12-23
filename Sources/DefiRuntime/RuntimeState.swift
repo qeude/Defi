@@ -900,6 +900,16 @@ public struct RuntimeState: Equatable, Sendable {
     windows[windowID]?.frame = frame
   }
 
+  /// Records the width a floating window took after a width command asked for one.
+  public mutating func settleFloatingWidth(of windowID: WindowID, at width: Double, userResized: Bool) {
+    guard let request = windows[windowID]?.floatingWidthRequest, request.accepted == nil else { return }
+    if userResized || abs(width - request.requested) < 1 {
+      windows[windowID]?.floatingWidthRequest = nil
+    } else {
+      windows[windowID]?.floatingWidthRequest?.accepted = width
+    }
+  }
+
   /// Records the size an app settled at for a request. A height-bounded window keeps
   /// any clamp; any other tiled window keeps a snap of a few points, which a neighbour
   /// absorbs. A read right after a write can still show the old size, so a snap is

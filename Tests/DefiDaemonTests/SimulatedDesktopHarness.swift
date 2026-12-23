@@ -28,6 +28,8 @@ struct SimulatedWindow: Sendable {
   var maximumSize: CGSize?
   var refusesClose: Bool
   var isHidden: Bool = false
+  /// Off for an app that enforces a size its window metadata does not declare.
+  var declaresSizeLimits = true
 
   func clamped(_ requested: Rect) -> Rect {
     var width = requested.width
@@ -44,7 +46,9 @@ struct SimulatedWindow: Sendable {
   }
 
   func asModelWindow(monitorID: MonitorID) -> Window {
-    Window(
+    let minimumSize = declaresSizeLimits ? minimumSize : nil
+    let maximumSize = declaresSizeLimits ? maximumSize : nil
+    return Window(
       id: id,
       appID: appID,
       title: title,
@@ -93,6 +97,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   /// Minimized windows and those of hidden apps: alive, but left out of discovery.
   var hiddenWindowIDs: Set<WindowID> = []
   var focusedWindowID: WindowID?
+  var nativeFullscreenWindowIDs: Set<WindowID> = []
 
   var writes: [SimulatedFrameWrite] = []
   var applyLog: [(animated: Bool, source: String, changedCount: Int)] = []
@@ -328,7 +333,6 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   @discardableResult
   func openWindow(
     appID: String? = nil,
-    processID: pid_t? = nil,
     title: String? = nil,
     frame: Rect? = nil,
     minimumHeight: Double? = nil,
@@ -337,7 +341,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     maximumHeight: Double? = nil,
     refusesClose: Bool = false,
     on monitorID: MonitorID? = nil,
-    focus: Bool = true
+    focus: Bool = true,
+    processID: pid_t? = nil
   ) -> WindowID {
     let id = WindowID(rawValue: nextWindowRawID)
     nextWindowRawID &+= 1
@@ -398,7 +403,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
 
   @discardableResult
   func send(_ command: String, monitorIndex: Int? = nil) -> CommandResponse {
-    clock += 0.05
+    clock = ProcessInfo.processInfo.systemUptime
     let response = daemon.handle(command, monitorIndex: monitorIndex, receivedAt: clock)
     sync()
     return response
@@ -418,7 +423,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     mouseResizeGestureObserved: Bool = false,
     mouseFocusIntentWindowID: WindowID? = nil
   ) {
-    clock += 0.01
+    clock = ProcessInfo.processInfo.systemUptime
     let modelWindows = windowOrder.compactMap { id -> Window? in
       guard let sim = windows[id], !hiddenWindowIDs.contains(id) else { return nil }
       let ownerMonitor = daemon.state.monitorID(containing: id)
@@ -430,6 +435,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       DesktopSnapshot(
         monitors: monitors,
         windows: modelWindows,
+        nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
         focusedWindowID: focusedWindowID,
         nativeFocusChanged: nativeFocusChanged,
         externallyChangedFrames: externallyChangedFrames,
@@ -441,6 +447,46 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       ),
       nativeFocusWasPending: nativeFocusChanged
     )
+  }
+
+  /// A snapshot of what macOS reports natively, with the input and activation the tracker holds.
+  func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [],
+    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false,
+    beforeApplying: () -> Void = {}) {
+    for id in removed { windows[id] = nil }
+    windowOrder.removeAll(where: removed.contains)
+    nativeFullscreenWindowIDs.subtract(removed)
+    focusedWindowID = focused
+    let input = daemon.platform.userInputTracker.snapshot
+    let frontmost = focused.flatMap { windows[$0]?.processID }
+    daemon.platform.presentationStatus.frontmostProcessID = frontmost
+    let activation = input.applicationActivation.flatMap { $0.processID == frontmost ? $0 : nil }
+    var mouseWindowID: WindowID?
+    if case .mouse(let id) = input.latestFocusIntent?.source { mouseWindowID = id }
+    let snapshot = DesktopSnapshot(
+      monitors: monitors,
+      windows: desktopHidden ? [] : windowOrder.filter { !hiddenWindowIDs.contains($0) }.compactMap { id in
+        windows[id]?.asModelWindow(monitorID: daemon.state.monitorID(containing: id) ?? monitors[0].id)
+      },
+      nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
+      focusedWindowID: focused,
+      nativeFocusChanged: focusEvent || activation != nil,
+      nativeFocusIsApplicationActivation: activation != nil,
+      applicationActivationTimestamp: activation?.timestamp,
+      removedWindowIDs: removed,
+      explicitlyDestroyedWindowIDs: removed,
+      latestUserInputTimestamp: input.latestEventTimestamp,
+      userInputAfterWindowTopology: inputAfterRemoval,
+      mouseFocusIntentWindowID: mouseWindowID,
+      mouseFocusIntentTimestamp: mouseWindowID == nil ? nil : input.latestFocusIntent?.timestamp,
+      mousePressedDock: pressedDock,
+      keyboardFocusIntentTimestamp: input.latestFocusIntent?.source == .keyboard ? input.latestFocusIntent?.timestamp : nil,
+      pendingWindowIDs: desktopHidden ? Set(windows.keys) : [],
+      hiddenWindowIDs: hiddenWindowIDs.intersection(windows.keys),
+      frontmostProcessID: frontmost
+    )
+    beforeApplying()
+    daemon.applySnapshot(snapshot)
   }
 
   /// Drags `windowID` to `pointer`, checking preview state while held, then releases.

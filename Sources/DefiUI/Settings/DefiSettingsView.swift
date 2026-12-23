@@ -401,7 +401,8 @@ final class SettingsPageVisibility {
 
 /// One hosting view per page, built the first time it shows or while the window idles, then only hidden.
 /// Rebuilding a page on every switch cost 50 to 150 ms of layout before the new page could draw.
-private struct SettingsPageStack: NSViewRepresentable {
+/// SwiftUI never frees a closed Settings window, so the hidden pages go a while after it closes.
+struct SettingsPageStack: NSViewRepresentable {
   let page: SettingsPage
   let request: SettingsRevealRequest
   let content: (SettingsPage, SettingsRevealRequest, SettingsPageVisibility) -> AnyView
@@ -411,6 +412,7 @@ private struct SettingsPageStack: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     context.coordinator.container = view
+    context.coordinator.followWindow()
     return view
   }
 
@@ -427,6 +429,41 @@ private struct SettingsPageStack: NSViewRepresentable {
       visibility: SettingsPageVisibility)] = [:]
     private var current: SettingsPage?
     private var prebuild: Task<Void, Never>?
+    private var release: Task<Void, Never>?
+    /// SwiftUI still updates a closed window, which must not build its pages again.
+    private var closed = false
+    /// Long enough for a window closed by mistake to come back whole.
+    static var releaseDelay = Duration.seconds(30)
+
+    func followWindow() {
+      let center = NotificationCenter.default
+      center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+      center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    @objc private func windowWillClose(_ notification: Notification) {
+      guard let window = container?.window, notification.object as? NSWindow === window else { return }
+      closed = true
+      prebuild?.cancel()
+      prebuild = nil
+      release?.cancel()
+      release = Task { [weak self] in
+        try? await Task.sleep(for: Self.releaseDelay)
+        guard let self, !Task.isCancelled else { return }
+        for (page, built) in self.pages where page != self.current {
+          built.host.removeFromSuperview()
+          self.pages[page] = nil
+        }
+      }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+      guard let window = container?.window, notification.object as? NSWindow === window else { return }
+      closed = false
+      release?.cancel()
+      release = nil
+      prebuildSoon()
+    }
 
     func show(_ page: SettingsPage, request: SettingsRevealRequest) {
       if let built = pages[page], built.request != request {
@@ -465,7 +502,7 @@ private struct SettingsPageStack: NSViewRepresentable {
 
     /// Builds the remaining pages one at a time while the window idles.
     func prebuildSoon() {
-      guard prebuild == nil else { return }
+      guard prebuild == nil, !closed else { return }
       prebuild = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .milliseconds(600))
         for page in SettingsPage.allCases {
@@ -478,7 +515,10 @@ private struct SettingsPageStack: NSViewRepresentable {
       }
     }
 
-    deinit { prebuild?.cancel() }
+    deinit {
+      prebuild?.cancel()
+      release?.cancel()
+    }
   }
 }
 
