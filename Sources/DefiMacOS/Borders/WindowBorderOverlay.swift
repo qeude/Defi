@@ -836,22 +836,45 @@ private final class BorderOpacityFade {
   }
 }
 
-/// Every running dim fade steps on one display link, which stops once none is left.
+/// Every running dim fade steps on one display link, paused while none runs: making one takes the
+/// main thread 2 ms, at the start of the motion the fade goes with.
 @MainActor
 private final class BorderOpacityFades: NSObject {
   static let shared = BorderOpacityFades()
   private var fades: [BorderOpacityFade] = []
   private var link: CADisplayLink?
+  private var linkScreen: NSScreen?
+
+  override private init() {
+    super.init()
+    // A link does not outlive a change of its display.
+    NotificationCenter.default.addObserver(self, selector: #selector(dropLink),
+      name: NSApplication.didChangeScreenParametersNotification, object: nil)
+  }
 
   func add(_ fade: BorderOpacityFade, view: NSView) {
+    let isFirst = fades.isEmpty
     fades.append(fade)
-    guard link == nil, let screen = view.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    guard isFirst || link == nil,
+      let screen = view.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    if linkScreen !== screen { dropLink() }
     // Not the view's own link: it never ticks while a motion hides that view, or before its
     // panel reaches a screen, and every fade sharing it would only snap to its end.
-    let link = screen.displayLink(target: self, selector: #selector(step))
-    link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
-    link.add(to: .main, forMode: .common)
+    let link = link ?? {
+      let link = screen.displayLink(target: self, selector: #selector(step))
+      link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
+      link.add(to: .main, forMode: .common)
+      return link
+    }()
+    link.isPaused = false
     self.link = link
+    linkScreen = screen
+  }
+
+  @objc private func dropLink() {
+    link?.invalidate()
+    link = nil
+    linkScreen = nil
   }
 
   @objc private func step(_ link: CADisplayLink) {
@@ -863,9 +886,7 @@ private final class BorderOpacityFades: NSObject {
 
   func removeFinished() {
     fades.removeAll { !$0.isRunning }
-    guard fades.isEmpty else { return }
-    link?.invalidate()
-    link = nil
+    if fades.isEmpty { link?.isPaused = true }
   }
 }
 
