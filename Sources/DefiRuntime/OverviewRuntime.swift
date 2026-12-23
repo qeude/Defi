@@ -120,7 +120,8 @@ public func applyOverviewLayoutCommand(
 }
 
 /// Applies a layout edit to `windowID` as if it were selected, then hands the selection back
-/// to the window that held it, so neither focus nor the active workspace changes.
+/// to the window that held it, so focus, the active workspace, the shown tabs, and the strip's
+/// position stay as they were.
 @discardableResult
 public func applyLayoutCommand(
   _ command: Command,
@@ -142,6 +143,24 @@ public func applyLayoutCommand(
     let edited = state.workspaceLocation(for: location.workspaceID)
   else { return frames }
   var workspace = state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex]
+  let shown = previous.columns.map { column in
+    column.windows.indices.contains(column.focusedWindow) ? column.windows[column.focusedWindow] : nil
+  }
+  for index in workspace.columns.indices {
+    // A swap brings another column's shown window here: the column's own comes first.
+    let candidates = (shown.indices.contains(index) ? [shown[index]] : []) + shown
+    let windows = workspace.columns[index].windows
+    if let window = candidates.compactMap({ $0 }).first(where: { $0 != windowID && windows.contains($0) }),
+      let row = windows.firstIndex(of: window)
+    {
+      workspace.columns[index].focusedWindow = row
+    }
+  }
+  if let tiled = previous.focusedTiledWindowID,
+    let column = workspace.columns.firstIndex(where: { $0.windows.contains(tiled) })
+  {
+    workspace.focusedColumn = column
+  }
   if let floatingIndex = workspace.floatingWindows.firstIndex(of: selected) {
     workspace.focusedLayer = .floating
     workspace.focusedFloatingWindow = floatingIndex
@@ -152,6 +171,8 @@ public func applyLayoutCommand(
     workspace.focusedColumn = column
     workspace.columns[column].focusedWindow = row
   }
+  workspace.scrollOffset = previous.scrollOffset
+  workspace.targetScrollOffset = previous.targetScrollOffset
   workspace.scrollFocus = previous.scrollFocus
   workspace.focusReturn = previous.focusReturn
   state.monitors[edited.monitorIndex].workspaces[edited.workspaceIndex] = workspace

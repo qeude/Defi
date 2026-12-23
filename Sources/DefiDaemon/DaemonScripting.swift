@@ -90,6 +90,9 @@ extension Daemon {
     case .waitIdle(let seconds):
       return waitForIdle(timeoutSeconds: seconds, deferredResponse: deferredResponse)
     case .onWindow(let windowID, let command):
+      guard monitorIndex == nil else {
+        return .failure("--window already picks the display; drop --monitor", code: "usage")
+      }
       return handleOnWindow(windowID, rawCommand: command)
     case .placeWindow(let windowID, let placement):
       return placeWindow(windowID, placement, monitorIndex: monitorIndex)

@@ -82,6 +82,7 @@ extension Daemon {
       nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
       scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
       overviewOpen: overviewState.isOpen,
+      layout: { state.layout(on: $0) },
       geometry: geometry
     )
   }
@@ -94,6 +95,7 @@ extension Daemon {
       focusedMonitorID: activeMonitorID,
       scratchpadWindowIDs: Set(state.scratchpadWindowIDs),
       nativeFullscreenWindowIDs: state.nativeFullscreenWindowIDs,
+      layout: { state.layout(on: $0) },
       appName: { [self] window in
         guard let processID = window.processID else { return nil }
         if let name = applicationNames[processID] { return name }

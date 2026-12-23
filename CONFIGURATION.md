@@ -1276,7 +1276,7 @@ Options go before the command:
 | Option | Description |
 | --- | --- |
 | `--monitor <index>` | Run on a display, by its number from 1, the same as in SketchyBar. |
-| `--window <id>` | Run a layout edit on that window without going to it. |
+| `--window <id>` | Run a layout edit on that window without going to it: focus, scrolling, and the tabs shown stay as they are. Not with `--monitor`. |
 | `--json` | Print JSON on stdout, errors included. |
 | `--wait` | Wait until Defi is idle after the command, as `wait-idle` does. `--json` and `--wait` also work after the command. |
 | `--timeout <seconds>` | The limit for `--wait` and `wait-idle`. |
@@ -1325,7 +1325,8 @@ Its `code` is one of `usage`, `unknown-command`, `invalid-argument`,
       "columns": [{ "index": 1, "windows": [1234], "widthFraction": 0.8, "focusedRow": 1, "tabbed": false }],
       "windows": [{
         "id": 1234, "appID": "com.apple.Safari", "column": 1, "row": 1, "selected": true,
-        "floating": false, "scratchpad": false, "pinned": false, "nativeFullscreen": false
+        "floating": false, "scratchpad": false, "pinned": false, "nativeFullscreen": false,
+        "columnWidth": "80%"
       }]
     }]
   }]
@@ -1385,8 +1386,15 @@ Each window, in `windows`:
 | `floating` | Whether it floats. |
 | `scratchpad` | Whether it is in the scratchpad. A hidden one is listed on the workspace that holds it. |
 | `pinned` | Whether it is in the pinned column, which is listed under the active workspace. |
+| `pinEdge` | In the pinned column, `"left"` or `"right"`, as `pin-column` takes it. |
+| `columnWidth` | The width of its column, `"60%"` or `"960"`, as `set-column-width` takes it. Absent for a floating window. |
+| `windowHeight` | The share of a stacked column it asks for, `"40%"`, as `set-window-height` takes it. Its real height can differ when an app limits its size. Absent when it is alone in its column, a tab, or in macOS full screen. |
 | `nativeFullscreen` | Whether it is in macOS full screen. Its card takes the last column. |
 | `tab` | In a tabbed column, `"shown"` or `"hidden"`. |
+
+To restore a layout, pass these values back with `--window`, and turn a column into
+tabs before you set its width. Each `set-window-height` also resizes the other windows
+of the stack, so only a stack of two windows gets back its exact heights.
 
 The `workspaceChanged` distributed notification uses the same fields.
 
@@ -1402,6 +1410,7 @@ The `workspaceChanged` distributed notification uses the same fields.
     "workspace": { "id": "web", "name": "web", "position": 1 }, "monitorID": 2, "display": 1,
     "column": 1, "row": 1, "focused": true, "visible": true,
     "floating": false, "scratchpad": false, "pinned": false, "nativeFullscreen": false,
+    "columnWidth": "80%",
     "frame": { "x": 12, "y": 37, "width": 3056, "height": 1551 },
     "observedFrame": { "x": 12, "y": 37, "width": 3056, "height": 1551 }
   }]
@@ -1469,7 +1478,7 @@ one line per change. Every line has `version` (now 1) and `event`:
 | `window-opened` | `window` | Defi starts managing a window |
 | `window-closed` | `windowID` | Defi stops managing a window |
 | `window-moved` | `window` | a window changes workspace, display, column, or row, or starts or stops floating |
-| `window-changed` | `window` | a window's title, app, tab, scratchpad, pinned, or full screen state changes |
+| `window-changed` | `window` | a window's title, app, tab, scratchpad, pinned, or full screen state changes, or its `columnWidth`, `windowHeight`, or `pinEdge`. One `set-window-height` changes every window of the stack, so only a stack of two windows replays its heights exactly |
 | `focus-changed` | `window`, `windowID`, `monitorID` | the focused window or display changes; an empty workspace has no `window` |
 | `overview-opened` / `overview-closed` | | the Overview opens or closes |
 | `config-reloaded` | `ok`, `message` | Defi reloads the config; `message` holds the error when `ok` is false |

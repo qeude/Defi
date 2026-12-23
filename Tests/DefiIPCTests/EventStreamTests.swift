@@ -1,4 +1,5 @@
 import Darwin
+import DefiCore
 import DefiModel
 import Foundation
 import Testing
@@ -124,44 +125,59 @@ struct EventStreamTests {
   }
 
   @Test
-  func `Window list reports process, pinned column, native fullscreen, and tabs`() {
+  func `Window list reports process, pinned column, native fullscreen, tabs, and sizes`() {
     let pinnedWindow = WindowID(rawValue: 1)
     let hiddenTab = WindowID(rawValue: 2)
     let shownTab = WindowID(rawValue: 3)
-    var pinnedColumn = Column(window: pinnedWindow, width: .fraction(0.3))
+    let stacked = (4...7).map { WindowID(rawValue: UInt64($0)) }
+    var pinnedColumn = Column(window: pinnedWindow, width: .fraction(0.55))
     pinnedColumn.pin = .left
+    var stack = Column(windows: stacked, focusedWindow: 0, width: .fraction(1.0 / 3))
+    // The fullscreen window left the stack; the last one has no stored height yet.
+    stack.windowHeights = [stacked[0]: 0.6, stacked[1]: 0.3, stacked[2]: 0.5]
     let workspace = Workspace(id: dev, columns: [
       pinnedColumn,
       Column(
-        windows: [hiddenTab, shownTab], focusedWindow: 1, width: .fraction(0.5),
+        windows: [hiddenTab, shownTab], focusedWindow: 1, width: .pixels(700),
         display: .tabbed),
+      stack,
     ])
     let monitor = Monitor(id: monitorID, workspaces: [workspace], activeWorkspace: dev)
     let windows = Dictionary(uniqueKeysWithValues: [
       (pinnedWindow, window(1, processID: 10)),
       (hiddenTab, window(2, processID: 20)),
       (shownTab, window(3, processID: 30)),
-    ])
+    ] + stacked.map { ($0, window($0.rawValue)) })
 
     let list = makeWindowListSnapshot(
       monitors: [monitor], windows: windows, displayOrder: [monitorID],
-      focusedMonitorID: monitorID, nativeFullscreenWindowIDs: [shownTab]
+      focusedMonitorID: monitorID, nativeFullscreenWindowIDs: [shownTab, stacked[2]],
+      layout: { _ in LayoutSettings(innerHorizontalGap: 10) }
     )
 
-    #expect(list.windows.map(\.pid) == [10, 20, 30])
-    #expect(list.windows.map(\.pinned) == [true, false, false])
-    #expect(list.windows.map(\.nativeFullscreen) == [false, false, true])
-    #expect(list.windows.map(\.tab) == [nil, "hidden", "shown"])
+    #expect(list.windows.prefix(3).map(\.pid) == [10, 20, 30])
+    #expect(list.windows.prefix(3).map(\.pinned) == [true, false, false])
+    #expect(list.windows.prefix(3).map(\.pinEdge) == ["left", nil, nil])
+    #expect(list.windows.prefix(3).map(\.nativeFullscreen) == [false, false, true])
+    #expect(list.windows.prefix(3).map(\.tab) == [nil, "hidden", "shown"])
+    // `set-column-width` takes the window's own width, which leaves out the gaps and the tab indicator.
+    let tabWidth = 700 - 20 - Int(tabIndicatorReserve)
+    #expect(list.windows.map(\.columnWidth)
+      == ["55%", "\(tabWidth)", "\(tabWidth)"] + Array(repeating: "33.3333%", count: 4))
+    #expect(list.windows.map(\.windowHeight) == [nil, nil, nil, "44.4444%", "22.2222%", nil, "33.3333%"])
   }
 
   @Test
-  func `Diff reports process, pinned, native fullscreen, and tab changes without a move`() {
+  func `Diff reports process, pinned, native fullscreen, tab, and size changes without a move`() {
     let old = makeState()
     let variants = [
       changing(old.windows[0], pid: 7),
       changing(old.windows[0], pinned: true),
       changing(old.windows[0], nativeFullscreen: true),
       changing(old.windows[0], tab: "shown"),
+      changing(old.windows[0]) { $0.columnWidth = "60%" },
+      changing(old.windows[0]) { $0.windowHeight = "40%" },
+      changing(old.windows[0]) { $0.pinEdge = "right" },
     ]
 
     for variant in variants {
@@ -195,9 +211,10 @@ struct EventStreamTests {
     pid: Int32? = nil,
     pinned: Bool = false,
     nativeFullscreen: Bool = false,
-    tab: String? = nil
+    tab: String? = nil,
+    _ change: (inout WindowSnapshot) -> Void = { _ in }
   ) -> WindowSnapshot {
-    WindowSnapshot(
+    var changed = WindowSnapshot(
       id: window.id, pid: pid, appID: window.appID, appName: window.appName,
       title: window.title, workspace: window.workspace,
       monitorID: window.monitorID, display: window.display,
@@ -205,6 +222,9 @@ struct EventStreamTests {
       scratchpad: window.scratchpad, pinned: pinned, nativeFullscreen: nativeFullscreen,
       tab: tab, focused: window.focused
     )
+    (changed.columnWidth, changed.windowHeight) = (window.columnWidth, window.windowHeight)
+    change(&changed)
+    return changed
   }
 
   @Test

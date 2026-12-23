@@ -31,6 +31,12 @@ public struct WindowSnapshot: Codable, Equatable, Sendable {
   public let nativeFullscreen: Bool
   /// In a tabbed column: "shown" for the tab on screen, "hidden" for the others.
   public var tab: String? = nil
+  /// The column's width, as `set-column-width` takes it; nil for floating windows.
+  public var columnWidth: String? = nil
+  /// The share of a stacked column the window asks for, as `set-window-height` takes it.
+  public var windowHeight: String? = nil
+  /// `left` or `right` in the pinned column, as `pin-column` takes it.
+  public var pinEdge: String? = nil
   public let focused: Bool
   /// Where Defi lays the window out, in global points from the top-left of the main display.
   /// Only `list-windows --json` reports geometry; the event stream omits it.
@@ -77,6 +83,7 @@ public func makeWindowListSnapshot(
   focusedMonitorID: MonitorID?,
   scratchpadWindowIDs: Set<WindowID> = [],
   nativeFullscreenWindowIDs: Set<WindowID> = [],
+  layout: (MonitorID) -> LayoutSettings = { _ in LayoutSettings() },
   appName: (Window) -> String? = { _ in nil },
   geometry: ((WindowID) -> WindowGeometry)? = nil
 ) -> WindowListSnapshot {
@@ -89,9 +96,11 @@ public func makeWindowListSnapshot(
       let focusedWindowID =
         monitor.id == focusedMonitorID && workspace.id == monitor.activeWorkspace
         ? workspace.selectedWindowID : nil
-      let presentation = workspaceWindowPresentation(workspace)
+      let presentations = workspaceWindowPresentations(
+        workspace, nativeFullscreenWindowIDs: nativeFullscreenWindowIDs, settings: layout(monitor.id))
       forEachWorkspaceWindow(in: workspace) { windowID, column, row in
         guard let window = windows[windowID] else { return }
+        let presentation = presentations[windowID]
         var snapshot = WindowSnapshot(
           id: windowID.rawValue, pid: window.processID,
           appID: window.appID, appName: appName(window),
@@ -99,9 +108,12 @@ public func makeWindowListSnapshot(
           monitorID: monitor.id.rawValue, display: display,
           column: column, row: row, floating: column == nil,
           scratchpad: scratchpadWindowIDs.contains(windowID),
-          pinned: presentation.pinned.contains(windowID),
+          pinned: presentation?.pinEdge != nil,
           nativeFullscreen: nativeFullscreenWindowIDs.contains(windowID),
-          tab: presentation.tabs[windowID],
+          tab: presentation?.tab,
+          columnWidth: presentation?.columnWidth,
+          windowHeight: presentation?.windowHeight,
+          pinEdge: presentation?.pinEdge,
           focused: windowID == focusedWindowID
         )
         if let geometry {
@@ -203,7 +215,8 @@ public func streamEvents(from old: EventStreamState, to new: EventStreamState) -
       } else if previous.title != window.title || previous.appName != window.appName
         || previous.pid != window.pid || previous.scratchpad != window.scratchpad
         || previous.pinned != window.pinned || previous.nativeFullscreen != window.nativeFullscreen
-        || previous.tab != window.tab
+        || previous.tab != window.tab || previous.columnWidth != window.columnWidth
+        || previous.windowHeight != window.windowHeight || previous.pinEdge != window.pinEdge
       {
         name = "window-changed"
       } else {

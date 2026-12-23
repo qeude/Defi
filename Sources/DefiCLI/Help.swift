@@ -27,7 +27,7 @@ enum Help {
 
     options (before the command):
       --monitor <n>       run on display n (1-based, as list-workspaces numbers them)
-      --window <id>       run a layout edit on this window without moving focus
+      --window <id>       run a layout edit on this window without moving focus; not with --monitor
       --json              print JSON on stdout, errors included
       --wait              after the command, wait until windows settle
       --timeout <s>       for --wait and wait-idle (default 5, at most 60)
