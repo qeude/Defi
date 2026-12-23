@@ -40,8 +40,7 @@ extension Daemon {
     let pointerTransitionCount = hotKeys?.pointerTransitionCount ?? 0
     let overviewOpen = overviewState.isOpen
     let overviewPanels = overviewState.panelCount
-    let overviewPermission = overviewState.permission
-      ?? (config.overview.windowPreviews ? "not-determined" : "disabled")
+    let overviewPermission = screenRecordingStatus.rawValue
     let overviewCaptures = overviewState.captures
     let overviewPreviews = overviewState.previews
     let overviewPreviewCacheMiB = String(

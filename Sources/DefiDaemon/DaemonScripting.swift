@@ -208,7 +208,7 @@ extension Daemon {
       windowManagement: blocker == nil,
       windowManagementBlockedBy: blocker,
       accessibility: accessibility.statusName,
-      screenRecording: overviewState.permission ?? (config.overview.windowPreviews ? "not-determined" : "disabled"),
+      screenRecording: screenRecordingStatus.rawValue,
       displayArrangement: displayArrangementStatus,
       configPath: configURL.path,
       configError: configError,

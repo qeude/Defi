@@ -367,7 +367,7 @@ extension Daemon {
     var projection = OverviewPresentationState(
       isOpen: controller.isOpen, usesWorkspaceParking: controller.usesWorkspaceParking,
       panelCount: controller.panelCount, retainedPanelCount: controller.retainedPanelCount,
-      permission: controller.previewPermissionState.rawValue,
+      permission: controller.previewPermissionState,
       captures: controller.inFlightPreviewCount, previews: controller.previewCacheCount,
       memoryBytes: controller.captureCacheBytes, failures: controller.previewFailureCount,
       firstPreviewMs: controller.firstPreviewMs, lastPreviewMs: controller.lastPreviewMs,
@@ -658,6 +658,22 @@ extension Daemon {
   }
 }
 
+/// What `status` says of Screen Recording. The Overview learns it when it opens; until then the grant itself answers.
+func screenRecordingStatus(
+  previewsEnabled: Bool, overview: OverviewPreviewPermissionState?, isGranted: () -> Bool
+) -> OverviewPreviewPermissionState {
+  guard previewsEnabled else { return .disabled }
+  if let overview, overview == .granted || overview == .denied { return overview }
+  return isGranted() ? .granted : .notDetermined
+}
+
+extension Daemon {
+  var screenRecordingStatus: OverviewPreviewPermissionState {
+    DefiDaemon.screenRecordingStatus(previewsEnabled: config.overview.windowPreviews, overview: overviewState.permission,
+      isGranted: { ScreenCaptureAccess.shared.isGranted() })
+  }
+}
+
 struct OverviewPresentationState: Sendable {
   var sessionGeneration: UInt64 = 0
   var renderPerformance = "none"
@@ -670,7 +686,7 @@ struct OverviewPresentationState: Sendable {
   var usesWorkspaceParking = false
   var panelCount = 0
   var retainedPanelCount = 0
-  var permission: String?
+  var permission: OverviewPreviewPermissionState?
   var captures = 0
   var previews = 0
   var memoryBytes = 0
