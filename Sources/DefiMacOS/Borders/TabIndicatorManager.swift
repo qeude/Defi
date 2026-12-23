@@ -99,6 +99,15 @@ struct TabLabelState: Equatable {
   }
 }
 
+/// Gives the ribbon overlay, which draws the same rails in motion, the colours of the current appearance.
+@MainActor
+func reportTabIndicatorColors() {
+  // NSApp is nil in tests.
+  guard let appearance = NSApp?.effectiveAppearance else { return }
+  let colors = TabIndicatorColors(appearance: appearance)
+  NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
+}
+
 /// The tab rails of the columns at rest. While an overlay motion draws a column, the
 /// overlay draws its rail too and the panel here stays hidden, as a border does.
 @MainActor
@@ -399,6 +408,7 @@ private final class TabIndicatorView: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     redraw()
+    reportTabIndicatorColors()
   }
 
   /// The tab whose icon is nearest the pointer, along the rail.

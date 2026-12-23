@@ -882,10 +882,7 @@ extension MacOSPlatform {
   ) {
     tabIndicatorManager.onSelect = onSelect
     tabIndicatorManager.update(placements)
-    // NSApp is nil in tests.
-    guard let appearance = NSApp?.effectiveAppearance else { return }
-    let colors = TabIndicatorColors(appearance: appearance)
-    NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
+    reportTabIndicatorColors()
   }
 
   public func presentSetWindowBordersSuppressed(_ suppressed: Bool) {
