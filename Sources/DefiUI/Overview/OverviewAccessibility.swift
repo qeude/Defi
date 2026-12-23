@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 final class AccessibilityDisplayOptions {
   static let shared = AccessibilityDisplayOptions()
-  private(set) var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   private(set) var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
   private init() {

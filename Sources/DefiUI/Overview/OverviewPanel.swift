@@ -33,6 +33,7 @@ final class OverviewPanel {
   let monitorID: MonitorID
   let usesCapturedDesktop: Bool
   private let keyPanel: OverviewKeyPanel
+  private let offscreen: Bool
   var window: NSPanel { keyPanel }
   let view: OverviewView
   var isKeyWindow: Bool { keyPanel.isKeyWindow }
@@ -78,8 +79,10 @@ final class OverviewPanel {
     monitorID: MonitorID,
     screen: NSScreen,
     usesCapturedDesktop: Bool,
+    offscreen: Bool = false,
     delegate: OverviewViewDelegate
   ) {
+    self.offscreen = offscreen
     self.monitorID = monitorID
     self.usesCapturedDesktop = usesCapturedDesktop
     view = OverviewView(monitorID: monitorID, delegate: delegate)
@@ -185,7 +188,7 @@ final class OverviewPanel {
         surfaceTask = nil
       }
     }
-    window.orderFrontRegardless()
+    if !offscreen { window.orderFrontRegardless() }
   }
 
   func hide() {
@@ -210,7 +213,7 @@ final class OverviewPanel {
     glassView.alphaValue = 0.002
     rootView.layer?.addSublayer(scene.layer)
     window.alphaValue = 1
-    window.orderFrontRegardless()
+    if !offscreen { window.orderFrontRegardless() }
     window.displayIfNeeded()
     surfaceStartPending = true
   }
@@ -554,7 +557,7 @@ final class OverviewPanel {
 
   func focusFilterInput() {
     keyPanel.allowsKey = true
-    keyPanel.makeKeyAndOrderFront(nil)
+    if !offscreen { keyPanel.makeKeyAndOrderFront(nil) }
     keyPanel.makeFirstResponder(view.filterField)
   }
 
