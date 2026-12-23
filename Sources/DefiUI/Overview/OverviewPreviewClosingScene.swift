@@ -52,7 +52,7 @@ final class OverviewPreviewClosingScene {
       layer.masksToBounds = true
       Self.place(item, source: source, scale: screen.backingScaleFactor, cornerRadius: self.cornerRadius)
       let dim = CALayer()
-      dim.frame = item.bounds
+      dim.frame = layer.bounds
       dim.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
       item.addSublayer(dim)
       self.dim = dim
@@ -124,18 +124,26 @@ final class OverviewPreviewClosingScene {
     CATransaction.setDisableActions(true)
     for (item, source, target) in entries {
       item.position = target.origin
-      item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
+      let resize: CAAnimation
+      if endsSquare {
+        // The card crops the wallpaper: growing its bounds uncovers the rest, where a scale would stretch the crop.
+        item.bounds.size = target.size
+        resize = overviewBasicAnimation("bounds",
+          from: NSValue(rect: CGRect(origin: .zero, size: source.size)), to: NSValue(rect: item.bounds))
+      } else {
+        item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
+        resize = overviewBasicAnimation("transform",
+          from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: item.transform))
+      }
       item.cornerRadius = endsSquare ? 0 : cornerRadius * source.width / target.width
       let radius = overviewBasicAnimation("cornerRadius", from: cornerRadius, to: item.cornerRadius)
       let position = overviewBasicAnimation("position", from: NSValue(point: source.origin), to: NSValue(point: target.origin))
-      let transform = overviewBasicAnimation("transform",
-        from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: item.transform))
-      add(overviewAnimationGroup([position, transform, radius]), to: item)
+      add(overviewAnimationGroup([position, resize, radius]), to: item)
       if let ring, ring.item === item {
         ring.layer.position = target.origin
         ring.layer.transform = item.transform
         ring.layer.opacity = 1
-        add(overviewAnimationGroup([position, transform, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
+        add(overviewAnimationGroup([position, resize, overviewBasicAnimation("opacity", from: 0)]), to: ring.layer)
       }
     }
     if let dim {
