@@ -41,6 +41,32 @@ struct FocusMutationTests {
     #expect(raises.withLock { $0 } == (raiseFails ? 2 : restoresPrevious ? 1 : 0))
   }
 
+  @Test func completionTellsTheApplicationsTimeFromTheWait() {
+    let clock = Mutex(10.0)
+    let spend: @Sendable (Double) -> Void = { seconds in clock.withLock { $0 += seconds } }
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in spend(0.25); return clock.withLock { $0 } > 15 },
+      setMain: { _ in spend(0.5); return .success },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, _, _ in spend(2) },
+      prepareActivation: { { _ in spend(1); return .success } },
+      withTimeout: { _, _, perform in perform() },
+      now: { clock.withLock { $0 } }
+    ))
+    let timing = Mutex<NativeFocusTiming?>(nil)
+    writer.queue.suspend()
+    writer.submit(request(-71)) { completion in timing.withLock { $0 = completion.timing } }
+    spend(4)
+    writer.queue.resume()
+    writer.queue.sync {}
+    #expect(timing.withLock { $0 } == NativeFocusTiming(
+      submittedAt: 10, startedAt: 14, selectionMS: 1_000, activationMS: 1_000, frontmostWaitMS: 2_000))
+  }
+
+  private func untimed(_ completion: NativeFocusCompletion) -> NativeFocusCompletion {
+    NativeFocusCompletion(result: completion.result, recoveryRequest: completion.recoveryRequest)
+  }
+
   private enum Gap: String, CaseIterable {
     case validation, mainAdmission, retryAdmission, foregroundAdmission
     case foregroundRetryAdmission, activationPreparation, inFlightMain
@@ -156,7 +182,7 @@ struct FocusMutationTests {
     let oldID = writer.submit(request(-71, foreground: true, input: newerInput ? tracker : nil,
       onlyRequestsCancel: onlyRequestsCancel)) {
       completion in
-      state.withLock { $0.completions[71, default: []].append(completion) }
+      state.withLock { $0.completions[71, default: []].append(untimed(completion)) }
       done.signal()
     }
     let admission = entered.wait(timeout: .now() + 5)
@@ -171,7 +197,7 @@ struct FocusMutationTests {
     state.withLock { $0.obsolete = true }
     if !newerInput && !explicitCancellation {
       writer.submit(request(-72)) { completion in
-        state.withLock { $0.completions[72, default: []].append(completion) }
+        state.withLock { $0.completions[72, default: []].append(untimed(completion)) }
         done.signal()
       }
     }

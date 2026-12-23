@@ -98,9 +98,24 @@ func nativeFocusRecoveryFallbackTarget(
   )
 }
 
+/// Where one focus write spent its time.
+struct NativeFocusTiming: Equatable, Sendable {
+  let submittedAt: TimeInterval
+  let startedAt: TimeInterval
+  /// Accessibility calls answered by the application: reading its focus, selecting and raising windows.
+  var selectionMS = 0.0
+  var activationMS = 0.0
+  /// Waiting for the application's window to come to the front after its activation.
+  var frontmostWaitMS = 0.0
+  /// When the application accepted the window's last move, which the request waits for.
+  var frameAcceptedAt: TimeInterval? = nil
+}
+
 struct NativeFocusCompletion: Equatable, Sendable {
   let result: NativeFocusResult
   let recoveryRequest: NativeFocusRecoveryRequest?
+  /// Nil when the write never ran to its end.
+  var timing: NativeFocusTiming? = nil
 }
 
 struct ForegroundRaiseOutcome: Equatable {

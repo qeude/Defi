@@ -18,7 +18,7 @@ extension AXFocusWriter {
         return queued
       }) else { return }
 
-      let startedAt = ProcessInfo.processInfo.systemUptime
+      let startedAt = operations.now()
       let request = queued.request
       guard isCurrent(queued) else {
         let generationCurrent = isCurrent(queued.generation)
@@ -32,6 +32,13 @@ extension AXFocusWriter {
       var mainDurationMS = 0.0
       var raiseDurationMS = 0.0
       var activationDurationMS = 0.0
+      var focusReadDurationMS = 0.0
+      var frontmostWaitMS = 0.0
+      func readTargetIsFocused() -> Bool {
+        let readStartedAt = operations.now()
+        defer { focusReadDurationMS += (operations.now() - readStartedAt) * 1_000 }
+        return operations.targetIsFocused(request.element, request.application)
+      }
       var focusMutationApplied = false
       var windowSelectionSucceeded = false
       var selectsSpecificWindow = request.selectsSpecificWindow
@@ -39,22 +46,22 @@ extension AXFocusWriter {
         selectsSpecificWindow = specificWindowFocusWriteIsRequired(
           requested: selectsSpecificWindow,
           validatesCurrentFocus: request.validatesSpecificWindowFocus,
-          targetIsFocused: operations.targetIsFocused(request.element, request.application)
+          targetIsFocused: readTargetIsFocused()
         )
       }
       if selectsSpecificWindow {
         func attemptSelection() -> (main: AXError, raise: AXError) {
           guard isCurrent(queued) else { cancelled = true; return (.cannotComplete, .cannotComplete) }
-          let mainStart = ProcessInfo.processInfo.systemUptime
+          let mainStart = operations.now()
           let main = operations.setMain(request.element)
           if main == .success { focusMutationApplied = true; windowSelectionSucceeded = true }
-          mainDurationMS += (ProcessInfo.processInfo.systemUptime - mainStart) * 1_000
+          mainDurationMS += (operations.now() - mainStart) * 1_000
           if !isCurrent(queued) { cancelled = true; return (main, .cannotComplete) }
           guard main != .success else { return (main, .cannotComplete) }
-          let raiseStart = ProcessInfo.processInfo.systemUptime
+          let raiseStart = operations.now()
           let raise = operations.raise(request.element)
           if raise == .success { focusMutationApplied = true; windowSelectionSucceeded = true }
-          raiseDurationMS += (ProcessInfo.processInfo.systemUptime - raiseStart) * 1_000
+          raiseDurationMS += (operations.now() - raiseStart) * 1_000
           if !isCurrent(queued) { cancelled = true }
           return (main, raise)
         }
@@ -85,7 +92,7 @@ extension AXFocusWriter {
       if activationRequired == true, isCurrent(queued) {
         activationAttempted = true
         activationSucceeded = false
-        let activationStartedAt = ProcessInfo.processInfo.systemUptime
+        let activationStartedAt = operations.now()
         let activate = operations.prepareActivation()
         if isCurrent(queued) {
           let activationResult = activate(request.application)
@@ -103,7 +110,7 @@ extension AXFocusWriter {
           activationSucceeded: activationSucceeded
         )
         activationDurationMS =
-          (ProcessInfo.processInfo.systemUptime - activationStartedAt) * 1_000
+          (operations.now() - activationStartedAt) * 1_000
       } else if activationRequired == nil || !isCurrent(queued) {
         if activationRequired == true { markRecoveryActivationNeeded() }
         cancelled = true
@@ -119,13 +126,15 @@ extension AXFocusWriter {
         if activationAttempted, request.selectsSpecificWindow || !foreground.isEmpty {
           // Activation may bring a sibling forward elsewhere. Only floating windows need local ordering.
           let display = foreground.isEmpty ? nil : request.targetDisplay
+          let waitStartedAt = operations.now()
           operations.awaitFrontmostProcess(request.processID, display) {
             isCurrent(queued) && inputGuardIsCurrent(request)
           }
+          frontmostWaitMS = (operations.now() - waitStartedAt) * 1_000
         }
         // Activation can restore the app's previous window even after AXMain succeeds.
         if verifySelection, isCurrent(queued),
-          !operations.targetIsFocused(request.element, request.application)
+          !readTargetIsFocused()
         {
           foreground.insert(request.element, at: 0)
         }
@@ -134,7 +143,7 @@ extension AXFocusWriter {
             cancelled = true
             break
           }
-          let raiseStartedAt = ProcessInfo.processInfo.systemUptime
+          let raiseStartedAt = operations.now()
           let outcome = performForegroundRaise(
             isCurrent: {
               isCurrent(queued) && inputGuardIsCurrent(request)
@@ -152,7 +161,7 @@ extension AXFocusWriter {
             }
           )
           raiseDurationMS +=
-            (ProcessInfo.processInfo.systemUptime - raiseStartedAt) * 1_000
+            (operations.now() - raiseStartedAt) * 1_000
           retried = retried || outcome.retried
           if CFEqual(element, request.element) { windowSelectionSucceeded = outcome.succeeded }
           if outcome.cancelled {
@@ -165,7 +174,7 @@ extension AXFocusWriter {
         markRecoveryActivationNeeded()
         cancelled = true
       }
-      let durationMS = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+      let durationMS = (operations.now() - startedAt) * 1_000
       lock.withLock {
         lastDurationMS = durationMS
         if usedFastPath { fastPathCount += 1 }
@@ -184,14 +193,18 @@ extension AXFocusWriter {
         inputCurrent: inputCurrent, cancelled: cancelled,
         focusSucceeded: windowSelectionSucceeded && activationSucceeded
       )
-      complete(queued, result: result, generationCurrent: generationCurrent)
+      complete(queued, result: result, generationCurrent: generationCurrent, timing: NativeFocusTiming(
+        submittedAt: queued.submittedAt, startedAt: startedAt,
+        selectionMS: focusReadDurationMS + mainDurationMS + raiseDurationMS,
+        activationMS: activationDurationMS, frontmostWaitMS: frontmostWaitMS))
     }
   }
 
   private func complete(
     _ queued: QueuedFocusRequest,
     result: NativeFocusResult,
-    generationCurrent: Bool
+    generationCurrent: Bool,
+    timing: NativeFocusTiming? = nil
   ) {
     let (explicitCancellationFallback, recoveryResetGeneration) = lock.withLock {
       explicitlyCancelledGenerations.remove(queued.generation)
@@ -214,7 +227,8 @@ extension AXFocusWriter {
       result: result, generationCurrent: generationCurrent
     )
     carriedFocusRecovery = recoveryTransfer.carried
-    queued.completion(NativeFocusCompletion(result: result, recoveryRequest: recoveryTransfer.recovery))
+    queued.completion(NativeFocusCompletion(
+      result: result, recoveryRequest: recoveryTransfer.recovery, timing: timing))
   }
 
   private func isCurrent(_ generation: UInt64) -> Bool {

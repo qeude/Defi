@@ -57,6 +57,7 @@ struct AXFocusOperations: @unchecked Sendable {
   var withTimeout: (Float, [AXUIElement], () -> Void) -> Void = { timeout, elements, perform in
     AXMessagingTimeoutAccess.shared.withTimeout(timeout, elements: elements, perform: perform)
   }
+  var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
   /// A finite timeout: the default six seconds would hold every later focus request behind a hung app.
   private static func frontmostAttributeWrite(_ processID: pid_t) -> Bool {

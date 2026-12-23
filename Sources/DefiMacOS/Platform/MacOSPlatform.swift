@@ -539,6 +539,8 @@ public final class MacOSPlatform {
   nonisolated var observedFrameCommitCount: Int { get { snapshotEngine.observedFrameCommitCount } set { snapshotEngine.observedFrameCommitCount = newValue } }
   nonisolated var maximumObservedFrameCommitLatencyMS: Double { get { snapshotEngine.maximumObservedFrameCommitLatencyMS } set { snapshotEngine.maximumObservedFrameCommitLatencyMS = newValue } }
   var commandLatency = CommandLatencyAccumulator()
+  /// Set only while a focus write's completion runs, so a command recorded there gets its own timing.
+  var completingFocusTiming: NativeFocusTiming?
   var commandDiagnosticHandler: (@NavigationActor @Sendable (CommandDiagnosticSample) -> Void)?
   nonisolated var lastHiddenWindowIDs: Set<WindowID> { get { snapshotEngine.lastHiddenWindowIDs } set { snapshotEngine.lastHiddenWindowIDs = newValue } }
   @MainActor var presentationStatusPending = false

@@ -9,6 +9,7 @@ import OSLog
 struct QueuedFocusRequest: @unchecked Sendable {
   let generation: UInt64
   let request: AsyncFocusRequest
+  let submittedAt: TimeInterval
   let completion: @Sendable (NativeFocusCompletion) -> Void
 }
 
@@ -49,12 +50,14 @@ final class AXFocusWriter: @unchecked Sendable {
     _ request: AsyncFocusRequest,
     completion: @escaping @Sendable (NativeFocusCompletion) -> Void
   ) -> NativeFocusRequestID {
+    let submittedAt = operations.now()
     let (generation, replaced, shouldStart): (UInt64, QueuedFocusRequest?, Bool) = lock.withLock {
       let replaced = pending
       if replaced != nil { cancelledCount += 1 }
       latestGeneration &+= 1
       let generation = latestGeneration
-      pending = QueuedFocusRequest(generation: generation, request: request, completion: completion)
+      pending = QueuedFocusRequest(
+        generation: generation, request: request, submittedAt: submittedAt, completion: completion)
       let start = !running
       if start { running = true }
       if let replaced {

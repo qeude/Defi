@@ -179,7 +179,15 @@ The records have these kinds:
 
 - `command`: one per command, with its `outcome` (`completed`, `superseded`,
   `stopped` or `no-op`) and timings in milliseconds (`planMS`, `firstWriteMS`,
-  `firstObservationMS`, `convergenceMS`, `focusMS`).
+  `firstObservationMS`, `convergenceMS`, `focusMS`). To place a slow focus:
+  `focusFrameAcceptedMS` is when the application accepted the window's move,
+  `focusSubmitMS` when Defi asked for the focus, `focusStartMS` when the write
+  began, all from the input. Defi asks only after the move: a late acceptance is
+  the application, a gap after it is Defi, and a late request without an
+  acceptance is a move the application did not answer in time, or no move at all.
+  A gap before the start is an earlier focus still running;
+  `focusSelectionMS`, `focusActivationMS` and `focusFrontmostWaitMS` are time
+  spent waiting on the application and macOS.
 - `anomaly`: a high-signal frame event such as a parking or focus repair, a slow
   application, or a stale completion. The text is in `event`.
 - `marker`: the status and trace payload. Defi also writes markers by itself

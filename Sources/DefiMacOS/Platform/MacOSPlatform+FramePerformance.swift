@@ -210,7 +210,7 @@ extension MacOSPlatform {
     at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
   ) {
     guard result == .completed || result == .completedWithoutMutation,
-      let latency = commandLatency.recordFocus(context, at: timestamp)
+      let latency = commandLatency.recordFocus(context, timing: completingFocusTiming, at: timestamp)
     else { return }
     frameCoordinator.recordTrace(
       "command-focus cg=\(context.generation) ms=\(String(format: "%.2f", latency))"
