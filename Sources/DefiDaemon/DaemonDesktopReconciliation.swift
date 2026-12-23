@@ -264,6 +264,19 @@ extension Daemon {
     lastTiledSizeMismatches = lastTiledSizeMismatches.filter { state.windows[$0.key] != nil }
   }
 
+  func scheduleLateTitleReads(for openedWindowIDs: Set<WindowID>) {
+    guard !openedWindowIDs.isEmpty, config.rules.contains(where: { $0.title != nil || $0.titleRegex != nil })
+    else { return }
+    let processIDs = Set(openedWindowIDs.compactMap { state.windows[$0]?.processID })
+    platform.scheduleLateTitleReads(processIDs: processIDs) { [weak self] processID in
+      guard let self, state.lateTitleRuleCandidates.keys.contains(where: { state.windows[$0]?.processID == processID })
+      else { return }
+      platform.requestWindowTopologyRefresh(processID: processID)
+      needsDesktopSync = true
+      scheduleTick()
+    }
+  }
+
   /// The next parking spot follows the size the app really has.
   func acceptParkedSize(_ size: CGSize, for windowID: WindowID) {
     guard platform.isWindowHidden(windowID), var frame = state.windows[windowID]?.frame else { return }

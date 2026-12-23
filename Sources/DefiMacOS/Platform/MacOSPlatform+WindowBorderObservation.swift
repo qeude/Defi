@@ -30,6 +30,21 @@ extension MacOSPlatform {
     )
   }
 
+  /// Some apps name a window after it opened, and no observed event reports a new title.
+  nonisolated public func scheduleLateTitleReads(
+    processIDs: Set<pid_t>, read: @escaping @NavigationActor @Sendable (pid_t) -> Void
+  ) {
+    enqueuePresentation { platform in
+      for processID in processIDs {
+        platform.delayedObservationCampaigns.merge(
+          lane: .lateTitle(processID), delays: lateTitleReadDelays, platform: platform
+        ) { [weak platform] _, _ in
+          platform?.deliverObservation { read(processID) }
+        }
+      }
+    }
+  }
+
   public func presentInvalidateInputAfterEventTapReenabled(
     at timestamp: TimeInterval
   ) {

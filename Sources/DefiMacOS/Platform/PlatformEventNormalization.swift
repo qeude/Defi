@@ -152,6 +152,9 @@ func windowTopologyRefreshDelays(for kind: PlatformEventKind) -> [Int] {
   kind == .windowCreated ? [50, 150, 350] : []
 }
 
+/// Within the grace a new window's title has to place it, leaving the last read time to finish.
+let lateTitleReadDelays = [300, 600, 900]
+
 func nativeFocusedWindowIDAfterEvent(
   _ kind: PlatformEventKind,
   cachedWindowID: WindowID?

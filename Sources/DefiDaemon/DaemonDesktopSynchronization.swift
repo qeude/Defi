@@ -357,6 +357,7 @@ extension Daemon {
       now: snapshotCompletedAt,
       state: &state
     )
+    scheduleLateTitleReads(for: Set(state.lateTitleRuleCandidates.keys).subtracting(lateTitleRuleCandidateIDs))
     // A window hidden while parked is observed off screen: keep the frame it returns to.
     for index in state.hiddenWindows.indices {
       guard let frame = floatingWindowFrames[state.hiddenWindows[index].window.id] else { continue }

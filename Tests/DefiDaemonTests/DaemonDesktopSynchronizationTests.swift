@@ -176,6 +176,62 @@ struct DaemonDesktopSynchronizationTests {
     #expect(try await open(late: true) == immediate)
   }
 
+  @MainActor private final class ObservationTimers {
+    private var now = 0.0
+    private var pending: [(at: TimeInterval, run: @MainActor @Sendable () -> Void)] = []
+
+    func attach(to platform: MacOSPlatform) {
+      let access = ObservationMeasurementAccess()
+      access.now = { self.now }
+      access.schedule = { delay, run in
+        self.pending.append((self.now + Double(delay) / 1_000, run))
+        return {}
+      }
+      platform.observationMeasurementAccess = access
+    }
+
+    func advance(to target: TimeInterval) {
+      while let next = pending.firstIndex(where: { $0.at <= target }) {
+        let timer = pending.remove(at: next)
+        now = timer.at
+        timer.run()
+      }
+      now = target
+    }
+  }
+
+  /// No event Defi observes reports a title set after its window opened.
+  @Test(arguments: [true, false])
+  @NavigationActor
+  func aNewWindowIsReadAgainWhileALateTitleCanStillPlaceIt(hasTitleRule: Bool) async throws {
+    let matcher = hasTitleRule ? "title = \"Web Inspector\"" : "app_id = \"other\""
+    let config = "[workspaces]\nnames = [\"web\"]\n[animation]\nenabled = false\n[[rules]]\n\(matcher)\nworkspace = \"web\"\n"
+    try await withTestDaemon(prefix: "defi-late-title-read", config: config) { daemon in
+      daemon.restorationInFlight = true
+      let platform = daemon.platform
+      let timers = ObservationTimers()
+      await timers.attach(to: platform)
+      let monitor = attachSingleMonitor(daemon)
+      var window = Window(id: WindowID(rawValue: 1), appID: "app", title: "",
+        frame: Rect(x: 0, y: 0, width: 800, height: 700), processID: 42, monitorID: monitor.id)
+      @NavigationActor func apply(_ windows: [Window]) {
+        daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows, focusedWindowID: nil))
+      }
+      @NavigationActor func readProcessIDs(at time: TimeInterval) async -> Set<pid_t> {
+        await timers.advance(to: time)
+        return platform.snapshotEngine.consumeObservations().topologyProcessIDs
+      }
+      apply([])
+      apply([window])
+      #expect(await readProcessIDs(at: 0.2).isEmpty)
+      #expect(await readProcessIDs(at: 0.35) == (hasTitleRule ? [42] : []))
+      #expect(await readProcessIDs(at: 0.65) == (hasTitleRule ? [42] : []))
+      window.title = "Web Inspector"
+      apply([window])
+      #expect(await readProcessIDs(at: 1).isEmpty)
+    }
+  }
+
   /// A restart hands windows over where they are: a floating window parked on an inactive
   /// workspace keeps the frame it returns to, which only the daemon's memory held.
   @Test @NavigationActor
