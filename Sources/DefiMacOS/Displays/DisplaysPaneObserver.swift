@@ -23,12 +23,19 @@ func displaysPaneIsShown(windowTitles: [String], paneNames: Set<String>) -> Bool
 final class DisplaysPaneObserver {
   private static let retryDelay = 0.25
   private static let maxAttempts = 20
+  /// System Settings can take the whole timeout to answer, which the main thread must never wait for.
+  private static let reads = DispatchQueue(label: "defi.displays-pane.reads", qos: .userInitiated)
   private let paneNames = displaysPaneNames()
   private let report: @MainActor (Bool) -> Void
-  private var application: AXUIElement?
+  private var processID: pid_t?
   private var observer: AXObserver?
-  /// Drops the retries of an earlier activation.
+  /// The latest read wins: an older one, or its retries, must not report.
   private var generation = 0
+
+  private struct Reading: @unchecked Sendable {
+    let observer: AXObserver
+    let titles: [String]
+  }
 
   init(report: @escaping @MainActor (Bool) -> Void) { self.report = report }
 
@@ -36,63 +43,80 @@ final class DisplaysPaneObserver {
     generation += 1
     if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
     observer = nil
-    self.application = nil
+    processID = nil
     guard let application, application.bundleIdentifier == "com.apple.systempreferences" else {
       report(false)
       return
     }
-    self.application = AXUIElementCreateApplication(application.processIdentifier)
+    processID = application.processIdentifier
     refresh()
   }
 
-  /// System Settings refuses Accessibility calls for a moment while it launches.
-  private func refresh(attempt: Int = 1) {
-    guard let application else { return }
-    let titles = AXMessagingTimeoutAccess.shared.withTimeout(
-      observerSubscriptionTimeoutSeconds, elements: [application]
-    ) { observe(application) ? windowTitles(of: application) : nil }
-    if let titles {
-      report(displaysPaneIsShown(windowTitles: titles, paneNames: paneNames))
+  fileprivate func refresh() {
+    generation += 1
+    read(generation: generation, attempt: 1)
+  }
+
+  private func read(generation: Int, attempt: Int) {
+    guard self.generation == generation, let processID else { return }
+    nonisolated(unsafe) let known = observer, context = Unmanaged.passUnretained(self).toOpaque()
+    Self.reads.async { [weak self] in
+      let application = AXUIElementCreateApplication(processID)
+      let reading = AXMessagingTimeoutAccess.shared.withTimeout(
+        observerSubscriptionTimeoutSeconds, elements: [application]
+      ) { () -> Reading? in
+        guard let observer = known ?? makeObserver(of: application, processID: processID, context: context),
+          let titles = windowTitles(of: application)
+        else { return nil }
+        return Reading(observer: observer, titles: titles)
+      }
+      DispatchQueue.main.async { self?.finish(reading, generation: generation, attempt: attempt) }
+    }
+  }
+
+  private func finish(_ reading: Reading?, generation: Int, attempt: Int) {
+    guard self.generation == generation else { return }
+    if let reading {
+      if observer == nil {
+        observer = reading.observer
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(reading.observer), .commonModes)
+      }
+      report(displaysPaneIsShown(windowTitles: reading.titles, paneNames: paneNames))
     } else if attempt < Self.maxAttempts {
-      let generation = generation
+      // System Settings refuses Accessibility calls for a moment while it launches.
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryDelay) { [weak self] in
-        guard let self, self.generation == generation else { return }
-        refresh(attempt: attempt + 1)
+        self?.read(generation: generation, attempt: attempt + 1)
       }
     } else {
       report(true) // An unknown pane may be Displays, which must show the desk.
     }
   }
+}
 
-  private func observe(_ application: AXUIElement) -> Bool {
-    guard observer == nil else { return true }
-    var processID: pid_t = 0
-    var created: AXObserver?
-    guard AXUIElementGetPid(application, &processID) == .success,
-      AXObserverCreate(processID, { _, _, _, context in
-        guard let context else { return }
-        let pane = Unmanaged<DisplaysPaneObserver>.fromOpaque(context).takeUnretainedValue()
-        MainActor.assumeIsolated { pane.refresh() }
-      }, &created) == .success, let created
-    else { return false }
-    // A window can open with its title already set, which posts no title change.
-    for notification in [kAXTitleChangedNotification, kAXWindowCreatedNotification] {
-      guard AXObserverAddNotification(
-        created, application, notification as CFString, Unmanaged.passUnretained(self).toOpaque()) == .success
-      else { return false }
-    }
-    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
-    observer = created
-    return true
+/// Its run loop source is added once the first read succeeds; changes posted before that wait in it.
+private func makeObserver(
+  of application: AXUIElement, processID: pid_t, context: UnsafeMutableRawPointer
+) -> AXObserver? {
+  var created: AXObserver?
+  guard AXObserverCreate(processID, { _, _, _, context in
+    guard let context else { return }
+    let pane = Unmanaged<DisplaysPaneObserver>.fromOpaque(context).takeUnretainedValue()
+    MainActor.assumeIsolated { pane.refresh() }
+  }, &created) == .success, let created else { return nil }
+  // A window can open with its title already set, which posts no title change.
+  for notification in [kAXTitleChangedNotification, kAXWindowCreatedNotification] {
+    guard AXObserverAddNotification(created, application, notification as CFString, context) == .success
+    else { return nil }
   }
+  return created
+}
 
-  private func windowTitles(of application: AXUIElement) -> [String]? {
-    guard let windows = copyAXAttribute(application, name: kAXWindowsAttribute) as? [AXUIElement] else { return nil }
-    let titles = windows.compactMap { window in
-      AXMessagingTimeoutAccess.shared.withTimeout(observerSubscriptionTimeoutSeconds, elements: [window]) {
-        copyAXAttribute(window, name: kAXTitleAttribute) as? String
-      }
+private func windowTitles(of application: AXUIElement) -> [String]? {
+  guard let windows = copyAXAttribute(application, name: kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+  let titles = windows.compactMap { window in
+    AXMessagingTimeoutAccess.shared.withTimeout(observerSubscriptionTimeoutSeconds, elements: [window]) {
+      copyAXAttribute(window, name: kAXTitleAttribute) as? String
     }
-    return titles.count == windows.count ? titles : nil
   }
+  return titles.count == windows.count ? titles : nil
 }
