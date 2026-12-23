@@ -1092,13 +1092,8 @@ private func isStandardWindow(_ element: AXUIElement) -> Bool {
 }
 
 extension MacOSPlatform {
-  /// A kept instance follows its app; a new one asks LaunchServices on every read.
   @MainActor func applicationIsHidden(_ processID: pid_t) -> Bool {
-    if let application = runningApplications[processID], !application.isTerminated {
-      return application.isHidden
-    }
-    runningApplications[processID] = NSRunningApplication(processIdentifier: processID)
-    return runningApplications[processID]?.isHidden == true
+    snapshotEngine.applicationFacts(processID, nil, refresh: false)?.hidden == true
   }
 }
 
