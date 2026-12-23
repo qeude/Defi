@@ -173,7 +173,9 @@ extension SnapshotEngine {
       // their pass comes. Cacheless apps are always served immediately so a
       // fresh launch can never pop in late.
       let liveProcessIDs = Set(applications.keys)
-      if self.chunkedFullRefreshRemainingProcessIDs == nil {
+      // An inventory reads every app in this pass: one left for a later chunk would be read twice.
+      let refreshesInventory = forceApplicationInventoryRefresh || capturedTopologyRequiresFullSnapshot
+      if refreshesInventory || self.chunkedFullRefreshRemainingProcessIDs == nil {
         self.chunkedFullRefreshRemainingProcessIDs = liveProcessIDs
       }
       self.chunkedFullRefreshRemainingProcessIDs?.formIntersection(liveProcessIDs)
@@ -185,7 +187,7 @@ extension SnapshotEngine {
       let partition = budgetedFreshReadPartition(
         requestedProcessIDs: remaining,
         deferredProcessIDs: [],
-        eventPendingProcessIDs: urgentProcessIDs.union(cachelessProcessIDs),
+        eventPendingProcessIDs: refreshesInventory ? remaining : urgentProcessIDs.union(cachelessProcessIDs),
         predictedLatencyMS: { processID in
           frameCoordinator.predictedProcessLatency(processID: processID)
         },
