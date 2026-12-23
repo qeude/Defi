@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Runs DesktopE2ETests on this Mac while nobody uses it, with the installed Defi stopped, then restores the session.
 # Usage: script/test_desktop.sh [DesktopE2ETests[/testName]]   or --build-tests, which only builds
-# DEFI_SECOND_DISPLAY=1 adds a virtual display. DEFI_TEST_PRODUCTS=DIR runs the products script/prove.sh laid out.
+# A Mac with one display gets a virtual second one; DEFI_SECOND_DISPLAY=0 leaves it out.
+# DEFI_TEST_PRODUCTS=DIR runs the products script/prove.sh laid out.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 # shellcheck source=script/with_build.sh
 source "$ROOT_DIR/script/with_build.sh"
+export DEFI_SECOND_DISPLAY="${DEFI_SECOND_DISPLAY:-auto}"
 PRODUCTS="${DEFI_TEST_PRODUCTS:-$ROOT_DIR/.build/desktop-fixtures}"
 [[ "$PRODUCTS" == /* ]] || PRODUCTS="$ROOT_DIR/$PRODUCTS"
 FIXTURE_BINARY="$PRODUCTS/DefiDesktopFocusFixture"

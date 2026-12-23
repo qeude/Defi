@@ -281,8 +281,8 @@ Choose verification by the changed behavior:
   `script/dev.sh verify-desktop 'DesktopE2ETests/(testA|testB)$'` only when
   those OS boundaries changed, and unfiltered before tagging a release.
   Desktop tests use Defi-owned fixture windows only and reserve the desktop
-  automatically. A run with one display reports the two-display lane under
-  `desktop.not_run`; name it in the handoff. The render budget is an opt-in
+  automatically; a Mac with one display gets a virtual second one. Name
+  lanes in `desktop.not_run` in the handoff. The render budget is an opt-in
   perf lane (`DEFI_E2E_PERF=1`), outside pass/fail. Also run
   `script/dev.sh perf-release` on the version bump and commit
   `perf/releases/v<version>.*`. Inspect progress with

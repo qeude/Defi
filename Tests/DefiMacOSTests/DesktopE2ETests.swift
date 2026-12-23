@@ -23,6 +23,20 @@ private struct DesktopPreflightFailure: Error, CustomStringConvertible {
 /// events exits `swiftpm-testing-helper`'s `CFMainExecutor` with status 0 mid-suite.
 @MainActor
 final class DesktopE2ETests: XCTestCase {
+  nonisolated override class func tearDown() {
+    MainActor.assumeIsolated {
+      do { try DesktopFocusFixturePair.stop() } catch { XCTFail("\(error)") }
+    }
+    super.tearDown()
+  }
+
+  override func tearDown() async throws {
+    let held = CGEventSource.flagsState(.hidSystemState)
+      .intersection([.maskControl, .maskAlternate, .maskCommand, .maskShift])
+    XCTAssertEqual(held.rawValue, 0, "A posted shortcut left its modifiers held on this Mac")
+    releaseModifiers()
+  }
+
   // MARK: Focus
 
   func testFullscreenPlaceholderReceivesDesktopClicks() throws {
@@ -162,14 +176,22 @@ final class DesktopE2ETests: XCTestCase {
       // The daemon syncs on every tick, with no placeholder before the first fullscreen window.
       manager.sync([], selectedWindowID: nil, stackingWindowID: nil, accentColor: 0xffc0_99ff)
     }
-    pumpApplicationEvents(until: { false }, timeout: 0.5)
+    XCTAssertTrue(pumpApplicationEvents(until: {
+      let onScreen = Set(copyCGWindows(options: [.optionOnScreenOnly]).map(\.id))
+      return !manager.transparentSurfaceWindowIDs.isEmpty && manager.transparentSurfaceWindowIDs.isSubset(of: onScreen)
+        && manager.visibleWindowIDs == (placeholderShownFirst ? [windowID] : [])
+    }, timeout: 2), "The desktop anchor must be on screen")
 
+    let entered = DesktopValue(false)
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+    ) { _ in MainActor.assumeIsolated { entered.value = true } }
+    defer { NotificationCenter.default.removeObserver(observer) }
     window.toggleFullScreen(nil)
     XCTAssertTrue(pumpApplicationEvents(until: {
-      window.styleMask.contains(.fullScreen)
+      entered.value && window.styleMask.contains(.fullScreen)
         && !monitorsShowingFullscreenSpace([windowID: getpid()], matchingProcess: false).isEmpty
     }, timeout: 10), "The fixture must show its fullscreen Space")
-    pumpApplicationEvents(until: { false }, timeout: 1)
     sync(suppressed: [monitorID])
 
     manager.focus(windowID, leavingFullscreenSpace: true)
@@ -410,6 +432,7 @@ final class DesktopE2ETests: XCTestCase {
     key.post(tap: .cghidEventTap)
     key.type = .keyUp
     key.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { textValue(of: tiledField).map { $0 != tiledText } == true }, timeout: 1),
       "A global ordinary key must reach the tiled fixture's editable field")
     XCTAssertEqual(textValue(of: floatingField), "Editable native focus fixture",
@@ -675,6 +698,7 @@ final class DesktopE2ETests: XCTestCase {
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.008)
       }
+      releaseModifiers()
     }
 
     swipe([.maskControl, .maskAlternate])
@@ -697,6 +721,7 @@ final class DesktopE2ETests: XCTestCase {
       wheel1: -1, wheel2: 0, wheel3: 0))
     wheel.flags = [.maskControl, .maskAlternate]
     wheel.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { actions.list.withLock { $0.count } == 3 }, timeout: 1))
     guard case .focusWorkspace(.down, _)? = actions.list.withLock({ $0.last }) else {
       return XCTFail("A modified wheel notch down must focus the workspace below; actions=\(actions.list.withLock { $0 })")
@@ -719,6 +744,7 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertEqual(actions.list.withLock { $0 }, [])
     // The modified wheel still steps.
     wheel.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { actions.list.withLock { $0.count } == 1 }, timeout: 1))
     pumpRunLoop(for: 0.1)
     XCTAssertEqual(passed.count, 11, "A modified wheel notch must not scroll the app")
@@ -837,6 +863,7 @@ final class DesktopE2ETests: XCTestCase {
       key.post(tap: .cghidEventTap)
       key.type = .keyUp
       key.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
 
     try pressShortcut()
@@ -880,8 +907,17 @@ final class DesktopE2ETests: XCTestCase {
       CFPreferencesAppSynchronize(inputMenuDomain)
     }
     [abc, dvorak, japanese, kana].forEach { TISEnableInputSource($0) }
-    XCTAssertEqual(TISSelectInputSource(abc), noErr)
-    pumpRunLoop(for: 0.5)
+    // The observer reports each change twice, the second time once TIS surely returns the new source.
+    let layoutReports = DesktopValue(0)
+    let layoutObserver = KeyboardLayoutObserver { layoutReports.value += 1 }
+    defer { withExtendedLifetime(layoutObserver) {} }
+    func select(_ source: TISInputSource) {
+      let before = layoutReports.value
+      guard !CFEqual(TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), source) else { return }
+      XCTAssertEqual(TISSelectInputSource(source), noErr)
+      XCTAssertTrue(pumpRunLoop(until: { layoutReports.value >= before + 2 }, timeout: 2), "macOS must report the new layout")
+    }
+    select(abc)
 
     let log = CommandLog()
     let manager = onNavigation { HotKeyManager(
@@ -897,28 +933,29 @@ final class DesktopE2ETests: XCTestCase {
       key.post(tap: .cghidEventTap)
       key.type = .keyUp
       key.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     // Built-in bindings stay merged in, so the other key may run its own command
     // (Dvorak prints U there); only maximize-column is counted.
     func maximized() -> Int { log.all.filter { $0 == "maximize-column" }.count }
+    var fired = 0
     func assertFires(onlyOn expected: CGKeyCode, not other: CGKeyCode, _ message: String) throws {
-      let before = maximized()
-      try press(other)
-      pumpRunLoop(for: 0.3)
-      XCTAssertEqual(maximized(), before, "\(message): key code \(other) must not maximize")
+      // Commands keep the order of the keys, so the wrong key would have counted before the last one.
       try press(expected)
-      XCTAssertTrue(pumpRunLoop(until: { maximized() == before + 1 }, timeout: 2), "\(message): key code \(expected) must fire")
+      try press(other)
+      try press(expected)
+      fired += 2
+      XCTAssertTrue(pumpRunLoop(until: { maximized() >= fired }, timeout: 2), "\(message): key code \(expected) must fire")
+      pumpRunLoop(for: 0.05)
+      XCTAssertEqual(maximized(), fired, "\(message): key code \(other) must not maximize")
     }
 
     try assertFires(onlyOn: 3, not: 16, "ABC prints F on the home row")
-    XCTAssertEqual(TISSelectInputSource(dvorak), noErr)
-    pumpRunLoop(for: 0.5)
+    select(dvorak)
     try assertFires(onlyOn: 16, not: 3, "Dvorak prints F on the top row")
-    XCTAssertEqual(TISSelectInputSource(kana), noErr)
-    pumpRunLoop(for: 0.5)
+    select(kana)
     try assertFires(onlyOn: 16, not: 3, "Japanese input keeps the ASCII layout in use")
-    XCTAssertEqual(TISSelectInputSource(abc), noErr)
-    pumpRunLoop(for: 0.5)
+    select(abc)
     try assertFires(onlyOn: 3, not: 16, "Returning to ABC moves the shortcut back")
   }
 
@@ -980,6 +1017,7 @@ final class DesktopE2ETests: XCTestCase {
       event.post(tap: .cghidEventTap)
       event.type = .keyUp
       event.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     func captureEnabled() -> Bool { onNavigation { manager.isHotKeyCaptureEnabled } }
 
@@ -1057,6 +1095,7 @@ final class DesktopE2ETests: XCTestCase {
       event.post(tap: .cghidEventTap)
       event.type = .keyUp
       event.post(tap: .cghidEventTap)
+      releaseModifiers()
     }
     try press(key)
     try press(earlier)
@@ -1095,6 +1134,7 @@ final class DesktopE2ETests: XCTestCase {
     arrow.post(tap: .cghidEventTap)
     arrow.type = .keyUp
     arrow.post(tap: .cghidEventTap)
+    releaseModifiers()
     XCTAssertTrue(pumpRunLoop(until: { tracker.latestEventTimestamp > 0 }, timeout: 1))
     XCTAssertEqual(commands.count, 5)
   }
@@ -1679,6 +1719,15 @@ final class DesktopE2ETests: XCTestCase {
     (view as? OverviewView) ?? view.subviews.lazy.compactMap(findOverviewView(in:)).first
   }
 
+  /// macOS keeps the modifiers of the last posted key as held, and the next real key would carry them.
+  private func releaseModifiers() {
+    guard let release = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+      virtualKey: CGKeyCode(kVK_Control), keyDown: false) else { return }
+    release.type = .flagsChanged
+    release.flags = []
+    release.post(tap: .cghidEventTap)
+  }
+
   /// One loud preflight replaces per-test silent skips.
   func preflight() throws -> MacOSPlatform {
     guard ProcessInfo.processInfo.environment["DEFI_E2E"] == "1" else {
@@ -1721,7 +1770,7 @@ final class DesktopE2ETests: XCTestCase {
 
   private func openFixtures(_ platform: MacOSPlatform) throws -> DesktopFocusFixturePair {
     frontmostBeforeFixtures = NSWorkspace.shared.frontmostApplication
-    return try DesktopFocusFixturePair(platform: platform) { self.pumpRunLoop(until: $0, timeout: $1) }
+    return try DesktopFocusFixturePair(platform: platform)
   }
 
   /// What can block a pointer hit test, front to back.

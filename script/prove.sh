@@ -148,11 +148,14 @@ report() { # report: prove.json and summary.md from OUT; returns the exit code
 }
 
 desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under one desktop reservation
-  local start side product code=0
+  local start side product code=0 stopped=""
+  # Killed, this shell would release the reservation while its child still restores the session.
+  trap 'stopped=1' INT TERM
   echo "desktop_wait $(since "$LOCK_START")" >> "$OUT/times"
   start="$(now)"
   if [[ "$MODE" == test ]]; then
     for side in base head; do
+      [[ -z "$stopped" ]] || break
       product="$1"; [[ "$side" == base ]] || product="$2"
       echo "== $side"
       DEFI_TEST_PRODUCTS="$product" "$ROOT/script/test_desktop.sh" --run-built-tests "$FILTER" > "$OUT/$side/test.log" 2>&1 || true
@@ -165,6 +168,8 @@ desktop_phase() { # desktop_phase BASE_PRODUCT HEAD_PRODUCT: both sides under on
     "$ROOT/script/glitch.sh" "$OUT/bench" "base=$1" "head=$2" -- --scenarios "$SCENARIO" > "$OUT/bench.log" 2>&1 || true
   fi
   echo "run $(since "$start")" >> "$OUT/times"
+  ! grep -qs "^Session not restored" "$OUT"/*/test.log "$OUT/bench.log" || code=1
+  [[ -z "$stopped" ]] || code=143
   return "$code"
 }
 
@@ -261,7 +266,7 @@ find "$CACHE/bundles" -mindepth 2 -maxdepth 2 -name 'tests-*' ! -name "$PRODUCT"
 
 if [[ ! -e "$OUT/base/build.failed" && ! -e "$OUT/head/build.failed" ]]; then
   { case "$MODE" in
-      test) desk_build ;;
+      test) DEFI_SECOND_DISPLAY="${DEFI_SECOND_DISPLAY:-auto}" desk_build ;;
       film) desk_build && "$ROOT/script/dev.sh" film-kit self-test > /dev/null ;;
       *) "$ROOT/script/glitch.sh" --build ;;
     esac; } &&

@@ -47,7 +47,7 @@ for bundle in ${all[@]+"${all[@]}"}; do
 done
 "$ROOT/script/check_test_waits.sh" || exit 1
 # Defi works with System Integrity Protection on and injects no code: neither may appear in what ships.
-if grep -rnIE 'csrutil|csr_check|csr_get|TCC\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\.apple\.private\.|com\.apple\.security\.(cs\.disable|get-task-allow)' \
+if grep -rniIE 'csrutil|csr_check|csr_get|TCC\.db|DYLD_|task_for_pid|mach_inject|scripting.?addition|com\.apple\.private\.|com\.apple\.security\.(cs\.disable|get-task-allow)' \
   Sources Support script/install.sh script/package_release.sh 2>/dev/null; then
   echo "Shipped code must not depend on disabled SIP or code injection" >&2
   exit 1

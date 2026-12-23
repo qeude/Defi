@@ -1,5 +1,5 @@
 // Test-only: holds one extra virtual display until TERM, for the two-display tests. Prints "ready" once it is
-// active, and exits only once the desktop has lost it.
+// active, and exits only once the desktop has lost it. With "auto", a Mac that has two displays gets none.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -36,7 +36,12 @@ static BOOL waitUntilListed(BOOL expected, CGDirectDisplayID display) {
   }
   return YES;
 }
-int main(void) { @autoreleasepool {
+int main(int argc, char **argv) { @autoreleasepool {
+  uint32_t active = 0;
+  if (argc > 1 && !strcmp(argv[1], "auto") && CGGetActiveDisplayList(0, NULL, &active) == kCGErrorSuccess && active > 1) {
+    puts("not needed");
+    return 0;
+  }
   __block BOOL stopped = NO;
   signal(SIGTERM, SIG_IGN);
   dispatch_source_t term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
