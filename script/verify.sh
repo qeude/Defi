@@ -311,9 +311,9 @@ report '.phase = "waiting-desktop" | .phase_started_at = now'
 export DEFI_VERIFICATION_REPORT="$REPORT"
 [[ "$INTERRUPTED" -eq 0 ]] || interrupted
 if [[ "$WAIT" -eq 1 ]]; then
-  "$SCRIPT/desktop_lock.sh" --wait "$SCRIPT/verify.sh" __locked "$RUN" &
+  "$SCRIPT/desktop_lock.sh" --idle --wait "$SCRIPT/verify.sh" __locked "$RUN" &
 else
-  "$SCRIPT/desktop_lock.sh" "$SCRIPT/verify.sh" __locked "$RUN" &
+  "$SCRIPT/desktop_lock.sh" --idle "$SCRIPT/verify.sh" __locked "$RUN" &
 fi
 LOCK_PID=$!
 wait_for "$LOCK_PID"

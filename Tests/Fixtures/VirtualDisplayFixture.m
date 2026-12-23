@@ -1,4 +1,5 @@
-// Test-only: holds one extra virtual display in the VM until killed, for the two-display tests.
+// Test-only: holds one extra virtual display until TERM, for the two-display tests. Prints "ready" once it is
+// active, and exits only once the desktop has lost it.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -20,7 +21,27 @@
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)s;
 @property (readonly, nonatomic) unsigned int displayID;
 @end
+static BOOL listed(CGDirectDisplayID display) {
+  CGDirectDisplayID displays[16];
+  uint32_t count = 0;
+  if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return NO;
+  for (uint32_t i = 0; i < count; i++) if (displays[i] == display) return YES;
+  return NO;
+}
+static BOOL waitUntilListed(BOOL expected, CGDirectDisplayID display) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+  while (listed(display) != expected) {
+    if (deadline.timeIntervalSinceNow < 0) return NO;
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  }
+  return YES;
+}
 int main(void) { @autoreleasepool {
+  __block BOOL stopped = NO;
+  signal(SIGTERM, SIG_IGN);
+  dispatch_source_t term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(term, ^{ stopped = YES; });
+  dispatch_resume(term);
   [NSApplication sharedApplication];
   CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
   d.queue = dispatch_get_main_queue(); d.name = @"Defi Test Display";
@@ -30,5 +51,10 @@ int main(void) { @autoreleasepool {
   CGVirtualDisplaySettings *s = [CGVirtualDisplaySettings new];
   s.hiDPI = 0; s.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:1280 height:800 refreshRate:60]];
   if (![v applySettings:s]) return 1;
-  [[NSRunLoop mainRunLoop] run];
+  CGDirectDisplayID display = v.displayID;
+  if (!waitUntilListed(YES, display)) return 1;
+  puts("ready"); fflush(stdout);
+  while (!stopped) @autoreleasepool { [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; }
+  v = nil;
+  waitUntilListed(NO, display);
 } return 0; }

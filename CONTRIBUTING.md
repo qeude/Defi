@@ -117,7 +117,7 @@ pass.
 Three lanes may skip by name, and are listed under `desktop.not_run` with their
 reason: `testTwoDisplay*` needs two displays,
 `testPerfOverviewNavigationRenderBudget` runs only with `DEFI_E2E_PERF=1`, and
-`notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`, which the VM sets. They never
+`notification-banner` runs only with `DEFI_E2E_NOTIFICATIONS=1`. They never
 count as passed. The report also records the session `restoration` and
 the `daemons` count before and after, which must both be exactly one. Visual
 inspection is always reported as `not-run`.
@@ -157,9 +157,16 @@ processes exit; never delete the lock file to get around it. With
 then rechecks source and bundle hashes; changes during the wait invalidate the
 run. Waiting is not first-in, first-out. Cancel with Ctrl-C.
 
-The lock does not stop your own mouse and keyboard, and desktop tests move real
-windows, so use a development desktop. For manual checks, hold the reservation
-in an interactive shell:
+Desktop tests and benches move real windows, so they start only once nobody has
+touched the Mac for 30 seconds (`DEFI_DESKTOP_IDLE` seconds) and its screen is
+unlocked. Without `--wait` they exit 75 instead. Your first key press, click,
+scroll or real pointer move stops the run, which restores your session. Benches
+started with `--wait`, `prove` and `test_desktop.sh` start over by themselves
+once the Mac is idle again; `perf-release` keeps its finished rounds. Other
+runs exit 75. `DEFI_DESKTOP_NOW=1` starts at once and leaves your input alone.
+Once a month macOS asks to let the tested "Defi" capture the screen; benches
+stop until you answer, then need a rerun. For manual checks, hold the
+reservation in an interactive shell:
 
 ```sh
 script/desktop_lock.sh --wait bash
@@ -177,46 +184,6 @@ returns success. It raises only at launch or on explicit request. These tests
 cover Defi's public raise request against an explicit AXRaise while keeping
 native keyboard-delivery assertions. They do not prove that every third-party or
 default AppKit window reorders while inactive.
-
-</details>
-
-### Optional: desktop tests in a VM
-
-If your desktop is busy, run `DesktopE2ETests` in a windowless
-[Tart](https://github.com/cirruslabs/tart) VM. Nothing requires it, and it does
-not replace `verify.sh desktop`.
-
-```sh
-tart clone ghcr.io/cirruslabs/macos-golden-gate-base:latest defi-e2e
-tart set defi-e2e --cpu 4 --memory 4096
-script/vm.sh prepare
-script/test_vm.sh                                # or DesktopE2ETests/<test>
-```
-
-Plan for about 40 GB of disk and 4 GB of memory while it runs. `vm.sh prepare`
-strips the image to its minimum, turns off guest macOS updates, and disables
-guest services Defi never touches, such as Siri, iCloud, and Shortcuts. Each run
-then boots an APFS clone of the image and deletes it afterwards, so runs never
-grow the image. Runs queue on a per-VM lock, and `DEFI_VM_SECOND_DISPLAY=1` adds
-a virtual second display for the two-display tests.
-
-<details>
-<summary>VM details and limits</summary>
-
-The script replaces a clone left by an earlier run and always stops and deletes
-its own at the end, which frees its memory and disk. If a run is killed
-outright, use `tart delete defi-e2e-session`. The VM runs with `--no-audio`, so
-alert sounds from test shortcuts stay off your speakers.
-
-Full daemon journeys (drag preview, stack constraints, scroll haptics, close
-window, floating moves, pinned columns, scratchpad, focus races) run headlessly
-in `Tests/DefiDaemonTests/SimulatedDaemonJourneyTests.swift` via
-`script/dev.sh verify`, without a VM or desktop reservation.
-
-The VM runs with SIP disabled, so it cannot certify SIP-enabled behavior, the
-signed installed app, real multi-display hardware, or animation quality.
-`testTwoDisplayWindowsStayOnTheirDisplay` has been unstable on the virtual
-display. Run `verify.sh desktop` for those before a release.
 
 `testFocusFollowsLatestNativeIntent` fails on any desktop while another app's
 window with a non-zero alpha sits above the fixtures, because it blocks the
@@ -406,16 +373,15 @@ Put any further section, such as `### Configuration changes`, after the bullets.
 `script/dev.sh` is the single entry point: `script/dev.sh` alone lists every
 command. Besides its built-ins (`build`, `test`, `run`, `install`, `verify`,
 `verify-desktop`, `verify-status`), it runs each script below by name, with
-dashes, such as `script/dev.sh glitch-vm`, and each Swift tool in `script/tools`.
+dashes, such as `script/dev.sh with-build`, and each Swift tool in `script/tools`.
 
 | Script | Purpose |
 | --- | --- |
 | `build_and_run.sh` | Build, sign, install, and launch Defi; `--install-staged` reuses a prepared bundle. |
 | `verify.sh` | Local preparation or exclusive desktop verification, with recorded results. |
 | `test_desktop.sh` | Stop Defi, run desktop tests, and restore the app. |
-| `test_vm.sh` | Run desktop tests in the `defi-e2e` Tart VM. |
-| `vm.sh` | `prepare` cleans and tunes the `defi-e2e` image that each VM run clones; `shell [CMD]` opens a guest shell in a throwaway clone. |
-| `desktop_lock.sh` | Reserve the desktop across concurrent and nested commands. |
+| `with_build.sh` | Run a command with a staged build as the only daemon and a scratch config, then restore the session: `with-build [--wait] [--config FILE] BUNDLE COMMAND...`. The installed app is not replaced. `DEFI_SECOND_DISPLAY=1` adds a virtual display. |
+| `desktop_lock.sh` | Reserve the desktop across concurrent and nested commands; `--idle` also waits until nobody uses the Mac. |
 | `desktop_session.sh` | Checkpoint and restore session stores under the desktop reservation. |
 | `check_signing.sh` | Compare certificates and designated requirements without changing anything. |
 | `resolve_signing_identity.sh` | Pick the signing identity for the build script. |
@@ -423,10 +389,10 @@ dashes, such as `script/dev.sh glitch-vm`, and each Swift tool in `script/tools`
 | `package_release.sh` | Package the signed app as a ZIP and DMG with checksums. |
 | `update_homebrew_release.sh` | Open a Cask update PR from a published release checksum. |
 | `install.sh` | The end-user install script the README points to; not a `dev.sh` command. |
-| `perf_release.sh` | Release performance check: previous release against the candidate, in the VM (needs Tart and jq). |
-| `glitch_vm.sh` | Optional: count visible glitches, focus errors, incoherent states and daemon counters (AX writes, snapshots, parking repairs) per scenario for one or more staged bundles, in the VM. `script/dev.sh glitch-table` compares runs side by side and judges each against the first, from one trial each, beyond the per-machine noise floors that `glitch-table noise` derives once from A/A runs. `DEFI_GLITCH_CACHE=main:COMMIT` keeps that label's results in `~/Library/Caches/defi-dev/glitch/` and reuses them, so `main` runs once per commit. |
+| `perf_release.sh` | Release performance check: previous release against the candidate, on this Mac. |
+| `glitch.sh` | Optional: count visible glitches, focus errors, incoherent states and daemon counters (AX writes, snapshots, parking repairs) per scenario for one or more staged bundles, on this Mac. `script/dev.sh glitch-table` compares runs side by side and judges each against the first, from one trial each, beyond the per-machine noise floors that `glitch-table noise` derives once from A/A runs. `DEFI_GLITCH_CACHE=main:COMMIT` keeps that label's results in `~/Library/Caches/defi-dev/glitch/` and reuses them, so `main` runs once per commit. |
 | `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against base trials pooled from every worktree in `~/Library/Caches/defi-dev/bench/`, or against the pool alone when the run has no base build, `perf-report` summarizes a `perf_release.sh` run, `flight-recorder` films your own displays for glitch reports (below). |
-| `prove.sh` | One-command proof that a fix works: `--test DesktopE2ETests/testName` or `--scenario NAME [--kind DEFECT]` on `--base REV` (default `main`) and on this checkout, in one VM session. Exits 0 only when it fails on base and passes on head; writes `dist/prove/<run>/prove.json` and `summary.md`. Caches products per commit in `~/Library/Caches/defi-dev`. |
+| `prove.sh` | One-command proof that a fix works: `--test DesktopE2ETests/testName` or `--scenario NAME [--kind DEFECT]` on `--base REV` (default `main`) and on this checkout, in one desktop session. Exits 0 only when it fails on base and passes on head; writes `dist/prove/<run>/prove.json` and `summary.md`. Caches products per commit in `~/Library/Caches/defi-dev`. |
 
 ### Flight recorder
 

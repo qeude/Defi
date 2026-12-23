@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
+# Runs DesktopE2ETests on this Mac while nobody uses it, with the installed Defi stopped, then restores the session.
+# Usage: script/test_desktop.sh [DesktopE2ETests[/testName]]   or --build-tests, which only builds
+# DEFI_SECOND_DISPLAY=1 adds a virtual display. DEFI_TEST_PRODUCTS=DIR runs the products script/prove.sh laid out.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
-FIXTURE_BINARY="$ROOT_DIR/.build/desktop-fixtures/DefiDesktopFocusFixture"
+# shellcheck source=script/with_build.sh
+source "$ROOT_DIR/script/with_build.sh"
+PRODUCTS="${DEFI_TEST_PRODUCTS:-$ROOT_DIR/.build/desktop-fixtures}"
+[[ "$PRODUCTS" == /* ]] || PRODUCTS="$ROOT_DIR/$PRODUCTS"
+FIXTURE_BINARY="$PRODUCTS/DefiDesktopFocusFixture"
 
 # Build before stopping the app or reserving the desktop.
 if [[ "${1:-}" != "--run-built-tests" ]]; then
   swift build --build-tests
   mkdir -p "$(dirname "$FIXTURE_BINARY")"
   swiftc -swift-version 6 -parse-as-library "$ROOT_DIR/Tests/Fixtures/DesktopFocusFixture.swift" -o "$FIXTURE_BINARY"
+  desk_build
   [[ "${1:-}" != "--build-tests" ]] || exit 0
-  exec "$ROOT_DIR/script/desktop_lock.sh" "$0" --run-built-tests "$@"
+  exec "$ROOT_DIR/script/desktop_lock.sh" --idle --retry "$ROOT_DIR/script/test_desktop.sh" --run-built-tests "$@"
 fi
 shift
 [[ -x "$FIXTURE_BINARY" ]] || { echo "Desktop fixture missing; run test_desktop.sh --build-tests first" >&2; exit 2; }
@@ -22,45 +30,25 @@ if ! "$ROOT_DIR/script/desktop_lock.sh" --check; then
 fi
 FILTER="${1:-DesktopE2ETests}"
 [[ "$FILTER" == DesktopE2ETests* ]] || { echo "Filter must start with DesktopE2ETests" >&2; exit 2; }
-INSTALLED_CLI="$HOME/Applications/Defi.app/Contents/MacOS/defi"
-RUNTIME_WAS_RUNNING=0
 
-restore_runtime() {
-  local result=$?
-  trap - EXIT
-  if [[ "$RUNTIME_WAS_RUNNING" -eq 1 ]]; then
-    if ! "$INSTALLED_CLI" service start >/dev/null; then
-      echo "Failed to restore Defi after desktop tests" >&2
-      result=1
-    else
-      for _ in {1..100}; do
-        "$INSTALLED_CLI" status >/dev/null 2>&1 && break
-        sleep 0.1
-      done
-      if ! "$INSTALLED_CLI" status >/dev/null 2>&1 || [[ "$(pgrep -u "$(id -u)" -x defi-daemon | wc -l | tr -d ' ')" -ne 1 ]]; then
-        echo "Expected exactly one restored defi-daemon" >&2
-        result=1
-      fi
-    fi
-  fi
-  exit "$result"
-}
-trap restore_runtime EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-if pgrep -u "$(id -u)" -x defi-daemon >/dev/null; then
-  [[ -x "$INSTALLED_CLI" ]] || { echo "Cannot stop the running daemon without the installed CLI" >&2; exit 1; }
-  RUNTIME_WAS_RUNNING=1
-  "$INSTALLED_CLI" service stop >/dev/null
-  for _ in {1..50}; do
-    pgrep -u "$(id -u)" -x defi-daemon >/dev/null || break
-    sleep 0.1
-  done
-  if pgrep -u "$(id -u)" -x defi-daemon >/dev/null; then
-    echo "Daemon still running; refusing competing desktop writes" >&2
-    exit 1
-  fi
+# xctest directly: swift test also starts every other test bundle.
+if [[ -z "${DEFI_TEST_PRODUCTS:-}" ]]; then
+  PRODUCTS="$ROOT_DIR/.build/debug"
+  # A pattern such as DesktopE2ETests/(testA|testB)$ becomes the exact names xctest takes.
+  FILTER="$(sed -nE "s#^ +func (test[A-Za-z0-9_]+)\(.*#DesktopE2ETests/\1#p" Tests/DefiMacOSTests/DesktopE2ETests.swift |
+    grep -E "^$FILTER" | sort | paste -sd, - || true)"
+  [[ -n "$FILTER" ]] || { echo "No test matched ${1:-}" >&2; exit 1; }
 fi
 
-DEFI_E2E=1 swift test --skip-build --disable-swift-testing --no-parallel --filter "$FILTER"
+desk_open
+developer="$(xcode-select -p)"
+platform="$developer/Platforms/MacOSX.platform/Developer"
+output="$(mktemp)"
+code=0
+env DEFI_E2E=1 DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks:$platform/Library/PrivateFrameworks" \
+  DYLD_LIBRARY_PATH="$platform/usr/lib" "$developer/usr/bin/xctest" -XCTest "DefiMacOSTests.${FILTER//,/,DefiMacOSTests.}" \
+  "$PRODUCTS/DefiMacOSTests.xctest" 2>&1 | tee "$output" || code=$?
+# xctest passes a filter that matches nothing.
+! grep -aq "Executed 0 tests" "$output" || { echo "No test matched $FILTER" >&2; code=1; }
+rm -f "$output"
+exit "$code"
