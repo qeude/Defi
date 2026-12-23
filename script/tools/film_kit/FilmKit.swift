@@ -1,5 +1,6 @@
 // What script/film.sh needs to film a before/after: a recorder, real input for its own windows, and the montage.
 // Usage: defi-dev film-kit record OUT.mov      records the main display until stdin closes; prints "ready"
+//        defi-dev film-kit rate                prints the frames a second it records on this display
 //        defi-dev film-kit mark TEXT           shows TEXT above the picture from now on
 //        defi-dev film-kit key mod-right       presses a shortcut as a person would
 //        defi-dev film-kit click X Y           clicks; X and Y are fractions of the main display
@@ -437,6 +438,7 @@ public enum FilmKit {
     switch (arguments.first, rest.count) {
     case ("self-test", 0): try selfTest()
     case ("record", 1): try record(rest[0])
+    case ("rate", 0): print(frameRate())
     case ("begin", 0), ("end", 0): try log(arguments[0])
     case ("mark", 1): try log("action", rest[0])
     case ("key", 1):
@@ -465,7 +467,7 @@ public enum FilmKit {
         } catch { fail(error) }
       }
       dispatchMain()
-    default: throw FilmError("usage: defi-dev film-kit record|mark|key|click|drag|montage ...; see script/dev.sh film")
+    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|drag|montage ...; see script/dev.sh film")
     }
   }
 }

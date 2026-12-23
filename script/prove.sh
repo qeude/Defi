@@ -214,8 +214,9 @@ if [[ "$MODE" == film ]]; then
   echo "$STEPS" > "$OUT/steps.sh"
   bash -n "$OUT/steps.sh" || exit 2
   cp "$EXTRA" "$OUT/extra.toml"
-  # A film takes the desktop: the base is filmed once per commit, steps, config and way of filming.
-  FILM_CACHE="$CACHE/films/$BASE_SHA-$(cat "$OUT/steps.sh" "$OUT/extra.toml" script/film.sh script/tools/film_kit/*.swift <(echo "$DEFI_FILM_WINDOWS") | shasum | cut -c1-12)"
+  # A film takes the desktop: the base is filmed once per commit, steps, config, way of filming and frame rate.
+  FILM_RATE="$(script/dev.sh film-kit rate)"
+  FILM_CACHE="$CACHE/films/$BASE_SHA-$(cat "$OUT/steps.sh" "$OUT/extra.toml" script/film.sh script/tools/film_kit/*.swift <(echo "$DEFI_FILM_WINDOWS $FILM_RATE") | shasum | cut -c1-12)"
 fi
 jq -n --arg mode "$MODE" --arg target "$TARGET" --arg kind "$KIND" --arg base "$BASE" --arg base_sha "$BASE_SHA" \
   --arg head_sha "$HEAD_SHA" --arg head_label "$HEAD_LABEL" \
