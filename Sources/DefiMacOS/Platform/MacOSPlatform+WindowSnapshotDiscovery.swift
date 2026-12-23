@@ -337,11 +337,8 @@ extension SnapshotEngine {
         minimizedWindows[processID] = []
         transientGeometryWindows[processID] = []
         let appID: String
-        let facts = applicationFacts(
-          processID,
-          runningApplication.application,
-          refresh: forceApplicationInventoryRefresh
-        )
+        // The filter above just read them; an event since then has dropped them.
+        let facts = applicationFacts(processID, runningApplication.application, refresh: false)
         if runningApplication.application != nil {
           guard let facts, !facts.terminated, facts.regular else {
             ignoredProcessReasonsByProcess[processID] = "non-regular-application"

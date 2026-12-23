@@ -371,8 +371,10 @@ struct WindowSnapshotStabilityTests {
     access.nativeFocus = { _ in nil }
     access.runningProcessIDs = { [43, 44, 45] }
     engine.discoveryMeasurementAccess = access
+    let factReads = Mutex<[pid_t: Int]>([:])
     engine.readApplicationFacts = { pid, _ in
-      RunningApplicationFacts(
+      factReads.withLock { $0[pid, default: 0] += 1 }
+      return RunningApplicationFacts(
         terminated: false, regular: true, hidden: false, bundleIdentifier: "app-\(pid)", localizedName: nil)
     }
     engine.primeCachedWindows(processIDs: [43, 44, 45])
@@ -381,6 +383,7 @@ struct WindowSnapshotStabilityTests {
     _ = engine.snapshot(
       config: Config(), forceFullWindowRefresh: true, forceApplicationInventoryRefresh: true)
     #expect(reads.state.withLock { $0.listCalls } == [43: 1, 44: 1, 45: 1])
+    #expect(factReads.withLock { $0 } == [43: 1, 44: 1, 45: 1])
     #expect(engine.chunkedFullRefreshRemainingProcessIDs == nil)
   }
 
