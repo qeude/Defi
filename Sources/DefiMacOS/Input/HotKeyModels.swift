@@ -265,9 +265,9 @@ package func modifierFlags(named name: String) -> CGEventFlags? {
 
 /// The config names of held modifiers, each with its side when `sided` holds its base name.
 package func modifierNames(_ flags: CGEventFlags, sided: Set<String>) -> [String] {
-  modifierSideBits.filter { flags.contains($0.flag) }.map {
-    guard sided.contains($0.base) else { return $0.base }
-    return flags.rawValue & $0.left != 0 ? "l\($0.base)" : flags.rawValue & $0.right != 0 ? "r\($0.base)" : $0.base
+  modifierSideBits.filter { flags.contains($0.flag) }.flatMap { modifier in
+    let sides = [("l", modifier.left), ("r", modifier.right)].filter { flags.rawValue & $0.1 != 0 }.map { $0.0 + modifier.base }
+    return sided.contains(modifier.base) && !sides.isEmpty ? sides : [modifier.base]
   }
 }
 

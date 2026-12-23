@@ -287,8 +287,8 @@ side, such as `lalt-h`, is the exception: Carbon cannot tell left from right and
 would take the key on both, so the filtering tap consumes it instead. Secure Event
 Input hides keys from taps, so these chords pause there. Reservations pause
 while you record a shortcut or edit text in Defi. If no shortcut registers at
-all, shortcuts are disabled and the failure appears in Settings and in an app
-alert; input observation stays active. Defi also retries a held shortcut when the
+all and no chord names a side, shortcuts are disabled and the failure appears in
+Settings and in an app alert; input observation stays active. Defi also retries a held shortcut when the
 keyboard layout changes. Shortcuts stay silent while another app captures the
 keyboard. A separate filtering tap handles one-sided chords, Overview
 navigation, shortcut recording, help dismissal, and pointer routing. A second one
