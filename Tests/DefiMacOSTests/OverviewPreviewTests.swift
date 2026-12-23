@@ -38,6 +38,53 @@ struct OverviewPreviewTests {
     #expect(CATransform3DIsIdentity(item.transform))
   }
 
+  @MainActor @Test func closingZoomsBackAWorkspaceWithAFloatingWindow() throws {
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
+    let screen = try #require(NSScreen.main)
+    let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+    let monitorID = MonitorID(rawValue: number.uint64Value), origin = overviewScreenOrigin(screen)
+    let display = Rect(x: origin.x, y: origin.y, width: screen.frame.width, height: screen.frame.height)
+    // Never ordered in: WindowServer knows their frames and the desktop shows nothing.
+    let natives = (0..<2).map { _ in
+      NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+    }
+    defer { for native in natives { native.close() } }
+    for native in natives { native.isReleasedWhenClosed = false }
+    let tiled = WindowID(rawValue: UInt64(natives[0].windowNumber))
+    let floating = WindowID(rawValue: UInt64(natives[1].windowNumber))
+    let shown = Workspace(id: WorkspaceID(rawValue: "shown"), columns: [Column(window: tiled, width: .fraction(0.5))],
+      floatingWindows: [floating])
+    let below = Workspace(id: WorkspaceID(rawValue: "below"), columns: [])
+    var windows = [
+      tiled: Window(id: tiled, appID: "test", title: "Tiled", frame: display, processID: getpid()),
+      floating: Window(id: floating, appID: "test", title: "Floating",
+        frame: Rect(x: display.x + 80, y: display.y + 90, width: 400, height: 300), processID: getpid()),
+    ]
+    windows[floating]?.floating = true
+    let column = try #require(computeLayout(workspace: shown, viewport: display, windows: Array(windows.values),
+      settings: LayoutSettings()).first?.frame)
+    for (native, frame) in zip(natives, [column, try #require(windows[floating]?.frame)]) {
+      native.setFrame(NSRect(x: frame.x, y: (NSScreen.screens.first?.frame.height ?? 0) - frame.y - frame.height,
+        width: frame.width, height: frame.height), display: false)
+    }
+    let controller = makeController(notificationCenter: NotificationCenter())
+    var time = 0.0
+    controller.offscreenClock = { time }
+    controller.open(snapshot: OverviewSnapshot(
+      monitors: [Monitor(id: monitorID, workspaces: [shown, below], activeWorkspace: shown.id)],
+      monitorFrames: [monitorID: display], windows: windows, activeMonitorID: monitorID),
+      layout: LayoutSettings(), windowPreviewsEnabled: false)
+    defer { controller.releaseIdleOverviewResources() }
+    // Another workspace in view: the opening's own zoom cannot simply run backward.
+    controller.handleKey(.workspaceDown)
+    time = 1
+    controller.renderFrame(on: monitorID, at: time, interval: 1.0 / 120)
+    controller.close()
+    #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+  }
+
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
     let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
     let visible = (native: CGRect(x: 4, y: 34, width: 2552, height: 1356),

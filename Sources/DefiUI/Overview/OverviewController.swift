@@ -862,7 +862,7 @@ public final class OverviewController: NSObject {
       let monitor = snapshot?.monitors.first(where: { $0.id == panel.monitorID })
       let activeWorkspace = monitor?.workspaces.first(where: { $0.id == monitor?.activeWorkspace })
       let floating = activeWorkspace?.floatingWindows.isEmpty == false
-      if zoomsBack, let snapshot, let monitor, var workspace = activeWorkspace, !floating,
+      if zoomsBack, let snapshot, let monitor, var workspace = activeWorkspace,
         let viewport = snapshot.monitorFrames[monitor.id], let screen = screenForMonitor(monitor.id),
         // Cards a pan slid out of their strip still zoom back, from wherever they are.
         case let projection = self.projection(for: panel, snapshot: snapshot, includeOffscreenContent: true),
@@ -874,7 +874,10 @@ public final class OverviewController: NSObject {
             workspace.scrollOffset = committedOffsets?[workspace.id] ?? workspace.scrollOffset
             return workspace
           }(), viewport: viewport,
-            windows: Array(snapshot.windows.values), settings: layout(on: monitor.id)),
+            windows: Array(snapshot.windows.values), settings: layout(on: monitor.id))
+            + workspace.floatingWindows.compactMap { id in
+              (snapshot.floatingFrames[id] ?? snapshot.windows[id]?.frame).map { FrameAssignment(windowID: id, frame: $0) }
+            },
           windows: snapshot.windows,
           dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
           floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
