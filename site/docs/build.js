@@ -15,6 +15,7 @@ export const NAV = [
   ['Using Defi', ['columns', 'workspaces', 'overview', 'floating', 'mouse-and-trackpad', 'displays']],
   ['Configuration', ['config-file', 'layout', 'app-rules', 'keyboard', 'appearance', 'menu-bar', 'defaults']],
   ['Automation', ['commands', 'cli', 'event-stream', 'sketchybar']],
+  ['Compare', ['niri-for-mac', 'aerospace-alternative']],
   ['Help', ['troubleshooting', 'legal']],
 ];
 const slugs = NAV.flatMap(([, pages]) => pages);
