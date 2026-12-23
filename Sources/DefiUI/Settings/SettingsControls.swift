@@ -184,3 +184,8 @@ struct SettingsInfoLabel: View {
     }
   }
 }
+
+/// A typed number as TOML text. One too large for an integer stays out of range, so the config refuses it.
+func wholeNumber(_ value: Double) -> String {
+  String(Int(exactly: value.rounded()) ?? (value < 0 ? .min : .max))
+}

@@ -209,6 +209,21 @@ struct ScratchpadRuntimeTests {
     #expect(state.monitors[0].workspaces[0].floatingWindows == [tab])
   }
 
+  @Test
+  func `Editing a window of another workspace leaves a parked scratchpad window where it is`() throws {
+    var state = try makeState(windowCount: 1)
+    try reduce(.focusWorkspace(.relative(.down)), on: monitorID, state: &state)
+    try discoverWindow(
+      testWindow(2, appID: "editor", monitorID: monitorID), decision: RuleDecision(followFocus: true),
+      isNativelyFocused: true, state: &state)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    let home = homes(of: terminal, in: state)
+
+    try applyLayoutCommand(.setColumnWidth(.set(.fraction(0.5))), toWindow: tiled, viewports: [:], state: &state)
+
+    #expect(home.count == 1 && homes(of: terminal, in: state) == home)
+  }
+
   private func makeState(windowCount: Int) throws -> RuntimeState {
     try makeRuntimeState(windowCount: windowCount, monitorID: monitorID)
   }
