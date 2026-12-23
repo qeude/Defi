@@ -583,6 +583,13 @@ func windowProxyMovedFloats(_ targets: [WindowID: Rect], floating: Set<WindowID>
   }.keys)
 }
 
+/// A new window grows in its slot, as in Niri. Only one that macOS already showed elsewhere
+/// (its app opened it before any hold) travels from there: vanishing first would blink.
+func windowProxyOpening(_ slot: Rect, placed: Rect?, covered: Bool) -> (from: Rect, appears: Bool) {
+  guard let placed, !covered else { return (slot, true) }
+  return (placed, false)
+}
+
 /// A scratchpad drops in from above the screen to where it shows, and parks back up there.
 func windowProxyScratchpadSlide(shows: Bool, shown: Rect, viewport: Rect) -> (from: Rect, to: Rect) {
   // Clear of the menu bar, which sits above the overlay.
@@ -823,23 +830,24 @@ extension MacOSPlatform {
       return RibbonProxyRefresh(id: plan.id, appID: window.appID, processID: processID, frame: frame, distance: 0)
     }
     captureSpawnedWindows(spawned)
-    // macOS already shows these where they spawned or exited fullscreen: they travel from there
-    // into their slot instead of jumping from an old ribbon position.
+    let covered = presenter.coversScreen
+    // Where macOS placed these when they opened or left fullscreen.
     let returningFrames = Dictionary(returningToCapture.map { ($0.id, $0.frame) }) { first, _ in first }
     let spawnedFrames = Dictionary(spawned.map { ($0.id, $0.frame) }) { first, _ in first }
       .merging(returningFrames) { spawned, _ in spawned }
     var proxies = planned.compactMap { plan -> RibbonProxyWindow? in
       guard let window = windows[plan.id], let processID = window.processID else { return nil }
-      let appears = opened.contains(plan.id) && spawnedFrames[plan.id] == nil
       if let shows = toggledScratchpad[plan.id] {
         let (from, to) = windowProxyScratchpadSlide(shows: shows, shown: shows ? plan.to : observed[plan.id] ?? plan.from,
           viewport: viewport)
         return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
           from: from, to: to, floats: true)
       }
-      let from = plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from
+      let start = opened.contains(plan.id)
+        ? windowProxyOpening(plan.from, placed: spawnedFrames[plan.id], covered: covered)
+        : (from: plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from, appears: false)
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
-        from: from, to: plan.to, appears: appears, pinned: pinnedWindowIDs.contains(plan.id),
+        from: start.from, to: plan.to, appears: start.appears, pinned: pinnedWindowIDs.contains(plan.id),
         tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)

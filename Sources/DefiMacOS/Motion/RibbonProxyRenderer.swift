@@ -1107,6 +1107,9 @@ final class RibbonProxyPresenter {
     ribbonProxyLogger.notice("open-hold pid=\(processID) recaptured=\(aged.count) oldestPicture=\(oldest, format: .fixed(precision: 2))s lastInput=\(input, format: .fixed(precision: 2))s")
   }
 
+  /// Nothing behind the overlay shows: not while it fades out, nor lifted around slow windows.
+  var coversScreen: Bool { presenting && layers?.root.opacity == 1 && layers?.root.mask == nil }
+
   /// Drawn still and opaque, waiting for a layout; false once it fades out.
   var isHolding: Bool { presenting && holdUntil > CACurrentMediaTime() && layers?.root.opacity == 1 }
 

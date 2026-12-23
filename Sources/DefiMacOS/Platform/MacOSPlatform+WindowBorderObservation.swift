@@ -11,7 +11,7 @@ import Synchronization
 /// link shows it: holding the screen for it froze the page at every link.
 private let openedWindowNumbers = Mutex<[CGWindowID: pid_t]>([:])
 
-private func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t) -> Bool {
+func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t) -> Bool {
   guard let number else { return false }
   return openedWindowNumbers.withLock { $0.updateValue(processID, forKey: number) != nil }
 }
@@ -397,6 +397,9 @@ extension MacOSPlatform {
     if let observationMeasurementAccess {
       observationMeasurementAccess.receive = handleEvent
       return
+    }
+    SkyLight.observeShownWindows { [weak self] number in
+      if let processID = self?.holdForShownWindow(number) { handleEvent(.windowCreated, processID, nil) }
     }
     let monitor = makeEventMonitor(
       handler: { kind, processID in handleEvent(kind, processID, nil) },

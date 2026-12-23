@@ -103,20 +103,35 @@ enum SkyLight {
   private static let iteratorTags: IteratorTagsFunc? = symbol("SLSWindowIteratorGetTags")
   private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?) -> Void
   private typealias RegisterNotifyFunc = @convention(c) (NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+  private static let registerNotify: RegisterNotifyFunc? = symbol("SLSRegisterNotifyProc", "CGSRegisterNotifyProc")
   @MainActor private static var minimizeAnimationHandler: (@MainActor () -> Void)?
+  @MainActor private static var shownWindowHandler: (@MainActor (CGWindowID) -> Void)?
 
   /// Accessibility reports a minimized window once its animation ends, 0.5 s late. WindowServer
   /// posts this event as the animation starts.
   @MainActor static func observeMinimizeAnimations(_ handler: @escaping @MainActor () -> Void) {
     let registers = minimizeAnimationHandler == nil
     minimizeAnimationHandler = handler
-    guard registers, iteratorTags != nil,
-      let register: RegisterNotifyFunc = symbol("SLSRegisterNotifyProc", "CGSRegisterNotifyProc")
-    else { return }
+    guard registers, iteratorTags != nil, let registerNotify else { return }
     let windowAnimationStarted: UInt32 = 1327
-    _ = register({ _, _, _, _ in
+    _ = registerNotify({ _, _, _, _ in
       DispatchQueue.main.async { SkyLight.minimizeAnimationHandler?() }
     }, windowAnimationStarted, nil)
+  }
+
+  /// WindowServer posts this event as it shows a window on a Space, before its app's
+  /// Accessibility notification, which the first window of an app just launched has none of.
+  @MainActor static func observeShownWindows(_ handler: @escaping @MainActor (CGWindowID) -> Void) {
+    let registers = shownWindowHandler == nil
+    shownWindowHandler = handler
+    guard registers, let registerNotify else { return }
+    let windowAddedToSpace: UInt32 = 1325
+    _ = registerNotify({ _, data, length, _ in
+      // The Space's ID, then the window's number.
+      guard let data, length >= 12 else { return }
+      let number = data.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
+      DispatchQueue.main.async { SkyLight.shownWindowHandler?(number) }
+    }, windowAddedToSpace, nil)
   }
 
   static func isMinimized(_ windowID: WindowID) -> Bool {
@@ -127,6 +142,11 @@ enum SkyLight {
   private typealias IteratorIDFunc = @convention(c) (UnsafeRawPointer?) -> UInt32
   private static let iteratorWindowID: IteratorIDFunc? = symbol("SLSWindowIteratorGetWindowID")
   private static let iteratorParentID: IteratorIDFunc? = symbol("SLSWindowIteratorGetParentID")
+
+  static func windowTraits(_ rawWindowID: UInt32) -> (tags: UInt64, parentID: UInt32)? {
+    guard let iteratorTags, let iteratorParentID else { return nil }
+    return withWindowIterator(for: rawWindowID) { (iteratorTags($0), iteratorParentID($0)) }
+  }
 
   /// Each window's parent, for those that have one: sheets and child windows, which macOS
   /// moves with their parent. Empty when the symbols are missing.

@@ -289,6 +289,23 @@ struct RibbonProxyTests {
     #expect(byID[opened]?.to == column(762))
   }
 
+  // Tags and parents read from macOS 27.3 as each window showed.
+  @Test(arguments: [
+    (0x300_0001_0048_2001, 0, true),  // a window
+    (0x300_0001_0008_2401, 0, true),  // a window without a title bar (Electron)
+    (0x1_0048_2001, 0, false),  // a fixed-size settings window
+    (0x1_0048_6001, 0, false),  // a panel
+    (0x1_0008_2001, 0, false),  // a splash screen, an open panel
+    (0x1_400c_2081, 118_166, false),  // a child window, a popover
+    (0x84_0401_000c_2000, 0, false),  // the surface of a fullscreen zoom
+  ] as [(UInt64, UInt32, Bool)])
+  func onlyAWindowTheRibbonOpensHoldsTheScreen(tags: UInt64, parentID: UInt32, holds: Bool) {
+    let frame = Rect(x: 606, y: 412, width: 688, height: 524)
+    #expect(shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: (tags, parentID)) == holds)
+    #expect(!shownWindowOpensColumn(layer: 3, frame: frame, alpha: 1, traits: (tags, parentID)))
+    #expect(!shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: nil))
+  }
+
   @Test func openedWindowLandsAtItsSlotHeightNotItsSpawnHeight() {
     let previous = WindowID(rawValue: 1), opened = WindowID(rawValue: 2)
     func column(_ x: Double) -> Rect { Rect(x: x, y: 37, width: 744, height: 895) }

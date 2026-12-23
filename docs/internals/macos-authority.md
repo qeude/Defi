@@ -103,6 +103,13 @@ flags the window, then posts an event as the animation starts, 0.5 s earlier, so
 ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the
 Accessibility notification.
 
+WindowServer also posts an event as it shows a window on a Space. Accessibility reports a
+new window later, and never reports the first window of an app just launched, whose
+observer does not exist yet: macOS's own placement showed for 60 to 115 ms before the
+window slid into its column (macOS 27.3). Defi holds the screen from the event, and
+reads the window's tags and parent to leave popovers, panels and child windows alone.
+Without the symbols, the hold starts at the Accessibility notification.
+
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this
 page records why.
