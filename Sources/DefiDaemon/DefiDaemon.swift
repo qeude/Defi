@@ -212,6 +212,8 @@ final class Daemon {
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
   /// The window released by a proxied drop, until its drop layout is applied.
   var proxyDroppedWindowID: WindowID?
+  /// Windows a command sent to another workspace of their display, until its layout is applied.
+  var proxySentWindows: [WindowID: Double] = [:]
   /// The gesture ended in a drop on the overlay: what the native window does after it,
   /// such as macOS filling the screen on a release in the menu bar, is no resize to learn.
   var mouseGestureDroppedOnOverlay = false
@@ -222,9 +224,9 @@ final class Daemon {
   var proxyPreviewTarget: MouseDropTarget?
   /// Scrolls the strip under a dragged window held at a side edge, on the overlay only.
   var dragEdgeScroll: DragEdgeScroll?
+  var carriedDragReadAt: TimeInterval = 0
   /// The edge scroll offset the overlay last drew, while it draws one.
   var presentedEdgeScrollOffset: Double?
-  var carriedDragReadAt: TimeInterval = 0
   var mouseGestureInitialFrame: Rect?
   /// The press taken from an app because the modifier was held; the window moves once `moving`.
   var modDrag: ModDrag?
@@ -632,8 +634,6 @@ final class Daemon {
         scheduleIdleTick()
       }
     }
-    let userInputIdleDuration =
-      now - platform.userInputTracker.latestEventTimestamp
     // The overlay carries the window and previews its drop from the pointer alone, so a desktop
     // read per moved frame only costs frames; four a second still see a window closing meanwhile.
     if liveBorderGesture, modDrag == nil, dragEdgeScroll != nil, platform.windowProxyCarrying,
@@ -642,6 +642,8 @@ final class Daemon {
       guard now - carriedDragReadAt >= 0.25 else { return }
       carriedDragReadAt = now
     }
+    let userInputIdleDuration =
+      now - platform.userInputTracker.latestEventTimestamp
     let desktopRefreshInterval = reliableObservationRefreshInterval(
       reliableObservation: platform.hasReliableDesktopObservation
     )

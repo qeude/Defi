@@ -24,6 +24,18 @@ struct RibbonProxyTests {
     #expect(leaving.first?.to == Rect(x: 700, y: -760, width: 200, height: 300))
   }
 
+  @Test func `A window sent to another workspace leaves toward it, not to its parking slot`() {
+    let sent = WindowID(rawValue: 1), next = WindowID(rawValue: 2)
+    func column(_ x: Double) -> Rect { Rect(x: x, y: 40, width: 500, height: 700) }
+    let parked = Rect(x: 999, y: 40, width: 500, height: 700)
+    let plan = windowProxyMotion(ribbonTargets: [next: column(0)], otherTargets: [sent: parked],
+      previousLogical: [sent: column(0), next: column(500)], observed: [sent: column(0), next: column(500)],
+      sent: [sent: 800])
+    let byID = Dictionary(uniqueKeysWithValues: plan.map { ($0.id, $0) })
+    #expect(byID[sent]?.from == column(0) && byID[sent]?.to == Rect(x: 0, y: 840, width: 500, height: 700))
+    #expect(byID[next]?.from == column(500) && byID[next]?.to == column(0))
+  }
+
   @Test func `A released swipe moves a parked window with the stack, not to its parking slot`() {
     let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
     let parked = CGRect(x: 999, y: 100, width: 400, height: 600)

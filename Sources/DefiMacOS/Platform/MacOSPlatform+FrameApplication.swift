@@ -595,10 +595,11 @@ func windowProxyScratchpadSlide(shows: Bool, shown: Rect, viewport: Rect) -> (fr
 func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID: Rect],
   previousLogical: [WindowID: Rect], observed: [WindowID: Rect], verticalShift: Double? = nil,
   settled: [WindowID: RibbonProxySettle] = [:], dropped: WindowID? = nil, opened: Set<WindowID> = [],
-  movedFloats: Set<WindowID> = [], viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
+  movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
+  viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
   let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
-    previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
+    sent[id] != nil ? nil : previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
   }.first ?? .zero
   // The pointer, not the app, placed the dropped window: it settles where its
   // neighbours on this display do (a notched display clamps them all alike).
@@ -630,8 +631,9 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
     // off with the others, the landing then waited for a window that never left.
     let arrives = verticalShift != nil && ribbonTargets[id] == nil
       && viewport.map { windowProxyVisibleOverlap(target, $0) > 2 } ?? false
-    let leavingFrom = verticalShift != nil && ribbonTargets[id] == nil && !arrives ? previousLogical[id] ?? native : nil
-    let logicalTo = leavingFrom.map { Rect(x: $0.x, y: $0.y + shared.y, width: $0.width, height: $0.height) }
+    let leavingShift = ribbonTargets[id] == nil && !arrives ? verticalShift ?? sent[id] : nil
+    let leavingFrom = leavingShift.map { _ in previousLogical[id] ?? native }
+    let logicalTo = leavingFrom.map { Rect(x: $0.x, y: $0.y + (leavingShift ?? 0), width: $0.width, height: $0.height) }
       ?? target
     // Native clamping (a few points) owns the vertical extent; a real height change,
     // like stacking into a column, takes the layout's.
@@ -715,6 +717,7 @@ extension MacOSPlatform {
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
           hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
+            || !owned.isDisjoint(with: windowProxySentWindows.keys)
             || windowProxyDroppedWindowID.map(owned.contains) == true,
           workspaceShift: monitor.workspaceShift))
       if let released, !shown { presenter.landDrop(after: released, reaches: releasedTarget) }
@@ -803,7 +806,8 @@ extension MacOSPlatform {
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
-      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats, viewport: viewport)
+      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats,
+      sent: windowProxySentWindows, viewport: viewport)
     if let shift = workspaceShift {
       ribbonProxyLogger.notice("workspace-switch shift=\(Int(shift))")
     }
@@ -870,12 +874,12 @@ extension MacOSPlatform {
             // from before the motion (a new window's spawn place) flashed there once.
             if windowIDs.isEmpty {
               self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs, includingHidden: true)
+              // A window the motion brought in has no ring or dim yet, and the overlay waits for them.
+              self.presentRefreshWindowBorders(landed: true)
             }
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
             self.tabIndicatorManager.setPresentationHidden(windowIDs, for: display)
             // A display landing settles every border on real frames, others still moving included.
-              // A window the motion brought in has no ring or dim yet, and the overlay waits for them.
-              self.presentRefreshWindowBorders(landed: true)
             if windowIDs.isEmpty { self.settleWindowBordersOnRealFrames() } else { self.borderSettleTask?.cancel() }
           }
         }

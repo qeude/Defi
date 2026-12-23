@@ -671,6 +671,10 @@ extension Daemon {
         }
       }
       let nextWindowMonitorIDsMap = state.windowLocationMap()
+      if mutatesWorkspaceWindows, !switchesWorkspace {
+        proxySentWindows = sentWindowTravel(from: preCommandWindowMonitorIDs, monitors: state.monitors,
+          heights: physicalMonitorFrames.mapValues(\.height))
+      }
       let resultMonitorID =
         intendedWorkspaceID.flatMap {
           state.workspaceLocation(for: $0).map { state.monitors[$0.monitorIndex].id }
@@ -786,14 +790,14 @@ extension Daemon {
           resultMonitorID: resultMonitorID,
           previousWindowMonitorIDs: previousWindowMonitorIDs,
           nextWindowMonitorIDs: nextWindowMonitorIDs
-        )
+        ).union([releasedPanMonitorID].compactMap { $0 })
       let dispatchedAnimation: Bool
       if animatedManagedLayout {
         dispatchedAnimation = dispatchManagedLayoutAnimation(
           monitorIDs: affectedMonitorIDs,
           forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
           commandPerformance: commandPerformance
-        ).union([releasedPanMonitorID].compactMap { $0 })
+        )
       } else {
         dispatchedAnimation = scrolls
         if scrolls {
@@ -920,11 +924,11 @@ extension Daemon {
             asynchronousPositions: true,
             updateVisibility: true,
             positionTimeoutSeconds: 0.05,
+            animated: releasedPanMonitorID != nil,
             positionsOnly: speculativeRibbonNavigation,
             // A new tab lands over the old one before the old one parks, so the column never shows empty.
             stagesVisibleBeforeParking: switchesWorkspace,
             postCommitFocus: postCommitFocus,
-            animated: releasedPanMonitorID != nil,
             forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
             commandPerformance: commandPerformance,
             source: switchesWorkspace ? "workspace-command" : releasedPanMonitorID != nil ? "command-animation" : "command"

@@ -178,6 +178,9 @@ public final class MacOSPlatform {
 
   /// The tiled window just released by the pointer; it starts from where it was dropped.
   public var windowProxyDroppedWindowID: WindowID?
+  /// Windows a command just sent to another workspace of their display, with the vertical
+  /// travel that takes them out of view toward it.
+  public var windowProxySentWindows: [WindowID: Double] = [:]
 
   /// Hands a window dragged by the pointer to the overlay: its proxy follows the
   /// pointer over every window drawn where it is now. `grab` is the window's centre from the
