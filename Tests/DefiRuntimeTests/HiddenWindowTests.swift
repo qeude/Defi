@@ -342,21 +342,33 @@ struct HiddenWindowTests {
     #expect(desk.state.monitors[0].workspaces.contains { $0.floatingWindows == [wid(1)] })
   }
 
-  @Test
-  func `A window moved to another stack beside a fullscreen window returns to that stack`() throws {
-    var desk = Desk(windowCount: 3)
-    #expect(focusWindow(wid(2), state: &desk.state) == false)
-    try desk.run(.joinWindow(.left))
+  enum StackChange: CaseIterable { case joinsAnother, unjoined, resized }
+
+  @Test(arguments: StackChange.allCases)
+  func `A window rearranged beside its fullscreen sibling returns as it was left`(change: StackChange) throws {
+    var desk = Desk(windowCount: 4)
+    for id: UInt64 in [2, 3] where id == 2 || change == .unjoined {
+      #expect(focusWindow(wid(id), state: &desk.state) == false)
+      try desk.run(.joinWindow(.left))
+    }
     desk.fullscreen = [wid(2)]
     desk.sync()
-    #expect(focusWindow(wid(3), state: &desk.state) == false)
-    try desk.run(.moveColumn(.left))
-    try desk.run(.joinWindow(.left))
-    let columns = desk.columns("a")
-    #expect(columns?.contains([1, 3]) == true)
+    #expect(focusWindow(wid(change == .joinsAnother ? 3 : 1), state: &desk.state) == false)
+    switch change {
+    case .joinsAnother:
+      try desk.run(.moveColumn(.left))
+      try desk.run(.joinWindow(.left))
+    case .unjoined:
+      try desk.run(.unjoinWindows)
+    case .resized:
+      desk.state.monitors[0].workspaces[0].columns[0].width = .fraction(0.3)
+    }
+    let columns = desk.state.monitors[0].workspaces.map(\.columns)
+    let place = try #require(columns.joined().first { $0.windows.contains(wid(1)) }).windows
+    #expect(place == (change == .joinsAnother ? [wid(1), wid(3)] : [wid(1)]))
     desk.hide(1)
     desk.restore(1)
-    #expect(desk.columns("a") == columns)
+    #expect(desk.state.monitors[0].workspaces.map(\.columns) == columns)
   }
 
   @Test

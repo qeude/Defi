@@ -63,7 +63,7 @@ extension RuntimeState {
     var workspaceOrder = monitor.workspaces.map(\.id)
     // Undone newest first, earlier hides rebuild the exact order they were hidden from.
     for hidden in hiddenWindows.reversed() {
-      if hidden.workspaceID == workspace.id { hidden.insertColumn(hidden.column, into: &workspace) }
+      if hidden.workspaceID == workspace.id { hidden.insertColumn(hidden.column, into: &workspace, fullscreenWindowIDs: nativeFullscreenWindowIDs) }
       if hidden.monitorID == monitor.id, !workspaceOrder.contains(hidden.workspaceID) {
         workspaceOrder.insert(
           hidden.workspaceID,
@@ -71,14 +71,18 @@ extension RuntimeState {
             order: hidden.workspaceOrder.map { [$0] }))
       }
     }
-    let column = workspace.columns.first { $0.windows.contains(windowID) }
-    // A fullscreen sibling left this column; its saved placement holds the whole stack, unless other windows joined.
-    let stack = nativeFullscreenWindowIDs.compactMap { nativeFullscreenTiledPlacements[$0]?.column }
-      .first { saved in column?.windows.allSatisfy(saved.windows.contains) == true }
+    var column = workspace.columns.first { $0.windows.contains(windowID) }
+    // A fullscreen sibling left this column; its saved placement still holds the whole stack.
+    let tiled = Set(workspace.columns.flatMap(\.windows)).subtracting(nativeFullscreenWindowIDs)
+    if let stack = nativeFullscreenWindowIDs.compactMap({ nativeFullscreenTiledPlacements[$0]?.column.windows })
+      .first(where: { $0.contains(windowID) && tiled.intersection($0) == Set(column?.windows ?? []) })
+    {
+      column?.windows = stack
+    }
     hiddenWindows.append(HiddenWindow(
       window: window, monitorID: monitor.id, viewport: viewports[monitor.id],
       workspaceID: workspace.id, workspaceOrder: workspaceOrder,
-      column: stack ?? column,
+      column: column,
       columnOrder: workspace.columns.map(\.windows),
       inScratchpad: scratchpadWindowIDs.contains(windowID),
       parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true))
@@ -112,7 +116,8 @@ extension RuntimeState {
         column.pin = nil
       }
       hidden.insertColumn(
-        column, into: &monitors[monitorIndex].workspaces[workspaceIndex], settings: layout(on: monitorID),
+        column, into: &monitors[monitorIndex].workspaces[workspaceIndex],
+        fullscreenWindowIDs: nativeFullscreenWindowIDs, settings: layout(on: monitorID),
         viewport: viewports[monitorID] ?? Rect(x: 0, y: 0, width: 1_000, height: 1), windowsByID: windows)
     } else if hidden.inScratchpad {
       let peers = scratchpadWindowIDs
@@ -169,14 +174,16 @@ extension RuntimeState {
 
 extension HiddenWindow {
   /// Adds the window to the column holding its stack siblings, or gives it back its own column.
+  /// A fullscreen sibling stands in its own column, and rejoins the stack when it leaves fullscreen.
   /// `settings` keeps the view still when that column opens left of the selection.
   fileprivate func insertColumn(
-    _ column: Column?, into workspace: inout Workspace, settings: LayoutSettings? = nil,
+    _ column: Column?, into workspace: inout Workspace, fullscreenWindowIDs: Set<WindowID>, settings: LayoutSettings? = nil,
     viewport: Rect = Rect(x: 0, y: 0, width: 1_000, height: 1), windowsByID: [WindowID: Window] = [:]
   ) {
     guard let column else { return }
     let windowID = window.id
-    if let index = workspace.columns.firstIndex(where: { $0.windows.contains(where: column.windows.contains) }) {
+    let siblings = Set(column.windows).subtracting(fullscreenWindowIDs)
+    if let index = workspace.columns.firstIndex(where: { $0.windows.contains(where: siblings.contains) }) {
       let place = insertionIndex(
         of: windowID, in: workspace.columns[index].windows.map { [$0] }, order: column.windows.map { [$0] })
       workspace.columns[index].windows.insert(windowID, at: place)
