@@ -1574,6 +1574,26 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Focusing another display mid-swipe glides the strip back and outlives the lift`(vertical: Bool) async throws {
+    let displays = [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]
+    try await withDesktop(monitors: displays) { desktop in
+      for display in [displays[0], displays[0], displays[1]] { _ = desktop.openWindow(on: display.id) }
+      desktop.daemon.activeMonitorID = displays[0].id
+      let now = ProcessInfo.processInfo.systemUptime
+      desktop.daemon.handleScrollGesture(
+        .panBegan(id: 77, vertical: vertical, location: CGPoint(x: 700, y: 400), timestamp: now))
+      #expect(desktop.daemon.scrollPan != nil)
+      #expect(!desktop.daemon.frameNotificationsSuspended)
+      #expect(desktop.daemon.handle("focus-monitor right", inputTimestamp: now + 0.1).ok)
+      #expect(desktop.daemon.scrollPan == nil && desktop.daemon.frameNotificationsSuspended)
+      // The strip glides without the focus border, which left with the focus.
+      #expect(desktop.daemon.platform.desiredSelectedWindowID == desktop.daemon.state.selectedWindowID(on: displays[1].id))
+      desktop.daemon.handleScrollGesture(.panEnded(id: 77, travel: 5, velocity: 0, timestamp: now + 0.2))
+      #expect(desktop.daemon.activeMonitorID == displays[1].id)
+    }
+  }
+
   @Test(arguments: [true, false]) @NavigationActor
   func `Sweeping back after a keyboard monitor focus focuses the window only if the shortcut moved the pointer`(
     mouseFollowsFocus: Bool
