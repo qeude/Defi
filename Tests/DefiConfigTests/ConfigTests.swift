@@ -674,5 +674,54 @@ struct ConfigTests {
     }
     _ = try Config.decode(Data("[layout]\n[[rules]]\napp_id = \"a\"\nwindow = \"force-tiled\"\n".utf8), removedKeys: removed)
   }
+
+  @Test
+  func `Unknown keys are named by path and names the user chooses are not`() throws {
+    let toml = """
+      mod = "ctrl+alt"
+      moddd = 1
+
+      [animation]
+      enabled = true
+      duration_ms = 200
+
+      [input.trackpad]
+      speed = 2
+
+      [layout.monitors."DELL U27"]
+      default_column_width = 0.5
+      colum_width = 0.3
+
+      [decorations.borders]
+      widht = 3
+
+      [workspaces]
+      names = ["dev"]
+      icons = { dev = "hammer" }
+      monitors = { dev = 1 }
+
+      [keys]
+      "mod-t" = "focus-column left"
+
+      [[rules]]
+      app_id = "a"
+
+      [[rules]]
+      app_id = "b"
+      folow_focus = true
+      """
+    #expect(Config.unknownKeys(in: Data(toml.utf8)) == [
+      "animation.duration_ms", "decorations.borders.widht", "input.trackpad",
+      "layout.monitors.\"DELL U27\".colum_width", "moddd", "rules.2.folow_focus",
+    ])
+    #expect(try Config.decode(Data(toml.utf8)).animation.enabled, "An unknown key does not refuse the file")
+  }
+
+  @Test
+  func `Every key of the example config is known`() throws {
+    let example = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../config.example.toml")
+    // Its settings are commented out: read them as a user who enables them all would.
+    #expect(try Config.unknownKeys(in: Data(contentsOf: example)).isEmpty)
+  }
 }
 

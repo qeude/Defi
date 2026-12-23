@@ -62,6 +62,9 @@ Quit Defi, then start `defi-daemon`, its background process, with `--config`:
 Defi keeps the last valid configuration. To see the problem, run
 `defi config check` or open Settings. Fix the line and save again.
 
+A key Defi does not know, such as a misspelled one, is ignored and the rest of the
+file applies. `defi config check` and Settings › General name it.
+
 <details>
 <summary>If Defi starts with an error in the file</summary>
 

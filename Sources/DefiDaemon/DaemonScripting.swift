@@ -36,6 +36,8 @@ struct StatusReport: Encodable {
   let displayArrangement: String
   let configPath: String
   let configError: String?
+  /// Keys of the config file that Defi does not read, as dotted paths.
+  let configUnknownKeys: [String]
   let monitors: Int
   let windows: Int
   let floating: Int
@@ -212,6 +214,7 @@ extension Daemon {
       displayArrangement: displayArrangementStatus,
       configPath: configURL.path,
       configError: configError,
+      configUnknownKeys: configUnknownKeys,
       monitors: latestMonitors.count,
       windows: managed,
       floating: state.windows.count - managed,

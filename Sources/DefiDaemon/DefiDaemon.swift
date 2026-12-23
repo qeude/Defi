@@ -185,6 +185,8 @@ final class Daemon {
   var configGeneration: UInt64 = 0
   /// Why the last reload failed, while Defi keeps the previous configuration.
   var configError: String?
+  /// Keys of the config file that Defi does not read, as dotted paths.
+  var configUnknownKeys: [String] = []
   /// Whether the last `idle` event said Defi was idle, so each change is sent once.
   var publishedIdle: Bool?
   var pendingHotKeyCommands: [HotKeyInvocation] = []
@@ -320,6 +322,7 @@ final class Daemon {
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }
+    noteUnknownConfigKeys(Config.unknownKeys(at: configURL))
     platform.setCommandDiagnosticHandler { [weak self, weak diagnostics] sample in
       diagnostics?.record(sample)
       if let reason = AutoMarkPolicy.reason(for: sample) {

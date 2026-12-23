@@ -15,6 +15,13 @@ alert: Settings shows the problem while it is open, `defi doctor` and
 that the current keyboard layout does not have is not an error: only that
 shortcut is inactive, and Settings says why.
 
+A key Defi does not read, misspelled or from another version, is not an error
+either: the rest of the file applies. Its path, such as `layout.gap`, goes to the
+log when the list changes, to `configUnknownKeys` in `defi status --json`, to
+`defi config check`, to `defi doctor` as a warning, and under the file's name in
+Settings › General. Names you choose, such as shortcuts and workspaces, are never
+reported.
+
 ## Per-display layout
 
 A column you move to another display adapts to the default width there. Say new

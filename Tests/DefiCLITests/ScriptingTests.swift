@@ -140,6 +140,10 @@ struct ScriptingTests {
     try ConfigCommand.run(["--file", url.path, "set", "layout.gaps", "12"], json: true)
     #expect(try ConfigCommand.check(url, isNamed: true) == "\(url.path) is valid")
     #expect(try Config.load(from: url).layout.gaps == 12)
+
+    try "[layout]\ngaps = 12\ngap = 4\n".write(to: url, atomically: true, encoding: .utf8)
+    #expect(try ConfigCommand.check(url, isNamed: true)
+      == "\(url.path) is valid, but Defi ignores unknown keys: layout.gap")
   }
 
   @Test(arguments: ["animation.enabled = true\n", "animation = { enabled = true }\n"])

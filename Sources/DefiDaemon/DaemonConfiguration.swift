@@ -138,8 +138,11 @@ extension Daemon {
     let url = configURL
     configReloadTask = Task { [weak self] in
       do {
-        let nextConfig = try await Task.detached { try Config.load(from: url) }.value
+        let (nextConfig, unknownKeys) = try await Task.detached {
+          (try Config.load(from: url), Config.unknownKeys(at: url))
+        }.value
         guard !Task.isCancelled, let self, !shouldShutdown else { return }
+        noteUnknownConfigKeys(unknownKeys)
         let recovered = configError != nil
         configError = nil
         guard nextConfig != config || recovered else { return }
@@ -153,6 +156,13 @@ extension Daemon {
         log("config reload failed; keeping previous configuration: \(error)")
       }
     }
+  }
+
+  /// Tells once per change of the list: every save reloads the file.
+  func noteUnknownConfigKeys(_ keys: [String]) {
+    guard keys != configUnknownKeys else { return }
+    configUnknownKeys = keys
+    log(Config.unknownKeysNotice(keys) ?? "every config key is known again")
   }
 
   private func applyConfiguration(_ nextConfig: Config) {
