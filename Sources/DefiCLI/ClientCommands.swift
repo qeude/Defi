@@ -245,8 +245,11 @@ enum ConfigCommand {
     case "unset":
       guard arguments.count == 2 else { throw CLIFailure.usage(usage) }
       if isNamed { try requireFile(url) }
+      let path = try split(arguments[1])
+      let isSet = try path.key.isEmpty
+        || document(at: url).value(table: path.table, key: path.key, occurrence: path.occurrence) != nil
       try write(url, key: arguments[1], value: nil)
-      Output.success("unset \(arguments[1])", json: json)
+      Output.success(isSet ? "unset \(arguments[1])" : "\(arguments[1]) was not set", json: json)
     case "workspace":
       Output.success(try workspace(url, Array(arguments.dropFirst())), json: json)
     case "edit":

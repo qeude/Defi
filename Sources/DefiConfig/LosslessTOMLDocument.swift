@@ -18,6 +18,7 @@ package struct LosslessTOMLDocument {
     if start == nil {
       guard table != "rules" else { return }
       if !table.isEmpty {
+        guard value != nil else { return }
         while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
           lines.removeLast()
         }
