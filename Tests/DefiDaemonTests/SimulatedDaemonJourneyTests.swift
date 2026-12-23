@@ -1680,6 +1680,43 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A Dock click shows a minimized window's workspace before macOS shows the window`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let neighbour = desktop.openWindow(processID: 8), minimized = desktop.openWindow(processID: 7)
+      desktop.hide(minimized)
+      try desktop.run("workspace b")
+      let other = desktop.openWindow(processID: 8)
+      let daemon = desktop.daemon, focusRequests = desktop.focusRequests.count
+      @NavigationActor func clickInDock(at timestamp: TimeInterval) {
+        daemon.platform.userInputTracker.recordApplicationActivation(processID: 7, at: timestamp)
+        daemon.showReturningWorkspace(of: 7, activatedAt: timestamp)
+      }
+
+      let click = ProcessInfo.processInfo.systemUptime
+      clickInDock(at: click)
+      #expect(desktop.activeWorkspaceID() == "a" && !desktop.isParked(neighbour) && desktop.isParked(other))
+      // The keyboard went to the clicked app: Defi neither takes it back nor rings a neighbour.
+      #expect(desktop.focusRequests.count == focusRequests && daemon.awaitsReturningWindow())
+      // A snapshot read before the click still reports the window left behind.
+      daemon.platform.userInputTracker.record(timestamp: click, press: true)
+      daemon.suppressNativeFocusUntil = 0
+      desktop.syncNative(focused: other)
+      #expect(desktop.activeWorkspaceID() == "a" && daemon.awaitsReturningWindow())
+      desktop.unhide(minimized, focus: minimized)
+      #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == minimized)
+      #expect(!daemon.awaitsReturningWindow())
+
+      // A command newer than the click wins.
+      desktop.hide(minimized)
+      try desktop.run("workspace b")
+      daemon.latestCommandInputTimestamp = click + 2
+      clickInDock(at: click + 1)
+      #expect(desktop.activeWorkspaceID() == "b")
+    }
+  }
+
+  @Test @NavigationActor
   func `Hidden app's windows go home at once, across a restart, and the view follows the focused one`() async throws {
     let rule = "[[rules]]\napp_id = \"com.example.app\"\nopen_focused = true\n"
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n" + rule) { desktop in

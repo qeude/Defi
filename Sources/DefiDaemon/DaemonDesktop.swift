@@ -237,7 +237,8 @@ extension Daemon {
     platform.recordPerformanceTrace(
       "frame-submit source=\(source) cg=\(commandPerformance?.generation.description ?? "none") layoutMs=\(String(format: "%.2f", layoutMS))"
     )
-    platform.stageWindowBorderSelection(selectedWindowID, enqueuePresentation: false)
+    let borderSelectedWindowID = awaitsReturningWindow() ? nil : selectedWindowID
+    platform.stageWindowBorderSelection(borderSelectedWindowID, enqueuePresentation: false)
     // Without animations (or with Reduce Motion), the overlay and its pictures are not needed.
     platform.windowProxiesEnabled = animationsEnabled
     platform.windowProxySpring = config.animation
@@ -336,7 +337,7 @@ extension Daemon {
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
       $0.presentUpdateWindowBorders(
         frames: borderAssignments,
-        selectedWindowID: selectedWindowID,
+        selectedWindowID: borderSelectedWindowID,
         liveWindowID: liveWindowID,
         config: borderConfig
       )

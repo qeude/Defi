@@ -569,6 +569,18 @@ struct WindowBorderTests {
   }
 
   @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
+  func minimizingWindowRingGoesAsItsAnimationStarts() {
+    let manager = WindowBorderManager()
+    defer { manager.hide() }
+    let windowID = WindowID(rawValue: 1)
+    syncSingle(manager, id: windowID, frame: Rect(x: 100, y: 100, width: 800, height: 600), reveal: true)
+    manager.hideMinimizing { _ in false }
+    #expect(manager.showsActiveRing(for: windowID))
+    manager.hideMinimizing { $0 == windowID }
+    #expect(!manager.showsActiveRing(for: windowID))
+  }
+
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func closingWindowRingStaysHiddenWhilePlansStillTrackIt() {
     let manager = WindowBorderManager()
     defer { manager.hide() }

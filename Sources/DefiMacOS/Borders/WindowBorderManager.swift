@@ -444,6 +444,11 @@ final class WindowBorderManager {
     CATransaction.flush()
   }
 
+  /// A minimizing window's ring goes with it into the Dock, not once it has landed there.
+  func hideMinimizing(isMinimized: (WindowID) -> Bool = SkyLight.isMinimized) {
+    overlays.filter { $0.value.isVisible && isMinimized($0.key) }.map(\.key).forEach(hideClosing)
+  }
+
   func hide() {
     for overlay in overlays.values {
       overlay.hide()

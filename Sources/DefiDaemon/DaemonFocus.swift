@@ -159,19 +159,76 @@ extension Daemon {
   /// activates apps too: after it focused this app lately, or a newer command, the usual
   /// path decides.
   func focusActivatedWindow(_ windowID: WindowID, activatedAt timestamp: TimeInterval) {
-    let input = platform.userInputTracker.snapshot
-    let processID = state.windows[windowID]?.processID
-    let skipped: String? =
-      if input.applicationActivation?.timestamp != timestamp { "superseded" }
-      else if timestamp <= max(latestCommandInputTimestamp, input.latestCapturedCommandTimestamp) { "command" }
-      else if processID == nil { "unknown-window" }
-      else if let processID, platform.internalFocusIsRecent(processID: processID) { "internal-focus" }
-      else if platform.isLeftMouseButtonDown { "button-down" }
-      else { nil }
+    let skipped = activationSkipReason(state.windows[windowID]?.processID, activatedAt: timestamp)
+      ?? (platform.isLeftMouseButtonDown ? "button-down" : nil)
     if let skipped {
       return platform.recordPerformanceTrace("activation-skipped window=\(windowID.rawValue) reason=\(skipped)")
     }
     selectNativeTarget(windowID, trace: "activation-focus", inputAt: timestamp)
+  }
+
+  private func activationSkipReason(_ processID: pid_t?, activatedAt timestamp: TimeInterval) -> String? {
+    let input = platform.userInputTracker.snapshot
+    if input.applicationActivation?.timestamp != timestamp { return "superseded" }
+    if timestamp <= max(latestCommandInputTimestamp, input.latestCapturedCommandTimestamp) { return "command" }
+    guard let processID else { return "unknown-window" }
+    if platform.internalFocusIsRecent(processID: processID) { return "internal-focus" }
+    return nil
+  }
+
+  /// A Dock click brings back an app whose windows are all minimized or hidden: their workspace
+  /// slides in at once, not once macOS has shown them, up to 0.6 s later.
+  func showReturningWorkspace(of processID: pid_t, activatedAt timestamp: TimeInterval) {
+    if let skipped = activationSkipReason(processID, activatedAt: timestamp) {
+      return platform.recordPerformanceTrace("return-skipped pid=\(processID) reason=\(skipped)")
+    }
+    guard !shouldShutdown, !restorationInFlight, !overviewState.isOpen else { return }
+    let previous = state
+    guard let monitorID = state.showReturningWorkspace(of: processID) else { return }
+    let workspaceID = state.monitors.first { $0.id == monitorID }?.activeWorkspace
+    focus.interrupt()
+    platform.invalidateFocusRecovery(recoveringTo: nil)
+    invalidateSubmittedCommandFocus()
+    invalidateSubmittedWorkspaceFocus()
+    cancelSubmittedPointerFocus()
+    activeMonitorID = monitorID
+    awaitedReturn = AwaitedReturn(
+      processID: processID, activatedAt: timestamp, deadline: ProcessInfo.processInfo.systemUptime + 1.5)
+    platform.recordPerformanceTrace("return-workspace pid=\(processID) workspace=\(workspaceID?.rawValue ?? "none")")
+    // An app that shows no window leaves the ring to the selection.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1.6))
+      guard let self, awaitedReturn?.activatedAt == timestamp else { return }
+      awaitedReturn = nil
+      needsDesktopSync = true
+      scheduleTick()
+    }
+    guard previous.monitors.first(where: { $0.id == monitorID })?.activeWorkspace != workspaceID else {
+      return platform.commitWindowBorderSelection(nil)
+    }
+    let transition = workspaceTransitionIntent(targetWorkspaceID: workspaceID, state: previous)
+      .flatMap(safeWorkspaceVerticalTransition)
+    if transition != nil { beginFrameAnimationActivity() }
+    applyCurrentLayout(
+      asynchronousPositions: true, updateVisibility: true, positionTimeoutSeconds: 0.05,
+      animated: transition != nil, positionsOnly: transition != nil,
+      stagesVisibleBeforeParking: transition == nil, workspaceTransition: transition,
+      source: transition == nil ? "native-workspace" : "workspace-transition")
+    needsDesktopSync = true
+    updateMenuBar()
+  }
+
+  /// Whether the keyboard is with an app whose window macOS has yet to show: no window wears
+  /// the ring meanwhile. Its window, another app or a command ends the wait.
+  func awaitsReturningWindow() -> Bool {
+    guard let awaited = awaitedReturn else { return false }
+    let input = platform.userInputTracker.snapshot
+    let waits = ProcessInfo.processInfo.systemUptime < awaited.deadline
+      && awaited.activatedAt > max(latestCommandInputTimestamp, input.latestCapturedCommandTimestamp)
+      && input.applicationActivation.map { $0.timestamp <= awaited.activatedAt } ?? true
+      && !state.windows.values.contains { $0.processID == awaited.processID }
+    if !waits { awaitedReturn = nil }
+    return waits
   }
 
   /// Selects a window the user chose natively and moves the ribbon to it on the keyboard's

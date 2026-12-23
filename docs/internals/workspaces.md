@@ -33,6 +33,11 @@ the surface of a closed window. A window is hidden only once Accessibility repor
 minimized or its app hidden, and `DesktopSnapshot.hiddenWindowIDs` then lists it
 until it shows or closes.
 
+A Dock click activates the app up to 0.6 s before macOS shows its window. When all
+the app's windows are hidden and return to one workspace, Defi shows that workspace
+at the activation, and no window wears the ring until the window is back. Command-Tab
+leaves minimized windows in the Dock, so only a press on the Dock counts.
+
 ## Monitors
 
 Each workspace has a monitor affinity distinct from its current owner. Display

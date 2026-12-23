@@ -654,6 +654,8 @@ extension Daemon {
           sameApplicationFocusIntentCurrent: sameApplicationFocusIntentCurrent
         ))
         && !preservesSelectionOverNativeFocus
+        // Until the app clicked in the Dock shows its window, focus elsewhere predates the click.
+        && !awaitsReturningWindow()
         && !nativeActivationLacksHumanIntent(
           applicationActivation: activationTimestamp != nil,
           switchesWorkspace: state.monitors.contains { monitor in

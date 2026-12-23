@@ -99,6 +99,31 @@ enum SkyLight {
     return body(iterator)
   }
 
+  private typealias IteratorTagsFunc = @convention(c) (UnsafeRawPointer?) -> UInt64
+  private static let iteratorTags: IteratorTagsFunc? = symbol("SLSWindowIteratorGetTags")
+  private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?) -> Void
+  private typealias RegisterNotifyFunc = @convention(c) (NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+  @MainActor private static var minimizeAnimationHandler: (@MainActor () -> Void)?
+
+  /// Accessibility reports a minimized window once its animation ends, 0.5 s late. WindowServer
+  /// posts this event as the animation starts.
+  @MainActor static func observeMinimizeAnimations(_ handler: @escaping @MainActor () -> Void) {
+    let registers = minimizeAnimationHandler == nil
+    minimizeAnimationHandler = handler
+    guard registers, iteratorTags != nil,
+      let register: RegisterNotifyFunc = symbol("SLSRegisterNotifyProc", "CGSRegisterNotifyProc")
+    else { return }
+    let windowAnimationStarted: UInt32 = 1327
+    _ = register({ _, _, _, _ in
+      DispatchQueue.main.async { SkyLight.minimizeAnimationHandler?() }
+    }, windowAnimationStarted, nil)
+  }
+
+  static func isMinimized(_ windowID: WindowID) -> Bool {
+    guard let rawWindowID = UInt32(exactly: windowID.rawValue), let iteratorTags else { return false }
+    return withWindowIterator(for: rawWindowID) { iteratorTags($0) & (1 << 60) != 0 } ?? false
+  }
+
   private typealias IteratorIDFunc = @convention(c) (UnsafeRawPointer?) -> UInt32
   private static let iteratorWindowID: IteratorIDFunc? = symbol("SLSWindowIteratorGetWindowID")
   private static let iteratorParentID: IteratorIDFunc? = symbol("SLSWindowIteratorGetParentID")
