@@ -214,6 +214,12 @@ struct NativeFullscreenTests {
     let selected = try picture(selected: true), plain = try picture(selected: false)
     #expect(selected !== plain)
     #expect(try picture(selected: true) === selected && picture(selected: false) === plain)
+    // The slot's panel shows the same picture, though AppKit rounds its size up.
+    let slot = try picture(width: 400.2, selected: true)
+    let panel = NativeFullscreenPlaceholderPictures.shared.picture(of: .init(appID: "com.apple.finder", title: "Notes",
+      size: CGSize(width: 401, height: 300), scale: Double(slot.height) / 300,
+      accentColor: RibbonProxyPresenter.borderStyle?.activeColor ?? 0), for: id, selected: true)
+    #expect(panel === slot)
     let wider = try picture(width: 500, selected: false)
     #expect(wider.width == plain.width / 4 * 5)
   }

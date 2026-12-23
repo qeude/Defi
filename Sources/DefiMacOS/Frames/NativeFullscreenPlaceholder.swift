@@ -638,6 +638,15 @@ private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
 final class NativeFullscreenPlaceholderPictures: Sendable {
   struct Card: Equatable, Sendable {
     let appID: String, title: String, size: CGSize, scale: CGFloat, accentColor: UInt32
+
+    /// AppKit rounds a panel's size up to whole points: rounded alike, a slot's layout size gives the same card.
+    init(appID: String, title: String, size: CGSize, scale: CGFloat, accentColor: UInt32) {
+      self.appID = appID
+      self.title = title
+      self.size = CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+      self.scale = scale
+      self.accentColor = accentColor
+    }
   }
 
   static let shared = NativeFullscreenPlaceholderPictures()
