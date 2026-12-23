@@ -69,6 +69,31 @@ package struct LosslessTOMLDocument {
     lines.insert(insertion, at: insertionIndex)
   }
 
+  /// Writes TOML values as the inline table `key`, or into `[table.key]` when the file has one.
+  package mutating func setMap(table: String, key: String, values: [String: String]) {
+    let nested = "\(table).\(key)"
+    guard let start = range(of: nested).0 else {
+      let entries = values.sorted { $0.key < $1.key }.map { "\(tomlString($0.key)) = \($0.value)" }
+      return set(table: table, key: key, value: entries.isEmpty ? nil : "{ \(entries.joined(separator: ", ")) }")
+    }
+    guard !values.isEmpty else { return removeTable(nested) }
+    var index = start + 1
+    while index < lines.endIndex, !isTableHeader(lines[index]) {
+      guard let name = assignmentKey(in: lines[index]), let equals = firstEquals(in: lines[index]) else {
+        index += 1
+        continue
+      }
+      if values[name] == nil {
+        set(table: nested, key: name, value: nil)
+      } else {
+        index = assignmentEnd(after: index, equals: equals).0
+      }
+    }
+    for (name, written) in values.sorted(by: { $0.key < $1.key }) where value(table: nested, key: name) != written {
+      set(table: nested, key: name, value: written)
+    }
+  }
+
   /// The value's source text as the file spells it, without a trailing comment.
   package func value(table: String, key: String, occurrence: Int = 0) -> String? {
     let (start, end) = range(of: table, occurrence: occurrence)

@@ -168,19 +168,23 @@ struct DefiSettingsModelTests {
     }
   }
 
-  @Test
-  func workspaceIconsPersistAndFollowRenameAndDeletion() throws {
-    try withConfig("[workspaces]\nnames = [\"dev\"]\n") { url, model in
+  @Test(arguments: ["", "\n# mine\n[workspaces.icons]\nother = \"globe\" # keep\n\n[workspaces.monitors]\nother = 2\n"])
+  func workspaceIconsPersistAndFollowRenameAndDeletion(tables: String) throws {
+    try withConfig("[workspaces]\nnames = [\"dev\", \"other\"]\n" + tables) { url, model in
       #expect(model.config.menuBar.workspaceStyle == .name)
       model.setWorkspaceIcon("dev", symbol: "terminal")
       model.set(table: "menu_bar", key: "workspace_style", value: "\"icon_and_name\"")
       let reloaded = DefiSettingsModel(configURL: url)
       #expect(reloaded.config.workspaces.icons["dev"] == "terminal")
       #expect(reloaded.config.menuBar.workspaceStyle == .iconAndName)
+      model.setWorkspaceMonitorPosition("dev", position: 1)
       model.renameWorkspace("dev", to: "code")
-      #expect(model.config.workspaces.icons == ["code": "terminal"])
+      #expect(model.config.workspaces.icons["code"] == "terminal" && model.config.workspaces.icons["dev"] == nil)
+      #expect(model.config.workspaces.monitors["code"] == 1 && model.config.workspaces.monitors["dev"] == nil)
+      try #expect(tables.isEmpty || String(contentsOf: url, encoding: .utf8).contains("other = \"globe\" # keep"))
       model.removeWorkspace("code", clearingRuleAssignments: true)
-      #expect(model.config.workspaces.icons.isEmpty && model.message == nil)
+      model.removeWorkspace("other", clearingRuleAssignments: true)
+      #expect(model.config.workspaces.icons.isEmpty && model.config.workspaces.monitors.isEmpty && model.message == nil)
     }
   }
 
