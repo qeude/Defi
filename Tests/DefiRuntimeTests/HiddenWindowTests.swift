@@ -328,6 +328,21 @@ struct HiddenWindowTests {
   }
 
   @Test
+  func `A window floated out of a fullscreen sibling's stack returns floating`() throws {
+    var desk = Desk(windowCount: 3)
+    #expect(focusWindow(wid(2), state: &desk.state) == false)
+    try desk.run(.joinWindow(.left))
+    desk.fullscreen = [wid(2)]
+    desk.sync()
+    #expect(focusWindow(wid(1), state: &desk.state) == false)
+    try desk.run(.toggleFloating)
+    desk.hide(1)
+    desk.restore(1)
+    #expect(desk.columns("a")?.joined().contains(1) == false)
+    #expect(desk.state.monitors[0].workspaces.contains { $0.floatingWindows == [wid(1)] })
+  }
+
+  @Test
   func `A native tab switch beside a hidden window keeps its place`() throws {
     var desk = Desk(windowCount: 3)
     desk.hide(2)

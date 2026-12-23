@@ -77,7 +77,7 @@ extension RuntimeState {
     hiddenWindows.append(HiddenWindow(
       window: window, monitorID: monitor.id, viewport: viewports[monitor.id],
       workspaceID: workspace.id, workspaceOrder: workspaceOrder,
-      column: stack ?? workspace.columns.first { $0.windows.contains(windowID) },
+      column: workspace.columns.first { $0.windows.contains(windowID) }.map { stack ?? $0 },
       columnOrder: workspace.columns.map(\.windows),
       inScratchpad: scratchpadWindowIDs.contains(windowID),
       parkedInScratchpad: workspace.scratchpadWindows?.contains(windowID) == true))
