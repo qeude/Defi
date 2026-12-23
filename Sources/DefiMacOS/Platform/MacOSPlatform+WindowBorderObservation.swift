@@ -143,13 +143,15 @@ extension MacOSPlatform {
         let typesWithInputMethod = eventInput.map { opening - $0.latestTyping < 0.5 } == true
           && inputMethodEnabled()
         let created = UncheckedSendable(value: element), checksOwnWindow = (previousWindowCount ?? 0) > 0
-        if !typesWithInputMethod, !checksOwnWindow { hold(createdNumber) }
+        // Without a number yet, nothing tells whether the window already shows: the hold waits for one.
+        let holdsAtOnce = !typesWithInputMethod && !checksOwnWindow && createdNumber != nil
+        if holdsAtOnce { hold(createdNumber) }
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
           if typesWithInputMethod, isTextInputAccessory(created.value) { return }
-          var verdict = "new-window-timeout"
+          var verdict = "new-window-timeout", number = createdNumber
           defer {
             // The summary costs an Accessibility and a WindowServer read: only an odd verdict needs it.
-            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: createdNumber)
+            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: number)
             ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(summary, privacy: .public)")
           }
           // Native fullscreen creates an AX window during the zoom. Holding the ribbon
@@ -164,12 +166,11 @@ extension MacOSPlatform {
             verdict = "unidentified"
             return
           }
-          if typesWithInputMethod || checksOwnWindow {
+          let shown = number == nil ? applicationShownWindowIDs(processID) : []
+          if !holdsAtOnce {
             // The app answered, so its window is about to show or just did. A hold that crosses it
             // hides it again for a few frames: given two frames to show first, it stays in view.
-            // Until it shows, an app may also have given it no window number yet.
             let shows = ProcessInfo.processInfo.systemUptime + 0.032
-            var number = createdNumber
             while true {
               number = number ?? self?.windowIDProvider.probedWindowID(for: created.value)
               if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
@@ -179,13 +180,12 @@ extension MacOSPlatform {
           }
           // Picture in picture floats above the overlay and never opens a column: holding
           // the screen for its layout froze every window behind it.
-          if let createdNumber, windowFloatsAboveRibbon(createdNumber) {
+          if let number, windowFloatsAboveRibbon(number) {
             verdict = "floats"
             return NavigationActor.enqueue { [weak self] in
               if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
             }
           }
-          let shown = createdNumber == nil ? applicationShownWindowIDs(processID) : []
           if let frame = ownFrame {
             verdict = "own-window"
             NavigationActor.enqueue { [weak self] in
@@ -202,7 +202,7 @@ extension MacOSPlatform {
           }
           let deadline = ProcessInfo.processInfo.systemUptime + 0.8
           while ProcessInfo.processInfo.systemUptime < deadline {
-            let appeared = createdNumber.map(windowShownOnRibbon)
+            let appeared = number.map(windowShownOnRibbon)
               ?? !applicationShownWindowIDs(processID).isSubset(of: shown)
             if appeared {
               verdict = "new-window"
