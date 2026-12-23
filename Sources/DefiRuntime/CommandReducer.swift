@@ -503,7 +503,10 @@ public func reduce(
       focusFloating(direction, workspace: &state.monitors[monitorIndex].workspaces[index])
     case .activateFloating:
       let index = try workspaceIndex(state.monitors[monitorIndex])
-      if !state.monitors[monitorIndex].workspaces[index].floatingWindows.isEmpty {
+      let workspace = state.monitors[monitorIndex].workspaces[index]
+      if workspace.focusedLayer == .floating, workspace.focusedTiledWindowID != nil {
+        state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
+      } else if !workspace.floatingWindows.isEmpty {
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .floating
       }
     case .activateWindow, .toggleOverview, .toggleCheatsheet, .openSettings, .recentWindows:

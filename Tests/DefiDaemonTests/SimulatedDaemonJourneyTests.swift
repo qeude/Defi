@@ -648,6 +648,34 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Activate floating moves native focus both ways and does nothing with one side empty`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.5\n") { desktop in
+      let first = desktop.openWindow()
+      @NavigationActor func pressWithoutFocusChange() throws {
+        let requests = desktop.focusRequests.count
+        try desktop.run("activate-floating")
+        #expect(desktop.focusRequests.count == requests)
+      }
+      try pressWithoutFocusChange()
+      try desktop.run("toggle-floating")
+      try pressWithoutFocusChange()
+      #expect(desktop.selectedWindowID() == first && desktop.focusedWindowID == first)
+
+      let tiles = (0..<4).map { _ in desktop.openWindow() }
+      try desktop.run("focus-window-id \(tiles[1].rawValue)")
+      let frames = tiles.map { desktop.frame(of: $0) }
+      try desktop.run("activate-floating")
+      #expect(desktop.selectedWindowID() == first && desktop.focusedWindowID == first)
+      try desktop.run("activate-floating")
+      #expect(desktop.selectedWindowID() == tiles[1] && desktop.focusedWindowID == tiles[1])
+      #expect(tiles.map { desktop.frame(of: $0) } == frames)
+
+      try desktop.run("toggle-overview")
+      #expect(!desktop.send("activate-floating").ok && desktop.selectedWindowID() == tiles[1])
+    }
+  }
+
+  @Test @NavigationActor
   func `Daemon JSON reports scratchpad membership and visibility`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\"]\n") { desktop in
       try desktop.run("workspace a")

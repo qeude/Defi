@@ -78,6 +78,7 @@ public enum Command: Equatable, Codable, Sendable {
   case toggleScratchpadWindow
   /// Shows the scratchpad's windows on the focused monitor, or parks them.
   case toggleScratchpad
+  /// Goes to the floating window focused last, or from one back to the column it left.
   case activateFloating
   case activateWindow
   case joinWindow(Direction)
@@ -124,9 +125,9 @@ public enum Command: Equatable, Codable, Sendable {
         movesWindowsAcrossMonitors: true, followsWindowMove: true)
     case .switchWorkspace, .focusWorkspace, .focusWindowID, .focusMonitor:
       return CommandEffects(activatesWorkspace: true)
-    case .activateFloating, .focusFloating:
+    case .focusFloating:
       return CommandEffects(explicitlyFocusesFloating: true)
-    case .focusColumn, .focusColumnOrMonitor, .moveColumnOrToMonitor, .focusWindow,
+    case .activateFloating, .focusColumn, .focusColumnOrMonitor, .moveColumnOrToMonitor, .focusWindow,
       .focusWindowOrWorkspace, .moveWindowOrToWorkspace, .focusWindowPrevious, .recentWindows, .centerColumn,
       .centerVisibleColumns, .activateWindow, .reorderWorkspace, .toggleCheatsheet,
       .toggleOverview, .openSettings, .spawnShell, .closeWindow:

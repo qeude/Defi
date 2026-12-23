@@ -309,7 +309,7 @@ let shortcutLabels: [(command: String, label: String)] = [
   ("send-window-to-workspace-name", String(localized: "Send window to workspace")),
   ("send-window-to-workspace-position", String(localized: "Send window to workspace")),
   ("move-window-to-monitor", String(localized: "Move window to display")),
-  ("activate-floating", String(localized: "Show floating layer")),
+  ("activate-floating", String(localized: "Floating windows or columns")),
   ("activate-window", String(localized: "Activate window")),
 ]
 
