@@ -313,6 +313,7 @@ public func reconcileWindows(
           updated.minimumTiledHeight = [window.minimumTiledHeight, existing.minimumTiledHeight]
             .compactMap { $0 }.max()
         }
+        updated.floatingWidthRequest = existing.floatingWidthRequest
         if let acceptance = existing.tiledSizeAcceptance,
           updated.maximumTiledHeight != nil || isTiledSizeSnap(acceptance),
           !fullscreenWindowIDs.contains(window.id),

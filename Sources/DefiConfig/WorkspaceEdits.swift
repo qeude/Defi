@@ -45,7 +45,7 @@ extension LosslessTOMLDocument {
   }
 
   /// Renames a named workspace and every place `config` refers to it: icons, displays,
-  /// the default, rules, and shortcuts. Returns the trimmed new name.
+  /// the default, rules, and keyboard and mouse bindings. Returns the trimmed new name.
   @discardableResult
   package mutating func renameWorkspace(_ oldName: String, to rawName: String, in config: Config)
     throws(WorkspaceEditError) -> String

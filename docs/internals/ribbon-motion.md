@@ -69,6 +69,12 @@ trials and costs 16.7 ms before every motion. `NSScreen.minimumRefreshInterval`
 equals `maximumRefreshInterval` on a fixed-rate display, should a per-display
 lead be tried again.
 
+Three frames on the fixed display did not ship either: past the lead, column moves
+stayed on time 98.1 % against 96.9 % and workspace moves 97.6 % against 96.4 %, trials
+overlapping on columns, for 8 ms more before every motion. On an M1 Pro's built-in
+display they gained nothing (five trials each: columns 99.0 % against 99.2 %, workspaces
+96.7 % against 97.7 %), and no motion ran at 80 Hz with either.
+
 A shorter lead, one frame on the adaptive display only, did not ship either.
 With every animation asking for 120 Hz as its minimum, column moves stayed on
 time as often (87-93 % against 90-95 % over three trials each, inside the
