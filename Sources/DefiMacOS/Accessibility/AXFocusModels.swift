@@ -9,6 +9,15 @@ import OSLog
 struct FocusInputGuard: @unchecked Sendable {
   let tracker: UserInputTracker
   let maximumTimestamp: TimeInterval
+  /// Typing and pointer motion leave the request standing.
+  var onlyRequestsCancel = false
+
+  var isCurrent: Bool {
+    guardedFocusIsCurrent(
+      latestInputTimestamp: onlyRequestsCancel ? tracker.latestRequestTimestamp : tracker.latestEventTimestamp,
+      maximumInputTimestamp: maximumTimestamp
+    )
+  }
 }
 
 struct AsyncFocusRequest: @unchecked Sendable {

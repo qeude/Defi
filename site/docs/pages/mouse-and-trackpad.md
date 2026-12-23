@@ -12,6 +12,10 @@ Dragging works out of the box. Swipes and pointer focus are off until you turn t
 
 <!-- CONFIGURATION.md#scroll-gestures -->
 
+## Mouse button bindings
+
+<!-- CONFIGURATION.md#mouse-button-bindings -->
+
 ## Overview gesture
 
 <!-- CONFIGURATION.md#overview-gesture -->

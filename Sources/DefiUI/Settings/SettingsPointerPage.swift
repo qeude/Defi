@@ -9,6 +9,7 @@ struct PointerSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
   @State private var gestureDemo = SettingsPointerDemo.swipe
+  @State private var mouseBindingSheet: MouseBindingSheet?
 
   var body: some View {
     let input = model.config.input
@@ -42,6 +43,34 @@ struct PointerSettingsView: View {
             "Moves the pointer to the center of a window you focus with the keyboard, unless it is already inside.")
         }
           .settingsSearchTarget(.pointerFollowsFocus)
+      }
+      Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
+        ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in
+          HStack {
+            Button {
+              mouseBindingSheet = MouseBindingSheet(accelerator: accelerator)
+            } label: {
+              LabeledContent {
+                Text(SettingsSearchCatalog.commandTitle(model.config.mouseBindings[accelerator] ?? ""))
+              } label: {
+                Text(mouseButtonLabel(accelerator, aliases: model.config.modifierAliases))
+              }
+            }
+            .buttonStyle(.plain)
+            Button { model.removeMouseBinding(accelerator) } label: {
+              Image(systemName: "minus.circle").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove mouse binding for \(accelerator)")
+          }
+        }
+        Button { mouseBindingSheet = MouseBindingSheet() } label: {
+          SettingsAddLabel(title: SettingsOption.mouseButtons.title)
+        }
+        .buttonStyle(.settingsNavigation)
+        .settingsSearchTarget(.mouseButtons)
+        Text("Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior.")
+          .settingsNote()
       }
       Section("Trackpad", symbol: "hand.draw", color: .teal) {
         SettingsPointerDemoView(demo: gestureDemo, input: input)
@@ -78,7 +107,15 @@ struct PointerSettingsView: View {
     .animation(.smooth(duration: 0.3), value: input.focusFollowsMouse)
     .animation(.smooth(duration: 0.3), value: input.scrollGestures)
     .modifier(SettingsRevealModifier(request: request))
+    .settingsSubpage(item: $mouseBindingSheet, title: { _ in Text("Mouse Button Binding") }) { sheet in
+      SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: sheet.accelerator)
+    }
   }
+}
+
+private struct MouseBindingSheet: Identifiable {
+  let id = UUID()
+  var accelerator: String?
 }
 
 /// Which fingers swipe the strip, whether the modifier must be held, and what macOS

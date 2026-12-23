@@ -32,6 +32,78 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func mouseButtonsNavigateTheActiveMonitorThroughTheHotKeyCommandPath() async throws {
+    let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withDesktop(config: "[keys]\nmouseback = \"focus-column left\"\nmouseforward = \"focus-column right\"\n",
+      monitors: displays) { desktop in
+      let a = desktop.openWindow(on: displays[0].id)
+      let b = desktop.openWindow(on: displays[0].id)
+      let other = desktop.openWindow(on: displays[1].id)
+      desktop.daemon.activeMonitorID = displays[0].id
+      try desktop.run("focus-column first")
+      #expect(desktop.selectedWindowID() == a)
+      let bindings = Dictionary(uniqueKeysWithValues: desktop.daemon.config.mouseBindings.compactMap { accelerator, command in
+        MouseButtonKey(accelerator: accelerator, aliases: [:]).map { ($0, command) }
+      })
+      let input = InputMonitor(bindings: [:], mouseBindings: bindings,
+        userInputTracker: desktop.daemon.platform.userInputTracker, pointerMotionTracker: PointerMotionTracker(),
+        tracksPointerWindowTransitions: false,
+        deliver: { invocation in NavigationActor.assumeIsolated { desktop.daemon.enqueueHotKey(invocation) } },
+        deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+      for (button, selected) in [(4, b), (3, a)] {
+        let event = try #require(CGEvent(source: nil))
+        event.type = .otherMouseDown
+        event.flags = []
+        event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+        #expect(input.intercept(type: .otherMouseDown, event: event) == nil)
+        #expect(input.intercept(type: .otherMouseUp, event: event) == nil)
+        #expect(desktop.selectedWindowID() == selected)
+        #expect(desktop.selectedWindowID(on: displays[1].id) == other)
+      }
+      #expect(desktop.daemon.processedHotKeyCount == 2)
+    }
+  }
+
+  @Test(arguments: ["", "alt-"]) @NavigationActor
+  func mouseRecentWindowsConfirmsTheSelectedWindowOnRelease(modifier: String) async throws {
+    let accelerator = modifier + "mouseback"
+    try await withDesktop(config: "[keys]\n\(accelerator) = \"recent-windows next\"\n") { desktop in
+      let a = desktop.openWindow(), b = desktop.openWindow()
+      try desktop.run("focus-window-id \(a.rawValue)")
+      try desktop.run("focus-window-id \(b.rawValue)")
+      #expect(desktop.selectedWindowID() == b)
+      let key = try #require(MouseButtonKey(accelerator: accelerator, aliases: [:]))
+      let input = InputMonitor(bindings: [:], mouseBindings: [key: "recent-windows next"],
+        userInputTracker: desktop.daemon.platform.userInputTracker, pointerMotionTracker: PointerMotionTracker(),
+        tracksPointerWindowTransitions: false,
+        deliver: { invocation in NavigationActor.assumeIsolated { desktop.daemon.enqueueHotKey(invocation) } },
+        deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+      let event = try #require(CGEvent(source: nil))
+      event.type = .otherMouseDown
+      event.flags = CGEventFlags(rawValue: key.modifierBits)
+      event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(key.buttonNumber))
+      event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+      #expect(input.intercept(type: event.type, event: event) == nil)
+      #expect(desktop.daemon.recentWindows.isOpen)
+      #expect(desktop.selectedWindowID() == b)
+      event.type = .otherMouseUp
+      #expect(input.intercept(type: event.type, event: event) == nil)
+      if !modifier.isEmpty {
+        #expect(desktop.daemon.recentWindows.isOpen)
+        let flags = try #require(CGEvent(source: nil))
+        flags.type = .flagsChanged
+        flags.flags = []
+        flags.timestamp = event.timestamp
+        _ = input.handle(type: flags.type, event: flags)
+      }
+      #expect(!desktop.daemon.recentWindows.isOpen)
+      #expect(desktop.selectedWindowID() == a)
+      #expect(desktop.daemon.processedHotKeyCount == 2)
+    }
+  }
+
+  @Test @NavigationActor
   func `Window drag previews drop targets while held and commits once on release`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\ngaps = 8\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace a")
@@ -275,6 +347,124 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Width commands resize a focused floating window on its own display`() async throws {
+    let monitors = [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]
+    let config = "[layout]\ndefault_column_width = 0.8\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config, monitors: monitors) { desktop in
+      let tiled = desktop.openWindow()
+      let floating = desktop.openWindow(appID: "float", frame: Rect(x: 700, y: 200, width: 400, height: 300))
+      let tiledFrame = try #require(desktop.frame(of: tiled))
+      let focusRequests = desktop.focusRequests.count
+
+      try desktop.run("set-column-width 30%")
+      #expect(desktop.frame(of: floating) == Rect(x: 684, y: 200, width: 432, height: 300))
+      try desktop.run("cycle-width next")
+      #expect(desktop.frame(of: floating) == Rect(x: 663, y: 200, width: 475, height: 300))
+      // Two commands before the desktop reports back add up.
+      _ = desktop.daemon.handle("set-column-width +10")
+      try desktop.run("set-column-width +10")
+      #expect(desktop.frame(of: floating) == Rect(x: 653, y: 200, width: 495, height: 300))
+      try desktop.run("set-column-width 80%")
+      #expect(desktop.frame(of: floating) == Rect(x: 288, y: 200, width: 1_152, height: 300))
+      try desktop.run("maximize-column")
+      try desktop.run("expand-column-to-available-width")
+      desktop.sync()
+      #expect(desktop.frame(of: floating) == Rect(x: 288, y: 200, width: 1_152, height: 300))
+
+      #expect(desktop.frame(of: tiled) == tiledFrame)
+      #expect(desktop.selectedWindowID() == floating && desktop.monitorID(containing: floating) == monitors[0].id)
+      #expect(desktop.focusRequests.count == focusRequests)
+
+      // Tiled again, the window is a column, before the desktop reports back too.
+      _ = desktop.daemon.handle("toggle-floating")
+      try desktop.run("set-column-width 50%")
+      let workspace = try #require(desktop.daemon.state.monitors[0].workspaces.first)
+      #expect(workspace.columns[workspace.focusedColumn].width == .fraction(0.5))
+      #expect(desktop.frame(of: floating)?.height != 300)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Width commands reach a floating window by ID, on a hidden workspace, and in the Overview`() async throws {
+    let config = "[workspaces]\nnames = [\"a\", \"b\"]\n[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config) { desktop in
+      try desktop.run("workspace a")
+      let tiled = desktop.openWindow()
+      let floating = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 400, height: 300))
+      try desktop.run("focus-window-id \(tiled.rawValue)")
+      try desktop.run("on-window \(floating.rawValue) set-column-width 50%")
+      #expect(desktop.frame(of: floating) == Rect(x: 0, y: 200, width: 720, height: 300))
+      #expect(desktop.selectedWindowID() == tiled)
+      #expect(desktop.send("on-window \(floating.rawValue) maximize-column").code == "refused")
+
+      try desktop.run("workspace b")
+      try desktop.run("on-window \(floating.rawValue) set-column-width -20")
+      #expect(desktop.isParked(floating))
+      try desktop.run("workspace a")
+      #expect(desktop.frame(of: floating) == Rect(x: 10, y: 200, width: 700, height: 300))
+
+      try desktop.run("focus-window-id \(floating.rawValue)")
+      try desktop.run("toggle-overview")
+      try desktop.run("set-column-width 600")
+      #expect(desktop.daemon.floatingWindowFrames[floating]?.width == 600)
+      #expect(desktop.send("maximize-column").ok == false)
+      try desktop.run("toggle-overview")
+    }
+  }
+
+  @Test @NavigationActor
+  func `A floating window that refuses a width says so`() async throws {
+    let config = "[[rules]]\napp_id = \"float\"\nwindow = \"force-floating\"\n"
+    try await withDesktop(config: config) { desktop in
+      let frame = Rect(x: 100, y: 200, width: 400, height: 300)
+      let fixed = desktop.openWindow(appID: "float", frame: frame, minimumWidth: 400, maximumWidth: 400)
+      let writes = desktop.writes.count
+      #expect(try desktop.run("set-column-width 30%") == ResizeRefusal.windowWidth.rawValue)
+      #expect(try desktop.run("cycle-width next") == ResizeRefusal.windowWidth.rawValue)
+      #expect(desktop.frame(of: fixed) == frame && desktop.writes.count == writes)
+
+      // An undeclared minimum shows once the app has settled above the width asked for.
+      let stubborn = desktop.openWindow(appID: "float", frame: Rect(x: 100, y: 200, width: 600, height: 300))
+      desktop.windows[stubborn]?.minimumSize = CGSize(width: 500, height: 0)
+      desktop.windows[stubborn]?.declaresSizeLimits = false
+      #expect(try desktop.run("set-column-width 200") == "ok")
+      desktop.sync(externallyChangedFrames: [stubborn: try #require(desktop.frame(of: stubborn))])
+      // The window keeps its centre at the width the app chose.
+      #expect(desktop.frame(of: stubborn) == Rect(x: 150, y: 200, width: 500, height: 300))
+      #expect(try desktop.run("set-column-width 200") == ResizeRefusal.windowWidth.rawValue)
+      #expect(try desktop.run("set-column-width 550") == "ok")
+      #expect(desktop.frame(of: stubborn)?.width == 550)
+
+      // Refused outright, the app reports no change: the lasting mismatch settles it.
+      desktop.windows[stubborn]?.minimumSize = CGSize(width: 550, height: 0)
+      #expect(try desktop.run("set-column-width 200") == "ok")
+      let target = try #require(desktop.daemon.floatingWindowFrames[stubborn])
+      let mismatch = FrameMismatch(
+        windowID: stubborn, actual: try #require(desktop.frame(of: stubborn)), target: target)
+      desktop.daemon.learnPersistentWidthConstraints(
+        [mismatch], previous: [mismatch], observedSince: [stubborn: 0], now: 10)
+      #expect(desktop.daemon.floatingWindowFrames[stubborn] == Rect(x: 125, y: 200, width: 550, height: 300))
+      desktop.sync()
+      #expect(desktop.frame(of: stubborn)?.x == 125)
+      #expect(try desktop.run("set-column-width 200") == ResizeRefusal.windowWidth.rawValue)
+
+      // A refusal of a few points settles too, and the next step starts from the real width.
+      try desktop.run("set-column-width 600")
+      try desktop.run("set-column-width 550")
+      #expect(try desktop.run("set-column-width 540") == "ok")
+      let near = FrameMismatch(
+        windowID: stubborn, actual: try #require(desktop.frame(of: stubborn)),
+        target: try #require(desktop.daemon.floatingWindowFrames[stubborn]))
+      desktop.daemon.learnPersistentWidthConstraints(
+        [near], previous: [near], observedSince: [stubborn: 0], now: 10)
+      #expect(desktop.daemon.floatingWindowFrames[stubborn]?.width == 550)
+      #expect(try desktop.run("set-column-width -10") == ResizeRefusal.windowWidth.rawValue)
+      #expect(try desktop.run("set-column-width +20") == "ok")
+      #expect(desktop.frame(of: stubborn)?.width == 570)
+    }
+  }
+
+  @Test @NavigationActor
   func `Pinned column stays in place across scrolls, swipes, and workspace switches`() async throws {
     let config = "[workspaces]\nnames = [\"a\", \"b\"]\n[input]\nscroll_gestures = true\nscroll_gesture_modifier = \"ctrl+alt\"\n"
     try await withDesktop(config: config) { desktop in
@@ -348,6 +538,34 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.activeWorkspaceID() == "a")
       try desktop.run("toggle-scratchpad")
       #expect(desktop.frame(of: scratch) == shownFrame)
+    }
+  }
+
+  @Test @NavigationActor
+  func `Activate floating moves native focus both ways and does nothing with one side empty`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.5\n") { desktop in
+      let first = desktop.openWindow()
+      @NavigationActor func pressWithoutFocusChange() throws {
+        let requests = desktop.focusRequests.count
+        try desktop.run("activate-floating")
+        #expect(desktop.focusRequests.count == requests)
+      }
+      try pressWithoutFocusChange()
+      try desktop.run("toggle-floating")
+      try pressWithoutFocusChange()
+      #expect(desktop.selectedWindowID() == first && desktop.focusedWindowID == first)
+
+      let tiles = (0..<4).map { _ in desktop.openWindow() }
+      try desktop.run("focus-window-id \(tiles[1].rawValue)")
+      let frames = tiles.map { desktop.frame(of: $0) }
+      try desktop.run("activate-floating")
+      #expect(desktop.selectedWindowID() == first && desktop.focusedWindowID == first)
+      try desktop.run("activate-floating")
+      #expect(desktop.selectedWindowID() == tiles[1] && desktop.focusedWindowID == tiles[1])
+      #expect(tiles.map { desktop.frame(of: $0) } == frames)
+
+      try desktop.run("toggle-overview")
+      #expect(!desktop.send("activate-floating").ok && desktop.selectedWindowID() == tiles[1])
     }
   }
 

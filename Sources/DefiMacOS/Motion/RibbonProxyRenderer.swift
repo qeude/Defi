@@ -504,7 +504,8 @@ final class RibbonProxyPresenter {
         ribbonProxySpringSizeVelocity(
           from: $0.from.size, to: $0.to.size, elapsed: now - $0.start, velocity: $0.sizeVelocity, spring: previousSpring)
       } ?? .zero
-      return (window.id, (local(window.from, area), current, velocity, sizeVelocity, window.pinned || window.floats))
+      return (window.id, (local(window.from, area), current, velocity, sizeVelocity,
+        window.pinned || window.floats || Self.floatingWindowIDs.contains(window.id)))
     }) { first, _ in first }
     let selectedColumnIDs = ribbonSelectedColumnWindowIDs(selected: selectedWindowID, windows: shown)
     // The active column travels above the windows it crosses, as in Niri.
@@ -830,6 +831,7 @@ final class RibbonProxyPresenter {
         let commitDeadline = waitStart + 0.13
         let resizingSet = Set(deferredResizing.map(\.id))
         var painted = Set<WindowID>()
+        var sizes: [WindowID: (size: CGSize, since: CFTimeInterval)] = [:]
         let capture = windowCaptureService.direct
         while CACurrentMediaTime() < commitDeadline, painted.count < deferredResizing.count {
           guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
@@ -842,9 +844,12 @@ final class RibbonProxyPresenter {
             if let capture, let number = CGWindowID(exactly: window.id.rawValue),
               let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
               let images = capture([number]), let image = images.first {
+              let now = CACurrentMediaTime(), size = CGSize(width: image.width, height: image.height)
+              if sizes[window.id]?.size != size { sizes[window.id] = (size, now) }
+              let since = sizes[window.id]?.since ?? now
               let ready = ribbonProxyResizeCommitReady(image,
                 from: CGSize(width: window.from.width, height: window.from.height),
-                to: CGSize(width: window.to.width, height: window.to.height), scale: scale)
+                to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since)
               if ready {
                 let result = windowCaptureService.capture(number: number, id: window.id,
                   processID: window.processID, fallbackFrame: frame)
@@ -1651,7 +1656,6 @@ final class RibbonProxyPresenter {
     }
     let marker = rejectionMarker ?? CALayer()
     if rejectionMarker == nil {
-      marker.cornerRadius = defaultWindowCornerRadius
       marker.cornerCurve = .continuous
       marker.borderWidth = 4
       marker.borderColor = NSColor.systemRed.cgColor
@@ -1662,6 +1666,7 @@ final class RibbonProxyPresenter {
       rejectionMarker = marker
     }
     marker.frame = local(frame, layers.area)
+    marker.cornerRadius = dropMarkCornerRadius(marker.bounds.size)
   }
 
   private func removeRejection() {
@@ -1688,7 +1693,6 @@ final class RibbonProxyPresenter {
         // Fade the drop mark out cleanly instead of snapping it away when the drop layout takes over.
         if previewHint == nil, placeholder.frame != landing {
           placeholder.borderWidth = 4
-          placeholder.cornerRadius = defaultWindowCornerRadius
           ribbonProxyRetarget(placeholder, to: landing, following: 0)
         }
         placeholder.zPosition = -1
@@ -1777,6 +1781,11 @@ final class RibbonProxyPresenter {
     }
   }
 
+  /// Every mark of a drop has the held window's corners, like Niri's insert hint.
+  private func dropMarkCornerRadius(_ size: CGSize) -> CGFloat {
+    min(drag.heldWindowID.flatMap { cornerRadii[$0] } ?? defaultWindowCornerRadius, min(size.width, size.height) / 2)
+  }
+
   private func showPlaceholder(at slot: CGRect, in layers: RibbonProxyLayers, following shift: CGFloat = 0) {
     if placeholder?.frame != slot {
       ribbonProxyLogger.notice("placeholder x=\(Int(slot.minX)) width=\(Int(slot.width)) carrying=\(self.isCarrying)")
@@ -1788,7 +1797,6 @@ final class RibbonProxyPresenter {
     } else {
       layer = CALayer()
       layer.cornerCurve = .continuous
-      layer.cornerRadius = defaultWindowCornerRadius
       layer.borderWidth = 3
       layer.zPosition = -1
       layers.root.addSublayer(layer)
@@ -1803,24 +1811,22 @@ final class RibbonProxyPresenter {
     }
     let accent = ribbonProxyAccentColor(borderStyle)
     layer.borderColor = accent
+    layer.cornerRadius = dropMarkCornerRadius(slot.size)
     switch drag {
-    // A narrow stack-insertion hint is a pill over every window, the carried one included.
+    // The insert hint is over every window, the carried one included: that one is opaque and would hide it.
     case .carrying where previewHint != nil, .hosting where previewHint != nil:
       layer.zPosition = 300_000
       layer.borderWidth = 0
-      layer.cornerRadius = min(slot.width, slot.height) / 2
       layer.backgroundColor = accent.copy(alpha: 0.5)
     // The whole slot sits just beneath the carried window, which hangs over where it lands.
     case .carrying, .hosting:
       layer.zPosition = 190_000
       layer.borderWidth = 2.5
       layer.borderColor = accent.copy(alpha: 0.85)
-      layer.cornerRadius = 12
       layer.backgroundColor = accent.copy(alpha: 0.2)
     default:
       layer.zPosition = -1
       layer.borderWidth = 4
-      layer.cornerRadius = defaultWindowCornerRadius
       layer.backgroundColor = accent.copy(alpha: 0.4)
     }
   }
@@ -2038,9 +2044,12 @@ func ribbonProxyEdgeFill(_ picture: WindowPicture, covering size: CGSize) -> CGC
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
 /// when a window grows, AppKit resizes its backing store ~30 ms before Chromium/Electron
 /// paints the newly exposed strip, leaving that strip a flat solid colour.
-func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double) -> Bool {
+/// Flat for twice that long is content: an empty margin must not hold the motion, then be recaptured during it.
+func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double,
+  resizedFor: CFTimeInterval = 0) -> Bool {
   let width = Double(image.width) / scale, height = Double(image.height) / scale
   guard abs(width - from.width) >= 2 || abs(height - from.height) >= 2 else { return false }
+  if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool {
     let clamped = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
     guard clamped.width >= 4, clamped.height >= 4, let cropped = image.cropping(to: clamped) else { return true }

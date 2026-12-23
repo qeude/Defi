@@ -137,4 +137,63 @@ struct FreeColumnWidthTests {
     #expect(try changedState(
       after: .expandColumnToAvailableWidth, on: monitorID, from: full, viewports: [monitorID: viewport]) == nil)
   }
+
+  enum Exit: CaseIterable {
+    case unjoin, expelLeft, expelRight, workspace, display, mousePull, mouseDrop, mouseDropOnDisplay, overview, overviewOnDisplay
+    var changesDisplay: Bool { [.display, .mouseDropOnDisplay, .overviewOnDisplay].contains(self) }
+  }
+
+  @Test(arguments: Exit.allCases, [
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(0.5)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .pixels(400)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(1), preMaximizedWidth: .pixels(400)),
+    Column(windows: [wid(1), wid(2)], focusedWindow: 1, width: .fraction(0.5), display: .tabbed),
+  ])
+  func `Every way out of a column keeps its width`(exit: Exit, source: Column) throws {
+    // An initial width applies when the window opens, not when it leaves a column.
+    var state = makeTwoMonitorState(config: Config(rules: [Rule(appID: "app", initialColumnWidth: 0.3)]))
+    let frames = [mid(1): viewport, mid(2): Rect(x: 1_000, y: 0, width: 2_000, height: 800)]
+    for id in [1, 2] as [UInt64] { state.windows[wid(id)] = testWindow(id) }
+    state.monitors[0].workspaces[0].columns = [source]
+    state.maintainWorkspaceLifecycle()
+    let (from, onDisplay) = (state.monitors[0].workspaces[0].id, state.monitors[1].activeWorkspace)
+    func run(_ command: Command) throws {
+      try reduce(command, on: mid(1), state: &state, monitorFrames: frames, viewports: frames)
+    }
+    func drop(_ target: OverviewDropTarget) throws {
+      _ = try applyOverviewDrop(
+        OverviewWindowIntent(windowID: wid(2), expectedAppID: "app", sourceMonitorID: mid(1), sourceWorkspaceID: from),
+        target: target, viewports: frames, state: &state)
+    }
+    switch exit {
+    case .unjoin: try run(.unjoinWindows)
+    case .expelLeft: try run(.consumeOrExpelWindow(.left))
+    case .expelRight: try run(.consumeOrExpelWindow(.right))
+    case .workspace: try run(parseCommand("move-window-to-workspace down"))
+    case .display: try run(parseCommand("move-window-to-monitor right"))
+    case .mousePull:
+      var frame = try #require(
+        layoutFrames(for: state.monitors[0].workspaces[0], in: state, viewport: viewport)[wid(2)])
+      frame.x += frame.width
+      #expect(reorderTiledWindowAfterMouseDrag(wid(2), actualFrame: frame, state: &state, viewports: frames))
+    case .mouseDrop:
+      #expect(applyMouseDrop(wid(2), .column(index: 1), state: &state, viewports: frames))
+    case .mouseDropOnDisplay:
+      #expect(applyMouseDrop(
+        wid(2), .display(mid(2), workspaceID: onDisplay, gap: 0), state: &state, viewports: frames, monitorFrames: frames))
+    case .overview: try drop(.newColumn(monitorID: mid(1), workspaceID: from, columnIndex: 1))
+    case .overviewOnDisplay: try drop(.newColumn(monitorID: mid(2), workspaceID: onDisplay, columnIndex: 0))
+    }
+
+    // Points follow the display, here twice as wide; fractions stay.
+    func scaled(_ width: ColumnWidth) -> ColumnWidth {
+      if exit.changesDisplay, case .pixels(let points) = width { .pixels(points * 2) } else { width }
+    }
+    #expect(state.monitorID(containing: wid(2)) == (exit.changesDisplay ? mid(2) : mid(1)))
+    let columns = state.monitors.flatMap(\.workspaces).flatMap(\.columns)
+    let column = try #require(columns.first { $0.windows == [wid(2)] })
+    #expect(column == Column(
+      window: wid(2), width: scaled(source.width), preMaximizedWidth: source.preMaximizedWidth.map(scaled)))
+    #expect(columns.first { $0.windows == [wid(1)] }?.width == source.width)
+  }
 }

@@ -171,6 +171,16 @@ struct MenuBarTests {
   }
 
   @Test
+  func morphStartsAndEndsOnItsLayouts() {
+    func layout(_ x: CGFloat) -> MenuBarLayout { MenuBarLayout(size: CGSize(width: 40, height: 18), marks: [], dividers: [x]) }
+    let morph = MenuBarMorph(from: layout(0), to: layout(8), mix: interpolate)
+    #expect(morph.layout(at: morph.start - 1) == layout(0))
+    // Eased out: most of the way is done at half time.
+    #expect(morph.layout(at: morph.start + 0.1).dividers.first.map { abs($0 - 7) < 0.001 } == true)
+    #expect(morph.layout(at: morph.start + 0.2 + 0.001) == layout(8))
+  }
+
+  @Test
   func refreshesAccessibilityPermissionWhenMenuOpens() {
     var access = AccessibilityPermissionState.denied
     let state = MenuBarState(accessibilityState: { access })
