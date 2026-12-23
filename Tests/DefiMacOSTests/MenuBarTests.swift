@@ -144,6 +144,37 @@ struct MenuBarTests {
     #expect(menuBarImage(menuBarLayout([], config: MenuBarConfig())).size.width >= 10)
   }
 
+  /// The indicator jumped in tint or place when its animation started or ended.
+  @Test
+  func morphFramesMatchTheButtonsOwnDrawing() throws {
+    let monitor = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "2",
+      workspaces: [MenuWorkspace(id: "1", label: "1", icon: "terminal"), MenuWorkspace(id: "2", label: "web", icon: "globe")],
+      columns: [MenuColumn(x: 0, width: 500, windows: 2, windowID: 1), MenuColumn(x: 500, width: 700, windows: 1, windowID: 2)],
+      focusedColumn: 0, screenWidth: 1000)
+    let marks = menuBarLayout([monitor], config: MenuBarConfig(workspaceStyle: .iconAndName, indicator: .pill))
+    for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60))] {
+      for appearance in [NSAppearance.Name.vibrantDark, .vibrantLight, .darkAqua, .aqua] {
+        let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: image.size.width + 13, height: 24))
+        button.imagePosition = .imageOnly
+        button.image = image
+        button.appearance = NSAppearance(named: appearance)
+        let cell = try #require(button.cell as? NSButtonCell)
+        let own = try #require(button.menuBarBitmap { cell.draw(withFrame: button.bounds, in: button) })
+        let frame = NSBitmapImageRep(cgImage: try #require(button.menuBarFrames([image]).first))
+        for y in 0..<own.pixelsHigh {
+          for x in 0..<own.pixelsWide {
+            let expected = try #require(own.colorAt(x: x, y: y)), drawn = try #require(frame.colorAt(x: x, y: y))
+            guard abs(expected.alphaComponent - drawn.alphaComponent) > 0.02
+              || abs(expected.alphaComponent * expected.brightness - drawn.alphaComponent * drawn.brightness) > 0.02
+            else { continue }
+            Issue.record("pixel \(x),\(y) is \(drawn) instead of \(expected) in \(appearance.rawValue)")
+            return
+          }
+        }
+      }
+    }
+  }
+
   @Test
   func animationMorphsMarksBetweenLayouts() {
     let config = MenuBarConfig()
@@ -278,4 +309,8 @@ struct MenuBarTests {
     #expect(packed.bars.allSatisfy { $0.rect.width >= 2 })
     #expect(menuBarColumnsLayout(nil, maxWidth: 60).bars.isEmpty)
   }
+}
+
+private extension NSColor {
+  var brightness: CGFloat { usingColorSpace(.genericGray)?.whiteComponent ?? 0 }
 }

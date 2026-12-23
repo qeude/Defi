@@ -47,11 +47,14 @@ public final class MenuBarController: NSObject {
   }
 
   private func render() {
-    item.isVisible = state.isInserted
+    // macOS copies a status item for every change it is given, even to the same value.
+    if item.isVisible != state.isInserted { item.isVisible = state.isInserted }
     renderColumns()
     let label = String(localized: "Defi workspace \(state.activeLabel)")
-    item.button?.setAccessibilityLabel(label)
-    item.button?.toolTip = label
+    if let button = item.button, button.toolTip != label {
+      button.setAccessibilityLabel(label)
+      button.toolTip = label
+    }
     let next = menuBarLayout(state.displayedMonitors, config: state.config,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
@@ -75,8 +78,9 @@ public final class MenuBarController: NSObject {
   }
 
   private func renderColumns() {
-    columnsItem.isVisible = state.isInserted && state.config.columns
-    guard columnsItem.isVisible else { return }
+    let isVisible = state.isInserted && state.config.columns
+    if columnsItem.isVisible != isVisible { columnsItem.isVisible = isVisible }
+    guard isVisible else { return }
     let next = menuBarColumnsLayout(state.focusedMonitor, maxWidth: state.config.columnsWidth,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
@@ -193,9 +197,9 @@ extension NSStatusBarButton {
     window?.layoutIfNeeded()
     let rate = Double(max(screen.maximumFramesPerSecond, 60))
     let count = Int((MenuBarMorph<Layout>.duration * rate).rounded())
-    let frames = (0..<count).compactMap { index in
-      menuBarFrame(image(morph.layout(progress: (Double(index) + 0.5) / Double(count))))
-    }
+    let frames = menuBarFrames((0..<count).map { index in
+      image(morph.layout(progress: (Double(index) + 0.5) / Double(count)))
+    })
     guard frames.count == count, let pixelLayer else { return self.image = final }
     let animation = CAKeyframeAnimation(keyPath: "contents")
     animation.values = frames
@@ -213,11 +217,38 @@ extension NSStatusBarButton {
   /// AppKit draws the button into a layer nested in its own on macOS 26, into its own before.
   private var pixelLayer: CALayer? { layer?.sublayers?.last { $0.contents != nil } ?? layer }
 
-  /// What the button would draw with this image, in the menu bar's own tint.
-  func menuBarFrame(_ image: NSImage) -> CGImage? {
-    guard let cell = cell?.copy() as? NSButtonCell, let bitmap = bitmapImageRepForCachingDisplay(in: bounds),
+  /// What the button would draw with these images of one size. Its cell draws one solid image,
+  /// for the menu bar's tint and the place: every frame through it cost three times as much.
+  func menuBarFrames(_ images: [NSImage]) -> [CGImage] {
+    guard let size = images.first?.size, let cell = cell?.copy() as? NSButtonCell else { return [] }
+    let solid = NSImage(size: size, flipped: false) { rect in
+      NSColor.black.setFill()
+      rect.fill()
+      return true
+    }
+    solid.isTemplate = true
+    cell.image = solid
+    let place = backingAlignedRect(cell.imageRect(forBounds: bounds), options: .alignAllEdgesNearest)
+    guard let sample = menuBarBitmap({ cell.draw(withFrame: bounds, in: self) }),
+      let tint = sample.colorAt(x: sample.pixelsWide / 2, y: sample.pixelsHigh / 2), tint.alphaComponent > 0
+    else { return [] }
+    return images.compactMap { image in
+      menuBarBitmap {
+        if isFlipped, let context = NSGraphicsContext.current?.cgContext {
+          // The cell turns its image over for a flipped view.
+          context.translateBy(x: 0, y: 2 * place.midY)
+          context.scaleBy(x: 1, y: -1)
+        }
+        image.draw(in: place)
+        tint.setFill()
+        place.fill(using: .sourceIn)
+      }?.cgImage
+    }
+  }
+
+  func menuBarBitmap(_ draw: () -> Void) -> NSBitmapImageRep? {
+    guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds),
       let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
-    cell.image = image
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = context
@@ -225,7 +256,7 @@ extension NSStatusBarButton {
       context.cgContext.translateBy(x: 0, y: bounds.height)
       context.cgContext.scaleBy(x: 1, y: -1)
     }
-    effectiveAppearance.performAsCurrentDrawingAppearance { cell.draw(withFrame: bounds, in: self) }
-    return bitmap.cgImage
+    effectiveAppearance.performAsCurrentDrawingAppearance(draw)
+    return bitmap
   }
 }
