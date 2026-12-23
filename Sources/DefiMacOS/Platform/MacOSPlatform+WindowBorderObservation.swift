@@ -1081,7 +1081,7 @@ private func dockPressPrecedes(
   _ activation: UserInputTracker.ApplicationActivation, focusIntent: UserInputTracker.FocusIntent?
 ) -> Bool {
   guard let focusIntent, case .mouse(let pressed?) = focusIntent.source,
-    activation.timestamp - focusIntent.timestamp < 1,
+    (0..<1).contains(activation.timestamp - focusIntent.timestamp),
     let number = CGWindowID(exactly: pressed.rawValue)
   else { return false }
   return mousePressLandedInDock(pressedWindowID: pressed, windows: copyCGWindowsByID([number]) ?? [])

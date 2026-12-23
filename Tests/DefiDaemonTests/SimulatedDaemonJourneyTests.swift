@@ -1493,21 +1493,26 @@ struct SimulatedDaemonJourneyTests {
   func `A Dock click shows a minimized window's workspace before macOS shows the window`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
       try desktop.run("workspace a")
-      let neighbour = desktop.openWindow(), minimized = desktop.openWindow(processID: 7)
+      let neighbour = desktop.openWindow(processID: 8), minimized = desktop.openWindow(processID: 7)
       desktop.hide(minimized)
       try desktop.run("workspace b")
-      let other = desktop.openWindow()
+      let other = desktop.openWindow(processID: 8)
       let daemon = desktop.daemon, focusRequests = desktop.focusRequests.count
       @NavigationActor func clickInDock(at timestamp: TimeInterval) {
         daemon.platform.userInputTracker.recordApplicationActivation(processID: 7, at: timestamp)
         daemon.showReturningWorkspace(of: 7, activatedAt: timestamp)
       }
 
-      let click = ProcessInfo.processInfo.systemUptime + 5
+      let click = ProcessInfo.processInfo.systemUptime
       clickInDock(at: click)
       #expect(desktop.activeWorkspaceID() == "a" && !desktop.isParked(neighbour) && desktop.isParked(other))
       // The keyboard went to the clicked app: Defi neither takes it back nor rings a neighbour.
       #expect(desktop.focusRequests.count == focusRequests && daemon.awaitsReturningWindow())
+      // A snapshot read before the click still reports the window left behind.
+      daemon.platform.userInputTracker.record(timestamp: click, press: true)
+      daemon.suppressNativeFocusUntil = 0
+      desktop.syncNative(focused: other)
+      #expect(desktop.activeWorkspaceID() == "a" && daemon.awaitsReturningWindow())
       desktop.unhide(minimized, focus: minimized)
       #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == minimized)
       #expect(!daemon.awaitsReturningWindow())
