@@ -553,6 +553,17 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func savingWritesThroughASymbolicLink() throws {
+    try withConfig("[layout]\ngaps = 8\n") { url, _ in
+      let link = url.deletingLastPathComponent().appending(path: "link.toml")
+      try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "config.toml")
+      DefiSettingsModel(configURL: link).set(table: "layout", key: "gaps", value: "20")
+      #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == "config.toml")
+      #expect(try String(contentsOf: url, encoding: .utf8) == "[layout]\ngaps = 20\n")
+    }
+  }
+
+  @Test
   func externalReplacementRefreshesAndWinsOverPendingWrite() throws {
     try withConfig("[layout]\ngaps = 8\n") { url, model in
       try Data("[layout]\ngaps = 10\n".utf8).write(to: url, options: .atomic)

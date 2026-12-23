@@ -920,7 +920,8 @@ public final class DefiSettingsModel {
       try FileManager.default.createDirectory(
         at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true
       )
-      try updatedData.write(to: configURL, options: .atomic)
+      // An atomic write to the link itself would replace it with a plain file.
+      try updatedData.write(to: configURL.resolvingSymlinksInPath(), options: .atomic)
       lastWrittenData = updatedData
       config = updatedConfig
       message = nil
