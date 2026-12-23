@@ -391,6 +391,7 @@ public final class DefiSettingsModel {
   /// Edges that still inherit `gaps` are pinned first, so this changes only the space between windows.
   public func setWindowGap(_ value: Double) {
     let layout = config.layout
+    guard value != layout.gaps else { return }
     let pinnedEdges = ScreenEdge.allCases.filter { $0.override(in: layout) == nil }
     save(
       pinnedEdges.map { .set(table: "layout", key: $0.key, value: String(layout.gaps)) }

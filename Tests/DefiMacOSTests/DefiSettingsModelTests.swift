@@ -2,6 +2,7 @@ import AppKit
 import DefiConfig
 import DefiModel
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import DefiMacOS
@@ -35,8 +36,22 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func numberFieldLeftAsItWasCommitsNothing() {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+    var commits: [Double] = []
+    let field = fieldBinding(100.0 / 3, format: format) { commits.append($0) }
+    field.wrappedValue = 33.33
+    #expect(commits.isEmpty, "Losing focus commits the rounded value the field shows")
+    field.wrappedValue = 33.34
+    #expect(commits == [33.34])
+  }
+
+  @Test
   func windowGapKeepsScreenEdgesWhereTheyWere() throws {
-    try withConfig("[layout]\ngaps = 6\nouter_left_gap = 10\n") { url, model in
+    let source = "[layout]\ngaps = 6\nouter_left_gap = 10\n"
+    try withConfig(source) { url, model in
+      model.setWindowGap(6)
+      try #expect(String(contentsOf: url, encoding: .utf8) == source, "Leaving the field as it was writes nothing")
       model.setWindowGap(20)
       let reloaded = DefiSettingsModel(configURL: url)
       #expect(reloaded.config.layout.gaps == 20)
