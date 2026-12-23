@@ -1538,6 +1538,25 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test @NavigationActor
+  func `A shortcut to an empty workspace of another display brings the pointer to that display`() async throws {
+    let displays = [monitor(1, name: "Left"), monitor(2, x: 1_440, name: "Right")]
+    let config = "[input]\nmouse_follows_focus = true\n[workspaces]\nnames = [\"mail\"]\n[workspaces.monitors]\nmail = 2\n"
+    try await withDesktop(config: config, monitors: displays) { desktop in
+      _ = desktop.openWindow(on: displays[0].id)
+      let empty = try #require(desktop.daemon.viewportsByMonitor[displays[1].id])
+      for (command, warps) in [("workspace mail", [empty]), ("focus-workspace down", [])] {
+        desktop.cursorWarps = []
+        #expect(desktop.daemon.handle(command, inputTimestamp: ProcessInfo.processInfo.systemUptime).ok)
+        #expect(desktop.daemon.activeMonitorID == displays[1].id && desktop.cursorWarps == warps)
+      }
+      desktop.daemon.activeMonitorID = displays[0].id
+      desktop.cursorWarps = []
+      try desktop.run("workspace mail")
+      #expect(desktop.cursorWarps.isEmpty)
+    }
+  }
+
   @Test(arguments: [true, false]) @NavigationActor
   func `Sweeping back after a keyboard monitor focus focuses the window only if the shortcut moved the pointer`(
     mouseFollowsFocus: Bool
