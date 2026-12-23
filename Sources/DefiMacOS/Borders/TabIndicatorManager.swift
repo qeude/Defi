@@ -207,7 +207,8 @@ final class TabIndicatorManager {
       if animated {
         morphPanel.collapse { [weak self] in self?.restoreMorphedRail() }
       } else {
-        dismissMorphImmediately()
+        morphPanel.fadeOut()
+        restoreMorphedRail()
       }
       label.hide()
     }
@@ -352,7 +353,7 @@ private final class TabIndicatorView: NSView {
     let previous = self.placement
     if placement.indicator.tabs != previous?.indicator.tabs { hovered = nil }
     self.placement = placement
-    let animate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let animate = animated && !overlaySkipsFades()
     if animate, let previous, previous.indicator.tabs == placement.indicator.tabs,
       previous.labels == placement.labels
     {
