@@ -139,6 +139,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
   public let expectsFocus: Bool
   public let planMS: Double?
   public let firstWriteMS: Double?
+  public let lastWriteMS: Double?
   public let firstObservationMS: Double?
   public let convergenceMS: Double?
   public let focusMS: Double?
@@ -152,6 +153,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
     expectsFocus: Bool,
     planMS: Double?,
     firstWriteMS: Double?,
+    lastWriteMS: Double? = nil,
     firstObservationMS: Double?,
     convergenceMS: Double?,
     focusMS: Double?,
@@ -164,6 +166,7 @@ public struct CommandDiagnosticSample: Equatable, Sendable {
     self.expectsFocus = expectsFocus
     self.planMS = planMS
     self.firstWriteMS = firstWriteMS
+    self.lastWriteMS = lastWriteMS
     self.firstObservationMS = firstObservationMS
     self.convergenceMS = convergenceMS
     self.focusMS = focusMS
@@ -179,6 +182,7 @@ struct CommandLatencyRecord: Equatable {
   var expectsFocus = false
   var planMS: Double?
   var firstWriteMS: Double?
+  var lastWriteMS: Double?
   var firstObservationMS: Double?
   var convergenceMS: Double?
   var focusMS: Double?
@@ -199,6 +203,7 @@ struct CommandLatencyRecord: Equatable {
       expectsFocus: expectsFocus,
       planMS: planMS,
       firstWriteMS: firstWriteMS,
+      lastWriteMS: lastWriteMS,
       firstObservationMS: firstObservationMS,
       convergenceMS: convergenceMS,
       focusMS: focusMS,
@@ -276,14 +281,18 @@ struct CommandLatencyAccumulator {
     return latency
   }
 
-  mutating func recordFirstWrite(
+  /// The latency of the command's first write; nil for the later ones.
+  mutating func recordWrite(
     _ context: CommandPerformanceContext,
     at timestamp: TimeInterval
   ) -> Double? {
-    guard var record = currentRecord(for: context),
-      record.firstWriteMS == nil
-    else { return nil }
+    guard var record = currentRecord(for: context) else { return nil }
     let latency = latencyMS(from: context, to: timestamp)
+    record.lastWriteMS = max(record.lastWriteMS ?? latency, latency)
+    guard record.firstWriteMS == nil else {
+      self.record = record
+      return nil
+    }
     record.firstWriteMS = latency
     recordDurationSample(latency, in: &firstWriteSamplesMS)
     if record.expectedWindowIDs.isEmpty,

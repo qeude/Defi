@@ -445,7 +445,7 @@ extension MacOSPlatform {
     if !writePerformanceByWindowID.isEmpty {
       commandSuccessfulWrite = { [weak self, writePerformanceByWindowID] windowID, timestamp in
         guard let writePerformance = writePerformanceByWindowID[windowID] else { return }
-        NavigationActor.enqueue { self?.recordCommandFirstWrite(writePerformance, at: timestamp) }
+        NavigationActor.enqueue { self?.recordCommandWrite(writePerformance, at: timestamp) }
       }
     }
     frameCoordinator.submit(

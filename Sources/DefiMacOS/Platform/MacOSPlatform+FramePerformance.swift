@@ -163,11 +163,11 @@ extension MacOSPlatform {
     emitCommandDiagnostics()
   }
 
-  func recordCommandFirstWrite(
+  func recordCommandWrite(
     _ context: CommandPerformanceContext,
     at timestamp: TimeInterval
   ) {
-    guard let latency = commandLatency.recordFirstWrite(context, at: timestamp)
+    guard let latency = commandLatency.recordWrite(context, at: timestamp)
     else { return }
     frameCoordinator.recordTrace(
       "command-first-write cg=\(context.generation) ms=\(String(format: "%.2f", latency))"

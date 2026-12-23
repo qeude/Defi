@@ -18,8 +18,8 @@ struct FrameCommitTransitionTests {
     latency.begin(context)
     latency.recordFocusExpectation(context, expectsFocus: true)
     #expect(abs((latency.recordPlan(context, expectedWindowIDs: [first, second], at: 10.002) ?? 0) - 2) < 0.001)
-    #expect(abs((latency.recordFirstWrite(context, at: 10.003) ?? 0) - 3) < 0.001)
-    #expect(latency.recordFirstWrite(context, at: 10.004) == nil)
+    #expect(abs((latency.recordWrite(context, at: 10.003) ?? 0) - 3) < 0.001)
+    #expect(latency.recordWrite(context, at: 10.004) == nil)
     let firstObservation = latency.recordObservation(context, windowID: first, from: from, actual: target, target: target, at: 10.010)
     #expect(abs((firstObservation.firstObservationMS ?? 0) - 10) < 0.001 && firstObservation.convergenceMS == nil)
     let convergence = latency.recordObservation(context, windowID: second, from: from, actual: target, target: target, at: 10.020)
@@ -29,6 +29,7 @@ struct FrameCommitTransitionTests {
     #expect(abs((latency.recordFocus(context, timing: timing, at: 10.025) ?? 0) - 25) < 0.001)
     let sample = latency.takeDiagnosticSamples().first
     #expect(sample?.generation == 1 && sample?.outcome == .completed && sample?.expectedWindowCount == 2)
+    #expect(abs((sample?.firstWriteMS ?? 0) - 3) < 0.001 && abs((sample?.lastWriteMS ?? 0) - 4) < 0.001)
     #expect(sample?.focusBreakdown == CommandFocusBreakdown(
       frameAcceptedMS: 125, submitMS: 250, startMS: 500, selectionMS: 3, activationMS: 4, frontmostWaitMS: 5, floatingRaiseMS: 6))
     #expect(abs((sample?.planMS ?? 0) - 2) < 0.001 && abs((sample?.convergenceMS ?? 0) - 20) < 0.001 && abs((sample?.focusMS ?? 0) - 25) < 0.001)
@@ -47,7 +48,7 @@ struct FrameCommitTransitionTests {
     earlierMove.frameAcceptedAt = 20.5
     _ = latency.recordFocus(third, timing: earlierMove, at: 21.002)
     #expect(latency.record?.focusBreakdown != nil && latency.record?.focusBreakdown?.frameAcceptedMS == nil)
-    #expect(latency.recordFirstWrite(superseded, at: 21.001) == nil && latency.performance.superseded == 1)
+    #expect(latency.recordWrite(superseded, at: 21.001) == nil && latency.performance.superseded == 1)
     let samples = latency.takeDiagnosticSamples()
     #expect(samples.count == 1 && samples.first?.generation == 2 && samples.first?.outcome == .superseded)
     #expect(latency.takeDiagnosticSamples().isEmpty)
@@ -67,6 +68,8 @@ struct FrameCommitTransitionTests {
   @Test
   func onlyHighSignalTraceEventsBecomePersistentAnomalies() {
     #expect(traceEventIsDiagnosticAnomaly("parking-repair wid=1"))
+    #expect(traceEventIsDiagnosticAnomaly("parking-unverified wid=1"))
+    #expect(traceEventIsDiagnosticAnomaly("command-focus-exhausted cg=1 window=1 result=failed"))
     #expect(traceEventIsDiagnosticAnomaly("slow g=1 pid=2 windows=1 ms=20"))
     #expect(!traceEventIsDiagnosticAnomaly("sample g=1 i=2 p=0.4"))
     #expect(!traceEventIsDiagnosticAnomaly("command-plan cg=1 windows=2 ms=2"))
@@ -102,7 +105,7 @@ struct FrameCommitTransitionTests {
       latency.recordFocusExpectation(context, expectsFocus: expectsFocus)
       _ = latency.recordPlan(context, expectedWindowIDs: parkingOnly.expectedWindowIDs, hasFrameWrites: writes, at: 10.002)
       if writes { #expect(latency.performance.convergence.count == 0) }
-      if wrote { _ = latency.recordFirstWrite(context, at: 10.003) }
+      if wrote { _ = latency.recordWrite(context, at: 10.003) }
       if focused { _ = latency.recordFocus(context, at: 10.010) }
       latency.begin(CommandPerformanceContext(generation: 2, inputTimestamp: 20))
       #expect(latency.performance.convergence.count == converged && latency.performance.superseded == superseded)

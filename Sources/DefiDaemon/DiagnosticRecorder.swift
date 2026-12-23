@@ -23,7 +23,7 @@ struct CommandDiagnosticMetadata: Sendable {
 }
 
 private struct PersistentDiagnosticRecord: Encodable {
-  let schemaVersion = 1
+  let schemaVersion = 2
   let kind: String
   let timestamp: Date
   let uptimeSeconds: TimeInterval
@@ -42,8 +42,10 @@ private struct PersistentDiagnosticRecord: Encodable {
   var planMS: Double?
   var queueWaitMS: Double?
   var firstWriteMS: Double?
+  var lastWriteMS: Double?
   var firstObservationMS: Double?
-  var convergenceMS: Double?
+  /// Ends at the snapshot that saw the frames, so it also counts the motion and the wait for that snapshot.
+  var snapshotConvergenceMS: Double?
   var focusMS: Double?
   var focusFrameAcceptedMS: Double?
   var focusSubmitMS: Double?
@@ -119,8 +121,9 @@ final class DiagnosticRecorder: @unchecked Sendable {
       record.expectsFocus = sample.expectsFocus
       record.planMS = sample.planMS
       record.firstWriteMS = sample.firstWriteMS
+      record.lastWriteMS = sample.lastWriteMS
       record.firstObservationMS = sample.firstObservationMS
-      record.convergenceMS = sample.convergenceMS
+      record.snapshotConvergenceMS = sample.convergenceMS
       record.focusMS = sample.focusMS
       record.focusFrameAcceptedMS = sample.focusBreakdown?.frameAcceptedMS
       record.focusSubmitMS = sample.focusBreakdown?.submitMS
@@ -151,7 +154,7 @@ final class DiagnosticRecorder: @unchecked Sendable {
       record.expectedWindowCount = 0
       record.expectsFocus = false
       record.planMS = durationMS
-      record.convergenceMS = durationMS
+      record.snapshotConvergenceMS = durationMS
       append(record)
     }
   }

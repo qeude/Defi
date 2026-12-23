@@ -402,9 +402,11 @@ extension AXFrameCoordinator {
 
 func traceEventIsDiagnosticAnomaly(_ event: String) -> Bool {
   [
+    "command-focus-exhausted ",
     "focus-recovery ",
     "initial-repair ",
     "parking-repair ",
+    "parking-unverified ",
     "slow ",
     "slow-lane ",
     "stale-completion ",
