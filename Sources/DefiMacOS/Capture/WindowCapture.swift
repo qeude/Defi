@@ -263,9 +263,10 @@ func windowPictureResized(_ source: CVPixelBuffer, width: Int, height: Int,
   return colorSpace.flatMap { image.copy(colorSpace: $0) } ?? image
 }
 
-/// Average colour of the picture's right and bottom borders.
+/// Average colour of the picture's right and bottom borders, without the rounded corners:
+/// their transparency would let the desktop show faintly through an opaque window's fill.
 func ribbonProxyEdgeColor(_ image: CGImage) -> CGColor? {
-  let strip = max(image.width / 50, 2)
+  let strip = max(image.width / 50, 2), corner = min(80, image.width / 4, image.height / 4)
   // The context writes through this pointer after its initializer returns.
   let pixel = UnsafeMutablePointer<UInt8>.allocate(capacity: 4)
   pixel.initialize(repeating: 0, count: 4)
@@ -273,15 +274,17 @@ func ribbonProxyEdgeColor(_ image: CGImage) -> CGColor? {
   guard let space = CGColorSpace(name: CGColorSpace.sRGB),
     let context = CGContext(data: pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-    let right = image.cropping(to: CGRect(x: image.width - strip, y: 0, width: strip, height: image.height)),
-    let bottom = image.cropping(to: CGRect(x: 0, y: image.height - strip, width: image.width, height: strip))
+    let right = image.cropping(to: CGRect(x: image.width - strip, y: corner, width: strip,
+      height: image.height - 2 * corner)),
+    let bottom = image.cropping(to: CGRect(x: corner, y: image.height - strip, width: image.width - 2 * corner,
+      height: strip))
   else { return nil }
   context.interpolationQuality = .medium
   // Opaque, then half over it: both borders weigh the same.
   context.draw(right, in: CGRect(x: 0, y: 0, width: 1, height: 1))
   context.setAlpha(0.5)
   context.draw(bottom, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-  // Premultiplied: transparent corners leave alpha below 1.
+  // Premultiplied.
   guard pixel[3] > 0 else { return nil }
   let alpha = CGFloat(pixel[3]) / 255
   return CGColor(srgbRed: CGFloat(pixel[0]) / CGFloat(pixel[3]),

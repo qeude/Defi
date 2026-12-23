@@ -526,6 +526,16 @@ struct RibbonProxyTests {
     #expect(abs(split[0] - split[2]) < 0.1)
   }
 
+  @Test func roundedCornersLeaveAnOpaqueWindowsFillOpaque() throws {
+    let context = try #require(CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 600, height: 400),
+      cornerWidth: 52, cornerHeight: 52, transform: nil))
+    context.fillPath()
+    let image = try #require(context.makeImage())
+    #expect(ribbonProxyEdgeColor(image)?.alpha == 1)
+  }
+
   @Test func aBlackCaptureReadsBlackAndALitOneDoesNot() throws {
     func image(_ red: CGFloat, dot: Bool = false) throws -> CGImage {
       let context = try #require(CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8,
