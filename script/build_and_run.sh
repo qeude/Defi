@@ -48,7 +48,10 @@ BUILD_CONFIGURATION="release"
 if [[ "$MODE" == "--debug" || "$MODE" == "debug" ]]; then
   BUILD_CONFIGURATION="debug"
 fi
-BUILD_ARGUMENTS=(-c "$BUILD_CONFIGURATION")
+# Tests build in .build: a release build in the same directory throws their products away, and they throw away its own.
+SCRATCH="$ROOT_DIR/.build"
+[[ "$BUILD_CONFIGURATION" == debug ]] || SCRATCH="$ROOT_DIR/.build/app"
+BUILD_ARGUMENTS=(-c "$BUILD_CONFIGURATION" --scratch-path "$SCRATCH")
 if [[ -n "${DEFI_BUILD_ARCH:-}" ]]; then
   BUILD_ARGUMENTS+=(--arch "$DEFI_BUILD_ARCH")
 fi
@@ -67,7 +70,7 @@ if GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null)"; then
 fi
 cp "$ROOT_DIR/.github/triage/PLAYBOOK.md" "$APP_RESOURCES/triage-playbook.md"
 # Both MIT licenses require their notice in every copy.
-cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\nTOMLDecoder\n\n') "$ROOT_DIR/.build/checkouts/TOMLDecoder/LICENSE.md" \
+cat "$ROOT_DIR/LICENSE" <(printf '\n---\n\nTOMLDecoder\n\n') "$SCRATCH/checkouts/TOMLDecoder/LICENSE.md" \
   > "$APP_RESOURCES/LICENSES.txt"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
 # The English keys are the source text, so only translations compile to files; en.lproj keeps
