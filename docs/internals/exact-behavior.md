@@ -47,7 +47,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 - `initial_column_width` does not affect floating windows or `intrinsic_size`.
 - `inactive_dim` darkens every visible tiled window except the focused one and the
   selected window of each other display.
-- `mouse_follows_focus` leaves the pointer alone when it is already inside the window.
+- `mouse_follows_focus` leaves the pointer alone when it is already inside the window,
+  or already on the empty display.
 - An unset `floating_color` follows `color`; `#00000000` hides the ring.
 - With both `[animation].enabled` and `overview.window_previews` off, Defi takes no
   pictures at all.
@@ -791,7 +792,7 @@ Displays stacked vertically keep their native arrangement, and mirrored displays
 are left unchanged. When the pointer reaches an edge two displays share in your
 arrangement, Defi moves it to the matching point of the neighbor, while moving or
 dragging, with or without `focus_follows_mouse` and `mouse_follows_focus`. While
-System Settings is active, focus does not follow the pointer. `defi status`
+System Settings › Displays is active, focus does not follow the pointer. `defi status`
 counts these moves in `displayPointerWarps`.
 
 When you connect another set of displays, such as one at home and another at the

@@ -98,7 +98,7 @@ extension Daemon {
       pointerFocusIgnoredCount += 1
       return
     }
-    // Leaving System Settings restores the staircase, which moves the displays under the
+    // Leaving the Displays pane restores the staircase, which moves the displays under the
     // pointer and hands focus back: crossing a display would toggle the arrangement.
     if config.input.focusFollowsMouse, displayArrangementStatus == "suspended" {
       pointerFocusIgnoredCount += 1
