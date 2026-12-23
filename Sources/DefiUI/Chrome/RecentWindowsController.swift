@@ -238,6 +238,8 @@ private struct WindowPictureView: NSViewRepresentable {
     let view = NSView()
     view.wantsLayer = true
     view.layer?.contentsGravity = .resizeAspect
+    // A full capture at a twelfth of its size: linear filtering skips most pixels and breaks text into dots.
+    view.layer?.minificationFilter = .trilinear
     view.layer?.cornerRadius = 6
     view.layer?.cornerCurve = .continuous
     view.layer?.masksToBounds = true
