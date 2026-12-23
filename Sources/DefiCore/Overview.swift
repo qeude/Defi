@@ -68,27 +68,6 @@ public func overviewWorkspaceStride(
   max((boundsHeight - workspaceGap * 2) * zoom, 1) + workspaceGap
 }
 
-public func interpolateOverviewViewport(
-  from: OverviewViewport,
-  to: OverviewViewport,
-  progress: Double
-) -> OverviewViewport {
-  let progress = min(max(progress, 0), 1)
-  let workspaceOffset = from.workspaceOffset
-    + (to.workspaceOffset - from.workspaceOffset) * progress
-  var horizontalOffsets: [WorkspaceID: Double] = [:]
-  for workspaceID in Set(from.horizontalOffsets.keys).union(to.horizontalOffsets.keys) {
-    let start = from.horizontalOffsets[workspaceID] ?? to.horizontalOffsets[workspaceID] ?? 0
-    let end = to.horizontalOffsets[workspaceID] ?? start
-    horizontalOffsets[workspaceID] = start + (end - start) * progress
-  }
-  return OverviewViewport(
-    workspaceOffset: workspaceOffset,
-    horizontalOffsets: horizontalOffsets,
-    pan: from.pan + (to.pan - from.pan) * progress
-  )
-}
-
 public func overviewProjectionReordersExistingCards(
   from: OverviewProjection, to: OverviewProjection
 ) -> Bool {

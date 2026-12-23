@@ -2223,11 +2223,11 @@ func ribbonProxyOnScreenWindows() -> [RibbonProxyOnScreenWindow] {
 }
 
 extension AnimationConfig {
-  var omega: Double { stiffness.squareRoot() }
+  package var omega: Double { stiffness.squareRoot() }
 
   /// Fraction of the travel still ahead `t` seconds after a launch at `velocity` (a fraction
   /// of the travel per second toward the target, as CASpringAnimation takes it); negative past it.
-  func remaining(after t: Double, velocity: Double = 0) -> Double {
+  package func remaining(after t: Double, velocity: Double = 0) -> Double {
     let decay = exp(-dampingRatio * omega * t)
     guard dampingRatio < 1 else { return (1 + (omega - velocity) * t) * decay }
     let damped = omega * (1 - dampingRatio * dampingRatio).squareRoot()
@@ -2235,7 +2235,7 @@ extension AnimationConfig {
   }
 
   /// Rate of progress (a fraction of the travel per second) `t` seconds after that launch.
-  func rate(after t: Double, velocity: Double = 0) -> Double {
+  package func rate(after t: Double, velocity: Double = 0) -> Double {
     let decay = exp(-dampingRatio * omega * t)
     guard dampingRatio < 1 else { return (velocity + omega * (omega - velocity) * t) * decay }
     let damped = omega * (1 - dampingRatio * dampingRatio).squareRoot()

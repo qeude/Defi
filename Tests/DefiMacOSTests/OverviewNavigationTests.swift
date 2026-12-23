@@ -517,10 +517,17 @@ struct OverviewNavigationTests {
 
     /// Draws every refresh of a 120 Hz display for `seconds`.
     func play(_ seconds: Double) {
-      for _ in 0..<Int((seconds * 120).rounded(.up)) {
-        time += 1.0 / 120
-        controller.renderFrame(on: monitorID, at: time, interval: 1.0 / 120)
-      }
+      for _ in 0..<Int((seconds * 120).rounded(.up)) { draw(after: 1.0 / 120) }
+    }
+    func draw(after interval: Double) {
+      time += interval
+      controller.renderFrame(on: monitorID, at: time, interval: interval)
+    }
+    /// How fast the window's card moves right now, in points per second.
+    func speed(of index: Int) throws -> CGFloat {
+      let before = try minY(index)
+      draw(after: 1.0 / 2_000)
+      return (try minY(index) - before) * 2_000
     }
 
     func view() throws -> OverviewView {
@@ -619,6 +626,26 @@ struct OverviewNavigationTests {
     overview.play(1)
     #expect(abs(try overview.minY(2) - (try overview.restingMinY(2, active: 1))) <= 1,
       "An unrelated workspace activation must supersede the predicted destination")
+  }
+
+  @Test func navigationKeepsItsSpeedWhenAnotherArrowRetargetsIt() throws {
+    // CI machines reduce motion, which leaves no animation to check.
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
+    let overview = try OffscreenOverview(windowCount: 5, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 1)
+    defer { controller.close(); controller.close() }
+    controller.handleKey(.down)
+    let launch = abs(try overview.speed(of: 1))
+    overview.play(0.05)
+    let before = try overview.speed(of: 1)
+    #expect(abs(before) > 1_000 && launch < abs(before) / 4, "A spring leaves from rest")
+    controller.handleKey(.down)
+    let after = try overview.speed(of: 1)
+    #expect(abs(after - before) < abs(before) * 0.1, "A second arrow must not kick the cards")
+    overview.play(1)
+    #expect(abs(try overview.minY(1) - (try overview.restingMinY(1, active: 3))) <= 0.5)
   }
 
   @Test func filterFieldShowsTheQueryAndDimsOtherCards() throws {

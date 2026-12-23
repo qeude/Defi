@@ -314,32 +314,6 @@ struct OverviewTests {
   }
 
   @Test
-  func `Viewport interpolation moves both axes without losing offsets`() {
-    let first = WorkspaceID(rawValue: "first")
-    let second = WorkspaceID(rawValue: "second")
-    let third = WorkspaceID(rawValue: "third")
-
-    let viewport = interpolateOverviewViewport(
-      from: OverviewViewport(
-        workspaceOffset: 0,
-        horizontalOffsets: [first: 0, second: 2]
-      ),
-      to: OverviewViewport(
-        workspaceOffset: 2,
-        horizontalOffsets: [first: 4, third: 3]
-      ),
-      progress: 0.25
-    )
-
-    #expect(viewport.workspaceOffset == 0.5)
-    #expect(viewport.horizontalOffsets[first] == 1)
-    #expect(viewport.horizontalOffsets[second] == 2)
-    #expect(viewport.horizontalOffsets[third] == 3)
-    #expect(interpolateOverviewViewport(from: OverviewViewport(pan: 1), to: OverviewViewport(pan: -1),
-      progress: 0.25).pan == 0.5)
-  }
-
-  @Test
   func `Projection interpolation follows reordered windows`() throws {
     let workspaceID = WorkspaceID(rawValue: "dev")
     let first = WindowID(rawValue: 1)

@@ -97,7 +97,8 @@ public final class OverviewController: NSObject {
   private var attemptedPreviewWindowIDs = Set<WindowID>()
   private var hasRequestedPreviewPermission = false
   private var alignSelectionOnNextUpdate = false
-  private var animationsEnabled = true
+  private var animation = OverviewStyle.standard.animation
+  private var animationsEnabled: Bool { animation.enabled }
   private var configuredZoom = OverviewStyle.standard.zoom
   /// A pinch's zoom, for this Overview session only.
   private var pinchedZoom: Double?
@@ -394,7 +395,7 @@ public final class OverviewController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     previewCacheExpiry?.cancel()
     previewCacheExpiry = nil
-    animationsEnabled = animation.enabled
+    self.animation = animation
     configuredZoom = zoom
     pinchedZoom = nil
     pinchTarget = nil
@@ -554,7 +555,7 @@ public final class OverviewController: NSObject {
     self.monitorLayouts = monitorLayouts ?? [:]
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    animationsEnabled = animation.enabled
+    self.animation = animation
     configuredZoom = zoom
     self.windowCornerRadius = windowCornerRadius
     var movedSelectionPositions: (
@@ -612,15 +613,13 @@ public final class OverviewController: NSObject {
         let rebase = Double(previousIndex - activeIndex)
         viewport.workspaceOffset += rebase
         viewports[monitor.id] = viewport
-        if let animation = viewportAnimations[monitor.id],
+        if var animation = viewportAnimations[monitor.id],
           abs(animation.to.workspaceOffset + rebase) < 0.000_001 {
           // Matching activation changes the origin, not the visual timeline.
-          var from = animation.from, to = animation.to
-          from.workspaceOffset += rebase
-          to.workspaceOffset += rebase
-          viewportAnimations[monitor.id] = OverviewViewportAnimation(
-            from: from, to: to, startedAt: animation.startedAt, duration: animation.duration)
-          viewportTargets[monitor.id] = to
+          animation.from.workspaceOffset += rebase
+          animation.to.workspaceOffset += rebase
+          viewportAnimations[monitor.id] = animation
+          viewportTargets[monitor.id] = animation.to
         } else {
           cancelAnimations(on: monitor.id)
           viewport.workspaceOffset = 0
@@ -1014,7 +1013,7 @@ public final class OverviewController: NSObject {
       return
     }
     let generation = sessionGeneration
-    scheduleAfter(overviewTransitionDuration) { [weak self] in
+    scheduleAfter(overviewViewportStop(animation)) { [weak self] in
       guard let self, isOpen, sessionGeneration == generation else { return }
       selectionAlignmentFinished = true
       finishSelectionCloseIfReady()
@@ -1711,9 +1710,11 @@ public final class OverviewController: NSObject {
       updatePanels()
       return
     }
+    // Where the motion under way is at this instant, not in the frame last drawn, which is for a later one.
+    let start = now, running = viewportAnimations[monitorID]
     viewportAnimations[monitorID] = OverviewViewportAnimation(
-      from: current, to: target, startedAt: now, duration: overviewTransitionDuration
-    )
+      from: running?.viewport(at: start) ?? current, to: target,
+      velocity: running?.velocity(at: start) ?? OverviewViewport(), startedAt: start, spring: animation)
     projectionAnimations[monitorID] = nil
     link.isPaused = false
     beginMotion(on: monitorID)
@@ -1784,14 +1785,9 @@ public final class OverviewController: NSObject {
       || projectionAnimations[monitorID] != nil
     let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
     if let animation = viewportAnimations[monitorID] {
-      let elapsed = frameTime - animation.startedAt
-      if !animationsEnabled || reduceMotion || elapsed >= animation.duration {
-        viewports[monitorID] = animation.to
-        viewportAnimations[monitorID] = nil
-      } else {
-        let progress = animatedScalar(from: 0, to: 1, elapsed: elapsed, duration: animation.duration)
-        viewports[monitorID] = interpolateOverviewViewport(from: animation.from, to: animation.to, progress: progress)
-      }
+      let settled = !animationsEnabled || reduceMotion || animation.isSettled(at: frameTime)
+      viewports[monitorID] = settled ? animation.to : animation.viewport(at: frameTime)
+      if settled { viewportAnimations[monitorID] = nil }
     }
     if geometryChanged { updatePanels(scheduleCaptures: false, only: monitorID, at: frameTime) }
     updatePreviewFade(on: monitorID)

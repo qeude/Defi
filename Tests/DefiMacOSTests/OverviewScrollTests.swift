@@ -1,4 +1,5 @@
 import AppKit
+import DefiConfig
 import DefiCore
 import DefiModel
 import Testing
@@ -44,6 +45,28 @@ struct OverviewScrollTests {
       delta: overviewScrollDelta(travelX: 0, travelY: -scrollPanWorkspaceTravel, viewSize: viewSize, zoom: 0.5),
       zoom: 0.5, horizontal: false)
     #expect(abs(below.workspaceOffset - 1) < 1e-9)
+  }
+
+  @Test
+  func `A viewport spring moves every axis, keeps offsets only one end knows, and never flies past a short travel`() {
+    let second = WorkspaceID(rawValue: "second"), third = WorkspaceID(rawValue: "third")
+    let spring = AnimationConfig(dampingRatio: 1)
+    let motion = OverviewViewportAnimation(
+      from: OverviewViewport(horizontalOffsets: [workspaceID: 0, second: 2], pan: 1),
+      to: OverviewViewport(workspaceOffset: 2, horizontalOffsets: [workspaceID: 4, third: 3], pan: -1),
+      startedAt: 1, spring: spring)
+    let half = motion.viewport(at: 1.06), progress = half.workspaceOffset / 2
+    #expect(progress > 0.4 && progress < 0.6)
+    #expect(abs(half.horizontalOffsets[workspaceID, default: 0] - 4 * progress) < 1e-9 && abs(half.pan - (1 - 2 * progress)) < 1e-9)
+    #expect(half.horizontalOffsets[second] == 2 && half.horizontalOffsets[third] == 3)
+    #expect(motion.viewport(at: 0) == motion.viewport(at: 1), "A frame due before the launch shows the start")
+    #expect(!motion.isSettled(at: 1.1) && motion.isSettled(at: 1.5))
+
+    // An arrow back, just before arriving at full speed: the view turns around within reach of the target.
+    let reversal = OverviewViewportAnimation(from: OverviewViewport(workspaceOffset: 0.1), to: OverviewViewport(),
+      velocity: OverviewViewport(workspaceOffset: 40), startedAt: 0, spring: spring)
+    let farthest = (0..<60).map { reversal.viewport(at: Double($0) / 120).workspaceOffset }.max() ?? 0
+    #expect(farthest > 0.1 && farthest < 0.13)
   }
 
   @Test
