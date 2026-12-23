@@ -1826,9 +1826,12 @@ public final class OverviewController: NSObject {
       viewports[monitorID] = settled ? animation.to : animation.viewport(at: frameTime)
       if settled { viewportAnimations[monitorID] = nil }
     }
+    // One commit: the pictures of a dissolving zoom reached the screen a refresh before their cards.
+    CATransaction.begin()
     if geometryChanged { updatePanels(scheduleCaptures: false, only: monitorID, at: frameTime) }
     updatePreviewFade(on: monitorID)
     view?.displayIfNeeded()
+    CATransaction.commit()
     if (view?.renderCount ?? 0) > rendersBefore {
       renderedFrames += 1
       renderedSeconds += CACurrentMediaTime() - started
