@@ -534,4 +534,17 @@ struct DaemonDesktopSynchronizationTests {
       #expect(daemon.state.selectedWindowID(on: monitor.id) == second.id)
     }
   }
+
+  /// An inventory lists every window again, so the window-list watchdog starts over with it.
+  @Test @NavigationActor
+  func inventoryRefreshRestartsTheWindowListWatchdog() async throws {
+    try await withTestDaemon { daemon in
+      let snapshot = DesktopSnapshot(monitors: [attachSingleMonitor(daemon)], windows: [], focusedWindowID: nil)
+      daemon.nextWindowListRefreshAt = 1
+      daemon.applySnapshot(snapshot)
+      #expect(daemon.nextWindowListRefreshAt == 1)
+      daemon.applySnapshot(snapshot, forceFullWindowRefresh: true, forceApplicationInventoryRefresh: true)
+      #expect(daemon.nextWindowListRefreshAt > 1)
+    }
+  }
 }

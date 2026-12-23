@@ -199,7 +199,8 @@ extension Daemon {
     nextWindowListRefreshAt = windowDiscoveryGlobalDeadline(
       current: nextWindowListRefreshAt, now: snapshotCompletedAt,
       interval: platform.recommendedGlobalWindowListRefreshInterval,
-      globalRefresh: forceWindowListRefresh, targetedRefresh: targetedWindowRetryRefresh
+      globalRefresh: forceWindowListRefresh || forceApplicationInventoryRefresh,
+      targetedRefresh: targetedWindowRetryRefresh
     )
     let nextInventoryAt = snapshotCompletedAt + platform.recommendedApplicationInventoryRefreshInterval
     nextApplicationInventoryRefreshAt = forceApplicationInventoryRefresh
