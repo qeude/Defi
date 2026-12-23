@@ -325,6 +325,20 @@ struct FrameCommitTests {
     #expect(coordinator.successfulFinalWritesByGeneration[1] == nil)
   }
 
+  @Test(arguments: [(false, 1), (true, 2)])
+  func parkedWriteIsRepeatedOnlyForAnAppThatAnswered(answers: Bool, expected: Int) {
+    let attempts = Mutex(0)
+    let writer = AXFrameAccessibilityWriter(
+      positionWriter: { _, _ in attempts.withLock { $0 += 1 }; return answers },
+      positionReader: { _ in .zero })
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: .zero, point: CGPoint(x: 999, y: 40),
+      fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 800, height: 700),
+      isParked: true)
+    #expect(!writer.applyPosition(write, point: write.point))
+    #expect(attempts.withLock { $0 } == expected)
+  }
+
   @Test func supersededFramesSkipQueueAndEnhancedUISetup() {
     let coordinator = AXFrameCoordinator()
     coordinator.latestGeneration = 2
