@@ -29,8 +29,10 @@ extension MacOSPlatform {
       }) else { return }
       latestOpening = opening
       holdWindowProxiesForOpening(processID)
+      // The window opens a column: an app busy launching can take longer than a hold lasts to say so.
+      RibbonProxyPresenter.extendHolds(to: 0.8)
       DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-        while ProcessInfo.processInfo.systemUptime - opening < 0.5 {
+        while ProcessInfo.processInfo.systemUptime - opening < 0.8 {
           if let answer = shownWindowFrame(number, processID: processID, provider: provider) {
             return NavigationActor.enqueue { [weak self] in
               guard let self, latestOpening == opening else { return }
