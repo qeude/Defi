@@ -29,6 +29,17 @@ public func canonicalKeyName(_ character: String) -> String {
   acceleratorSymbolCharacters.first { $0.value == character }?.key ?? character
 }
 
+private let modifierNames = [
+  "cmd": "cmd", "command": "cmd", "alt": "alt", "option": "alt", "ctrl": "ctrl", "control": "ctrl", "shift": "shift",
+]
+
+/// The canonical name of a modifier, and the key of the pair it names: `l` or `r` in front, as in `lalt`, or nil for either.
+public func modifierParts(_ name: String) -> (base: String, side: Character?)? {
+  if let base = modifierNames[name] { return (base, nil) }
+  guard let side = name.first, side == "l" || side == "r", let base = modifierNames[String(name.dropFirst())] else { return nil }
+  return (base, side)
+}
+
 /// Shared by default merging and native hotkey parsing so aliases collide consistently.
 /// The key is a mouse button, a table name or one other character, which the keyboard layout may or may not have.
 public func normalizedAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
@@ -42,17 +53,14 @@ public func normalizedAccelerator(_ accelerator: String, aliases: [String: Strin
   }
   let modifiers = parts.flatMap { part in
     (aliases[part] ?? part).lowercased().split(separator: "+", omittingEmptySubsequences: false).map {
-      let name = $0.trimmingCharacters(in: .whitespaces)
-      return switch name {
-      case "command": "cmd"
-      case "option": "alt"
-      case "control": "ctrl"
-      default: name
-      }
+      modifierParts($0.trimmingCharacters(in: .whitespaces))
     }
   }
-  guard modifiers.allSatisfy({ ["cmd", "alt", "ctrl", "shift"].contains($0) }) else { return nil }
-  return (Set(modifiers).sorted() + [key]).joined(separator: "-")
+  guard modifiers.allSatisfy({ $0 != nil }) else { return nil }
+  let sided = Set(modifiers.compactMap { $0?.side == nil ? nil : $0?.base })
+  let names = modifiers.compactMap { $0 }.filter { $0.side != nil || !sided.contains($0.base) }
+    .map { ($0.side.map(String.init) ?? "") + $0.base }
+  return (Set(names).sorted() + [key]).joined(separator: "-")
 }
 
 public func normalizedMouseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {

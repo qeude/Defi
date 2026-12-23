@@ -19,6 +19,7 @@ extension Key {
 /// Carbon owns shortcut reservation. The passive monitor delivers commands on
 /// its own run loop, including while the application's event loop is busy;
 /// Carbon presses deliver only under Secure Event Input, which blinds the tap.
+/// Chords that name a side, such as `lalt-h`, are not registered: Carbon takes both sides.
 /// All Carbon calls and references remain on the main thread.
 final class HotKeyRegistration: @unchecked Sendable {
   private let monitor: InputMonitor
@@ -132,7 +133,7 @@ final class HotKeyRegistration: @unchecked Sendable {
     // A deliberate suspension changes no status; resuming reports the real result.
     guard !shouldSuspend else { return }
     var failed: [(key: Key, status: Int32)] = []
-    for (index, key) in bindings.keys.sorted(by: {
+    for (index, key) in bindings.keys.filter({ !$0.namesSide }).sorted(by: {
       ($0.code, $0.modifierBits) < ($1.code, $1.modifierBits)
     }).enumerated() {
       var reference: EventHotKeyRef?
@@ -152,8 +153,10 @@ final class HotKeyRegistration: @unchecked Sendable {
       unregister()
       return
     }
+    // The tap takes these on its own.
+    let hasSided = bindings.keys.contains(where: \.namesSide)
     // Nothing registered: the whole set is unavailable. Otherwise one chord held elsewhere costs only itself.
-    if references.isEmpty, let first = failed.first {
+    if references.isEmpty, !hasSided, let first = failed.first {
       registrationFailed = true
       changed(.registrationFailed(keyCode: first.key.code, status: first.status), [])
       return
@@ -164,7 +167,7 @@ final class HotKeyRegistration: @unchecked Sendable {
     monitor.setBindings(
       bindings.filter { !lost.contains($0.key) }.mapValues(\.command), closeWindowKeyCodes: closeWindowKeyCodes,
       recentWindowsScopeKeys: scopeKeys)
-    monitor.setHotKeysRegistered(!references.isEmpty)
+    monitor.setHotKeysRegistered(!references.isEmpty || hasSided)
     let heldNow = failed.compactMap { bindings[$0.key]?.accelerator }.sorted()
     if heldNow != held {
       held = heldNow

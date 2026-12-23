@@ -202,7 +202,7 @@ private struct SettingsRowLabeledContentStyle: LabeledContentStyle {
   }
 }
 
-private struct SettingsRowToggleStyle: ToggleStyle {
+struct SettingsRowToggleStyle: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 12) {
       configuration.label

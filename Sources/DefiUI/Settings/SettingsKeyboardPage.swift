@@ -211,6 +211,8 @@ struct SettingsShortcutListForm: View, Equatable {
       Section("Modifier key", symbol: "command", color: .gray) {
         ModKeyRow(model: model)
           .settingsSearchTarget(.modKey)
+        ModKeySideRow(model: model)
+          .settingsSearchTarget(.modKeySide)
         Toggle(
           String(localized: "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.config.modifierAliases).dropLast())) as ✧"),
           isOn: $displayMod
@@ -220,7 +222,8 @@ struct SettingsShortcutListForm: View, Equatable {
           key: "show_cheatsheet_on_modifier_hold", value: model.config.showCheatsheetOnModifierHold)
         .settingsSearchTarget(.cheatsheet)
       }
-      Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo) {
+      Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo,
+        info: "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it.") {
         Button(action: onAdd) {
           SettingsAddLabel(title: SettingsOption.customShortcut.title)
         }
@@ -324,8 +327,16 @@ struct SettingsShortcutActionRow: View, Equatable {
     .frame(width: 170, height: 28)
     // One branch whatever the row: a new shortcut becomes restorable, and swapping views lost the morph.
     .contextMenu {
-      if let row = slot.row, row.canRestore {
-        Button("Reset to Default") { model.restoreShortcut(row) }
+      if let row = slot.row {
+        ForEach(model.modifiers(of: row), id: \.name) { modifier in
+          ModifierSidePicker(modifier: modifier, side: Binding(
+            get: { model.side(of: modifier.name, in: row) }, set: { model.setSide($0, of: modifier.name, in: row) }
+          ))
+        }
+        if row.canRestore {
+          Divider()
+          Button("Reset to Default") { model.restoreShortcut(row) }
+        }
       }
     }
   }
@@ -478,22 +489,92 @@ let modifierOrder: [(name: String, symbol: String, title: String)] = [
   ("ctrl", "⌃", String(localized: "Control")), ("alt", "⌥", String(localized: "Option")), ("shift", "⇧", String(localized: "Shift")), ("cmd", "⌘", String(localized: "Command")),
 ]
 
+/// The keys of a pair that a modifier stands for, such as left Option in `lalt`.
+enum ModifierSide: Hashable {
+  case either, left, right, both
+
+  init(of base: String, in names: Set<String>) {
+    self = switch (names.contains("l" + base), names.contains("r" + base)) {
+    case (true, true): .both
+    case (true, false): .left
+    case (false, true): .right
+    case (false, false): .either
+    }
+  }
+
+  /// `names` with `base` on this side.
+  func applied(to base: String, in names: Set<String>) -> Set<String> {
+    let sided: Set<String> = switch self {
+    case .either: [base]
+    case .left: ["l" + base]
+    case .right: ["r" + base]
+    case .both: ["l" + base, "r" + base]
+    }
+    return names.filter { modifierParts($0)?.base != base }.union(sided)
+  }
+}
+
+struct ModifierSidePicker: View {
+  let modifier: (name: String, symbol: String, title: String)
+  @Binding var side: ModifierSide
+
+  var body: some View {
+    Picker(modifier.title, selection: $side) {
+      ForEach(sides, id: \.self) { Text(title(of: $0)) }
+    }
+    // In a menu, the choices are toggles: the settings row style splits each into two dead items.
+    .toggleStyle(.automatic)
+  }
+
+  // Only a config file asks for the two keys at once.
+  private var sides: [ModifierSide] { side == .both ? [.either, .left, .right, .both] : [.either, .left, .right] }
+
+  private func title(of side: ModifierSide) -> String {
+    switch side {
+    case .either: String(localized: "Left or right \(modifier.symbol)")
+    case .left: String(localized: "Left \(modifier.symbol)")
+    case .right: String(localized: "Right \(modifier.symbol)")
+    case .both: String(localized: "Both \(modifier.symbol)")
+    }
+  }
+}
+
+/// `mod` as Settings edits it: the modifiers, and for each the side of the keyboard it must be on.
+@MainActor
+struct ModKeySelection {
+  let model: DefiSettingsModel
+
+  /// Names in `mod`, such as `alt` or `lalt`; the config already rejects anything else.
+  private var names: Set<String> {
+    Set((normalizedAccelerator("mod-a", aliases: model.config.modifierAliases) ?? "").split(separator: "-").dropLast()
+      .map(String.init))
+  }
+
+  func contains(_ name: String) -> Bool { names.contains { modifierParts($0)?.base == name } }
+
+  func side(of name: String) -> ModifierSide { ModifierSide(of: name, in: names) }
+
+  func set(_ name: String, held: Bool) {
+    let others = names.filter { modifierParts($0)?.base != name }
+    let changed = held ? others.union([name]) : others
+    if !changed.isEmpty { save(changed) }
+  }
+
+  func set(_ name: String, side: ModifierSide) { save(side.applied(to: name, in: names)) }
+
+  private func save(_ names: Set<String>) {
+    let value = modifierOrder.flatMap { modifier in ["", "l", "r"].map { $0 + modifier.name }.filter(names.contains) }
+      .joined(separator: "+")
+    model.set(table: "", key: "mod", value: value == Config.defaultMod ? nil : tomlString(value))
+  }
+}
+
 @MainActor
 struct ModKeyRow: View {
   let model: DefiSettingsModel
 
-  /// Names in `mod`; the config already rejects anything else.
-  private var selection: Set<String> {
-    let names = (normalizedAccelerator("mod-a", aliases: model.config.modifierAliases) ?? "").split(separator: "-")
-    return Set(names.dropLast().map(String.init))
-  }
-
-  private func save(_ names: Set<String>) {
-    let value = modifierOrder.filter { names.contains($0.name) }.map(\.name).joined(separator: "+")
-    model.set(table: "", key: "mod", value: value == Config.defaultMod ? nil : tomlString(value))
-  }
-
   var body: some View {
+    let selection = ModKeySelection(model: model)
     HStack {
       SettingsInfoLabel(SettingsOption.modKey.title,
         "Every built-in shortcut and each mod- shortcut you write uses these modifiers.")
@@ -502,11 +583,7 @@ struct ModKeyRow: View {
         ForEach(modifierOrder, id: \.name) { modifier in
           Toggle(modifier.symbol, isOn: Binding(
             get: { selection.contains(modifier.name) },
-            set: { on in
-              var names = selection
-              if on { names.insert(modifier.name) } else { names.remove(modifier.name) }
-              if !names.isEmpty { save(names) }
-            }
+            set: { selection.set(modifier.name, held: $0) }
           ))
           .toggleStyle(.button)
           .help(modifier.title)
@@ -517,5 +594,47 @@ struct ModKeyRow: View {
         .disabled(model.config.mod == Config.defaultMod)
         .help("Use Control–Option")
     }
+  }
+}
+
+@MainActor
+struct ModKeySideRow: View {
+  let model: DefiSettingsModel
+
+  var body: some View {
+    let selection = ModKeySelection(model: model)
+    HStack {
+      SettingsInfoLabel(SettingsOption.modKeySide.title,
+        "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard.")
+      Spacer()
+      ForEach(modifierOrder.filter { selection.contains($0.name) }, id: \.name) { modifier in
+        ModifierSidePicker(modifier: modifier, side: Binding(
+          get: { selection.side(of: modifier.name) }, set: { selection.set(modifier.name, side: $0) }
+        ))
+        .labelsHidden()
+        .fixedSize()
+      }
+    }
+  }
+}
+
+extension DefiSettingsModel {
+  private func modifierNames(of row: SettingsShortcutRow) -> (names: Set<String>, key: String)? {
+    var parts = normalizedAccelerator(row.accelerator, aliases: config.modifierAliases)?.split(separator: "-").map(String.init) ?? []
+    return parts.popLast().map { (Set(parts), $0) }
+  }
+
+  func modifiers(of row: SettingsShortcutRow) -> [(name: String, symbol: String, title: String)] {
+    let bases = Set(modifierNames(of: row)?.names.compactMap { modifierParts($0)?.base } ?? [])
+    return modifierOrder.filter { bases.contains($0.name) }
+  }
+
+  func side(of name: String, in row: SettingsShortcutRow) -> ModifierSide {
+    ModifierSide(of: name, in: modifierNames(of: row)?.names ?? [])
+  }
+
+  func setSide(_ side: ModifierSide, of name: String, in row: SettingsShortcutRow) {
+    guard let (names, key) = modifierNames(of: row) else { return }
+    moveShortcut(row, to: (side.applied(to: name, in: names).sorted() + [key]).joined(separator: "-"))
   }
 }

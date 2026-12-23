@@ -174,6 +174,10 @@ struct OnboardingTests {
     let customCaps = OnboardingState.modKeyCaps(for: customConfig)
     #expect(customCaps.map(\.symbol) == ["⇧", "⌘"])
     #expect(OnboardingState.requiredModFlags(for: customConfig) == [.shift, .command])
+
+    let leftOption = OnboardingState.modKeyCaps(for: Config(mod: "lalt"))
+    #expect(leftOption.map { String(localized: $0.label) } == ["left option"])
+    #expect(OnboardingState.requiredModFlags(for: Config(mod: "lalt")).rawValue == NSEvent.ModifierFlags.option.rawValue | 0x20)
   }
 
   @Test
