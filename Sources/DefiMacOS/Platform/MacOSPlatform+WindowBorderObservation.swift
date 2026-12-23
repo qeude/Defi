@@ -510,7 +510,7 @@ extension MacOSPlatform {
     guard !candidates.isEmpty else { return borderManager.setDimElevations([]) }
     borderManager.setDimElevations(windowDimElevations(
       dimmed: candidates, entries: entries, ownProcessID: ProcessInfo.processInfo.processIdentifier,
-      knownWindowIDs: Set(elements.keys)))
+      knownWindowIDs: Set(elements.keys), hiddenWindowIDs: borderHiddenWindowIDs.union(lastHiddenWindowIDs)))
   }
 
   private func refreshWindowBorderStacking(

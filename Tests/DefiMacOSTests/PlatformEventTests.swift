@@ -1542,7 +1542,8 @@ struct PlatformEventTests {
   }
 
   @Test func dimRisesAboveNormalWindowsOnlyWhereNothingOverlapsItsWindow() {
-    // Two tiled windows side by side, a third under another app's window, and Defi's own surface.
+    // Two tiled windows side by side, one of them over a parked window's sliver, a third under
+    // another app's window, and Defi's own surface.
     let entries = [
       Self.entry(1, 7, Self.normal, Rect(x: 0, y: 0, width: 800, height: 1_000)),
       Self.entry(2, 7, Self.normal, Rect(x: 800, y: 0, width: 800, height: 1_000)),
@@ -1550,10 +1551,11 @@ struct PlatformEventTests {
       Self.entry(4, 9, Self.normal, Rect(x: 2_000, y: 100, width: 300, height: 300)),
       Self.entry(7, 9, Self.floating, Rect(x: 100, y: 100, width: 300, height: 300)),
       Self.entry(5, 99, Self.normal, Rect(x: 0, y: 0, width: 1_600, height: 1_000)),
+      Self.entry(8, 9, Self.normal, Rect(x: 1_599, y: 0, width: 800, height: 1_000)),
     ]
     let elevated = windowDimElevations(
       dimmed: Set([1, 2, 3, 6].map(WindowID.init(rawValue:))),
-      entries: entries, ownProcessID: 99, knownWindowIDs: [])
+      entries: entries, ownProcessID: 99, knownWindowIDs: [], hiddenWindowIDs: [WindowID(rawValue: 8)])
     #expect(elevated == [WindowID(rawValue: 1), WindowID(rawValue: 2)])
   }
 
