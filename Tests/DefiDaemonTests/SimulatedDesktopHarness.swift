@@ -182,6 +182,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   /// boots a fresh `Daemon` against the same store/config, and reconciles live windows.
   func restart() throws {
     daemon.flushPendingTopologyWrite()
+    daemon.diagnostics.flush()
     daemon.platform.simulatedBackend = nil
     restartCount += 1
     let next = try makeTestDaemon(
@@ -218,6 +219,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
 
   func cleanup() {
     daemon.flushPendingTopologyWrite()
+    daemon.diagnostics.flush()
     daemon.platform.simulatedBackend = nil
     try? FileManager.default.removeItem(at: directory)
   }

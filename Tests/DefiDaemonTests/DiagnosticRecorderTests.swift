@@ -124,6 +124,13 @@ struct DiagnosticRecorderTests {
     #expect(contents.contains("first") == false)
   }
 
+  @Test
+  func testDaemonsLeaveTheUsersDiagnosticsAlone() async throws {
+    try await withTestDaemon { daemon in
+      #expect(daemon.diagnostics.directoryURL != DiagnosticRecorder.defaultDirectoryURL)
+    }
+  }
+
   private func temporaryDirectory() -> URL {
     FileManager.default.temporaryDirectory
       .appending(path: "defi-diagnostics-\(UUID().uuidString)", directoryHint: .isDirectory)
