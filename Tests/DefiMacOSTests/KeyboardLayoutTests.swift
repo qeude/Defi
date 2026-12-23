@@ -92,6 +92,22 @@ private let shiftedBracketKeys = [
 
 @MainActor
 struct KeyboardLayoutResolverTests {
+  @Test(arguments: ["US", "French", "Dvorak"])
+  func mouseBindingsStayOutOfKeyboardResolutionAndRegistration(name: String) throws {
+    let layout = try installed(name)
+    let config = Config(keys: ["mouseback": "focus-column left", "mod-mousemiddle": "toggle-overview"])
+    for layout in [nil, layout] {
+      let expected = try resolution(Config(), layout)
+      let resolved = try resolution(config, layout)
+      #expect(resolved.keys.mapValues(\.command) == expected.keys.mapValues(\.command))
+      #expect(resolved.inactive == expected.inactive)
+      #expect(try configuredHotKeys(config, layout: layout).mapValues(\.command) == expected.keys.mapValues(\.command))
+      let labels = ShortcutResolution(config: config, layout: layout)
+      #expect(labels.resolution.keys.mapValues(\.command) == expected.keys.mapValues(\.command))
+      #expect(labels.inactivity(for: "mouseback") == nil)
+    }
+  }
+
   @Test
   func usAndUsInternationalKeepEveryDefaultOnItsPhysicalKey() throws {
     let physical = try configuredHotKeys(Config()).mapValues(\.command)

@@ -219,7 +219,8 @@ public final class DefiSettingsModel {
 
   private func makeShortcutRows() -> [SettingsShortcutRow] {
     let inherited = inheritedBindings
-    var rows = config.keys.sorted { $0.key < $1.key }.map { accelerator, command in
+    var rows = config.keys.filter { normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == nil }
+      .sorted { $0.key < $1.key }.map { accelerator, command in
       let defaultAccelerator = inherited.keys.sorted().first { inherited[$0] == command }
       let isOverride = config.keyOverrides[accelerator] != nil
       return SettingsShortcutRow(
@@ -673,6 +674,29 @@ public final class DefiSettingsModel {
       return
     }
     save([.removeWorkspace(name)])
+  }
+
+  public func saveMouseBinding(_ original: String?, accelerator: String, command: String) {
+    let written = accelerator.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let normalized = normalizedMouseAccelerator(written, aliases: config.modifierAliases) else {
+      message = String(localized: "Record a middle or additional mouse button.")
+      return
+    }
+    if let conflict = config.mouseBindings.first(where: {
+      $0.key != original && normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == normalized
+    })?.value {
+      message = String(localized: "This shortcut is already used by ‘\(conflict)’. Choose another combination.")
+      return
+    }
+    var operations: [SettingsTOMLOperation] = []
+    if let original, original != written { operations.append(.set(table: "keys", key: original, value: nil)) }
+    operations.append(.set(table: "keys", key: written,
+      value: tomlString(command.trimmingCharacters(in: .whitespacesAndNewlines))))
+    save(operations)
+  }
+
+  public func removeMouseBinding(_ accelerator: String) {
+    set(table: "keys", key: accelerator, value: nil)
   }
 
   public func moveShortcut(_ row: SettingsShortcutRow, to rawAccelerator: String) {

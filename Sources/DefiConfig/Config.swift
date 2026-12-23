@@ -100,6 +100,10 @@ public struct Config: Equatable, Sendable {
 
   public var modifierAliases: [String: String] { ["mod": mod] }
 
+  public var mouseBindings: [String: String] {
+    keys.filter { normalizedMouseAccelerator($0.key, aliases: modifierAliases) != nil }
+  }
+
   /// The modifier held for scroll gestures.
   public var scrollGestureModifier: String { input.scrollGestureModifier ?? mod }
 
@@ -271,6 +275,13 @@ public struct Config: Equatable, Sendable {
 
     var overrideAccelerators: [String: String] = [:]
     for accelerator in keyOverrides.keys {
+      let parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false)
+      if let key = parts.last,
+        let name = ["mouse3": "mousemiddle", "mouse4": "mouseback", "mouse5": "mouseforward"][String(key)]
+      {
+        let suggestion = (parts.dropLast().map(String.init) + [name]).joined(separator: "-")
+        throw ConfigError.invalidValue("keys.\(accelerator) (use \(suggestion) instead)")
+      }
       guard let normalized = normalizedAccelerator(accelerator, aliases: modifierAliases) else {
         throw ConfigError.invalidValue("keys.\(accelerator)")
       }

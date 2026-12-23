@@ -381,8 +381,9 @@ package func resolveHotKeys(
     var userFirst = false
     var order: (Int, Int, String) { (userFirst ? 0 : 1, rank, accelerator) }
   }
+  let keyboardBindings = bindings.filter { normalizedMouseAccelerator($0.key, aliases: aliases) == nil }
   var parsed: [(accelerator: String, command: String, modifiers: CGEventFlags, name: String)] = []
-  for (accelerator, command) in bindings {
+  for (accelerator, command) in keyboardBindings {
     let (modifiers, name) = try parseAccelerator(accelerator, aliases: aliases)
     parsed.append((accelerator, command, modifiers, name))
   }
@@ -490,7 +491,7 @@ package func resolveHotKeys(
   }
   place(followers + follows)
   place(claims.filter { $0.rank >= 6 })
-  for accelerator in bindings.keys where placed[accelerator] == nil {
+  for accelerator in keyboardBindings.keys where placed[accelerator] == nil {
     result.inactive[accelerator] = blockers[accelerator].map { .held(by: $0) } ?? .absentFromLayout
   }
   result.closeWindowKeyCodes = closeWindowKeyCodes(layout: layout)
