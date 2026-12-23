@@ -56,6 +56,7 @@ public func applyOverviewLayoutCommand(
   _ command: Command,
   intent: OverviewWindowIntent,
   viewports: [MonitorID: Rect],
+  floatingFrames currentFloatingFrames: [WindowID: Rect] = [:],
   state: inout RuntimeState
 ) throws -> [WindowID: Rect] {
   guard command.editsSelectedLayout else { throw OverviewRuntimeError.invalidDropTarget }
@@ -66,10 +67,18 @@ public func applyOverviewLayoutCommand(
   guard !state.nativeFullscreenWindowIDs.contains(intent.windowID) else {
     throw OverviewRuntimeError.nativeFullscreen(intent.windowID)
   }
-  guard state.windows[intent.windowID]?.floating != true || command == .toggleFloating else {
+  guard state.windows[intent.windowID]?.floating != true || command == .toggleFloating || command.resizesFloatingWindow
+  else {
     throw OverviewRuntimeError.invalidDropTarget
   }
   var next = state
+  // A parked window's observed frame is not the one it shows at.
+  if command.resizesFloatingWindow, let frame = currentFloatingFrames[intent.windowID],
+    state.windows[intent.windowID]?.floating == true
+  {
+    next.updateWindowFrame(frame, for: intent.windowID)
+  }
+  let previousFrame = next.windows[intent.windowID]?.frame
   _ = focusWindow(intent.windowID, state: &next)
   try reduce(command, on: intent.sourceMonitorID, state: &next, viewports: viewports)
   guard let source = state.workspaceLocation(for: intent.sourceWorkspaceID),
@@ -78,6 +87,11 @@ public func applyOverviewLayoutCommand(
   var floatingFrames: [WindowID: Rect] = [:]
   if command == .toggleFloating, state.windows[intent.windowID]?.floating == false,
     let frame = next.windows[intent.windowID]?.frame
+  {
+    floatingFrames[intent.windowID] = frame
+  }
+  if command.resizesFloatingWindow, state.windows[intent.windowID]?.floating == true,
+    let frame = next.windows[intent.windowID]?.frame, frame != previousFrame
   {
     floatingFrames[intent.windowID] = frame
   }
@@ -111,6 +125,7 @@ public func applyLayoutCommand(
   _ command: Command,
   toWindow windowID: WindowID,
   viewports: [MonitorID: Rect],
+  floatingFrames: [WindowID: Rect] = [:],
   state: inout RuntimeState
 ) throws -> [WindowID: Rect] {
   guard let window = state.windows[windowID], let location = state.location(containing: windowID),
@@ -120,7 +135,7 @@ public func applyLayoutCommand(
   let frames = try applyOverviewLayoutCommand(command, intent: OverviewWindowIntent(
     windowID: windowID, expectedAppID: window.appID,
     sourceMonitorID: location.monitorID, sourceWorkspaceID: location.workspaceID
-  ), viewports: viewports, state: &state)
+  ), viewports: viewports, floatingFrames: floatingFrames, state: &state)
   guard let selected = previous.selectedWindowID, selected != windowID,
     let edited = state.workspaceLocation(for: location.workspaceID)
   else { return frames }
@@ -255,7 +270,9 @@ public func applyOverviewDrop(
   let movedTiledColumns = groupedTiledColumns(
     moving: movedWindowIDs,
     excluding: [intent.windowID],
-    from: sourceWorkspace
+    to: destination.monitorID,
+    viewports: viewports,
+    state: state
   )
 
   for windowID in orderedMovedWindowIDs {
@@ -387,19 +404,9 @@ public func applyOverviewDrop(
         next.windows[windowID]?.frame = frame
         floatingFrameUpdates[windowID] = frame
       }
-    } else if var column = movedTiledColumns.byFirstWindowID[windowID] {
-      widthScale.apply(to: &column)
+    } else if let column = movedTiledColumns.byFirstWindowID[windowID] {
       next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
         .columns.insert(column, at: auxiliaryColumnInsertionIndex)
-      auxiliaryColumnInsertionIndex += 1
-    } else if !movedTiledColumns.windowIDs.contains(windowID) {
-      next.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex]
-        .columns.insert(
-          Column(
-            window: windowID, width: .fraction(next.layout(on: destination.monitorID).defaultColumnWidth),
-            display: next.layout(on: destination.monitorID).newColumnDisplay),
-          at: auxiliaryColumnInsertionIndex
-        )
       auxiliaryColumnInsertionIndex += 1
     }
   }

@@ -383,7 +383,7 @@ extension Daemon {
         let monitorID = monitorIndex.map { self.monitorID(atAppKitIndex: $0) } ?? activeMonitorID
         return closeWindow(windowID ?? monitorID.flatMap { state.selectedWindowID(on: $0) })
       }
-      if overviewState.isOpen, parsedCommand == .activateWindow {
+      if overviewState.isOpen, parsedCommand == .activateWindow || parsedCommand == .activateFloating {
         return .failure("the overview is open; choose a window there instead")
       }
       if overviewState.isOpen, parsedCommand == .toggleScratchpad || parsedCommand == .toggleScratchpadWindow {
@@ -532,8 +532,17 @@ extension Daemon {
       }
       let intendedWorkspaceID = workspaceTargetID(for: command, on: commandMonitorID, state: state)
       let verticalTransitionIntent = workspaceTransitionIntent(targetWorkspaceID: intendedWorkspaceID, state: state)
+      var commandState = state
+      let resizedFloatingWindowID = command.resizesFloatingWindow
+        ? commandMonitorID.flatMap { state.selectedWindowID(on: $0) }
+          .flatMap { state.windows[$0]?.floating == true ? $0 : nil }
+        : nil
+      // A repeated command builds on the frame asked for, not on one the app has yet to reach.
+      if let windowID = resizedFloatingWindowID, let frame = floatingWindowFrames[windowID] {
+        commandState.updateWindowFrame(frame, for: windowID)
+      }
       let validationState = try changedState(
-        after: command, on: commandMonitorID, from: state,
+        after: command, on: commandMonitorID, from: commandState,
         monitorFrames: routingMonitorFrames, viewports: commandViewports
       )
       let workspaceFocusMonitorID = intendedWorkspaceID.flatMap { id in
@@ -549,7 +558,7 @@ extension Daemon {
           .map { platform.isWindowNativelyFocused($0) }
       ) {
         preserveFocusIntentAfterNoOp(at: commandInputTimestamp)
-        let refusal = resizeRefusal(command, on: commandMonitorID, state: state, viewports: commandViewports)
+        let refusal = resizeRefusal(command, on: commandMonitorID, state: commandState, viewports: commandViewports)
         if refusal != nil, let windowID = commandMonitorID.flatMap({ state.selectedWindowID(on: $0) }) {
           platform.showResizeRefusal(on: windowID)
         }
@@ -685,7 +694,12 @@ extension Daemon {
           state.updateWindowFrame(frame, for: windowID)
         }
       }
+      if let windowID = resizedFloatingWindowID, let frame = state.windows[windowID]?.frame {
+        floatingWindowFrames[windowID] = frame
+        displayMovedFloatingWindowIDs.remove(windowID)
+      }
       let forcedFloatingWindowIDs = movedFloatingWindowIDs
+        .union(resizedFloatingWindowID.map { [$0] } ?? [])
         .union(joinedScratchpadWindowIDs)
         .union(newlyFloatingWindowIDs)
       let commandTransfersFocus: Bool

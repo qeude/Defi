@@ -231,11 +231,7 @@ extension AXFocusWriter {
   }
 
   private func inputGuardIsCurrent(_ request: AsyncFocusRequest) -> Bool {
-    guard let inputGuard = request.inputGuard else { return true }
-    return guardedFocusIsCurrent(
-      latestInputTimestamp: inputGuard.tracker.latestEventTimestamp,
-      maximumInputTimestamp: inputGuard.maximumTimestamp
-    )
+    request.inputGuard?.isCurrent ?? true
   }
 
   private func activationRequirement(requested: Bool, generation: UInt64) -> Bool? {
