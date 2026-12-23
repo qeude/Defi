@@ -50,6 +50,7 @@ func stableCompositeCapture(
 struct WindowCaptureService: Sendable {
   let direct: WindowCaptureDirect?
   let composite: WindowCaptureComposite?
+  /// Nil while the window is off screen: a composite would capture what lies behind it.
   let nativeFrame: @Sendable (WindowID) -> Rect?
   let isFullyOnScreen: @Sendable (Rect) -> Bool
   let store: WindowCaptureStore
@@ -65,7 +66,7 @@ struct WindowCaptureService: Sendable {
   ) -> WindowCaptureResult {
     let previous = store.picture(id).flatMap { $0.processID == processID ? $0 : nil }
     if previous?.backdropRequired == true {
-      if let image = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+      if let image = compositeImage(number: number, id: id) {
         return .image(image.withBackdropRequired(true))
       }
       return .preserved
@@ -74,7 +75,7 @@ struct WindowCaptureService: Sendable {
       if let image = directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
         return .image(image.withBackdropRequired(false))
       }
-      if let image = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+      if let image = compositeImage(number: number, id: id) {
         return .image(image.withBackdropRequired(false))
       }
       return .preserved
@@ -83,7 +84,7 @@ struct WindowCaptureService: Sendable {
       if !ribbonProxyImageHasOpaqueInterior(direct.image) {
         return .image(direct.withBackdropRequired(false))
       }
-      if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame),
+      if let composite = compositeImage(number: number, id: id),
         composite.image.width == direct.image.width, composite.image.height == direct.image.height,
         let again = directImage(number: number, id: id, fallbackFrame: fallbackFrame),
         again.image.width == direct.image.width, again.image.height == direct.image.height
@@ -95,7 +96,7 @@ struct WindowCaptureService: Sendable {
       }
       return .image(direct)
     }
-    if let composite = compositeImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+    if let composite = compositeImage(number: number, id: id) {
       return .image(composite)
     }
     return previous == nil ? .failed : .preserved
@@ -107,14 +108,12 @@ struct WindowCaptureService: Sendable {
       mode: .windowServer, backdropRequired: nil)
   }
 
-  private func compositeImage(number: CGWindowID, id: WindowID, fallbackFrame: Rect)
-    -> WindowCaptureImage?
-  {
+  private func compositeImage(number: CGWindowID, id: WindowID) -> WindowCaptureImage? {
     guard let composite,
       let captured = stableCompositeCapture(
         number: number,
         composite: composite,
-        frame: { nativeFrame(id) ?? fallbackFrame },
+        frame: { nativeFrame(id) },
         accepts: isFullyOnScreen)
     else { return nil }
     return WindowCaptureImage(image: captured.image, frame: captured.frame,
@@ -131,10 +130,15 @@ private func windowCaptureFrameFullyOnScreen(_ frame: Rect) -> Bool {
   } ?? false
 }
 
+private func windowCaptureShownFrame(_ id: WindowID) -> Rect? {
+  CGWindowID(exactly: id.rawValue)
+    .flatMap { ribbonProxyWindowDescriptions([$0]).first { $0.cgWindowIsOnscreen }?.cgWindowRect }
+}
+
 let windowCaptureService = WindowCaptureService(
   direct: windowCaptureDirect,
   composite: windowCaptureComposite,
-  nativeFrame: { ribbonProxyNativeFrames([$0])[$0] },
+  nativeFrame: windowCaptureShownFrame,
   isFullyOnScreen: windowCaptureFrameFullyOnScreen,
   store: .shared)
 
@@ -143,6 +147,6 @@ let windowCaptureService = WindowCaptureService(
 let spawnedWindowCaptureService = WindowCaptureService(
   direct: windowCaptureDirectSpawned,
   composite: nil,
-  nativeFrame: { ribbonProxyNativeFrames([$0])[$0] },
+  nativeFrame: windowCaptureShownFrame,
   isFullyOnScreen: windowCaptureFrameFullyOnScreen,
   store: .shared)

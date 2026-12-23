@@ -705,6 +705,8 @@ func cachedWindowIDsToRetain(
   })
 }
 
+let applicationHiddenReason = "application-hidden"
+
 /// Retained windows whose omission from the AX inventory cannot mean they closed;
 /// `listedInInventory` is nil when the inventory failed.
 func retentionConfirmedWindowIDs(

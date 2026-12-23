@@ -105,6 +105,8 @@ struct Storage {
   var lastResolvedFrontmostProcessID: pid_t?
   var lastApplicationWindowElements: [pid_t: [AXUIElement]] = [:]
   var minimizedWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]
+  /// Known windows minimized or of a hidden app, until discovery lists them again or they close.
+  var hiddenWindowIDs = Set<WindowID>()
   var transientGeometryWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]
   var unmatchedWindowElementsByProcess: [pid_t: [AXUIElement]] = [:]
   var unmatchedWindowRetryAttemptsByProcess: [pid_t: Int] = [:]

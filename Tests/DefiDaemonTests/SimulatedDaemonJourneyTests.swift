@@ -1512,4 +1512,79 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.daemon.state.windows[floater]?.floating == true)
     }
   }
+
+  @Test @NavigationActor
+  func `Minimized window returns to its workspace, column, and width, and the view follows it`() async throws {
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let first = desktop.openWindow(), minimized = desktop.openWindow(), last = desktop.openWindow()
+      try desktop.run("focus-window-id \(minimized.rawValue)")
+      try desktop.run("set-column-width 70%")
+      let frame = try #require(desktop.frame(of: minimized))
+
+      desktop.hide(minimized)
+      #expect(desktop.columns(of: "a") == [[first], [last]])
+      try desktop.run("workspace b")
+      let writes = desktop.writes.count
+      desktop.unhide(minimized, focus: minimized)
+      #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == minimized)
+      #expect(desktop.columns(of: "a") == [[first], [minimized], [last]] && desktop.columns(of: "b") == [])
+      #expect(desktop.frame(of: minimized)?.width == frame.width && !desktop.isParked(minimized))
+      #expect(desktop.writeCount(to: minimized, since: writes) <= 1)
+
+      // The focus event came before discovery saw the window: the press that restored it counts.
+      desktop.hide(minimized)
+      try desktop.run("workspace b")
+      desktop.hiddenWindowIDs = []
+      desktop.focusedWindowID = minimized
+      desktop.daemon.platform.userInputTracker.record(
+        timestamp: ProcessInfo.processInfo.systemUptime + 60, press: true)
+      desktop.sync()
+      #expect(desktop.activeWorkspaceID() == "a" && desktop.selectedWindowID() == minimized)
+
+      // Without a press since the last command, stale focus keeps the workspace in view.
+      desktop.hide(minimized)
+      desktop.daemon.latestCommandInputTimestamp = ProcessInfo.processInfo.systemUptime + 120
+      try desktop.run("workspace b")
+      desktop.hiddenWindowIDs = []
+      desktop.focusedWindowID = minimized
+      desktop.sync()
+      #expect(desktop.activeWorkspaceID() == "b" && desktop.columns(of: "a") == [[first], [minimized], [last]])
+    }
+  }
+
+  @Test @NavigationActor
+  func `Hidden app's windows go home at once, across a restart, and the view follows the focused one`() async throws {
+    let rule = "[[rules]]\napp_id = \"com.example.app\"\nopen_focused = true\n"
+    try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\", \"c\"]\n" + rule) { desktop in
+      let app = "com.example.app"
+      try desktop.run("workspace a")
+      let editor = desktop.openWindow()
+      let onA = desktop.openWindow(appID: app, processID: 7), palette = desktop.openWindow(appID: app, processID: 7)
+      try desktop.run("toggle-floating")
+      let moved = Rect(x: 300, y: 200, width: 420, height: 310)
+      desktop.windows[palette]?.frame = moved
+      desktop.sync(externallyChangedFrames: [palette: moved])
+      try desktop.run("workspace b")
+      let onB = desktop.openWindow(appID: app, processID: 7), other = desktop.openWindow()
+      #expect(desktop.isParked(palette))
+
+      desktop.hide(onA, palette, onB)
+      #expect(desktop.columns(of: "a") == [[editor]] && desktop.columns(of: "b") == [[other]])
+      // Strip navigation never reaches a hidden window (issue #470).
+      let focusRequests = desktop.focusRequests.count
+      try desktop.run("focus-column left")
+      #expect(!desktop.focusRequests.dropFirst(focusRequests).contains { [onA, palette, onB].contains($0.windowID) })
+
+      try desktop.run("workspace c")
+      try desktop.restart()
+      #expect(desktop.activeWorkspaceID() == "c")
+      desktop.unhide(onA, palette, onB, focus: onB)
+      #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == onB)
+      #expect(desktop.columns(of: "a") == [[editor], [onA]] && desktop.columns(of: "b") == [[onB], [other]])
+      #expect(desktop.members(of: "a").contains(palette) && desktop.isParked(palette) && desktop.isParked(onA))
+      try desktop.run("workspace a")
+      #expect(desktop.frame(of: palette) == moved)
+    }
+  }
 }
