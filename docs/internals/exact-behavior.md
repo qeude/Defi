@@ -788,6 +788,9 @@ Floating windows get only the focused-window border, never unfocused borders or
 the dim. Borders and the dim ignore clicks and, with `capture_enabled = false`,
 need no Screen Recording permission.
 
+A window that loses the focus darkens over 0.15 s. With `[animation].enabled =
+false` or Reduce Motion it darkens at once.
+
 With `placement = "outside"`, every tiled window reserves one border width on each
 side, drawn or not. Two 50% columns still fill the display exactly. Hidden windows
 never get borders or the dim.

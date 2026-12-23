@@ -50,6 +50,8 @@ final class BorderOverlay {
   var orderingCount: Int { surfaces.reduce(0) { $0 + $1.orderingCount } }
 
   var dim: Double { Double(dimOpacity) }
+  /// What the dim shows now, on its way to `dim` while it fades.
+  var drawnDim: Float { dimSurface?.drawnOpacity ?? 0 }
 
   var showsDim: Bool { visible && !isPresentationHidden && dimOpacity > 0 && dimSurface?.isShown == true }
 
@@ -627,6 +629,7 @@ private final class BorderSegment {
     }
   }
 
+  var drawnOpacity: Float { drawnLayer.opacity }
   private var fade: BorderOpacityFade?
   func fadeOpacity(to opacity: Float, duration: CFTimeInterval) {
     stopFade()

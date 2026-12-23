@@ -72,6 +72,22 @@ struct BorderGeometryReadTests {
       displayedFrames: [id: assignment.frame], stacking: .inactive(for: id))
   }
 
+  /// The panels sit off every display.
+  @Test(arguments: [true, false]) @MainActor func aDimLandsAtOnceWithoutAnimations(skipsFades: Bool) {
+    let manager = WindowBorderManager(skipsFades: { skipsFades })
+    defer { manager.hide() }
+    let other = WindowID(rawValue: 902), style = borderStyle(enabled: false, dim: 0.6)
+    let frames = [id, other].enumerated().map {
+      FrameAssignment(windowID: $0.element, frame: Rect(x: -10000 + 700 * Double($0.offset), y: -10000, width: 650, height: 700))
+    }
+    for dimmed in [frames[1], frames[0]] {
+      manager.sync(WindowBorderRenderPlan(active: nil, inactive: [], tracked: frames, style: style, dimmed: [dimmed]),
+        displayedFrames: Dictionary(uniqueKeysWithValues: frames.map { ($0.windowID, $0.frame) }),
+        stacking: .inactive(for: id))
+    }
+    #expect(manager.drawnDim(of: id) == (skipsFades ? 0.6 : 0))
+  }
+
   @MainActor
   private func requestAndDeliver(_ coordinator: AXFrameCoordinator, engine: SnapshotEngine,
     deliveries: HeldBorderDeliveries) {
