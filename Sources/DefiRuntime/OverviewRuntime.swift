@@ -157,12 +157,12 @@ public func applyLayoutCommand(
     }
   }
   // Behind a floating selection, the column stays selected when the edited window leaves it.
-  let behind = previous.columns.indices.contains(previous.focusedColumn)
-    ? previous.columns[previous.focusedColumn].windows : []
-  if let tiled = behind.first(where: { $0 != windowID }) ?? behind.first,
-    let column = workspace.columns.firstIndex(where: { $0.windows.contains(tiled) })
-  {
-    workspace.focusedColumn = column
+  if let focused = previous.focusedTiledWindowID {
+    let candidates = [focused] + previous.columns[previous.focusedColumn].windows
+    let anchor = candidates.first { $0 != windowID } ?? focused
+    if let column = workspace.columns.firstIndex(where: { $0.windows.contains(anchor) }) {
+      workspace.focusedColumn = column
+    }
   }
   if let floatingIndex = workspace.floatingWindows.firstIndex(of: selected) {
     workspace.focusedLayer = .floating

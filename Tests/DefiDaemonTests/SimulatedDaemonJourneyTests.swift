@@ -1218,6 +1218,11 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("on-window \(columns[1].rawValue) join-window left")
       try desktop.run("focus-window-id \(columns[1].rawValue)")
       try desktop.run("focus-window-id \(floating.rawValue)")
+      // Its selected window also holds it when a swap takes the other one away.
+      try desktop.run("on-window \(columns[2].rawValue) swap-window left")
+      #expect(desktop.columns(of: "a").first == [columns[2], columns[1]])
+      #expect(try workspace().focusedTiledWindowID == columns[1])
+      try desktop.run("on-window \(columns[2].rawValue) swap-window right")
       try desktop.run("on-window \(columns[1].rawValue) unjoin-windows")
       #expect(desktop.columns(of: "a").prefix(2) == [[columns[0]], [columns[1]]])
       #expect(try workspace().focusedTiledWindowID == columns[0])
