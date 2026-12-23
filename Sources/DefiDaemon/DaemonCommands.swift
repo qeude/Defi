@@ -754,6 +754,7 @@ extension Daemon {
         selectedWindowID: diagnosticMonitorID.flatMap { state.selectedWindowID(on: $0) } ?? previouslySelectedWindowID,
         state: state, commandStartedAt: commandStartedAt
       ))
+      let activatesOtherMonitor = resultMonitorID != activeMonitorID
       if commandTransfersFocus { activeMonitorID = resultMonitorID }
       if !switchesWorkspace,
         let submittedCommandFocus = focus.submittedCommandFocus,
@@ -929,6 +930,13 @@ extension Daemon {
             source: switchesWorkspace ? "workspace-command" : "command"
           )
         }
+      }
+      // An empty workspace has no window to bring the pointer to, only its display.
+      // Asked for after the frames: submitting them cancels an earlier warp.
+      if switchesWorkspace, let cursorWarpInputTimestamp, activatesOtherMonitor, let resultMonitorID,
+        state.selectedWindowID(on: resultMonitorID) == nil, let viewport = commandViewports[resultMonitorID]
+      {
+        platform.warpCursor(toEmptyDisplay: viewport, unlessUserInputAfter: cursorWarpInputTimestamp)
       }
       if !switchesWorkspace,
         let monitorID = resultMonitorID ?? state.monitors.first?.id,
