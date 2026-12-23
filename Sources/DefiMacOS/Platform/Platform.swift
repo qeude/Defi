@@ -421,6 +421,25 @@ func elementFullscreenCompanions(
   return (processIDs, windowIDs)
 }
 
+/// The window WebKit plays a fullscreen video in outlasts its Space for a few frames: it still covers the
+/// display, but the desktop is back and its browser is no longer fullscreen. Seen from the desktop while
+/// the video goes on, that window is off screen, in its own Space.
+func returnedCompanionWindowIDs(
+  among companionIDs: Set<WindowID>,
+  cgWindows: [CGWindowRecord],
+  monitors: [MonitorSnapshot],
+  spaceObserver: SkyLightSpaceObserver = .live
+) -> Set<WindowID> {
+  guard !companionIDs.isEmpty,
+    let fullscreenDisplays = spaceObserver.fullscreenDisplayIDs(among: Set(monitors.map(\.id)))
+  else { return [] }
+  return Set(cgWindows.filter { record in
+    record.isOnscreen && monitors.contains {
+      !fullscreenDisplays.contains($0.id) && fullscreenFrameMatches(record.frame, $0.physicalFrame)
+    }
+  }.map { WindowID(rawValue: UInt64($0.id)) }).intersection(companionIDs)
+}
+
 func nativeFullscreenProcessIDs(
   cgWindows: [CGWindowRecord],
   monitors: [MonitorSnapshot]
