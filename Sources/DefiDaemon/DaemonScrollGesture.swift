@@ -131,6 +131,18 @@ extension Daemon {
     if pan.fullscreenStep { closeFullscreenSwipeHUD() }
   }
 
+  /// A command took over: its layout glides the windows from where the gesture drew them.
+  /// Returns the display that layout must settle.
+  func releaseScrollPan() -> MonitorID? {
+    guard let pan = scrollPan, !pan.fullscreenStep else {
+      cancelScrollPan()
+      return nil
+    }
+    scrollPan = nil
+    platform.endScrollPan(velocity: 0, vertical: pan.vertical)
+    return pan.monitorID
+  }
+
   private func closeFullscreenSwipeHUD() {
     guard platform.simulatedBackend == nil else { return }
     DispatchQueue.main.async { [self] in

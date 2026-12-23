@@ -264,7 +264,7 @@ public final class MacOSPlatform {
   /// The gesture gave way to something else: the windows show where they really are.
   public func cancelScrollPan() {
     if let simulatedBackend {
-      simulatedBackend.endScrollPan()
+      simulatedBackend.cancelScrollPan()
       return
     }
     ScrollPanDetents.shared.end()

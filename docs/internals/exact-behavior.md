@@ -552,6 +552,8 @@ More Gestures.
   the next column at most.
 - Vertically, the workspaces follow your fingers, one above or below at most. The
   switch completes or springs back, depending on where the flick would stop.
+- A shortcut during a swipe takes over from where the strip is drawn; the rest of
+  that swipe does nothing.
 - The mouse wheel moves one column or workspace per notch, at most one every
   150 ms.
 - On a Force Touch trackpad, a light tap marks each column or workspace the swipe

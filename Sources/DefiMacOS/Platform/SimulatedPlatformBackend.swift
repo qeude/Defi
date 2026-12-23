@@ -49,4 +49,6 @@ package protocol SimulatedPlatformBackend: AnyObject {
   )
 
   func endScrollPan()
+
+  func cancelScrollPan()
 }

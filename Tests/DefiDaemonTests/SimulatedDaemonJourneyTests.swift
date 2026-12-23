@@ -548,6 +548,23 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A command during a swipe glides on from it instead of cutting it`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
+      for _ in 0..<6 { desktop.openWindow() }
+      for command in ["focus-column first", "focus-column right", "set-column-width 50%", "focus-workspace down"] {
+        desktop.beginSwipe()
+        try desktop.run(command)
+        #expect(desktop.daemon.scrollPan == nil && desktop.scrollPanEndings == [.released], "\(command)")
+        desktop.scrollPanEndings = []
+      }
+      // Its fingers may never be seen lifting: the windows show where they are.
+      desktop.beginSwipe(vertical: true)
+      desktop.daemon.handleEventTapReenabled(at: ProcessInfo.processInfo.systemUptime)
+      #expect(desktop.scrollPanEndings == [.cut])
+    }
+  }
+
+  @Test @NavigationActor
   func `Close window waits for app destruction, keeps refused windows, and works in Overview`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\"]\n") { desktop in
       try desktop.run("workspace a")

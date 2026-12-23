@@ -597,7 +597,7 @@ extension Daemon {
         return .success(refusal?.rawValue ?? "ok")
       }
       let previouslySelectedWindowID = commandMonitorID.flatMap { state.selectedWindowID(on: $0) }
-      cancelScrollPan()
+      let releasedPanMonitorID = releaseScrollPan()
       commandGeneration &+= 1
       let currentCommandGeneration = commandGeneration
       let validationMS = (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
@@ -793,7 +793,7 @@ extension Daemon {
           monitorIDs: affectedMonitorIDs,
           forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
           commandPerformance: commandPerformance
-        )
+        ).union([releasedPanMonitorID].compactMap { $0 })
       } else {
         dispatchedAnimation = scrolls
         if scrolls {
@@ -924,9 +924,10 @@ extension Daemon {
             // A new tab lands over the old one before the old one parks, so the column never shows empty.
             stagesVisibleBeforeParking: switchesWorkspace,
             postCommitFocus: postCommitFocus,
+            animated: releasedPanMonitorID != nil,
             forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
             commandPerformance: commandPerformance,
-            source: switchesWorkspace ? "workspace-command" : "command"
+            source: switchesWorkspace ? "workspace-command" : releasedPanMonitorID != nil ? "command-animation" : "command"
           )
         }
       }
