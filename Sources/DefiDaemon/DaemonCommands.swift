@@ -306,7 +306,8 @@ extension Daemon {
     receivedAt: TimeInterval? = nil,
     floatingFramesRefreshed: Bool = false,
     deferredResponse: DeferredCommandReply? = nil,
-    placeholderWindowID: WindowID? = nil
+    placeholderWindowID: WindowID? = nil,
+    fromGesture: Bool = false
   ) -> CommandResponse {
     let parsedVerb = Result { try parseVerb(rawCommand) }
     if case .success(.daemon(let daemonVerb)) = parsedVerb,
@@ -331,7 +332,7 @@ extension Daemon {
           self?.handle(rawCommand, monitorIndex: monitorIndex,
             inputTimestamp: inputTimestamp ?? receivedAt,
             receivedAt: receivedAt, floatingFramesRefreshed: true,
-            placeholderWindowID: placeholderWindowID)
+            placeholderWindowID: placeholderWindowID, fromGesture: fromGesture)
             ?? .failure("daemon unavailable")
         }
         if let deferredResponse { deferredResponse.perform(command) }
@@ -483,7 +484,7 @@ extension Daemon {
             let command = {
               self.handle(rawCommand, monitorIndex: monitorIndex,
                 inputTimestamp: inputTimestamp ?? receivedAt,
-                receivedAt: receivedAt, floatingFramesRefreshed: true)
+                receivedAt: receivedAt, floatingFramesRefreshed: true, fromGesture: fromGesture)
             }
             if let deferredResponse { deferredResponse.perform(command) }
             else { _ = command() }
@@ -518,7 +519,8 @@ extension Daemon {
       let commandViewports = viewportsByMonitor
       // Only `defi` commands carry receivedAt; a replayed one also has an input timestamp.
       let cursorWarpInputTimestamp = keyboardCursorWarpTimestamp(
-        mouseFollowsFocus: config.input.mouseFollowsFocus, capturedInputTimestamp: receivedAt == nil ? inputTimestamp : nil
+        mouseFollowsFocus: config.input.mouseFollowsFocus,
+        capturedInputTimestamp: receivedAt == nil && !fromGesture ? inputTimestamp : nil
       )
       if case .focusMonitor(let direction) = command {
         guard let sourceMonitorID = commandMonitorID,
