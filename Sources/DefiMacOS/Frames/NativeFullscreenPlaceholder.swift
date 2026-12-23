@@ -262,7 +262,8 @@ final class NativeFullscreenPlaceholderManager {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { MonitorID(rawValue: $0.uint64Value) }
     })
     // One WindowServer list per sync: the keyboard hand-off below reads the same one.
-    let showing = monitorsShowingFullscreenSpace(fullscreenWindows)
+    let onScreen = placeholders.isEmpty && fullscreenWindows.isEmpty ? [] : cgWindowInfoList() ?? []
+    let showing = monitorsShowingFullscreenSpace(fullscreenWindows, cgWindowInfos: onScreen)
     let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs), showing: showing)
     let anchorless = suppressedMonitorIDs.filter { anchors[$0] == nil }
     // Every display showing its desktop gets an anchor, so a first fullscreen Space has a way back.
@@ -277,12 +278,10 @@ final class NativeFullscreenPlaceholderManager {
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
-    let onscreenHostWindowIDs: Set<WindowID> = placeholders.isEmpty
-      ? []
-      : Set((cgWindowInfoList() ?? []).compactMap { info in
-          guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
-          return WindowID(rawValue: UInt64(id))
-        })
+    let onscreenHostWindowIDs = Set(onScreen.compactMap { info -> WindowID? in
+      guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
+      return WindowID(rawValue: UInt64(id))
+    })
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
