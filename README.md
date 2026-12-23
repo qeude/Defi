@@ -37,8 +37,11 @@ Defi lays out your windows as columns on a strip that scrolls sideways. Each new
 window adds a column, and focusing one off screen scrolls it into view. Clicks,
 the Dock, and Command-Tab work as usual.
 
-Inspired by [Niri](https://github.com/YaLTeR/niri), built for native macOS windows.
-System Integrity Protection stays on.
+Inspired by [Niri](https://github.com/niri-wm/niri), built for native macOS windows.
+System Integrity Protection stays on. If you know another window manager, see what
+changes [from Niri](https://getdefi.app/docs/niri-for-mac/) or
+[from AeroSpace](https://getdefi.app/docs/aerospace-alternative/).
+
 Defi is in beta. Behavior and configuration may still change before 1.0, and
 the release notes list every configuration change.
 

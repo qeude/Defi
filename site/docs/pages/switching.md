@@ -24,6 +24,8 @@ If it comes back at login, turn it off in System Settings › General › Login 
 
 ## AeroSpace
 
+Still choosing? See [how the two differ](/docs/aerospace-alternative/).
+
 | In AeroSpace | In Defi | Shortcut |
 | --- | --- | --- |
 | `focus left` | `focus-column left` | {mod-left} |
@@ -66,7 +68,7 @@ Defi has its own shortcuts, so you do not need skhd. To run a script from one, b
 
 <!-- search: hyprland, paperwm, linux -->
 
-You already know Defi. Most commands have the same name, and most default keys match once you read `Mod` as {ctrl-alt} and `Ctrl` as {cmd}:
+You already know Defi, and [Niri for Mac](/docs/niri-for-mac/) lists what differs. Most commands have the same name, and most default keys match once you read `Mod` as {ctrl-alt} and `Ctrl` as {cmd}:
 
 | In Niri | In Defi | Shortcut |
 | --- | --- | --- |
