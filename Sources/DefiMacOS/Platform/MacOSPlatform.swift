@@ -745,11 +745,18 @@ public final class MacOSPlatform {
     return (cgWindowInfoList() ?? []).contains { $0.cgWindowNumber.map(windowIDs.contains) == true }
   }
 
-  public func isInitialFrameSettlementActive(
+  /// How long the window has left to settle after it opened, or nil once it has.
+  public func initialFrameSettlementRemaining(
     for windowID: WindowID,
     now: TimeInterval = ProcessInfo.processInfo.systemUptime
-  ) -> Bool {
-    initialFrameSettlementDeadlines[windowID].map { $0 > now } ?? false
+  ) -> TimeInterval? {
+    initialFrameSettlementDeadlines[windowID].flatMap { $0 > now ? $0 - now : nil }
+  }
+
+  /// Whether the app itself answered the last resize with the width its window still has. An app
+  /// busy loading leaves a wrong width too, but has answered nothing.
+  public func appRefusedWidth(of mismatch: FrameMismatch) -> Bool {
+    frameCoordinator.appRefusedWidth(of: mismatch)
   }
 
   public func requestFrameRefresh(for windowID: WindowID) {

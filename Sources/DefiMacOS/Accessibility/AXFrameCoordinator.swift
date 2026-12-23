@@ -101,6 +101,8 @@ final class AXFrameCoordinator: @unchecked Sendable {
   var positionsBeforeWrite: [WindowID: CGPoint] = [:]
   var borderGeometries: [WindowID: (frame: Rect, sampledAt: TimeInterval)] = [:]
   var completedSizes: [WindowID: CGSize] = [:]
+  /// The last resize an app took and answered with another size.
+  var refusedSizes: [WindowID: (asked: CGSize, kept: CGSize)] = [:]
   var recentInternalFrameWrites: [WindowID: [RecentInternalFrameWrite]] = [:]
   var successfulFinalWritesByGeneration: [UInt64: Set<WindowID>] = [:]
   var reportedSuccessfulWriteWindowIDsByGeneration:
@@ -257,6 +259,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       borderGeometryWrittenAt.removeAll(keepingCapacity: true)
       positionsBeforeWrite.removeAll(keepingCapacity: true)
       completedSizes.removeAll(keepingCapacity: true)
+      refusedSizes.removeAll(keepingCapacity: true)
       writeReadbacksByGeneration.removeAll(keepingCapacity: true)
       successfulFinalWritesByGeneration.removeAll(keepingCapacity: true)
       reportedSuccessfulWriteWindowIDsByGeneration.removeAll(keepingCapacity: true)
@@ -421,6 +424,7 @@ final class AXFrameCoordinator: @unchecked Sendable {
       completedPositions = completedPositions.filter { windowIDs.contains($0.key) }
       unconfirmedPositions = unconfirmedPositions.filter { windowIDs.contains($0.key) }
       completedSizes = completedSizes.filter { windowIDs.contains($0.key) }
+      refusedSizes = refusedSizes.filter { windowIDs.contains($0.key) }
     }
   }
 
@@ -433,6 +437,11 @@ final class AXFrameCoordinator: @unchecked Sendable {
   func completedPosition(for windowID: WindowID) -> CGPoint? { lock.withLock { completedPositions[windowID] } }
   func unconfirmedPosition(for windowID: WindowID) -> CGPoint? { lock.withLock { unconfirmedPositions[windowID] } }
   func completedSize(for windowID: WindowID) -> CGSize? { lock.withLock { completedSizes[windowID] } }
+
+  func appRefusedWidth(of mismatch: FrameMismatch) -> Bool {
+    guard let refused = lock.withLock({ refusedSizes[mismatch.windowID] }) else { return false }
+    return abs(refused.asked.width - mismatch.target.width) < 1 && abs(refused.kept.width - mismatch.actual.width) <= 1
+  }
   func latestWriteSucceeded(for windowID: WindowID) -> Bool? { lock.withLock { latestWriteSucceededByWindowID[windowID] } }
   func predictedProcessLatency(processID: pid_t) -> Double { lock.withLock { predictedProcessLatencyMS[processID] ?? 8.0 } }
 

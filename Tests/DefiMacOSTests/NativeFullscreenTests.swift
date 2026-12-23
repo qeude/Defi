@@ -168,9 +168,9 @@ struct NativeFullscreenTests {
   func `Fullscreen exit starts frame settlement`() {
     let windowID = WindowID(rawValue: 1), platform = MacOSPlatform()
     platform.updateNativeFullscreenWindowIDs([windowID])
-    #expect(platform.isInitialFrameSettlementActive(for: windowID))
+    #expect(platform.initialFrameSettlementRemaining(for: windowID) != nil)
     platform.updateNativeFullscreenWindowIDs([])
-    #expect(platform.isInitialFrameSettlementActive(for: windowID))
+    #expect(platform.initialFrameSettlementRemaining(for: windowID) != nil)
   }
 
   @MainActor @Test

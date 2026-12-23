@@ -94,6 +94,31 @@ struct ClampedFrameWriteTests {
     #expect(state.size.width == 567)
   }
 
+  // The refusal is the app's own answer, and holds until it takes a width.
+  @Test func aResizeAnsweredWithAnotherWidthIsARefusal() {
+    let state = NativeState()
+    var minimum: CGFloat = 800
+    let writer = AXFrameAccessibilityWriter(
+      positionWriter: { _, point in state.point = point; return true },
+      sizeWriter: { _, size in state.size = CGSize(width: max(size.width, minimum), height: size.height); return true },
+      sizeReader: { _ in state.size }, positionReader: { _ in state.point }, enhancedUIWriter: { _, _ in true })
+    let coordinator = AXFrameCoordinator(accessibilityWriter: writer)
+    coordinator.latestGeneration = 1
+    let id = WindowID(rawValue: 1), target = Rect(x: 0, y: 40, width: 600, height: 700)
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: state.point, point: state.point, fromSize: state.size,
+      size: CGSize(width: target.width, height: target.height), positionChanged: false, sizeChanged: true,
+      synchronousSizeWriteSucceeded: false, timeoutSeconds: 0.016)
+    let frame = QueuedPositionFrame.test(source: "snapshot", writes: [id: write])
+    let mismatch = FrameMismatch(windowID: id, actual: Rect(x: 0, y: 40, width: 800, height: 700), target: target)
+    #expect(!coordinator.appRefusedWidth(of: mismatch))
+    _ = coordinator.applyBatch(ProcessWriteBatch(processID: -1, writes: [(id, write)]), frame: frame)
+    #expect(coordinator.appRefusedWidth(of: mismatch))
+    minimum = 0
+    _ = coordinator.applyBatch(ProcessWriteBatch(processID: -1, writes: [(id, write)]), frame: frame)
+    #expect(!coordinator.appRefusedWidth(of: mismatch))
+  }
+
   // lateMove: a busy app applies each move only after the next resize message.
   @Test(arguments: [false, true])
   func movingToATallerDisplayFillsItsHeight(lateMove: Bool) {

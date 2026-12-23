@@ -1006,7 +1006,7 @@ extension MacOSPlatform {
   /// Asks one window for a narrower width, outside any layout, and reports the frame it
   /// settles at. Nil when the app could not be asked.
   public func askWidth(
-    _ width: Double, refusedWidth: Double, for windowID: WindowID,
+    _ width: Double, refusedWidth: Double, for windowID: WindowID, holdsDisplay: Bool,
     completion: @escaping @NavigationActor @Sendable (Rect?) -> Void
   ) {
     if let simulatedBackend {
@@ -1014,8 +1014,10 @@ extension MacOSPlatform {
     }
     guard let binding = snapshotEngine.borderGeometryTargets(for: [windowID]).first else { return completion(nil) }
     let asked = ProcessInfo.processInfo.systemUptime
-    widthAskedAt = asked
-    holdWindowProxies(asking: windowID)
+    if holdsDisplay {
+      widthAskedAt = asked
+      holdWindowProxies(asking: windowID)
+    }
     frameCoordinator.askWidth(
       width, refusedWidth: refusedWidth, binding: binding,
       enhancedUIWasEnabled: snapshotEngine.enhancedUIByProcess[binding.processID] == true

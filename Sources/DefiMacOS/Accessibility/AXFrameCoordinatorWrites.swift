@@ -590,6 +590,11 @@ extension AXFrameCoordinator {
           incrementWriteCount: true,
           sizeWasReadBack: acceptedSize != nil
         )
+        lock.withLock {
+          refusedSizes[item.key] = acceptedSize.flatMap {
+            abs($0.width - size.width) >= 1 || abs($0.height - size.height) >= 1 ? (size, $0) : nil
+          }
+        }
       }
       lock.withLock { inFlightWrites[item.key] = nil }
       guard isCurrent(generation: frame.generation) else {

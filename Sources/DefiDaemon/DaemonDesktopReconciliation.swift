@@ -328,17 +328,22 @@ extension Daemon {
         state.windows[mismatch.windowID]?.minimumTiledWidth == nil
           || mismatch.actual.width > mismatch.target.width,
         state.windows[mismatch.windowID]?.maximumTiledWidth == nil,
-        !state.pendingNativeFullscreenWidthResetWindowIDs.contains(mismatch.windowID),
-        !platform.isInitialFrameSettlementActive(for: mismatch.windowID)
+        !state.pendingNativeFullscreenWidthResetWindowIDs.contains(mismatch.windowID)
       else {
         continue
       }
-      _ = learnTiledWindowWidthConstraint(
+      // While a window opens, only a minimum its app answered with counts: a loading app leaves
+      // any width, and nothing asks again for a maximum.
+      let opening = platform.initialFrameSettlementRemaining(for: mismatch.windowID, now: now)
+      guard opening == nil || mismatch.actual.width > mismatch.target.width && platform.appRefusedWidth(of: mismatch)
+      else { continue }
+      let learned = learnTiledWindowWidthConstraint(
         mismatch.windowID,
         actualFrame: mismatch.actual,
         state: &state,
         viewports: viewportsByMonitor
       )
+      if learned, let opening { scheduleOpeningWidthRetry(for: mismatch.windowID, after: opening) }
     }
   }
 }

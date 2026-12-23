@@ -480,6 +480,11 @@ learned maximum: macOS also clamps growth at the display's edge, so its answer
 would prove nothing. In a stack only the window with the largest minimum is
 asked.
 
+While a window opens, a width its app has not taken may only mean that the app is
+still loading. Defi then learns a minimum only from an app that answered the
+resize with it, and asks once more, without holding the picture still, when the
+opening period of 2.5 s ends.
+
 `expand-column-to-available-width` resizes no other column. The fully visible
 columns stay in view, the ones after it sliding over by its growth, and partly
 visible columns move out of view. It does nothing when the focused column is not

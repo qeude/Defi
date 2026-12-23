@@ -442,6 +442,46 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  /// A loading app shows a wrong width too, so only an answer counts, and it is asked again once open.
+  @Test(arguments: [(answered: false, accepts: false), (true, false), (true, true)]) @NavigationActor
+  func `A width refused while a window opens moves its neighbours only once the app answered`(
+    answered: Bool, accepts: Bool
+  ) async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), neighbour = desktop.openWindow()
+      let platform = desktop.daemon.platform
+      let asked = try #require(desktop.frame(of: window)), before = try #require(desktop.frame(of: neighbour))
+      var kept = asked
+      kept.width += 100
+      desktop.windows[window]?.enforcedMinimumWidth = kept.width
+      desktop.windows[window]?.frame = kept
+      platform.snapshotEngine.initialFrameSettlementDeadlines[window] = ProcessInfo.processInfo.systemUptime + 60
+      if answered {
+        platform.frameCoordinator.refusedSizes[window] = (
+          CGSize(width: asked.width, height: asked.height), CGSize(width: kept.width, height: kept.height))
+      }
+      let mismatch = FrameMismatch(windowID: window, actual: kept, target: asked)
+      desktop.sync(targetMismatches: [mismatch])
+      #expect(desktop.frame(of: neighbour) == before)
+      desktop.daemon.targetMismatchObservationState.observedSince[window]? -= widthMismatchStabilityDuration
+      desktop.sync(targetMismatches: [mismatch])
+      let gap = { try #require(desktop.frame(of: neighbour)).x - (try #require(desktop.frame(of: window)).maxX) }
+      #expect(try gap() == before.x - asked.maxX - (answered ? 0 : 100))
+      #expect(desktop.daemon.state.windows[window]?.minimumTiledWidth == (answered ? kept.width : nil))
+      guard answered else { return }
+
+      if accepts { desktop.windows[window]?.enforcedMinimumWidth = nil }
+      // An unrelated window without an owner is looked up again for up to 25 s.
+      platform.transientOwnerResolutionRetryAfter[neighbour] = .infinity
+      #expect(desktop.daemon.askOpeningWidth(of: window))
+      desktop.answerWidthRequests()
+      #expect(desktop.widthRequests.map(\.width) == [asked.width])
+      #expect(desktop.frame(of: window)?.width == (accepts ? asked.width : kept.width))
+      #expect(try gap() == before.x - asked.maxX)
+      #expect(desktop.daemon.state.windows[window]?.minimumTiledWidth == (accepts ? nil : kept.width))
+    }
+  }
+
   @Test @NavigationActor
   func `A held width key asks the window once`() async throws {
     try await withDesktop { desktop in
