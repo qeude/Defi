@@ -661,7 +661,9 @@ extension MacOSPlatform {
     return borderStyle.ringingFocusedWindow(floating: borderFloatingWindowIDs.contains(selected))
   }
 
-  public func presentRefreshWindowBorders() {
+  /// `landed`: the overlay just read every shown window at its target, so the plan does not wait
+  /// for the next desktop read to confirm the writes.
+  public func presentRefreshWindowBorders(landed: Bool = false) {
     guard !bordersLackAccessibility else { return }
     // A selected window that is no longer on screen (minimized, hidden, or
     // parked) must never keep an overlay drawn over whatever is displayed.
@@ -677,7 +679,7 @@ extension MacOSPlatform {
       refreshWindowBorderGeometry(windowIDs: liveGeometryWindowIDs)
       return
     }
-    if frameCoordinator.isBusy {
+    if !landed, frameCoordinator.isBusy {
       let pendingWindowIDs = frameCoordinator.pendingWindowIDs
       let displayedFrames: [WindowID: Rect] = Dictionary(
         uniqueKeysWithValues: liveGeometryWindowIDs.compactMap { windowID in
@@ -700,7 +702,7 @@ extension MacOSPlatform {
       borderManager.updateGeometry(frames: displayedFrames, style: drawnBorderStyle)
       return
     }
-    let borderGeometryIsSettling = borderRefreshBlockedBySettling(
+    let borderGeometryIsSettling = !landed && borderRefreshBlockedBySettling(
       liveWindowIDs: liveGeometryWindowIDs,
       expectations: frameCommitExpectations,
       now: ProcessInfo.processInfo.systemUptime

@@ -874,6 +874,8 @@ extension MacOSPlatform {
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
             self.tabIndicatorManager.setPresentationHidden(windowIDs, for: display)
             // A display landing settles every border on real frames, others still moving included.
+              // A window the motion brought in has no ring or dim yet, and the overlay waits for them.
+              self.presentRefreshWindowBorders(landed: true)
             if windowIDs.isEmpty { self.settleWindowBordersOnRealFrames() } else { self.borderSettleTask?.cancel() }
           }
         }
