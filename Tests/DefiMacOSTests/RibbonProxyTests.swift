@@ -735,6 +735,9 @@ struct RibbonProxyTests {
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+    // macOS zooms a window it opens: 900x632 first reads as 892x627.
+    #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
+      from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1))
   }
 
   @Test @NavigationActor func transparentUnmanagedStillDrawsNoShadowDimBorderOrEdgeFill() throws {

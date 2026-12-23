@@ -2069,6 +2069,14 @@ func ribbonProxyDrawnSize(_ content: CALayer) -> CGSize? {
   return CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
 }
 
+/// Whether an app gave its window another size. macOS zooms a window it opens by about 1 %, in the frame
+/// it reports and in its picture alike: both sides then change by the same ratio.
+func ribbonProxyResized(_ old: CGSize, to new: CGSize) -> Bool {
+  guard abs(new.width - old.width) >= 2 || abs(new.height - old.height) >= 2 else { return false }
+  let horizontal = new.width / max(old.width, 1), vertical = new.height / max(old.height, 1)
+  return abs(horizontal - 1) > 0.05 || abs(horizontal - vertical) > 0.004
+}
+
 /// Returns true once a resized capture is no longer an unpainted backing buffer:
 /// when a window grows, AppKit resizes its backing store ~30 ms before Chromium/Electron
 /// paints the newly exposed strip, leaving that strip a flat solid colour.
@@ -2076,7 +2084,7 @@ func ribbonProxyDrawnSize(_ content: CALayer) -> CGSize? {
 func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double,
   resizedFor: CFTimeInterval = 0) -> Bool {
   let width = Double(image.width) / scale, height = Double(image.height) / scale
-  guard abs(width - from.width) >= 2 || abs(height - from.height) >= 2 else { return false }
+  guard ribbonProxyResized(from, to: CGSize(width: width, height: height)) else { return false }
   if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool {
     let clamped = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
@@ -2135,8 +2143,7 @@ private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, o
     let frames = await MainActor.run { ribbonProxyNativeFrames(ids) }
     var waiting = false
     for (window, old) in windows where !painted.contains(window.id) {
-      guard let frame = frames[window.id],
-        abs(frame.width - old.width) >= 2 || abs(frame.height - old.height) >= 2 else { waiting = true; continue }
+      guard let frame = frames[window.id], ribbonProxyResized(old, to: frame.cgSize) else { waiting = true; continue }
       // Without the direct capture, the resize alone ends the wait.
       guard let capture, let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale, let image = capture([number])?.first else { continue }
