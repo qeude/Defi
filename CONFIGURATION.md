@@ -1149,8 +1149,8 @@ positions notice.
 
 <!-- figure: staircase -->
 
-Your own arrangement comes back when Defi quits, and while System Settings is in
-front, so you can still change it there.
+Your own arrangement comes back when Defi quits, and while System Settings ›
+Displays is in front, so you can still change it there.
 
 **If displays look misplaced**
 
@@ -1159,7 +1159,7 @@ Run `defi status` in a terminal and find the line `displayArrangement`:
 | `displayArrangement` | Meaning | What to do |
 | --- | --- | --- |
 | `ambiguous` | macOS kept Defi's staircase, and Defi does not know your arrangement. | Rearrange the displays in System Settings › Displays. |
-| `suspended` | System Settings is in front, so your arrangement is shown. | Click another window. |
+| `suspended` | System Settings › Displays is in front, so your arrangement is shown. | Click another window or open another pane. |
 | `observation-mismatch` or `failed:<code>` | macOS did not apply the staircase, so Defi left your arrangement alone. | Unplug a display and plug it in again. If nothing changes, [report it](https://github.com/qeude/Defi/issues/new/choose). |
 | `isolated` | The staircase is on. | Nothing, this is normal. |
 | `native` | Your arrangement needs no staircase. | Nothing, this is normal. |

@@ -77,22 +77,22 @@ public final class DisplayArrangementController {
 
   public var needsReconciliation: Bool { pending }
 
-  /// System Settings shows and edits the technical arrangement: show the desk there so
+  /// The Displays pane shows and edits the technical arrangement: show the desk there so
   /// the user sees and rearranges their real displays, and restore the staircase after.
-  public func suspendWhileSystemSettingsIsActive(_ changed: @escaping @MainActor () -> Void) {
-    let systemSettings = "com.apple.systempreferences"
+  /// Other panes keep the staircase, because each switch makes macOS reconfigure every display.
+  /// Not only for its Arrange sheet: a resolution change elsewhere in the pane can save the origins in place.
+  public func suspendWhileDisplaysPaneIsActive(_ changed: @escaping @MainActor () -> Void) {
+    let pane = DisplaysPaneObserver { [weak self] shown in
+      if self?.setSuspended(shown) == true { changed() }
+    }
     activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-    ) { [weak self] notification in
+    ) { notification in
       let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-      let active = application?.bundleIdentifier == systemSettings
-      MainActor.assumeIsolated {
-        if self?.setSuspended(active) == true { changed() }
-      }
+      MainActor.assumeIsolated { pane.applicationActivated(application) }
     }
     // Defi usually starts right after the Accessibility grant, inside System Settings.
-    let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-    if setSuspended(frontmost == systemSettings) { changed() }
+    pane.applicationActivated(NSWorkspace.shared.frontmostApplication)
   }
 
   /// Returns true when the caller must reconcile.
