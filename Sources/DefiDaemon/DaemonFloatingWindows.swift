@@ -48,8 +48,10 @@ func updateFloatingWindowFrames(
       // Overview edits are logical until exit submits their native frames.
       if overviewState.isOpen, overviewFloatingFrameWriteIDs.contains(window.id) { continue }
       if let externalFrame = externallyChangedFrames[window.id] {
-        floatingWindowFrames[window.id] = externalFrame
-        platform.acceptObservedFrame(externalFrame, for: window.id)
+        let settledFrame = settledFloatingFrame(window.id, at: externalFrame, userResized: mouseResizeGestureActive)
+        floatingWindowFrames[window.id] = settledFrame
+        // Not accepted when it still has to move: the next layout then writes it.
+        if settledFrame == externalFrame { platform.acceptObservedFrame(externalFrame, for: window.id) }
         continue
       }
       guard floatingWindowFrames[window.id] != nil else {
@@ -77,9 +79,21 @@ func updateFloatingWindowFrames(
       else {
         continue
       }
-      floatingWindowFrames[window.id] = window.frame
+      floatingWindowFrames[window.id] = settledFloatingFrame(
+        window.id, at: window.frame, userResized: mouseResizeGestureActive)
     }
     return reassignedMonitorIDs
+  }
+
+  /// Records where a floating window settled after a width command, and returns the frame it should
+  /// have: centred as before when the app chose another width than the one asked for.
+  func settledFloatingFrame(_ windowID: WindowID, at frame: Rect, userResized: Bool) -> Rect {
+    let wasPending = state.windows[windowID]?.floatingWidthRequest?.accepted == nil
+    state.settleFloatingWidth(of: windowID, at: frame.width, userResized: userResized)
+    guard wasPending, let request = state.windows[windowID]?.floatingWidthRequest, request.accepted != nil,
+      let viewport = state.monitorID(containing: windowID).flatMap({ viewportsByMonitor[$0] })
+    else { return frame }
+    return resizedFloatingFrame(frame, width: frame.width, centeredAt: request.centerX, in: viewport)
   }
 
   func rebaseFloatingWindowFrames(

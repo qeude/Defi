@@ -31,6 +31,10 @@ func applyToFloatingWindow(
   default:
     return false
   }
+  // A width the app has yet to settle centers the window where it is now.
+  if command.movesFloatingWindow || command == .centerColumn, let frame = state.windows[windowID]?.frame {
+    state.windows[windowID]?.floatingWidthRequest?.centerX = frame.x + frame.width / 2
+  }
   return true
 }
 

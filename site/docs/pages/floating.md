@@ -10,7 +10,7 @@ Dialogs, sheets and fixed-size windows float on their own.
 
 {mod-shift-v} goes to the floating windows, and {mod-shift-comma} and {mod-shift-period} from one to the next. {mod-left}, {mod-right}, {mod-up} or {mod-down} goes to the nearest one on that side.
 
-Hold {cmd} as well to move the window a little, and press {mod-c} to center it.
+Hold {cmd} as well to move the window a little, and press {mod-c} to center it. Press {mod-shift-v} again to go back to the column you left.
 
 <!-- search: always float, float a window by default, float calculator -->
 

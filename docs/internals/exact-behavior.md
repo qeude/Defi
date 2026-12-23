@@ -388,7 +388,11 @@ one; the strip then stays put while the next selection is fully in view.
 `center-visible-columns` holds while the selected column stays in view. See
 [Focused column centering](../../CONFIGURATION.md#focused-column-centering).
 
-**Floating windows.** `activate-floating` selects the floating layer.
+**Floating windows.** `activate-floating` goes to the floating window
+focused last, shown scratchpad windows included. From a floating window it returns
+to the column, and the window in its stack, focused before; the strip scrolls only
+if that column is out of view. It does nothing when the workspace has no floating
+window or no column, and fails while the Overview is open.
 `toggle-floating` centers a window leaving the strip on its display, or returns it
 to its last floating position. `close-window` works on tiled, stacked, and
 floating windows; an app that asks to save first keeps the window, and Defi keeps
@@ -404,6 +408,12 @@ window stops at the edge of another display.
 
 **Swapping.** `swap-window` takes the window at the same row of the adjacent
 column, or its last window when that column is shorter. Columns keep their widths.
+
+**Leaving a column.** A window taken out of a stack or tabs, by a command, a move,
+or a drag, gets a column as wide as the one it leaves, as in Niri. From a
+maximized column the new one is maximized too, and `maximize-column` gives back
+the earlier width. A window coming back from floating has no column to match, so
+it gets the default width.
 
 **Wrapping.** `cycle-width`, `switch-preset-window-height`, `focus-floating`,
 `recent-windows`, and `focus-monitor next|previous` wrap around. `focus-workspace`
@@ -423,8 +433,16 @@ width when the display changes; a point width follows the display like a width
 set by a native resize. It ends a maximized state, so `maximize-column` then
 maximizes again.
 
-When `set-column-width` or `cycle-width` changes nothing because the column is
-already at one of those limits, the side edges of the focused border flash red,
+On a focused floating window, `set-column-width` and `cycle-width` resize that
+window, and the other width commands do nothing, as in Niri. Shares count in the
+whole working area, without subtracting outer gaps. The window keeps its center,
+where Niri keeps its left edge, and moves only to stay on its display. Niri lets
+it hang off the edge; on a Mac it would spill onto the next display. When the app
+chooses another width than the one asked for, Defi centers the window again once
+that width has settled.
+
+When `set-column-width` or `cycle-width` changes nothing because the column or
+floating window is already at one of those limits, the side edges of the focused border flash red,
 and `defi` prints the reason, such as `window keeps its width`. With borders
 off, the red edges show alone, just inside the window, as wide as `width` or 4
 points when it is `0`.
@@ -541,6 +559,8 @@ More Gestures.
   four-finger swipes follow the scrolling direction too. macOS also scrolls with fingers its swipes leave free;
   Defi keeps that scroll, momentum included, so the app under the pointer does
   not scroll during the swipe. The same holds for the Overview swipe.
+  A scroll the strip's swipe leaves as the fingers lift, begun during it or within 0.25 s, does not
+  cancel the focus the swipe asked for.
 - Moving the pointer uses a CoreGraphics API that emits no mouse-moved event.
   Defi drops a delayed pointer move when you moved the pointer after the
   keyboard command.

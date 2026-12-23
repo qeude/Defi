@@ -21,6 +21,46 @@ struct FloatingWindowTests {
     #expect(state.selectedWindowID(on: monitorID) == wid(41))
   }
 
+  enum FloaterKind: CaseIterable { case plain, dialog, scratchpad }
+
+  @Test(arguments: FloaterKind.allCases)
+  func `Activate floating again returns to the exact column and stacked window`(kind: FloaterKind) throws {
+    var state = try makeState([window(45), window(46), window(47), window(48)])
+    try reduce(.focusWindowID(wid(47)), on: monitorID, state: &state)
+    try reduce(.joinWindow(.right), on: monitorID, state: &state)
+    var floaters = [window(49, floating: true), window(50, floating: true)]
+    if kind == .dialog { for index in floaters.indices { floaters[index].transientOwnerID = wid(45) } }
+    for floater in floaters { try discoverWindow(floater, decision: RuleDecision(), state: &state) }
+    if kind == .scratchpad { state.scratchpadWindowIDs = floaters.map(\.id) }
+    try reduce(.focusWindowID(wid(46)), on: monitorID, state: &state)
+    let left = state.monitors[0].workspaces[0]
+    #expect(left.focusedColumn > 0 && Set(left.columns[left.focusedColumn].windows) == [wid(46), wid(47)])
+
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    try reduce(.focusFloating(.next), on: monitorID, state: &state)
+    let floating = try #require(state.selectedWindowID(on: monitorID))
+    #expect(floaters.map(\.id).contains(floating))
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    let returned = state.monitors[0].workspaces[0]
+    #expect(state.selectedWindowID(on: monitorID) == wid(46))
+    #expect(returned.columns == left.columns && returned.focusedColumn == left.focusedColumn)
+    #expect(returned.targetScrollOffset == left.targetScrollOffset)
+
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == floating)
+  }
+
+  @Test
+  func `Activate floating returns to a column in native fullscreen`() throws {
+    var state = try makeState([window(45), window(46), window(47, floating: true)])
+    try reduce(.focusWindowID(wid(45)), on: monitorID, state: &state)
+    state.nativeFullscreenWindowIDs = [wid(45)]
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(47))
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(state.selectedWindowID(on: monitorID) == wid(45))
+  }
+
   @Test(arguments: [Command.focusColumn(.next), .focusWindow(.next), .cycleWidth(.next), .maximizeColumn])
   func `Tiled commands preserve focused floater without columns`(command: Command) throws {
     var state = try makeState([window(43, floating: true), window(44, floating: true)])
@@ -516,6 +556,92 @@ struct FloatingWindowTests {
     #expect(state.suspendedTiledPlacements[floater.id] == nil)
   }
 
+  /// Shares count in the whole visible frame, as in Niri's floating layer: 1,000 points here.
+  @Test(arguments: [
+    (Command.setColumnWidth(.set(.fraction(0.3))), 300, 200),
+    (.setColumnWidth(.set(.pixels(640))), 640, 30),
+    (.setColumnWidth(.adjust(.fraction(0.1))), 600, 50),
+    (.setColumnWidth(.adjust(.pixels(-40))), 460, 120),
+    // It keeps its centre, and moves only to stay on its display.
+    (.setColumnWidth(.set(.fraction(0.95))), 950, 0),
+    (.setColumnWidth(.set(.pixels(5_000))), 1_000, 0),
+    (.setColumnWidth(.adjust(.fraction(-2))), 50, 325),
+    (.cycleWidth(.next), 660, 20),
+    (.cycleWidth(.previous), 330, 185),
+    (.maximizeColumn, 500, 100),
+    (.expandColumnToAvailableWidth, 500, 100),
+  ] as [(Command, Double, Double)])
+  func `Width commands resize the focused floater and leave the strip alone`(
+    command: Command, width: Double, x: Double
+  ) throws {
+    var state = try makeState([window(80), window(81, floating: true)])
+    state.monitors[0].workspaces[0].columns[0].width = .fraction(0.4)
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    let workspace = state.monitors[0].workspaces[0]
+    try reduce(command, on: monitorID, state: &state, viewports: viewports)
+    #expect(state.windows[wid(81)]?.frame == Rect(x: x, y: 100, width: width, height: 300))
+    #expect(state.monitors[0].workspaces[0] == workspace)
+    #expect(state.selectedWindowID(on: monitorID) == wid(81))
+  }
+
+  @Test
+  func `Resizing a floater back and forth does not drift`() throws {
+    var state = try makeState([window(86, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    var origins: [Double?] = []
+    for width in [401.0, 500, 401, 500, 401] {
+      try reduce(.setColumnWidth(.set(.pixels(width))), on: monitorID, state: &state, viewports: viewports)
+      origins.append(state.windows[wid(86)]?.frame.x)
+    }
+    #expect(origins == [150, 100, 150, 100, 150])
+  }
+
+  @Test
+  func `Cycling a floater wraps through the presets of its display`() throws {
+    var state = try makeState([window(82, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    var widths: [Double?] = []
+    for _ in 0..<4 {
+      try reduce(.cycleWidth(.next), on: monitorID, state: &state, viewports: viewports)
+      widths.append(state.windows[wid(82)]?.frame.width)
+    }
+    #expect(widths == [660, 800, 330, 500])
+  }
+
+  @Test(arguments: [
+    (500, 500, .setColumnWidth(.set(.fraction(0.3))), .windowWidth),
+    (500, 500, .cycleWidth(.next), .windowWidth),
+    (500, nil, .setColumnWidth(.adjust(.fraction(-0.1))), .windowWidth),
+    (nil, nil, .setColumnWidth(.set(.fraction(0.5))), nil),
+    (nil, nil, .maximizeColumn, nil),
+  ] as [(Double?, Double?, Command, ResizeRefusal?)])
+  func `A width command that leaves a floater unchanged names the limit it hit`(
+    minimum: Double?, maximum: Double?, command: Command, expected: ResizeRefusal?
+  ) throws {
+    var state = try makeState([window(83), window(84, floating: true)])
+    state.windows[wid(84)]?.minimumTiledWidth = minimum
+    state.windows[wid(84)]?.maximumTiledWidth = maximum
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    #expect(try changedState(after: command, on: monitorID, from: state, viewports: viewports) == nil)
+    #expect(resizeRefusal(command, on: monitorID, state: state, viewports: viewports) == expected)
+  }
+
+  @Test
+  func `Cycling steps past a preset the app snapped a few points off`() throws {
+    var state = try makeState([window(85, floating: true)])
+    try reduce(.activateFloating, on: monitorID, state: &state)
+    try reduce(.cycleWidth(.next), on: monitorID, state: &state, viewports: viewports)
+    state.windows[wid(85)]?.frame.width = 652
+    state.settleFloatingWidth(of: wid(85), at: 652, userResized: false)
+    // A relative width counts from the window, as in Niri, not from the preset it missed.
+    let stepped = try changedState(
+      after: .setColumnWidth(.adjust(.pixels(20))), on: monitorID, from: state, viewports: viewports)
+    #expect(stepped?.windows[wid(85)]?.frame.width == 672)
+    try reduce(.cycleWidth(.next), on: monitorID, state: &state, viewports: viewports)
+    #expect(state.windows[wid(85)]?.frame.width == 800)
+  }
+
+  private var viewports: [MonitorID: Rect] { [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)] }
   private var toolsConfig: Config { Config(workspaces: WorkspacesConfig(names: ["dev", tools.rawValue])) }
   private func makeToolsState() -> RuntimeState { makeSingleMonitorState(monitorID, config: toolsConfig) }
 

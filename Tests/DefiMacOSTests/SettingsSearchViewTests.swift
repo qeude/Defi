@@ -107,6 +107,25 @@ struct SettingsSearchViewTests {
     #expect(NSApplication.shared.activationPolicy() == policy)
   }
 
+  @Test func closingTheWindowFreesTheHiddenPages() async throws {
+    let delay = SettingsPageStack.Coordinator.releaseDelay
+    SettingsPageStack.Coordinator.releaseDelay = .zero
+    let (window, directory) = try hostSettings()
+    defer {
+      SettingsPageStack.Coordinator.releaseDelay = delay
+      window.close()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    func pages() -> [NSHostingView<AnyView>] { descendants(window).compactMap { $0 as? NSHostingView<AnyView> } }
+    #expect(await converge { pages().count == SettingsPage.allCases.count }, "The idle window prebuilds every page")
+    let shown = try #require(pages().first { !$0.isHidden })
+    window.close()
+    #expect(await converge { pages().count == 1 }, "Only the shown page may outlive the window, got \(pages().count)")
+    #expect(pages().first === shown)
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+    #expect(await converge { pages().count == SettingsPage.allCases.count }, "A reopened window prebuilds its pages again")
+  }
+
   @Test func typingInTheShortcutSearchKeepsFocus() async throws {
     let (window, directory) = try hostSettings()
     defer {

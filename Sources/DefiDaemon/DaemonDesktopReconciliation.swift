@@ -267,6 +267,8 @@ extension Daemon {
   /// The next move or center starts from where macOS left a floating window, not from the frame asked for.
   private func acceptSettledFloatingFrame(_ frame: Rect, for windowID: WindowID) {
     guard !platform.isWindowHidden(windowID) else { return }
+    // A refused width settles in `learnPersistentWidthConstraints`, which centers the window again.
+    if let request = state.windows[windowID]?.floatingWidthRequest, request.accepted == nil { return }
     floatingWindowFrames[windowID] = frame
     state.updateWindowFrame(frame, for: windowID)
     platform.acceptObservedFrame(frame, for: windowID)
@@ -282,15 +284,24 @@ extension Daemon {
       uniqueKeysWithValues: previous.map { ($0.windowID, $0) }
     )
     for mismatch in mismatches {
-      guard abs(mismatch.actual.width - mismatch.target.width) >= 2,
-        // A few points off is the app snapping (absorbed by a neighbour), not a bound.
-        abs(mismatch.actual.width - mismatch.target.width) > tiledWidthRoundingLimit,
-        persistentWidthMismatch(
+      guard persistentWidthMismatch(
           mismatch,
           previous: previousByWindowID[mismatch.windowID],
           observedSince: observedSince[mismatch.windowID],
           now: now
-        ),
+        )
+      else { continue }
+      // An app that refuses a width outright reports no change: only the lasting mismatch shows it.
+      if let request = state.windows[mismatch.windowID]?.floatingWidthRequest, request.accepted == nil,
+        var frame = floatingWindowFrames[mismatch.windowID], frame.width == mismatch.target.width
+      {
+        frame.width = mismatch.actual.width
+        floatingWindowFrames[mismatch.windowID] = settledFloatingFrame(
+          mismatch.windowID, at: frame, userResized: false)
+        continue
+      }
+      // A few points off is the app snapping (absorbed by a neighbour), not a bound.
+      guard abs(mismatch.actual.width - mismatch.target.width) > tiledWidthRoundingLimit,
         state.windows[mismatch.windowID]?.intrinsicSize != true,
         // A window wider than its target despite a declared minimum enforces a larger one.
         state.windows[mismatch.windowID]?.minimumTiledWidth == nil
