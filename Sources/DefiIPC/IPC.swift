@@ -193,8 +193,9 @@ public func makeWorkspaceStateSnapshot(
           let active = workspace.id == monitor.activeWorkspace
           let selectedWindow =
             active ? workspace.selectedWindowID.flatMap { windows[$0] } : nil
+          let settings = layout(monitor.id)
           let presentations = workspaceWindowPresentations(
-            workspace, nativeFullscreenWindowIDs: nativeFullscreenWindowIDs, settings: layout(monitor.id))
+            workspace, nativeFullscreenWindowIDs: nativeFullscreenWindowIDs, settings: settings)
           var workspaceWindows: [WorkspaceWindowSnapshot] = []
           forEachWorkspaceWindow(in: workspace) { windowID, column, row in
             guard let window = windows[windowID] else { return }
@@ -230,7 +231,7 @@ public func makeWorkspaceStateSnapshot(
             var fraction: Double?, points: Double?
             switch column.width {
             case .fraction(let value): fraction = value
-            case .pixels(let value): points = value
+            case .pixels(let value): points = windowPoints(value, in: column, settings: settings)
             }
             return ColumnSnapshot(
               index: offset + 1, windows: column.windows.map(\.rawValue),
@@ -274,8 +275,7 @@ func workspaceWindowPresentations(
   for column in workspace.columns {
     let width = switch column.width {
     case .fraction(let value): commandNumber(value * 100) + "%"
-    // A stored point width includes the gaps that `set-column-width` adds.
-    case .pixels(let value): commandNumber(value - columnHorizontalGaps(column, settings: settings))
+    case .pixels(let value): commandNumber(windowPoints(value, in: column, settings: settings))
     }
     // The windows height commands act on: a tab or a lone window fills the column.
     let stack = column.isTabbed ? [] : column.windows.filter { !nativeFullscreenWindowIDs.contains($0) }
@@ -294,9 +294,17 @@ func workspaceWindowPresentations(
   return result
 }
 
-/// Digits a size command parses back, without binary rounding noise such as `55.00000000000001`.
+/// The window width `set-column-width` takes; a stored point width includes the column's gaps.
+private func windowPoints(_ stored: Double, in column: Column, settings: LayoutSettings) -> Double {
+  withoutRoundingNoise(stored - columnHorizontalGaps(column, settings: settings))
+}
+
+/// `55`, not `55.00000000000001`.
+private func withoutRoundingNoise(_ value: Double) -> Double { (value * 10_000).rounded() / 10_000 }
+
+/// Digits a size command parses back.
 private func commandNumber(_ value: Double) -> String {
-  let rounded = (value * 10_000).rounded() / 10_000
+  let rounded = withoutRoundingNoise(value)
   return rounded == rounded.rounded() ? String(format: "%.0f", rounded) : String(rounded)
 }
 

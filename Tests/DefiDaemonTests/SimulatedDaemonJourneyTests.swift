@@ -1242,6 +1242,9 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("set-window-height 40%")
       let saved = try entry(second)
       #expect(saved.columnWidth == "600" && saved.windowHeight == "40%")
+      let state = try JSONDecoder().decode(
+        WorkspaceStateSnapshot.self, from: Data(try desktop.run("list-workspaces --json").utf8))
+      #expect(state.monitors[0].workspaces.first { $0.id == "a" }?.columns.map(\.widthPoints) == [600])
       let frame = desktop.frame(of: second)
 
       try desktop.run("set-column-width 30%")

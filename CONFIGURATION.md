@@ -1370,7 +1370,7 @@ Each column, in `columns`, from left to right:
 | --- | --- |
 | `index` | Its place, from 1. |
 | `windows` | IDs of its windows, from top to bottom. |
-| `widthFraction` or `widthPoints` | Its width, as a share of the usable width or in points. |
+| `widthFraction` or `widthPoints` | Its width, as a share of the usable width, or in points of window width, without the gaps. |
 | `focusedRow` | The row of its selected window, or of the tab it shows. |
 | `tabbed` | Whether its windows are tabs. |
 | `pinned` | `"left"` or `"right"` for the pinned column. |
