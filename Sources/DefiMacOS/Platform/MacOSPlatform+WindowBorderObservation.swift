@@ -166,6 +166,15 @@ extension MacOSPlatform {
             verdict = "unidentified"
             return
           }
+          // A busy app answers too late to name its link bubble or tooltip: WindowServer's size
+          // tells them apart, and a real window read before its final size holds once it grows.
+          if checksOwnWindow, ownFrame == nil, let createdNumber,
+            !outgrowsBubble(until: opening + 0.8, bounds: {
+              ribbonProxyWindowDescriptions([createdNumber]).first?.cgWindowBounds
+            }) {
+            verdict = "small"
+            return
+          }
           let shown = number == nil ? applicationShownWindowIDs(processID) : []
           if !holdsAtOnce {
             // The app answered, so its window is about to show or just did. A hold that crosses it
@@ -1030,12 +1039,31 @@ func windowFloatsAboveRibbon(_ number: CGWindowID) -> Bool {
   (ribbonProxyWindowDescriptions([number]).first?.cgWindowLayer).map { $0 > 0 } ?? false
 }
 
+/// Unknown or empty bounds prove nothing: a new window can be read before it has a size.
+func isTooSmallForRibbon(_ bounds: CGRect?) -> Bool {
+  guard let bounds, !bounds.isEmpty else { return false }
+  return bounds.width <= 100 || bounds.height <= 100
+}
+
+/// False when the window stays the size of a link bubble or a tooltip until `deadline`.
+func outgrowsBubble(
+  until deadline: TimeInterval, bounds: () -> CGRect?,
+  now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+  pause: () -> Void = { usleep(20_000) }
+) -> Bool {
+  while isTooSmallForRibbon(bounds()) {
+    guard now() < deadline else { return false }
+    pause()
+  }
+  return true
+}
+
 private func windowShownOnRibbon(_ number: CGWindowID) -> Bool {
   guard let info = ribbonProxyWindowDescriptions([number]).first,
     info.cgWindowIsOnscreen, info.cgWindowLayer == 0,
-    let rect = info.cgWindowBounds
+    let rect = info.cgWindowBounds, !rect.isEmpty
   else { return false }
-  return rect.width > 100 && rect.height > 100
+  return !isTooSmallForRibbon(rect)
 }
 
 /// The standard-level windows WindowServer shows for an app, from its public list.
