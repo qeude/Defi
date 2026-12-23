@@ -143,6 +143,18 @@ struct DefiSettingsModelTests {
     }
   }
 
+  @Test(arguments: ["mod-left", "mod-h"])
+  func aMovedShortcutResetsToTheDefaultItCameFrom(accelerator: String) throws {
+    try withConfig("") { _, model in
+      let row = try #require(model.shortcutRows.first { $0.accelerator == accelerator })
+      let before = model.shortcutRows
+      model.moveShortcut(row, to: "mod-y")
+      let moved = try #require(model.shortcutRows.first { $0.isEnabled && !before.contains($0) })
+      model.restoreShortcut(moved)
+      #expect(model.config.disabledKeys.isEmpty && model.shortcutRows == before)
+    }
+  }
+
   @Test
   func borderColorChangesSaveOnceWithTheLatestValue() throws {
     try withConfig(createDirectory: false) { url, model in
