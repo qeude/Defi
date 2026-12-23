@@ -23,6 +23,12 @@ Right-click Defi in the menu bar, choose **Settings…**, then Keyboard. Click a
 
 <!-- CONFIGURATION.md#accelerator-syntax -->
 
+## Recent windows
+
+<!-- search: alt tab, option tab, command tab, switch windows, windows alt tab, window switcher, same app, command backtick -->
+
+<!-- CONFIGURATION.md#recent-windows -->
+
 ## Run a script
 
 <!-- CONFIGURATION.md#scripts -->

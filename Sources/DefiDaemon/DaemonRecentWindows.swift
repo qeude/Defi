@@ -9,19 +9,21 @@ import DefiUI
 extension Daemon {
   func handleRecentWindows(_ action: RecentWindowsAction) -> CommandResponse {
     switch action {
-    case .next, .previous:
+    case .next, .previous, .nextInApp, .previousInApp:
       guard !overviewState.isOpen else {
         return .failure("recent windows are unavailable while the Overview is open")
       }
       let opening = !recentWindows.isOpen
-      recentWindows.step(forward: action == .next, in: state)
+      recentWindows.step(
+        forward: action == .next || action == .nextInApp,
+        sameApp: action == .nextInApp || action == .previousInApp,
+        on: activeMonitorID ?? state.monitors.first?.id, in: state)
       guard recentWindows.isOpen else { return .failure("no managed window to switch to") }
       guard opening else {
         presentRecentWindows()
         return .success()
       }
       hotKeys?.setRecentWindowsOpen(true)
-      recentWindowsMonitorID = activeMonitorID ?? state.monitors.first?.id
       // Like Niri's open delay: a brief press switches without drawing anything.
       recentWindowsShowTask = Task { [weak self] in
         try? await Task.sleep(for: .milliseconds(150))
@@ -30,6 +32,16 @@ extension Daemon {
         self.recentWindowsVisible = true
         self.presentRecentWindows()
       }
+      return .success()
+    case .scopeAll, .scopeMonitor, .scopeWorkspace, .scopeNext:
+      let scope: RecentWindowsScope? = switch action {
+      case .scopeAll: .all
+      case .scopeMonitor: .monitor
+      case .scopeWorkspace: .workspace
+      default: nil
+      }
+      recentWindows.setScope(scope, in: state)
+      presentRecentWindows()
       return .success()
     case .confirm:
       guard let windowID = closeRecentWindows() else { return .success() }
@@ -74,7 +86,7 @@ extension Daemon {
       RecentWindowsEntry(id: $0, title: state.windows[$0]?.title ?? "", processID: state.windows[$0]?.processID)
     }
     let (selection, monitorID, previews) =
-      (recentWindows.selection, recentWindowsMonitorID, config.overview.windowPreviews)
+      (recentWindows.selection, recentWindows.monitorID, config.overview.windowPreviews)
     DispatchQueue.main.async { [self] in
       let controller = recentWindowsController ?? RecentWindowsController()
       recentWindowsController = controller
