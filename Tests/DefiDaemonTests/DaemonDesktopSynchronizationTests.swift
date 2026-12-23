@@ -421,6 +421,22 @@ struct DaemonDesktopSynchronizationTests {
     }
   }
 
+  /// Reads left for later wait out the overlay motion on the timer: a tick at once would find
+  /// them still barred and ask again, over and over until the motion ends.
+  @Test(arguments: [true, false])
+  @NavigationActor
+  func deferredReadsRetryAtOnceOnlyWhenNothingMoves(overlayMoving: Bool) async throws {
+    try await withTestDaemon(prefix: "defi-deferred-reads", config: "[animation]\nenabled = false\n") { daemon in
+      daemon.restorationInFlight = true
+      let monitor = attachSingleMonitor(daemon)
+      daemon.platform.snapshotEngine.overlayMoving = { overlayMoving }
+      daemon.platform.snapshotEngine.deferredFreshReadProcessIDs = [1]
+      daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: [], focusedWindowID: nil))
+      #expect(daemon.needsDesktopSync)
+      #expect(daemon.tickScheduled != overlayMoving)
+    }
+  }
+
   /// The selected window's neighbor takes the reveal after a close; when that write fails, the window
   /// the app chose itself must not get focus back from Defi.
   @Test @NavigationActor

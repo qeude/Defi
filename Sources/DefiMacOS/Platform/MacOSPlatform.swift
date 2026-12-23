@@ -60,7 +60,7 @@ public final class MacOSPlatform {
   /// Scratchpad windows, which slide in from above the screen as they show and back up as they park.
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
-  public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
+  public nonisolated var windowProxiesMoving: Bool { snapshotEngine.overlayMoving() }
   /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
   public var snapshotsInterruptMotion = false
   public func setFrameWriteSettledHandler(

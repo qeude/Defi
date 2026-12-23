@@ -179,7 +179,8 @@ extension Daemon {
         // Continue when the preceding chunk completes, never by spinning ticks
         // that can only supersede a snapshot still waiting on Accessibility.
         needsDesktopSync = true
-        scheduleTick()
+        // Background reads wait for the motion to end: retrying at once would spin until then.
+        if platform.windowProxiesMoving { setTimerFrequency(60) } else { scheduleTick() }
       }
       publishIdleTransition()
     }
