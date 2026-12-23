@@ -134,6 +134,13 @@ the compositor 100 to 167 ms five times, long enough to hide half the zoom; the
 visual effect view held it twice, and a flat tint never. The two look alike
 behind the Overview.
 
+Replacing that live blur with a picture of the wallpaper blurred once is not
+worth it. On a 5K display at 120 Hz, under a panel built like the Overview with
+15 cards, both keep the GPU as busy at rest (under 1 %) and while the cards
+scroll (73 % against 70-72 %, and 72-73 % with no blur at all), because nothing
+behind them changes. Only the fade of the live blur during the zoom costs more:
+81 % against 71-73 %, about 0.8 ms a frame for 0.22 s.
+
 Measure with rest between actions (`DEFI_PROBE_REST=4` for the probe): one
 second apart, the compositor still holds what the previous action showed, and
 a start that is late in daily use reads as on time.
