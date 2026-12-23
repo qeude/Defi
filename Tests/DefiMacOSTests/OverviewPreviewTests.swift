@@ -88,6 +88,8 @@ struct OverviewPreviewTests {
         settings: LayoutSettings()).first { $0.windowID == id }?.frame)
     }
 
+    func park(_ id: WindowID) { frames[id]?.x = display.x + display.width - 1 }
+
     func close() { overviewWindowDescriptions = ribbonProxyWindowDescriptions }
 
     func snapshot(_ workspaces: [Workspace]) -> OverviewSnapshot {
@@ -177,6 +179,22 @@ struct OverviewPreviewTests {
       #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
       let offset = try #require(committed.first ?? nil)
       #expect(abs(offset - (staysInView ? 0.2 : 0)) < 1e-9)
+    }
+  }
+
+  /// Without window pictures the windows are parked while the Overview is open: no zoom can land on them.
+  @MainActor @Test func aClosingThatCannotZoomDissolves() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let shown = Workspace(id: desk.shown.id, columns: desk.shown.columns)
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      desk.park(desk.tiled)
+      controller.close()
+      #expect(controller.openingTransitionHistory.contains("close(dissolve"), "\(controller.openingTransitionHistory)")
     }
   }
 

@@ -920,12 +920,10 @@ public final class OverviewController: NSObject {
         panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID))
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
-      } else if animationsEnabled, AccessibilityDisplayOptions.shared.reduceMotion {
-        panel.fadeOut()
-        recordOpeningTransition("close(dissolve)", monitorID: panel.monitorID)
       } else {
-        panel.hide()
-        recordOpeningTransition("close(cut,surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)
+        // Reduce Motion, or windows that are not where the zoom would land, as when they are parked.
+        if animationsEnabled { panel.fadeOut() } else { panel.hide() }
+        recordOpeningTransition("close(\(animationsEnabled ? "dissolve" : "cut"),surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)
       }
     }
   }

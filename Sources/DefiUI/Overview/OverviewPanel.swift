@@ -405,12 +405,13 @@ final class OverviewPanel {
     }
   }
 
-  /// Fades the whole panel out, wallpaper included, ahead of a macOS Space slide it must not ride.
+  /// Fades the whole panel out, wallpaper included: ahead of a macOS Space slide it must not ride,
+  /// and for a closing that cannot zoom. From the opacity on screen, so a second call adds no flash.
   func fadeOut() {
     cancelSurfaceTransition(reason: "fade-out")
     let generation = surfaceGeneration
     let fade = CABasicAnimation(keyPath: "opacity")
-    fade.fromValue = 1
+    fade.fromValue = (rootView.layer?.presentation() ?? rootView.layer)?.opacity
     fade.duration = Self.wallpaperFadeDuration
     fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
     fade.preferredFrameRateRange = overviewAnimationFrameRate
@@ -418,6 +419,7 @@ final class OverviewPanel {
     CATransaction.setDisableActions(true)
     window.isOpaque = false
     window.backgroundColor = .clear
+    window.ignoresMouseEvents = true
     rootView.layer?.opacity = 0
     rootView.layer?.add(fade, forKey: "overview-wallpaper-fade")
     CATransaction.commit()
@@ -504,6 +506,7 @@ final class OverviewPanel {
   private func restoreWallpaperFade() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    window.ignoresMouseEvents = false
     rootView.layer?.removeAnimation(forKey: "overview-wallpaper-fade")
     rootView.layer?.opacity = 1
     // No wallpaper captured yet: the real desktop shows through, not a black first frame.
