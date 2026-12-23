@@ -13,7 +13,10 @@ func onNavigationActor<T>(_ operation: @NavigationActor () throws -> T) rethrows
 
 func makeTestPlatform(frameCoordinator: AXFrameCoordinator? = nil) -> MacOSPlatform {
   onNavigationActor {
-    frameCoordinator.map(MacOSPlatform.init(frameCoordinator:)) ?? MacOSPlatform()
+    let platform = frameCoordinator.map(MacOSPlatform.init(frameCoordinator:)) ?? MacOSPlatform()
+    // Read from the process-wide overlay otherwise, which tests running alongside set in motion.
+    platform.snapshotEngine.overlayMoving = { false }
+    return platform
   }
 }
 
