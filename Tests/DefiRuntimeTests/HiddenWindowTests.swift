@@ -343,6 +343,23 @@ struct HiddenWindowTests {
   }
 
   @Test
+  func `A window moved to another stack beside a fullscreen window returns to that stack`() throws {
+    var desk = Desk(windowCount: 3)
+    #expect(focusWindow(wid(2), state: &desk.state) == false)
+    try desk.run(.joinWindow(.left))
+    desk.fullscreen = [wid(2)]
+    desk.sync()
+    #expect(focusWindow(wid(3), state: &desk.state) == false)
+    try desk.run(.moveColumn(.left))
+    try desk.run(.joinWindow(.left))
+    let columns = desk.columns("a")
+    #expect(columns?.contains([1, 3]) == true)
+    desk.hide(1)
+    desk.restore(1)
+    #expect(desk.columns("a") == columns)
+  }
+
+  @Test
   func `A native tab switch beside a hidden window keeps its place`() throws {
     var desk = Desk(windowCount: 3)
     desk.hide(2)
