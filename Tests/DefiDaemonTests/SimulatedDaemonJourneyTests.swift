@@ -718,6 +718,12 @@ struct SimulatedDaemonJourneyTests {
       let mismatch = FrameMismatch(windowID: right, actual: try #require(desktop.frame(of: right)),
         target: try #require(desktop.daemon.floatingWindowFrames[right]))
       #expect(mismatch.actual.x == 500 && mismatch.target.x == 470)
+      // An app that has not answered yet may still make the move.
+      let coordinator = desktop.daemon.platform.frameCoordinator
+      coordinator.lock.withLock { coordinator.latestWriteSucceededByWindowID[right] = false }
+      for _ in 0..<3 { desktop.sync(targetMismatches: [mismatch]) }
+      #expect(desktop.daemon.floatingWindowFrames[right]?.x == 470)
+      coordinator.lock.withLock { coordinator.latestWriteSucceededByWindowID[right] = true }
       let settledWrites = desktop.writes.count
       for _ in 0..<3 { desktop.sync(targetMismatches: [mismatch]) }
       #expect(desktop.writeCount(to: right, since: settledWrites) == 0)

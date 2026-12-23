@@ -249,7 +249,10 @@ extension Daemon {
       let previous = lastTiledSizeMismatches.updateValue(mismatch, forKey: mismatch.windowID)
       if let requested = floatingWindowFrames[mismatch.windowID] {
         // A report about an older target must not undo a newer move, such as one waiting for the Overview to close.
-        if mismatch == previous, roundsTo(mismatch.target, requested) {
+        // Nor does an app that has not answered yet refuse the move: it is asked again, or gets there late.
+        if mismatch == previous, roundsTo(mismatch.target, requested),
+          !platform.latestFrameWriteFailed(for: mismatch.windowID)
+        {
           acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID)
         }
         continue

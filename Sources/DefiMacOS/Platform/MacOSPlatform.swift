@@ -759,6 +759,11 @@ public final class MacOSPlatform {
     frameCoordinator.appRefusedWidth(of: mismatch)
   }
 
+  /// Whether the application left the last frame asked of this window unanswered.
+  public func latestFrameWriteFailed(for windowID: WindowID) -> Bool {
+    frameCoordinator.latestWriteSucceeded(for: windowID) == false
+  }
+
   public func requestFrameRefresh(for windowID: WindowID) {
     snapshotEngine.recordObservation(
       .frame,
