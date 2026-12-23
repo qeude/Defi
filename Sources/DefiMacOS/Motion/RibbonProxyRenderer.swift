@@ -835,7 +835,7 @@ final class RibbonProxyPresenter {
       var stop = stop
       if !opening.isEmpty {
         let waitStart = CACurrentMediaTime()
-        let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 10) {
+        let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 16) {
           RibbonProxyStore.shared.currentMotion(display) == token
         }
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
@@ -2080,18 +2080,24 @@ func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, sc
   if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool {
     let clamped = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
-    guard clamped.width >= 4, clamped.height >= 4, let cropped = image.cropping(to: clamped) else { return true }
-    let sampleW = 8, sampleH = 16
-    var pixels = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
-    guard let context = CGContext(data: &pixels, width: sampleW, height: sampleH, bitsPerComponent: 8,
-      bytesPerRow: sampleW * 4, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+    guard clamped.width >= 4, clamped.height >= 4 else { return true }
+    let columns = 64, rows = 24
+    guard let context = CGContext(data: nil, width: columns, height: rows, bitsPerComponent: 8,
+      bytesPerRow: columns * 4, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return true }
     context.interpolationQuality = .low
-    context.draw(cropped, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+    // Thin slices: Core Graphics converts every pixel it is given, 16 ms for half a 5K screen.
+    for row in 0..<rows {
+      let y = clamped.minY + ((clamped.height - 2) * CGFloat(row) / CGFloat(rows - 1)).rounded()
+      guard let slice = image.cropping(to: CGRect(x: clamped.minX, y: y, width: clamped.width, height: 2))
+      else { return true }
+      context.draw(slice, in: CGRect(x: 0, y: row, width: columns, height: 1))
+    }
     var minR = UInt8.max, maxR = UInt8.min
     var minG = UInt8.max, maxG = UInt8.min
     var minB = UInt8.max, maxB = UInt8.min
-    for i in stride(from: 0, to: pixels.count, by: 4) {
+    for i in stride(from: 0, to: columns * rows * 4, by: 4) {
       let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
       if r < minR { minR = r }; if r > maxR { maxR = r }
       if g < minG { minG = g }; if g > maxG { maxG = g }
@@ -2103,8 +2109,10 @@ func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, sc
   if width > from.width + 8 {
     let x = min(from.width, to.width) * scale + inset
     let w = Double(image.width) - inset - x
-    let h = Double(image.height) - 2 * inset
-    if w >= 8, h >= 8, !stripHasContent(CGRect(x: x, y: inset, width: w, height: h)) { return false }
+    // Below the title bar, which AppKit widens before the app paints under it.
+    let top = max(inset, min(64 * scale, Double(image.height) / 4))
+    let h = Double(image.height) - inset - top
+    if w >= 8, h >= 8, !stripHasContent(CGRect(x: x, y: top, width: w, height: h)) { return false }
   }
   if height > from.height + 8 {
     let y = min(from.height, to.height) * scale + inset

@@ -704,8 +704,9 @@ struct RibbonProxyTests {
   }
 
   @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
-    func makeImage(width: Int, height: Int, paintRightStrip: Bool) -> CGImage {
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0) -> CGImage {
       var pixels = [UInt8](repeating: 20, count: width * height * 4)
+      for i in 0..<(titleBar * width * 4) { pixels[i] = 60 }
       for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
       if paintRightStrip {
         for y in 40..<(height - 40) {
@@ -726,6 +727,9 @@ struct RibbonProxyTests {
     let unchanged = makeImage(width: 200, height: 200, paintRightStrip: false)
     let shrunk = makeImage(width: 120, height: 200, paintRightStrip: false)
     #expect(!ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1))
+    // AppKit widens the title bar before the app paints under it.
+    #expect(!ribbonProxyResizeCommitReady(makeImage(width: 400, height: 200, paintRightStrip: false, titleBar: 28),
+      from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(paintedWiden, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
