@@ -7,8 +7,8 @@
 // 120 Hz: a light Instruments recording (Hitches and Points of Interest, ~30 MB) attached to the daemon
 // gives the compositor's renders, and Defi's `motion` signposts say when something animates.
 // Per action and trial: time from the action to its first render, share of render gaps <= 10 ms inside animations, worst gap (spikes over
-// SYSTEM_SPIKE_MS, which macOS shows with Defi stopped, are counted apart), hitches, daemon CPU and
-// wakeups (proc_pid_rusage), AX writes; per trial: idle CPU, idle wakeups and memory.
+// SYSTEM_SPIKE_MS, which macOS shows with Defi stopped, are counted apart), hitches, daemon CPU,
+// instructions in millions (`minstr`, which the load of the Mac barely moves) and wakeups (proc_pid_rusage), AX writes; per trial: idle CPU, idle wakeups and memory.
 // Builds alternate ABBA... so drift hits both; run A against A first to learn each metric's noise.
 // Each late gap (over LATE_MS) inside a motion lists the Defi work that overlapped it (`cause` signposts:
 // AX writes, captures, commits, border panels, snapshots, landing polls), or "no Defi event".
@@ -72,8 +72,9 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
     try body()
     sleep(seconds: pause)
     let after = try usage(pid)  // before the status read, whose cost is not the action's
-    var entry = costs[name]?.object ?? Object([("cpu_ms", 0.0), ("wakeups", 0)])
+    var entry = costs[name]?.object ?? Object([("cpu_ms", 0.0), ("minstr", 0.0), ("wakeups", 0)])
     entry["cpu_ms"] = .double(entry["cpu_ms"]!.number! + (after.cpuMS - before.cpuMS))
+    entry["minstr"] = .double(entry["minstr"]!.number! + Double(after.instructions - before.instructions) / 1e6)
     entry["wakeups"] = .int(Int(entry["wakeups"]!.number!) + after.wakeups - before.wakeups)
     for ((key, value), (_, old)) in zip(try counters(), counted) {
       entry[key] = .int(Int(entry[key]?.number ?? 0) + value - old)

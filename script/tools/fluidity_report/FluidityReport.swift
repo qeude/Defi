@@ -19,7 +19,7 @@ struct Key: Hashable, Comparable {
 }
 
 private func perEvent(_ name: String) -> @Sendable (Object) -> Double? {
-  { a in (a["events"]?.truthy ?? false) ? a[name]!.number! / a["events"]!.number! : nil }
+  { a in (a["events"]?.truthy ?? false) ? a[name].map { $0.number! / a["events"]!.number! } : nil }
 }
 
 // (name, better when, per-trial value)
@@ -32,6 +32,7 @@ let metrics: [(String, String, @Sendable (Object) -> Double?)] = [
   ("hitch_time_ms", "lower", { a in a["hitch_time_ms"]?.number }),
   ("hitches", "lower", { a in (a["events"]?.truthy ?? false) && a["hitches"] != nil ? a["hitches"]!.number! / a["events"]!.number! : nil }),
   ("cpu_ms", "lower", perEvent("cpu_ms")),
+  ("minstr", "lower", perEvent("minstr")),
   ("wakeups", "lower", perEvent("wakeups")),
   ("ax_writes", "lower", perEvent("ax_writes")),
 ]
