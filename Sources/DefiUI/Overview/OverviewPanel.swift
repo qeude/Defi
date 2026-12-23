@@ -46,6 +46,8 @@ final class OverviewPanel {
   private let rootView: NSView
   private let glassView: NSView
   private var surfaceScene: OverviewSurfaceScene?
+  /// A scene handed back to the cards, while its pictures dissolve into them.
+  private var dissolvingScene: OverviewSurfaceScene?
   private var previewClosingScene: OverviewPreviewClosingScene?
   var hasSurfaceScene: Bool { surfaceScene != nil || previewClosingScene != nil }
   var surfacePresentedFrameCount: Int { surfaceScene?.presentedFrameCount ?? 0 }
@@ -528,6 +530,7 @@ final class OverviewPanel {
   private func dropSurfaceScene(_ surfaceScene: OverviewSurfaceScene, reason: String) -> Set<WindowID> {
     let ids = Set(surfaceScene.nativeFrames.keys)
     let sceneLayer = surfaceScene.layer
+    dissolvingScene = surfaceScene
     // Without the scene, the closing zoom falls back to the Overview's pictures.
     if !openingTransitionInProgress { openingTransitionChanged?("dropped(\(reason))") }
     cancelSurfaceTransition(reason: reason)
@@ -545,8 +548,13 @@ final class OverviewPanel {
     Task {
       try? await Task.sleep(for: .seconds(fade.duration))
       sceneLayer.removeFromSuperlayer()
+      if dissolvingScene === surfaceScene { dissolvingScene = nil }
     }
     return ids
+  }
+
+  func moveDissolvingScene(to projection: OverviewProjection) {
+    dissolvingScene?.follow(projection)
   }
 
   func discardImages() {

@@ -147,6 +147,25 @@ struct OverviewPreviewTests {
     #expect(abs(start.m11 * desktop - overview) < 2, "The card must leave from the closing zoom's pose")
   }
 
+  @MainActor @Test func theOpeningPicturesDissolveOnTheirMovingCards() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let scene = try desk.zoomScene(), picture = try #require(scene.layer.sublayers?.first)
+    panel.presentSurfaceScene(scene, windowIDs: [desk.tiled, desk.floating])
+    scene.setProgress(1)
+    let rest = picture.position
+    let scrolled = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+      viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: 0.5)
+    panel.invalidateSurfaceScene(ifProjectionChanged: scrolled)
+    panel.moveDissolvingScene(to: scrolled)
+    let card = try #require(scrolled.workspaces.first?.windows.first { $0.windowID == desk.tiled }).frame
+    #expect(picture.position == CGPoint(x: card.x, y: card.y) && picture.position != rest)
+  }
+
   @Test func theClosingZoomLightsTheWindowThatGetsTheFocus() {
     let monitor = MonitorID(rawValue: 1), ids = [1, 2, 3].map { WindowID(rawValue: $0) }
     let shown = Workspace(id: WorkspaceID(rawValue: "shown"),

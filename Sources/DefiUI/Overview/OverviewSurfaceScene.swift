@@ -227,6 +227,26 @@ final class OverviewSurfaceScene {
     CATransaction.commit()
   }
 
+  /// Keeps each picture on the card it dissolves into, which already moves.
+  func follow(_ projection: OverviewProjection) {
+    let cards = Dictionary(projection.workspaces.flatMap(\.windows).map { ($0.windowID, $0.frame) }) { first, _ in first }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (id, item, source, _) in entries {
+      item.isHidden = cards[id] == nil
+      if let card = cards[id] {
+        item.position = CGPoint(x: card.x, y: card.y)
+        item.transform = CATransform3DMakeScale(card.width / source.width, card.height / source.height, 1)
+      }
+      if let ring, ring.id == id {
+        ring.layer.isHidden = item.isHidden
+        ring.layer.position = item.position
+        ring.layer.transform = item.transform
+      }
+    }
+    CATransaction.commit()
+  }
+
   /// Sets each card's dim to `share` of the desktop's: 1 at the desktop pose, 0 in the Overview.
   private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunction?,
     lead: CFTimeInterval = 0, spring: OverviewSpring? = nil) {

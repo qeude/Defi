@@ -1416,6 +1416,7 @@ public final class OverviewController: NSObject {
       attemptedPreviewWindowIDs.subtract(invalidated)
       let projection = displayedProjection(target: target, on: monitorID, now: now, reduceMotion: reduceMotion)
       projections[monitorID] = projection
+      panel.moveDissolvingScene(to: projection)
       panel.view.surfaceWindowIDs = surfaceWindowIDs
       panel.view.filter = filterPresentation(snapshot: snapshot)
       panel.setFilterDimmed(panel.view.filter.dimmedWindowIDs, animated: panel.view.animatesSelection && !reduceMotion)
