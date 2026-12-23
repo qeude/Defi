@@ -364,7 +364,7 @@ extension Daemon {
       }
       handleCheatsheetInput(.dismiss)
       if case .recentWindows(let action) = parsedCommand {
-        return handleRecentWindows(action)
+        return handleRecentWindows(action, inputTimestamp: inputTimestamp, receivedAt: receivedAt)
       }
       closeRecentWindows()
       if parsedCommand == .toggleOverview {
