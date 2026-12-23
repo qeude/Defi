@@ -1074,7 +1074,7 @@ final class RibbonProxyPresenter {
   /// Freezes the screen as it is when an app creates a window: macOS's own placement
   /// never shows, and the window then opens in its slot, as in Niri.
   func hold(windows: [RibbonProxyWindow], viewport: Rect, generation submission: UInt64,
-    processID: Int32, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
+    processID: Int32, opening: CGWindowID? = nil, selectedWindowID: WindowID?, managedWindowIDs: Set<WindowID>,
     borderWindowIDs: Set<WindowID>) {
     // The still windows must look unchanged: a missing picture flashes an icon, a
     // stand-in a blurred card under it. An old picture still holds: after a pause the
@@ -1093,6 +1093,13 @@ final class RibbonProxyPresenter {
         holdStart = now; holdUntil = max(holdUntil, now + 0.5)
       }
       return ribbonProxyLogger.notice("open-hold-refused pid=\(processID) presenting=\(self.presenting) unsharp=\(unsharp.map { "\($0.id.rawValue):\(Int($0.to.width))x\(Int($0.to.height))" }, privacy: .public)")
+    }
+    // Too late to hide macOS's placement: a still screen without the window would blink it out
+    // until its layout. Left in view, it grows into its slot from there.
+    if let opening, ribbonProxyWindowDescriptions([opening]).contains(where: {
+      ($0[kCGWindowIsOnscreen as String] as? Bool) == true && $0.cgWindowAlpha > 0.01
+    }) {
+      return ribbonProxyLogger.notice("open-hold-late pid=\(processID)")
     }
     guard begin(windows: windows, viewport: viewport, generation: submission, nativeTargets: [:],
       duration: ribbonProxySpringDuration, selectedWindowID: selectedWindowID, holds: true,

@@ -133,7 +133,7 @@ extension MacOSPlatform {
               !lastSnapshotWindows.contains(where: { $0.id.rawValue == createdNumber.map(UInt64.init) })
             else { return }
             latestOpening = opening
-            holdWindowProxiesForOpening(processID)
+            holdWindowProxiesForOpening(processID, windowNumber: createdNumber)
           }
         }
         // An input method's candidate list and mode marker open in the app typed into, and

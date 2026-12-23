@@ -900,16 +900,16 @@ extension MacOSPlatform {
   }
 
   /// The display a new window lands on: the selected window's, as Defi places it there.
-  func holdWindowProxiesForOpening(_ processID: pid_t) {
+  func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?) {
     // shortcut: an app rule sending the window to another display or floating it holds
     // the screen still for 0.5 s; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
     }) ?? windowProxyMonitors.first else { return }
-    holdWindowProxies(on: monitor, for: processID)
+    holdWindowProxies(on: monitor, for: processID, opening: windowNumber)
   }
 
-  private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t) {
+  private func holdWindowProxies(on monitor: WindowProxyMonitor, for processID: pid_t, opening: CGWindowID? = nil) {
     let all = Dictionary(lastSnapshotWindows.map { ($0.id, $0) }) { first, _ in first }
     guard let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else { return }
     let shown = all.compactMap { id, window -> RibbonProxyWindow? in
@@ -919,7 +919,7 @@ extension MacOSPlatform {
       return RibbonProxyWindow(id: id, appID: window.appID, processID: owner, from: frame, to: frame)
     }
     RibbonProxyPresenter.on(display).hold(windows: shown, viewport: monitor.viewport,
-      generation: frameSubmissionGeneration, processID: processID,
+      generation: frameSubmissionGeneration, processID: processID, opening: opening,
       selectedWindowID: desiredSelectedWindowID, managedWindowIDs: Set(all.keys),
       borderWindowIDs: monitor.windowIDs)
   }
