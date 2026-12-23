@@ -32,13 +32,40 @@ struct DaemonPointerFocusTests {
         daemon.handlePointerMotion(
           PointerMotionInvocation(windowID: WindowID(rawValue: UInt64(id)), timestamp: .greatestFiniteMagnitude))
       }
-      // The rest timer fires before a later deadline; the hit test then runs once.
-      await withCheckedContinuation { done in
-        NavigationActor.shared.queue.asyncAfter(deadline: .now() + .milliseconds(1)) { done.resume() }
-      }
+      await pointerRests()
       await daemon.pointerHitTestTask?.value
       #expect(daemon.lastPointerWindowID == WindowID(rawValue: 2))
       #expect(daemon.pointerFocusObservedCount == 1)
+    }
+  }
+
+  @Test @NavigationActor
+  func aRestInsideTheSameManagedWindowReadsNoWindowList() async throws {
+    try await withPointerDaemon(delayMS: 0) { daemon in
+      // Window 9 is not managed: an overlay can hide a change of window beneath it.
+      for (id, testsAgain) in [(2, false), (9, true)] {
+        let motion = PointerMotionInvocation(
+          windowID: WindowID(rawValue: UInt64(id)), timestamp: .greatestFiniteMagnitude)
+        daemon.handlePointerMotion(motion)
+        await pointerRests()
+        await daemon.pointerHitTestTask?.value
+        #expect(daemon.lastPointerWindowID == motion.windowID)
+
+        daemon.pointerHitTestTask = nil
+        daemon.handlePointerMotion(motion)
+        await pointerRests()
+        #expect((daemon.pointerHitTestTask != nil) == testsAgain)
+        await daemon.pointerHitTestTask?.value
+      }
+      #expect(daemon.pointerFocusObservedCount == 4)
+    }
+  }
+
+  /// The rest timer fires before a later deadline.
+  @NavigationActor
+  private func pointerRests() async {
+    await withCheckedContinuation { done in
+      NavigationActor.shared.queue.asyncAfter(deadline: .now() + .milliseconds(1)) { done.resume() }
     }
   }
 
