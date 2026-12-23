@@ -126,14 +126,14 @@ extension MacOSPlatform {
         // Only the latest window's check may release the hold: an earlier one timing out
         // would cut short the hold a later window still waits on.
         let opening = ProcessInfo.processInfo.systemUptime
-        let hold: @Sendable () -> Void = { [weak self] in
+        let hold: @Sendable (CGWindowID?) -> Void = { [weak self] number in
           NavigationActor.enqueue { [weak self] in
             // Held after a slow read, a window the layout already opened would only freeze the screen.
             guard let self, opening >= latestOpening,
-              !lastSnapshotWindows.contains(where: { $0.id.rawValue == createdNumber.map(UInt64.init) })
+              !lastSnapshotWindows.contains(where: { $0.id.rawValue == number.map(UInt64.init) })
             else { return }
             latestOpening = opening
-            holdWindowProxiesForOpening(processID, windowNumber: createdNumber)
+            holdWindowProxiesForOpening(processID, windowNumber: number)
           }
         }
         // An input method's candidate list and mode marker open in the app typed into, and
@@ -143,7 +143,7 @@ extension MacOSPlatform {
         let typesWithInputMethod = eventInput.map { opening - $0.latestTyping < 0.5 } == true
           && inputMethodEnabled()
         let created = UncheckedSendable(value: element), checksOwnWindow = (previousWindowCount ?? 0) > 0
-        if !typesWithInputMethod, !checksOwnWindow { hold() }
+        if !typesWithInputMethod, !checksOwnWindow { hold(createdNumber) }
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
           if typesWithInputMethod, isTextInputAccessory(created.value) { return }
           var verdict = "new-window-timeout"
@@ -167,10 +167,15 @@ extension MacOSPlatform {
           if typesWithInputMethod || checksOwnWindow {
             // The app answered, so its window is about to show or just did. A hold that crosses it
             // hides it again for a few frames: given two frames to show first, it stays in view.
+            // Until it shows, an app may also have given it no window number yet.
             let shows = ProcessInfo.processInfo.systemUptime + 0.032
-            while let createdNumber, !windowShownOnRibbon(createdNumber),
-              ProcessInfo.processInfo.systemUptime < shows { usleep(4_000) }
-            hold()
+            var number = createdNumber
+            while true {
+              number = number ?? self?.windowIDProvider.probedWindowID(for: created.value)
+              if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
+              usleep(4_000)
+            }
+            hold(number)
           }
           // Picture in picture floats above the overlay and never opens a column: holding
           // the screen for its layout froze every window behind it.
