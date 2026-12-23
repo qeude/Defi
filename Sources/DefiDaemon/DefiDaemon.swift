@@ -133,7 +133,6 @@ final class Daemon {
   @MainActor var cheatsheetController: CheatsheetController?
   var cheatsheetHoldTask: Task<Void, Never>?
   var recentWindows = RecentWindowsSwitcher()
-  var recentWindowsMonitorID: MonitorID?
   var recentWindowsVisible = false
   var recentWindowsShowTask: Task<Void, Never>?
   @MainActor var recentWindowsController: RecentWindowsController?

@@ -170,6 +170,14 @@ struct ConfigTests {
     #expect(!keys.values.contains { $0.hasPrefix("move-workspace-to-monitor") })
   }
 
+  // Command-` and Command-Shift-` switch between an app's windows in macOS.
+  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("cmd", false), ("shift+cmd", false)])
+  func appSwitcherDefaultLeavesTheMacOSShortcutAlone(mod: String, bound: Bool) {
+    let keys = Config(mod: mod).keys
+    #expect(keys["mod-grave"] == (bound ? "recent-windows next app" : nil))
+    #expect(keys["mod-shift-grave"] == (bound ? "recent-windows previous app" : nil))
+  }
+
   @Test
   func disabledBuiltInShortcutLeavesOtherDefaultsAndNamedMonitorAffinity() throws {
     let config = try Config.decode(Data("""

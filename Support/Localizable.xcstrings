@@ -2266,16 +2266,6 @@
         }
       }
     },
-    "Focus follows pointer" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "焦点跟随指针"
-          }
-        }
-      }
-    },
     "Focus display" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2342,6 +2332,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "聚焦上方显示器"
+          }
+        }
+      }
+    },
+    "Focus follows pointer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "焦点跟随指针"
           }
         }
       }
@@ -3616,26 +3616,6 @@
         }
       }
     },
-    "Move column to first" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将列移到最前"
-          }
-        }
-      }
-    },
-    "Move column to last" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将列移到最后"
-          }
-        }
-      }
-    },
     "Move column to display" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3702,6 +3682,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将列移到上方显示器"
+          }
+        }
+      }
+    },
+    "Move column to first" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最前"
+          }
+        }
+      }
+    },
+    "Move column to last" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将列移到最后"
           }
         }
       }
@@ -5008,6 +5008,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最近的窗口"
+          }
+        }
+      }
+    },
+    "Recent windows of this app" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用的最近窗口"
+          }
+        }
+      }
+    },
+    "Recent windows of this app, backward" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用的最近窗口（反向）"
           }
         }
       }

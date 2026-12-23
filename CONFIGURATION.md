@@ -26,7 +26,7 @@ setup, with named workspaces, a Hyper `mod`, and app rules.
 - [Config file](#config-file)
 - Layout: [`[layout]`](#layout) · [`[workspaces]`](#workspaces) · [`[[rules]]`](#rules)
 - Keyboard: [`mod`](#mod) · [Cheatsheet](#show_cheatsheet_on_modifier_hold) ·
-  [`[keys]`](#keys) · [Commands](#commands)
+  [`[keys]`](#keys) · [Commands](#commands) · [Recent windows](#recent-windows)
 - Mouse and trackpad: [`[input]`](#input) · [Mouse reordering](#mouse-reordering)
 - Visuals: [`[animation]`](#animation) · [`[overview]`](#overview) ·
   [`[decorations.borders]`](#decorationsborders) · [`[menu_bar]`](#menu_bar)
@@ -498,6 +498,7 @@ The key is one of these names, or any other single character, such as `é`:
 | Arrows | `left`, `right`, `up`, `down` |
 | Navigation | `return`, `tab`, `space`, `home`, `end`, `pageup`, `pagedown` (Fn with an arrow on keyboards without them) |
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
+| Key left of `1` on a US keyboard | `grave` |
 | Mouse buttons | `mousemiddle`, `mouseback`, `mouseforward`, `mouse6` to `mouse32` |
 
 macOS uses `cmd-space` for Spotlight and, with several input sources,
@@ -510,7 +511,7 @@ Shortcuts follow your keyboard layout and update when it changes:
 
 | Key | Where it lands |
 | --- | --- |
-| Digits, arrows, Tab, Space, and navigation keys | Always the same physical key: `ctrl-alt-1` stays on the number row on AZERTY. |
+| Digits, arrows, Tab, Space, `grave`, and navigation keys | Always the same physical key: `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key that prints the letter. If there is none, its place on a US keyboard. |
 | Punctuation | The key that prints it, with Shift or Option if needed: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
 | Other characters | The key that prints it. If there is none, the shortcut is off. |
@@ -590,6 +591,7 @@ names, a display is a `monitor`. A named workspace must be in
 | `focus-window-or-workspace up\|down` | Go to the window above or below or, past the last one, to the next workspace. | unset |
 | `focus-window-previous` | Go back to the window you used before this one, on any workspace or display. | unset |
 | `recent-windows next\|previous` | Open the recent windows switcher, or move its selection forward or backward. | `mod-tab` / `mod-shift-tab` |
+| `recent-windows next app\|previous app` | The same, with only the windows of the current app. | `mod-grave` / `mod-shift-grave` |
 | `recent-windows confirm\|cancel` | Go to the selected window, or close the switcher without changing anything. | unset |
 | `activate-window` | Bring the window forward. For one in [full screen](#native-macos-fullscreen), switch to it, or come back. | `mod-return` |
 | `focus-monitor left\|right\|up\|down\|next\|previous` | Go to the display on that side, or to the next or previous one. | `mod-shift-<arrow>`, `mod-shift-h/j/k/l` |
@@ -687,6 +689,7 @@ between the last two places. Clicks, the Dock, and Command-Tab count too.
 **Recent windows.** Hold `mod` and press Tab to move through your windows, and let
 go to open one. A quick `mod-tab` goes back to the last window without showing the
 list. From the CLI, the list stays open until `recent-windows confirm` or `cancel`.
+To list fewer windows, see [Recent windows](#recent-windows).
 
 **After the last one.** `cycle-width`, `switch-preset-window-height`,
 `focus-floating`, `recent-windows`, and `focus-monitor next|previous` start again.
@@ -705,6 +708,28 @@ do not fit. If the display shrinks, the windows that no longer fit move to new
 columns on the right.
 
 </details>
+
+### Recent windows
+
+`mod-tab` steps through all your recent windows, and `mod-grave` through those of the
+current app. On a US keyboard, `grave` is the key left of `1`.
+
+While you hold the switcher open, press `W` to list only the windows of this
+workspace, `O` those of this display, `A` all of them again, or `S` for the next of
+these. After `mod-grave`, they still list only that app. The next time, the switcher
+starts from all windows again.
+
+For the Alt-Tab of Windows, record `⌥⇥` and `⌥⇧⇥` for **Recent windows** and
+**Recent windows, backward** in Settings › Keyboard, or write:
+
+```toml
+[keys]
+"alt-tab" = "recent-windows next"
+"alt-shift-tab" = "recent-windows previous"
+```
+
+When `mod` has neither Control nor Option, `mod-grave` is not built in, so
+Command-`` ` `` stays the macOS shortcut.
 
 ### Scripts
 
@@ -1568,6 +1593,8 @@ show_name_on_switch = false
 "mod-o" = "toggle-overview"
 "mod-tab" = "recent-windows next"
 "mod-shift-tab" = "recent-windows previous"
+"mod-grave" = "recent-windows next app"
+"mod-shift-grave" = "recent-windows previous app"
 "mod-shift-slash" = "toggle-cheatsheet"
 
 # No rules by default.
