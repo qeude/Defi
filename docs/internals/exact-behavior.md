@@ -788,7 +788,7 @@ Displays stacked vertically keep their native arrangement, and mirrored displays
 are left unchanged. When the pointer reaches an edge two displays share in your
 arrangement, Defi moves it to the matching point of the neighbor, while moving or
 dragging, with or without `focus_follows_mouse` and `mouse_follows_focus`. While
-System Settings is active, focus does not follow the pointer. `defi status`
+System Settings › Displays is active, focus does not follow the pointer. `defi status`
 counts these moves in `displayPointerWarps`.
 
 When you connect another set of displays, such as one at home and another at the

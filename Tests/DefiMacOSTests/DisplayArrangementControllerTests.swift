@@ -324,6 +324,18 @@ struct DisplayArrangementControllerTests {
   }
 
   @Test
+  func `Only the Displays pane lifts the staircase, in any language`() {
+    let names = displaysPaneNames()
+    #expect(names.isSuperset(of: ["Displays", "Moniteurs", "ディスプレイ"]))
+    #expect(displaysPaneIsShown(windowTitles: ["Moniteurs"], paneNames: names))
+    #expect(!displaysPaneIsShown(windowTitles: ["General"], paneNames: names))
+    #expect(!displaysPaneIsShown(windowTitles: [""], paneNames: names)) // No pane yet, while it launches.
+    // Without names, every pane keeps showing the desk.
+    #expect(displaysPaneNames(at: URL(fileURLWithPath: "/nonexistent")).isEmpty)
+    #expect(displaysPaneIsShown(windowTitles: ["General"], paneNames: []))
+  }
+
+  @Test
   func `System Settings shows the desk, accepts a rearrangement, and the staircase returns after`() {
     let desk = [
       first: Rect(x: 0, y: 0, width: 1_000, height: 700),
