@@ -441,9 +441,9 @@ public final class MacOSPlatform {
       overlayMoving: snapshotEngine.overlayMoving(),
       waited: ProcessInfo.processInfo.systemUptime - requestedAt
     ) {
-      NavigationActor.shared.queue.asyncAfter(deadline: .now() + Double(frameRefreshInterval)) { [weak self] in
+      NavigationActor.shared.queue.asyncAfter(deadline: .now() + Double(frameRefreshInterval)) {
         NavigationActor.assumeIsolated {
-          self?.beginSnapshot(config: config, forceFullWindowRefresh: false,
+          self.beginSnapshot(config: config, forceFullWindowRefresh: false,
             forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
             requestedAt: requestedAt, completion: completion)
         }

@@ -38,10 +38,14 @@ struct PlatformEventTests {
     #expect(platform.cursorWarpGeneration.withLock { $0 } != nextWarpGeneration)
   }
 
-  @Test @NavigationActor
-  func `A snapshot under way keeps its platform`() async {
+  /// A snapshot asked for during a motion waits a frame first.
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A snapshot under way keeps its platform`(waitsForMotion: Bool) async {
+    let moving = Mutex(waitsForMotion)
     await withCheckedContinuation { continuation in
-      MacOSPlatform().beginSnapshot(config: Config(), forceFullWindowRefresh: false, forceWindowListRefresh: false,
+      let platform = MacOSPlatform()
+      platform.snapshotEngine.overlayMoving = { moving.withLock { defer { $0 = false }; return $0 } }
+      platform.beginSnapshot(config: Config(), forceFullWindowRefresh: false, forceWindowListRefresh: false,
         forceApplicationInventoryRefresh: false) { _ in continuation.resume() }
     }
   }
