@@ -88,7 +88,11 @@ struct OverviewPreviewTests {
         settings: LayoutSettings()).first { $0.windowID == id }?.frame)
     }
 
-    func park(_ id: WindowID) { frames[id]?.x = display.x + display.width - 1 }
+    /// At the size it had before a resize in the Overview, which reaches it only on its way back.
+    func park(_ id: WindowID) {
+      frames[id]?.x = display.x + display.width - 1
+      frames[id]?.width /= 2
+    }
 
     func close() { overviewWindowDescriptions = ribbonProxyWindowDescriptions }
 
@@ -97,12 +101,12 @@ struct OverviewPreviewTests {
         monitorFrames: [monitorID: display], windows: windows, activeMonitorID: monitorID)
     }
 
-    func zoomScene() throws -> OverviewSurfaceScene {
+    func zoomScene(pictures: [WindowID: WindowPicture] = [:], showsPictures: Bool = true) throws -> OverviewSurfaceScene {
       let projection = projectOverview(snapshot: snapshot([shown]), monitorID: monitorID,
         bounds: Rect(x: 0, y: 0, width: display.width, height: display.height), viewport: OverviewViewport(),
         layout: LayoutSettings(), zoom: 0.5)
       return try #require(OverviewSurfaceScene(projection: projection, workspaceID: shown.id, screen: screen,
-        pictures: [:], windows: windows))
+        pictures: pictures, windows: windows, showsPictures: showsPictures))
     }
   }
 
@@ -182,20 +186,52 @@ struct OverviewPreviewTests {
     }
   }
 
-  /// Without window pictures the windows are parked while the Overview is open: no zoom can land on them.
-  @MainActor @Test func aClosingThatCannotZoomDissolves() throws {
+  /// Without a picture of the desktop the windows are parked while the Overview is open, and return as
+  /// it closes: straight back, or after another workspace was in view.
+  @MainActor @Test(arguments: [false, true])
+  func closingZoomsBackOntoParkedWindows(navigates: Bool) throws {
     try withMotion {
       let desk = try UnshownDesk()
       defer { desk.close() }
       let shown = Workspace(id: desk.shown.id, columns: desk.shown.columns)
       let controller = makeController(notificationCenter: NotificationCenter())
+      controller.screenCaptureAccess = ScreenCaptureAccess(check: { false })
       controller.offscreenClock = { 0 }
-      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      controller.open(snapshot: desk.snapshot([shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
       defer { controller.releaseIdleOverviewResources() }
       desk.park(desk.tiled)
+      if navigates {
+        controller.handleKey(.workspaceDown)
+        controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      }
       controller.close()
-      #expect(controller.openingTransitionHistory.contains("close(dissolve"), "\(controller.openingTransitionHistory)")
+      #expect(controller.openingTransitionHistory.contains(navigates ? "close(preview" : "close(surface)"),
+        "\(controller.openingTransitionHistory)")
     }
+  }
+
+  /// A window with a picture turns into its card and back; without one its card stands in throughout.
+  @MainActor @Test(arguments: [true, false])
+  func aZoomWithoutPreviewsShowsThePlainCards(hasPicture: Bool) throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let frame = try #require(desk.windows[desk.floating]?.frame)
+    let picture = WindowPicture(contents: try makeRGBImage(width: 40, height: 30),
+      size: CGSize(width: frame.width, height: frame.height), capturedAt: 0)
+    let scene = try desk.zoomScene(pictures: hasPicture ? [desk.floating: picture] : [:], showsPictures: false)
+    let card = CALayer()
+    card.bounds = CGRect(x: 0, y: 0, width: 200, height: 150)
+    scene.cover(at: 0) { $0 == desk.floating ? card : nil }
+    let cover = try #require(card.superlayer)
+    #expect(cover.opacity == (hasPicture ? 0 : 1), "The zoom starts on the windows")
+    scene.setProgress(0.25)
+    #expect(cover.opacity == (hasPicture ? 0.25 : 1))
+    scene.animate(opening: true, duration: 1)
+    #expect(cover.opacity == 1)
+    #expect(scene.finishOpening() == [desk.tiled, desk.floating], "At rest the Overview's own cards show")
+    scene.animate(opening: false, duration: 1)
+    #expect(cover.opacity == (hasPicture ? 0 : 1))
   }
 
   @MainActor @Test func aScrollDuringTheOpeningSlidesTheZoomAlong() throws {
@@ -511,11 +547,15 @@ struct OverviewPreviewTests {
     #expect(window.firstResponder === view.filterField, "Clearing the query keeps keyboard input")
   }
 
-  @Test("Without previews or Screen Recording the Overview parks windows; permission is requested once")
+  @Test("Without Screen Recording, or anything that takes pictures, the Overview parks windows; permission is requested once")
   func overviewDegradesWithoutCapturePermission() {
-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: false, screenCaptureAccessGranted: true))
-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: false))
-    #expect(!overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: true))
+    for (previews, animations, granted, parks) in [
+      (true, true, true, false), (false, true, true, false), (true, false, true, false),
+      (false, false, true, true), (true, true, false, true), (false, true, false, true),
+    ] {
+      #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: previews, animationsEnabled: animations,
+        screenCaptureAccessGranted: granted) == parks, "\(previews) \(animations) \(granted)")
+    }
     #expect(overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: false))
     #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: true))
     #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: true, hasRequestedPermission: false))

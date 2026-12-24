@@ -54,9 +54,16 @@ final class OverviewPanel {
   var hasSurfaceScene: Bool { surfaceScene != nil || previewClosingScene != nil }
   var surfacePresentedFrameCount: Int { surfaceScene?.presentedFrameCount ?? 0 }
   private var surfaceTask: Task<Void, Never>?
+  /// A closing zoom over a transparent panel: the frosted glass stays, and hides the parked windows
+  /// on their way back until the cards land on them.
+  private var holdsGlass = false
+  /// What fades with the zoom.
+  private var fadingView: NSView { holdsGlass ? view : glassView }
   private var invalidatedSurfaceWindowIDs = Set<WindowID>()
   private var surfaceGeneration: UInt64 = 0
   var openingTransitionChanged: ((String) -> Void)?
+  /// Once the zoom's first pose is on screen, over the windows, or gives way to the plain Overview.
+  var openingPresented: (() -> Void)?
   /// The cards take over from a zoom that a scroll carried.
   var openingFinished: (() -> Void)?
   private var openingTransitionInProgress = false {
@@ -218,11 +225,16 @@ final class OverviewPanel {
     openingTransitionInProgress = true
     openingTransitionChanged?("started(\(scene.openingContentDescription))")
     view.suppressedSurfaceWindowIDs = windowIDs
+    view.displayIfNeeded()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scene.cover(at: shown, with: view.cardCopy)
     // Not 0: the glass and its cards render once during the still first pose, so the first
     // moving frame of the zoom does not pay for them. The tint is invisible at this alpha.
     glassView.alphaValue = max(shown, 0.002)
     if shown > 0 { scene.setProgress(shown) }
     rootView.layer?.addSublayer(scene.layer)
+    CATransaction.commit()
     window.alphaValue = 1
     if !offscreen { window.orderFrontRegardless() }
     window.displayIfNeeded()
@@ -232,7 +244,7 @@ final class OverviewPanel {
 
   /// How much of the Overview a closing zoom still shows: its glass fades on the cards' own curve.
   private var closingProgress: Double? {
-    guard hasSurfaceScene, let glass = glassView.layer else { return nil }
+    guard hasSurfaceScene, let glass = fadingView.layer else { return nil }
     // Core Animation keeps one presentation per commit: without this it is as old as this turn of the main thread.
     CATransaction.flush()
     return glass.presentation().map { Double($0.opacity) }
@@ -258,7 +270,14 @@ final class OverviewPanel {
   private func startSurfaceScene(duration: TimeInterval, generation: UInt64, requested: CFTimeInterval) {
     guard surfaceStartPending, surfaceGeneration == generation else { return }
     openingTransitionChanged?("presented(ms:\(Int((CACurrentMediaTime() - requested) * 1_000)))")
+    reportPresented()
     finishSurfaceOpening(duration: duration, lead: zoomLead)
+  }
+
+  private func reportPresented() {
+    let report = openingPresented
+    openingPresented = nil
+    report?()
   }
 
   /// How long a zoom from rest waits before it moves, unlike one the fingers already moved. The
@@ -307,6 +326,8 @@ final class OverviewPanel {
       if scene.nativeFrames.isEmpty {
         scene.layer.removeFromSuperlayer()
         surfaceScene = nil
+      } else if !scene.showsPictures {
+        scene.layer.removeFromSuperlayer()
       }
       if scene.isCarried { openingFinished?() }
       CATransaction.commit()
@@ -318,13 +339,33 @@ final class OverviewPanel {
     surfaceScene?.setFilterDimmed(ids, animated: animated)
   }
 
+  /// Whether the windows are where the scene would land. Behind a transparent panel they are
+  /// parked, and return there as it closes.
+  private func canLand(_ scene: OverviewSurfaceScene, on screen: NSScreen) -> Bool {
+    !usesCapturedDesktop || scene.matchesNativeFrames(screen: screen)
+  }
+
+  /// Puts the scene's windows back over the cards that hold their place at rest.
+  private func liftSurfaceScene(_ scene: OverviewSurfaceScene) {
+    holdsGlass = !usesCapturedDesktop
+    // Core Animation fades a layer in by default, and the cards below would show through it.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if scene.layer.superlayer == nil {
+      view.displayIfNeeded()
+      scene.cover(at: 1, with: view.cardCopy)
+    }
+    view.suppressedSurfaceWindowIDs = Set(scene.nativeFrames.keys)
+    rootView.layer?.addSublayer(scene.layer)
+    CATransaction.commit()
+  }
+
   /// Lifts the open Overview's windows above its cards, so the fingers can zoom them back.
   func beginSurfaceClosing() -> Bool {
     closingVerified = false
     guard !openingTransitionInProgress, let surfaceScene, let screen = window.screen,
-      surfaceScene.matchesNativeFrames(screen: screen) else { return false }
-    view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
-    rootView.layer?.addSublayer(surfaceScene.layer)
+      canLand(surfaceScene, on: screen) else { return false }
+    liftSurfaceScene(surfaceScene)
     progressChase.reset(to: 1)
     closingVerified = true
     return true
@@ -356,7 +397,7 @@ final class OverviewPanel {
     spring: OverviewSpring? = nil) -> Bool {
     // The fingers zooming it back just checked the windows: no second WindowServer read at release.
     guard let surfaceScene, let screen = window.screen,
-      (!fromRest && closingVerified) || surfaceScene.matchesNativeFrames(screen: screen) else { return false }
+      (!fromRest && closingVerified) || canLand(surfaceScene, on: screen) else { return false }
     closingVerified = false
     surfaceScene.focusedWindowID = focusedWindowID
     // After a few seconds open, the compositor held a zoom started at once on its first frame
@@ -370,8 +411,7 @@ final class OverviewPanel {
     progressChase.stop()
     surfaceGeneration &+= 1
     let generation = surfaceGeneration
-    view.suppressedSurfaceWindowIDs = Set(surfaceScene.nativeFrames.keys)
-    rootView.layer?.addSublayer(surfaceScene.layer)
+    liftSurfaceScene(surfaceScene)
     surfaceScene.animate(opening: false, duration: duration, lead: lead, fromRest: fromRest, spring: spring)
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
@@ -379,7 +419,8 @@ final class OverviewPanel {
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      await fadeInBars(clearOf: Array(surfaceScene.nativeFrames.values), generation: generation)
+      if holdsGlass { dissolve() }
+      else { await fadeInBars(clearOf: Array(surfaceScene.nativeFrames.values), generation: generation) }
     }
     return true
   }
@@ -392,26 +433,38 @@ final class OverviewPanel {
     if let shownGlass, let surfaceScene { scene.start(from: surfaceScene.shownFrames, openness: shownGlass) }
     cancelSurfaceTransition()
     if let shownGlass { glassView.alphaValue = shownGlass }
+    holdsGlass = !usesCapturedDesktop
+    view.displayIfNeeded()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scene.cover(with: view.cardCopy)
     previewClosingScene = scene
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
     rootView.layer?.addSublayer(scene.layer)
     scene.animate(duration: duration, lead: lead, fromRest: fromRest)
+    CATransaction.commit()
     MotionSignpost.span("overview-zoom", duration, after: lead)
     holdCaptures(for: duration + lead)
     fadeGlass(to: 0, duration: duration, lead: lead)
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) }
+      if holdsGlass { dissolve() }
+      else if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) }
       else { await fadeInBars(clearOf: scene.landingFrames, generation: generation) }
     }
   }
 
   /// Fades the whole panel out, wallpaper included: ahead of a macOS Space slide it must not ride,
-  /// and for a closing that cannot zoom. From the opacity on screen, so a second call adds no flash.
+  /// and for a closing that cannot zoom.
   func fadeOut() {
     cancelSurfaceTransition(reason: "fade-out")
+    dissolve()
+  }
+
+  /// From the opacity on screen, so a second call adds no flash.
+  private func dissolve() {
     let generation = surfaceGeneration
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = (rootView.layer?.presentation() ?? rootView.layer)?.opacity
@@ -524,11 +577,12 @@ final class OverviewPanel {
   /// thread's clock and never asks ProMotion for more than 60 Hz.
   private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0,
     spring: OverviewSpring? = nil) {
-    guard let layer = glassView.layer, duration > 0 else {
+    let view = fadingView
+    guard let layer = view.layer, duration > 0 else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      glassView.layer?.removeAnimation(forKey: "overview-glass-fade")
-      glassView.alphaValue = alpha
+      view.layer?.removeAnimation(forKey: "overview-glass-fade")
+      view.alphaValue = alpha
       CATransaction.commit()
       return
     }
@@ -543,7 +597,7 @@ final class OverviewPanel {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    glassView.alphaValue = alpha
+    view.alphaValue = alpha
     layer.add(fade, forKey: "overview-glass-fade")
     CATransaction.commit()
   }
@@ -556,6 +610,7 @@ final class OverviewPanel {
       openingTransitionChanged?("interrupted(\(reason))")
     }
     surfaceGeneration &+= 1
+    if surfaceStartPending { reportPresented() }
     surfaceStartPending = false
     surfaceTask?.cancel()
     surfaceTask = nil
@@ -568,6 +623,11 @@ final class OverviewPanel {
     view.suppressedSurfaceWindowIDs = []
     glassView.layer?.removeAllAnimations()
     glassView.alphaValue = 1
+    if holdsGlass {
+      view.layer?.removeAnimation(forKey: "overview-glass-fade")
+      view.alphaValue = 1
+      holdsGlass = false
+    }
   }
 
   // Reset only before ordering front; resetting while visible would flash the panel.
@@ -610,10 +670,12 @@ final class OverviewPanel {
   private func dropSurfaceScene(_ surfaceScene: OverviewSurfaceScene, reason: String) -> Set<WindowID> {
     let ids = Set(surfaceScene.nativeFrames.keys)
     let sceneLayer = surfaceScene.layer
-    dissolvingScene = surfaceScene
     // Without the scene, the closing zoom falls back to the Overview's pictures.
     if !openingTransitionInProgress { openingTransitionChanged?("dropped(\(reason))") }
+    let isShown = sceneLayer.superlayer != nil
     cancelSurfaceTransition(reason: reason)
+    guard isShown else { return ids }
+    dissolvingScene = surfaceScene
     // The cards gain their titles below: the zoom's pictures dissolve instead of popping.
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 1

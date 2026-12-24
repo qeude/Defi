@@ -198,7 +198,7 @@ extension Daemon {
           windowPreviewsEnabled: config.overview.windowPreviews, droppedWindowID: droppedWindowID)
       } else {
         controller.prepare(windowPreviewsEnabled: config.overview.windowPreviews,
-          snapshot: snapshot, layout: layout, zoom: config.overview.zoom)
+          snapshot: snapshot, layout: layout, zoom: config.overview.zoom, animation: config.animation)
       }
       publishOverviewState()
     }
@@ -290,12 +290,12 @@ extension Daemon {
           overviewState.usesWorkspaceParking = parksWindows
           overviewOpenedAt = isOpen ? timestamp : nil
           platform.setOverviewPresentationActive(isOpen)
-          if parksWindows || (!isOpen && !overviewEditedMonitorIDs.isEmpty) {
+          if !isOpen, parksWindows || !overviewEditedMonitorIDs.isEmpty {
             applyCurrentLayout(monitorIDs: parksWindows ? nil : overviewEditedMonitorIDs,
               asynchronousPositions: true, updateVisibility: true,
-              positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: !isOpen,
+              positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: true,
               forcingFloatingFrameWritesFor: overviewFloatingFrameWriteIDs,
-              source: isOpen ? "overview-park" : "overview-restore")
+              source: "overview-restore")
           }
           if !isOpen {
             overviewEditedMonitorIDs.removeAll()
@@ -307,6 +307,14 @@ extension Daemon {
       presentationChanged: { [weak self] in self?.publishOverviewState() },
       idlePreparationRequested: { [weak self] in
         NavigationActor.enqueue { [weak self] in self?.updateOverviewIfOpen() }
+      },
+      windowsCovered: { [weak self] in
+        NavigationActor.enqueue { [weak self] in
+          guard let self, overviewState.isOpen, overviewState.usesWorkspaceParking,
+            !overviewExitPreparationActive else { return }
+          applyCurrentLayout(asynchronousPositions: true, updateVisibility: true,
+            positionTimeoutSeconds: 0.05, source: "overview-park")
+        }
       },
       waitsForNativeSelectionCommit: true,
       layoutCommand: { [weak self] command, windowID, appID, monitorID, workspaceID, generation in

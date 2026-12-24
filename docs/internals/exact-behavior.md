@@ -736,7 +736,8 @@ turn them on in Settings › Appearance:
   scroll that starts with Command held moves only the strip under the pointer.
   Three- and four-finger swipes scroll as before.
 - Opening the Overview zooms your windows out to their cards, and closing it zooms
-  them back, with or without previews. Reduce Motion or
+  them back, with or without previews. With `window_previews = false`, each window
+  turns into its plain card on the way and back into itself. Reduce Motion or
   `[animation].enabled = false` switches without zooming.
 
 The Overview opens with plain cards: icon and title, no picture. Everything else
@@ -764,16 +765,14 @@ checks the window and process identity before showing a picture. Closed
 Overview panels and their desktop images are released right after the closing
 animation.
 
-A window without a picture animates as a placeholder card from its verified
-frame. Protected content and capture errors leave the cards fully usable. When
-permission, geometry, or a missing picture prevents a complete zoom, windows
-zoom as placeholder cards or the plain Overview opens instead. A scroll during
+A window without a picture zooms as its plain card, icon and title, from its
+verified frame. Protected content and capture errors leave the cards fully
+usable. When geometry prevents a zoom, the plain Overview opens instead. A scroll during
 the opening zoom carries its pictures along; any other change of the projection
 returns to plain cards. Closing zooms every shown window of the workspace back
 to where the strip will rest: at the scrolled offset, or where the focused
 column is in view if the scroll hid it. The menu bar and the Dock then fade in.
-Without captured pictures the windows are parked, so the Overview dissolves
-instead. Freshness during typing or animated content, shadows, widgets, and
+Freshness during typing or animated content, shadows, widgets, and
 native fullscreen windows remain limits.
 
 Sharing a whole display can include the Overview and the content in its cards;

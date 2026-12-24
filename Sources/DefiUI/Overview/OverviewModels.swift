@@ -84,11 +84,14 @@ func overviewScrollAxis(for delta: NSPoint) -> OverviewScrollAxis? {
   return abs(delta.y) >= abs(delta.x) ? .vertical : .horizontal
 }
 
+/// The Overview covers the windows with a picture of the desktop. Without one, or with nothing that
+/// takes pictures, its panel stays transparent and the windows are parked out from behind it.
 func overviewUsesWorkspaceParking(
   windowPreviewsEnabled: Bool,
-  screenCaptureAccessGranted: Bool
+  animationsEnabled: Bool,
+  screenCaptureAccessGranted: @autoclosure () -> Bool
 ) -> Bool {
-  !windowPreviewsEnabled || !screenCaptureAccessGranted
+  !((windowPreviewsEnabled || animationsEnabled) && screenCaptureAccessGranted())
 }
 
 func overviewShouldRequestCapturePermission(

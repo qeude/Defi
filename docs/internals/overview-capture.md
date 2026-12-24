@@ -54,7 +54,18 @@ The zoom does not depend on previews: it uses Defi-owned Core Animation layers,
 never native-window scale or opacity changes, and draws from a ready capture,
 then the bounded preview cache, then lightweight cards, all from verified native
 geometry. Fallback layers are released at the end of opening so progressive
-previews remain visible. Reverse animation is limited to unchanged native
+previews remain visible.
+
+With `overview.window_previews = false`, the zoom still uses the pictures the
+animations keep and fades each into the plain card the open Overview shows, so
+nothing is captured for the Overview but the desktop. Without Screen Recording,
+or with animations off too, there is no picture of the desktop to cover the
+windows with: the panel is transparent and the windows are parked out from
+behind it, once the zoom's first pose hides them. They return as the closing
+zoom starts; the frosted glass stays to hide them, and dissolves with the cards
+once those land.
+
+Reverse animation is limited to unchanged native
 geometry and Overview offsets.
 
 The same captures feed the [ribbon overlay](./ribbon-motion.md) outside the

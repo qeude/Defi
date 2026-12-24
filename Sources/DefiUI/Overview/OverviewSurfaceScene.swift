@@ -13,6 +13,11 @@ final class OverviewSurfaceScene {
   private(set) var openingContentDescription = "none"
   private var entries: [(WindowID, CALayer, CGRect, CGRect)]
   private var fallbackIDs: Set<WindowID> = []
+  /// Windows without a picture to zoom.
+  private var bareIDs: Set<WindowID> = []
+  /// False when the open Overview shows no picture: its cards take over at rest, and the scene waits for the way back.
+  let showsPictures: Bool
+  private var plainCards: OverviewPlainCards?
   /// Windows shown by their own full-resolution picture, not a stand-in card.
   var surfaceWindowIDs: Set<WindowID> { Set(entries.map(\.0)).subtracting(fallbackIDs) }
   private(set) var nativeFrames: [WindowID: CGRect]
@@ -38,7 +43,7 @@ final class OverviewSurfaceScene {
     projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
     pictures: [WindowID: WindowPicture], windows: [WindowID: Window], cornerRadius: Double = 12,
     dim: Float = 0, focusedWindowID: WindowID? = nil, floatingWindowIDs: Set<WindowID> = [],
-    borderStyle: WindowBorderStyle? = nil
+    borderStyle: WindowBorderStyle? = nil, showsPictures: Bool = true
   ) {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID }),
       !workspace.windows.isEmpty
@@ -65,6 +70,7 @@ final class OverviewSurfaceScene {
     self.focusedWindowID = focusedWindowID
     self.floatingWindowIDs = floatingWindowIDs
     self.borderStyle = borderStyle
+    self.showsPictures = showsPictures
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -98,8 +104,14 @@ final class OverviewSurfaceScene {
         item = CALayer()
         item.contents = picture.contents
       } else {
-        item = overviewCardLayer(image: picture?.contents, size: source.size)
-        if item.contents != nil { cachedCount += 1 }
+        item = CALayer()
+        if let picture {
+          item.contents = picture.contents
+          item.backgroundColor = overviewPictureBacking
+          cachedCount += 1
+        } else {
+          bareIDs.insert(windowID)
+        }
         fallbackIDs.insert(windowID)
       }
       item.removeFromSuperlayer(); item.removeAllAnimations()
@@ -112,13 +124,14 @@ final class OverviewSurfaceScene {
       item.cornerRadius = self.cornerRadius
       item.cornerCurve = .continuous
       item.masksToBounds = true
-      if dim > 0 {
+      if dim > 0, !bareIDs.contains(windowID) {
         let shade = overviewDimLayer(size: source.size)
         shade.opacity = windowID == focusedWindowID || floatingWindowIDs.contains(windowID) ? 0 : dim
         item.addSublayer(shade)
         dims[windowID] = shade
       }
-      if let card = workspace.windows.first(where: { $0.windowID == windowID }), card.tabs.count > 1 {
+      if showsPictures, !bareIDs.contains(windowID),
+        let card = workspace.windows.first(where: { $0.windowID == windowID }), card.tabs.count > 1 {
         // Drawn at the card's size: at rest the item's zoom cancels this scale.
         let holder = CALayer()
         holder.anchorPoint = .zero
@@ -141,6 +154,18 @@ final class OverviewSurfaceScene {
     openingContentDescription = "surfaces:\(entries.count - fallbackIDs.count),cached:\(cachedCount),cards:\(fallbackIDs.count - cachedCount)"
     nativeFrames = frames.filter { id, _ in entries.contains { $0.0 == id } }
     syncRing(opacity: 1)
+  }
+
+  /// Lays each window's card, as `card` draws it, over the pictures the open Overview does not show,
+  /// `progress` of the way into the Overview.
+  func cover(at progress: Double, with card: (WindowID) -> CALayer?) {
+    let plainCards = OverviewPlainCards()
+    for (id, item, _, _) in entries where !showsPictures || bareIDs.contains(id) {
+      item.sublayers?.first { $0.name == "card" }?.removeFromSuperlayer()
+      if let card = card(id) { plainCards.add(card, over: item, isBare: bareIDs.contains(id)) }
+    }
+    plainCards.setProgress(progress)
+    self.plainCards = plainCards
   }
 
   private func lit(_ windowID: WindowID) -> Bool {
@@ -191,6 +216,7 @@ final class OverviewSurfaceScene {
   }
 
   func finishOpening() -> Set<WindowID> {
+    guard showsPictures else { return Set(nativeFrames.keys) }
     let released = fallbackIDs
     for (id, item, _, _) in entries where released.contains(id) { item.removeFromSuperlayer() }
     if let ring, released.contains(ring.id) { ring.layer.removeFromSuperlayer(); self.ring = nil }
@@ -205,6 +231,7 @@ final class OverviewSurfaceScene {
   func setProgress(_ progress: Double) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    plainCards?.setProgress(progress)
     for marks in tabMarks { marks.removeAnimation(forKey: "overview-tabs"); marks.opacity = 0 }
     for (id, item, source, target) in entries {
       let lerp = { (from: CGFloat, to: CGFloat) in from + (to - from) * progress }
@@ -346,6 +373,7 @@ final class OverviewSurfaceScene {
           to: ring.layer, key: "overview-surface", duration: duration, timing: timing, lead: lead, backwards: true)
       }
     }
+    plainCards?.animate(opening: opening, duration: duration, timing: timing, lead: lead, spring: spring)
     fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead, spring: spring)
     for marks in tabMarks {
       marks.removeAnimation(forKey: "overview-tabs")
@@ -375,6 +403,9 @@ func overviewScreenOrigin(_ screen: NSScreen) -> CGPoint {
   let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
   return CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
 }
+
+/// Behind a stand-in picture, whose window may be translucent.
+let overviewPictureBacking = CGColor(gray: 0.12, alpha: 1)
 
 /// Where the zooms read the windows; tests describe their own.
 @MainActor var overviewWindowDescriptions: ([CGWindowID]) -> [NSDictionary] = ribbonProxyWindowDescriptions
@@ -494,25 +525,4 @@ func overviewFocusRingLayer(
     blue: CGFloat(color & 255) / 255, alpha: CGFloat(windowBorderAlpha(of: color)) / 255)
   holder.addSublayer(ring)
   return holder
-}
-
-/// A window-sized stand-in for a zoom transition. Without an image it keeps the
-/// window's silhouette legible; only the small symbol is rasterized.
-@MainActor
-func overviewCardLayer(image: AnyObject?, size: CGSize) -> CALayer {
-  let item = CALayer()
-  item.contents = image
-  item.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor
-  guard image == nil else { return item }
-  item.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
-  item.borderWidth = 2
-  let symbol = CALayer()
-  let symbolImage = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)?
-    .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 48, weight: .regular)
-      .applying(.init(paletteColors: [.white])))
-  symbol.contents = symbolImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-  symbol.contentsGravity = .resizeAspect
-  symbol.frame = CGRect(x: (size.width - 64) / 2, y: (size.height - 64) / 2, width: 64, height: 64)
-  item.addSublayer(symbol)
-  return item
 }

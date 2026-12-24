@@ -5,7 +5,7 @@ import QuartzCore
 import DefiMacOS
 
 // Reuse the compact images already displayed when navigation discarded the
-// opening surface scene; cards stand in for windows without one. No capture,
+// opening surface scene; plain cards stand in for windows without one. No capture,
 // encoding, or native mutation at closing.
 @MainActor
 final class OverviewPreviewClosingScene {
@@ -18,6 +18,9 @@ final class OverviewPreviewClosingScene {
   /// The focused card's ring, posed like it, fading in toward the desktop's own.
   private var ring: (layer: CALayer, item: CALayer)?
   private let cornerRadius: CGFloat
+  private var plainCards: OverviewPlainCards?
+  private let bareIDs: Set<WindowID>
+  private let showsPictures: Bool
   // An empty workspace zooms its wallpaper card to the full, square-cornered screen.
   private let endsSquare: Bool
   // Matches the overview's wallpaper dimming, then fades with the glass.
@@ -27,13 +30,18 @@ final class OverviewPreviewClosingScene {
   var landingFrames: [CGRect] { entries.map(\.target) }
 
   /// `movingWindowIDs`: windows still on their way to their target, which only their size vouches for.
+  /// `returnsParkedWindows`: every window takes its place and size behind the zoom.
   init?(projection: OverviewProjection, workspaceID: WorkspaceID, screen: NSScreen,
     previews: [WindowID: WindowPicture], wallpaper: NSImage? = nil, cornerRadius: Double = 12,
-    targets: [FrameAssignment], movingWindowIDs: Set<WindowID> = [], windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil,
-    floatingWindowIDs: Set<WindowID> = [], borderStyle: WindowBorderStyle? = nil) {
+    targets: [FrameAssignment], movingWindowIDs: Set<WindowID> = [], returnsParkedWindows: Bool = false,
+    windows: [WindowID: Window], dim: Float = 0, focusedWindowID: WindowID? = nil,
+    floatingWindowIDs: Set<WindowID> = [], borderStyle: WindowBorderStyle? = nil,
+    showsPictures: Bool = true) {
     guard let workspace = projection.workspaces.first(where: { $0.workspaceID == workspaceID })
     else { return nil }
     self.cornerRadius = max(cornerRadius, 0)
+    self.showsPictures = showsPictures
+    bareIDs = Set(workspace.windows.map(\.windowID).filter { previews[$0] == nil })
     let origin = overviewScreenOrigin(screen)
     let viewport = CGRect(origin: origin, size: screen.frame.size)
     let desired = Dictionary(uniqueKeysWithValues: targets.map { assignment in
@@ -76,18 +84,19 @@ final class OverviewPreviewClosingScene {
     var entries: [(id: WindowID?, item: CALayer, card: CGRect, target: CGRect)] = []
     for card in workspace.windows where desired[card.windowID] != nil {
       guard let target = desired[card.windowID], let actual = observed[card.windowID],
-        movingWindowIDs.contains(card.windowID)
+        returnsParkedWindows || movingWindowIDs.contains(card.windowID)
           || (abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2),
-        abs(actual.width - target.width) <= 2, abs(actual.height - target.height) <= 2,
+        returnsParkedWindows || (abs(actual.width - target.width) <= 2 && abs(actual.height - target.height) <= 2),
         card.frame.width > 0, card.frame.height > 0 else { return nil }
       let source = CGRect(x: card.frame.x, y: card.frame.y,
         width: card.frame.width, height: card.frame.height)
-      // Windows without a captured image zoom back as cards from verified native frames.
-      let item = overviewCardLayer(
-        image: previews[card.windowID]?.contents,
-        size: source.size)
+      let item = CALayer()
+      if let picture = previews[card.windowID] {
+        item.contents = picture.contents
+        item.backgroundColor = overviewPictureBacking
+      }
       Self.place(item, source: source, scale: screen.backingScaleFactor, cornerRadius: self.cornerRadius)
-      if dim > 0, card.windowID != focusedWindowID, !floatingWindowIDs.contains(card.windowID) {
+      if dim > 0, !bareIDs.contains(card.windowID), card.windowID != focusedWindowID, !floatingWindowIDs.contains(card.windowID) {
         let shade = overviewDimLayer(size: source.size)
         shade.opacity = 0
         item.addSublayer(shade)
@@ -108,6 +117,16 @@ final class OverviewPreviewClosingScene {
     }
     guard entries.count == desired.count else { return nil }
     self.entries = entries
+  }
+
+  /// Lays each window's card, as `card` draws it, over the pictures the open Overview does not show.
+  func cover(with card: (WindowID) -> CALayer?) {
+    let plainCards = OverviewPlainCards()
+    for (id, item, _, _) in entries {
+      guard let id, !showsPictures || bareIDs.contains(id), let card = card(id) else { continue }
+      plainCards.add(card, over: item, isBare: bareIDs.contains(id))
+    }
+    self.plainCards = plainCards
   }
 
   private static func place(_ item: CALayer, source: CGRect, scale: CGFloat, cornerRadius: CGFloat) {
@@ -136,6 +155,8 @@ final class OverviewPreviewClosingScene {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    plainCards?.setProgress(Double(openness))
+    plainCards?.animate(opening: false, duration: duration, timing: timing, lead: lead)
     for (id, item, source, target) in entries {
       let start = id.flatMap { starts[$0] } ?? source
       item.position = target.origin
