@@ -218,6 +218,8 @@ final class Daemon {
   /// Windows to ask again now that they have opened, with the width each refused meanwhile.
   var openingWidthQuestions: [WindowID: Double] = [:]
   var openingWidthTask: Task<Void, Never>?
+  /// Refused windows still opening, each to be asked again at the end of that period.
+  var openingWidthWaits = 0
   var lastWidthCommand: (command: Command, at: TimeInterval)?
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]

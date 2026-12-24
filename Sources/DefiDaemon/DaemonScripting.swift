@@ -74,7 +74,9 @@ extension Daemon {
       work.append("focus")
     }
     if !pendingHotKeyCommands.isEmpty || commandFrameReadTask != nil { work.append("commands") }
-    if scheduledWidthRetry != nil || activeWidthRetry != nil { work.append("width-retry") }
+    if scheduledWidthRetry != nil || activeWidthRetry != nil || openingWidthWaits > 0 || openingWidthTask != nil {
+      work.append("width-retry")
+    }
     if mouseGestureSettlement != nil || scrollPan != nil { work.append("gesture") }
     if !pendingDisplaySyncDeadlines.isEmpty || displayReconciliationInFlight { work.append("displays") }
     if platform.hasPendingTransientOwnerResolution { work.append("transient-windows") }

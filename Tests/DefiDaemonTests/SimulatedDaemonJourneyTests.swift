@@ -516,6 +516,7 @@ struct SimulatedDaemonJourneyTests {
       let gap = { try #require(desktop.frame(of: neighbour)).x - (try #require(desktop.frame(of: window)).maxX) }
       #expect(try gap() == before.x - asked.maxX - (answered ? 0 : 100))
       #expect(desktop.daemon.state.windows[window]?.minimumTiledWidth == (answered ? kept.width : nil))
+      #expect(desktop.daemon.pendingWork.contains("width-retry") == answered)
       guard answered else { return }
 
       if accepts { desktop.windows[window]?.enforcedMinimumWidth = nil }

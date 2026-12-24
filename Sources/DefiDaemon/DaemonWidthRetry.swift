@@ -36,8 +36,10 @@ extension Daemon {
   /// width it takes a moment later.
   func scheduleOpeningWidthRetry(for windowID: WindowID, after delay: TimeInterval) {
     guard let refused = state.windows[windowID]?.minimumTiledWidth else { return }
+    openingWidthWaits += 1
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(delay))
+      self?.openingWidthWaits -= 1
       self?.openingWidthQuestions[windowID] = refused
       self?.askOpeningWidths()
     }
