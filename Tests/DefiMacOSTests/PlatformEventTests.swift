@@ -1180,6 +1180,24 @@ struct PlatformEventTests {
     #expect(monitor.observationCoverage.applicationObservers == 1)
   }
 
+  /// A fullscreen slot takes the keyboard by bringing Defi to the front. Read as a focus change, it waited
+  /// up to 2 s for a managed window to confirm it, reading the desktop all along.
+  @Test @MainActor
+  func defiInFrontForItsOwnCardLeavesNoFocusToResolve() {
+    var events: [PlatformEventKind] = [], ownActivations = 0
+    let tracker = UserInputTracker()
+    let monitor = PlatformEventMonitor(handler: { kind, _ in events.append(kind) }, userInputTracker: tracker,
+      ownActivationHandler: { ownActivations += 1 })
+    monitor.start()
+    defer { monitor.stop() }
+    events = []
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+    #expect(events.isEmpty && ownActivations == 1)
+    #expect(tracker.activeProcessID == getpid())
+    #expect(tracker.pendingApplicationActivation(frontmostProcessID: getpid()) == nil)
+  }
+
   @Test
   func applicationObserverIsPreparedBeforeInitialWindowDiscovery() {
     var actions: [String] = []

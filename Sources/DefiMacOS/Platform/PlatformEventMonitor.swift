@@ -48,6 +48,8 @@ final class PlatformEventMonitor {
   private var leftPressLocation: CGPoint?
   private var lastIdleDragFrameRead: TimeInterval = 0
   private let borderStackingHandler: () -> Void
+  /// Defi came to the front for one of its own cards, without a window to manage.
+  private let ownActivationHandler: () -> Void
   /// A left press: with the window a plain click pressed, nil under a modifier.
   private let mouseGestureStartedHandler: (_ clickedWindowID: WindowID?) -> Void
   private let now: () -> TimeInterval
@@ -85,6 +87,7 @@ final class PlatformEventMonitor {
     windowEventHandler: ((PlatformEventKind, pid_t?, AXUIElement) -> Void)? = nil,
     liveFrameHandler: @escaping (WindowID?, NSEvent.EventType, CGPoint?) -> Void = { _, _, _ in },
     borderStackingHandler: @escaping () -> Void = {},
+    ownActivationHandler: @escaping () -> Void = {},
     mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in },
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     addNotification: @escaping (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError = AXObserverAddNotification,
@@ -101,6 +104,7 @@ final class PlatformEventMonitor {
       }
     self.liveFrameHandler = liveFrameHandler
     self.borderStackingHandler = borderStackingHandler
+    self.ownActivationHandler = ownActivationHandler
     self.mouseGestureStartedHandler = mouseGestureStartedHandler
     self.now = now
     self.addNotification = addNotification
@@ -134,6 +138,12 @@ final class PlatformEventMonitor {
       let notificationBundleID = application?.bundleIdentifier
       let notificationProcessID = positiveProcessID(application?.processIdentifier)
       monitor.userInputTracker.activeProcessID = notificationProcessID
+      // A fullscreen slot's card holding the keyboard: no managed window can confirm that focus, and
+      // waiting for one read the desktop nine times over the next second.
+      if notificationProcessID == getpid(), NSApplication.shared.activationPolicy() != .regular {
+        monitor.ownActivationHandler()
+        return
+      }
       if let processID = notificationProcessID {
         monitor.userInputTracker.recordApplicationActivation(processID: processID)
         monitor.handler(.focus, processID)

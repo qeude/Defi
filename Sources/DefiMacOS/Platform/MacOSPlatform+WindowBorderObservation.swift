@@ -856,6 +856,13 @@ extension MacOSPlatform {
       borderStackingHandler: { [weak self] in
         self?.presentScheduleWindowBorderStackingRefresh()
       },
+      ownActivationHandler: { [weak self] in
+        guard let self else { return }
+        lastNativeFocusedWindowID = nil
+        verifiedNativeFocusedWindowID = nil
+        borderStackingSettle.trigger()
+        publishPresentationStatus()
+      },
       mouseGestureStartedHandler: mouseGestureStartedHandler)
   }
 
