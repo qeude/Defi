@@ -10,9 +10,7 @@ import DefiMacOS
 @MainActor
 final class OverviewPreviewClosingScene {
   let layer = CALayer()
-  private let entries: [(id: WindowID?, item: CALayer, card: CGRect, target: CGRect)]
-  /// Where cards leave from when not from their place in the open Overview, and how open it was.
-  private var starts: [WindowID: CGRect] = [:], openness: Float = 1
+  private var entries: [(id: WindowID?, item: CALayer, card: CGRect, target: CGRect)]
   /// Inactive dims the closing zoom fades in, to the opacity the desktop draws on arrival.
   private var arrivingDims: [(CALayer, Float)] = []
   /// The focused card's ring, posed like it, fading in toward the desktop's own.
@@ -28,6 +26,7 @@ final class OverviewPreviewClosingScene {
   var zoomsWallpaper: Bool { endsSquare }
   /// Where the windows land, in the panel's top-left coordinates.
   var landingFrames: [CGRect] { entries.map(\.target) }
+  var windowIDs: Set<WindowID> { Set(entries.compactMap(\.id)) }
 
   /// `movingWindowIDs`: windows still on their way to their target, which only their size vouches for.
   /// `returnsParkedWindows`: every window takes its place and size behind the zoom.
@@ -120,12 +119,13 @@ final class OverviewPreviewClosingScene {
   }
 
   /// Lays each window's card, as `card` draws it, over the pictures the open Overview does not show.
-  func cover(with card: (WindowID) -> CALayer?) {
+  func cover(at progress: Double = 1, with card: (WindowID) -> CALayer?) {
     let plainCards = OverviewPlainCards()
     for (id, item, _, _) in entries {
       guard let id, !showsPictures || bareIDs.contains(id), let card = card(id) else { continue }
       plainCards.add(card, over: item, isBare: bareIDs.contains(id))
     }
+    plainCards.setProgress(progress)
     self.plainCards = plainCards
   }
 
@@ -140,60 +140,86 @@ final class OverviewPreviewClosingScene {
     item.masksToBounds = true
   }
 
-  /// Takes over from an opening zoom that shows its cards at `frames`, `openness` of the way in.
-  func start(from frames: [WindowID: CGRect], openness: Double) {
-    starts = frames
-    self.openness = Float(min(max(openness, 0), 1))
+  /// Takes over from a zoom that shows its cards at `frames`, `progress` of the way into the Overview.
+  func start(from frames: [WindowID?: CGRect], progress: Double) {
+    pose(at: progress) { id, card, _ in frames[id] ?? card }
   }
 
-  func animate(lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
-    func add(_ animation: CAAnimation, to layer: CALayer) {
-      addOverviewAnimation(animation, to: layer, key: "overview-preview-close",
-        duration: spring.duration, lead: lead)
+  /// Puts the zoom `progress` of the way from the desktop to the Overview, where the fingers hold it.
+  func setProgress(_ progress: Double) {
+    plainCards?.setProgress(progress)
+    pose(at: progress) { _, card, target in
+      let lerp = { (from: CGFloat, to: CGFloat) in from + (to - from) * progress }
+      return CGRect(x: lerp(target.minX, card.minX), y: lerp(target.minY, card.minY),
+        width: lerp(target.width, card.width), height: lerp(target.height, card.height))
     }
-    func animation(_ keyPath: String, from: Any, to: Any? = nil) -> CABasicAnimation {
-      overviewBasicAnimation(keyPath, from: from, to: to, spring: spring)
+  }
+
+  /// The open Overview's cards can still settle from a scroll while the fingers hold the zoom.
+  func follow(_ projection: OverviewProjection) {
+    let cards = overviewCardFrames(projection)
+    for index in entries.indices {
+      guard let id = entries[index].id, let card = cards[id] else { continue }
+      entries[index].card = CGRect(x: card.x, y: card.y, width: card.width, height: card.height)
+    }
+  }
+
+  /// Where the zoom shows each card now, in the panel's top-left coordinates.
+  var shownFrames: [WindowID?: CGRect] {
+    Dictionary(uniqueKeysWithValues: entries.map { ($0.id, overviewShownFrame($0.item)) })
+  }
+
+  private func pose(at progress: Double, _ frame: (WindowID?, CGRect, CGRect) -> CGRect) {
+    let openness = min(max(progress, 0), 1)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for layer in motions.map(\.layer) { layer.removeAnimation(forKey: Self.animationKey) }
+    for (id, item, card, target) in entries {
+      let frame = frame(id, card, target)
+      item.position = frame.origin
+      if endsSquare {
+        // The card crops the wallpaper: growing its bounds uncovers the rest, where a scale would stretch the crop.
+        item.bounds.size = frame.size
+        item.cornerRadius = cornerRadius * openness
+      } else {
+        item.transform = CATransform3DMakeScale(frame.width / item.bounds.width, frame.height / item.bounds.height, 1)
+        item.cornerRadius = cornerRadius * item.bounds.width / frame.width
+      }
+      if let ring, ring.item === item {
+        ring.layer.position = frame.origin
+        ring.layer.transform = CATransform3DMakeScale(frame.width / target.width, frame.height / target.height, 1)
+        ring.layer.opacity = Float(1 - openness)
+      }
+    }
+    dim?.opacity = Float(openness)
+    for (shade, opacity) in arrivingDims { shade.opacity = opacity * Float(1 - openness) }
+    CATransaction.commit()
+  }
+
+  private static let animationKey = "overview-preview-close"
+  /// What moves with the zoom, and how.
+  private var motions: [(layer: CALayer, keys: [String])] {
+    entries.map { ($0.item, ["position", endsSquare ? "bounds" : "transform", "cornerRadius"]) }
+      + (ring.map { [($0.layer, ["position", "transform", "opacity"])] } ?? [])
+      + ([dim].compactMap { $0 } + arrivingDims.map(\.0)).map { ($0, ["opacity"]) }
+  }
+
+  func animate(opening: Bool = false, lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
+    let starts = motions.map { layer, keys in
+      // At rest the presentation can still be the one from before the last pose.
+      let shown = layer.animation(forKey: Self.animationKey).flatMap { _ in layer.presentation() } ?? layer
+      return (layer, keys.map { ($0, shown.value(forKey: $0)) })
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    plainCards?.setProgress(Double(openness))
-    plainCards?.animate(opening: false, lead: lead, spring: spring)
-    for (id, item, source, target) in entries {
-      let start = id.flatMap { starts[$0] } ?? source
-      item.position = target.origin
-      let resize: CAAnimation
-      if endsSquare {
-        // The card crops the wallpaper: growing its bounds uncovers the rest, where a scale would stretch the crop.
-        item.bounds.size = target.size
-        resize = animation("bounds",
-          from: NSValue(rect: CGRect(origin: .zero, size: source.size)), to: NSValue(rect: item.bounds))
-      } else {
-        item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
-        resize = animation("transform",
-          from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / source.width, start.height / source.height, 1)),
-          to: NSValue(caTransform3D: item.transform))
+    plainCards?.animate(opening: opening, lead: lead, spring: spring)
+    pose(at: opening ? 1 : 0) { _, card, target in opening ? card : target }
+    for (layer, values) in starts {
+      let animations = values.map { key, start in
+        overviewBasicAnimation(key, from: start, to: layer.value(forKey: key), spring: spring)
       }
-      item.cornerRadius = endsSquare ? 0 : cornerRadius * source.width / target.width
-      let radius = animation("cornerRadius", from: cornerRadius * source.width / start.width, to: item.cornerRadius)
-      let position = animation("position", from: NSValue(point: start.origin), to: NSValue(point: target.origin))
-      add(overviewAnimationGroup([position, resize, radius]), to: item)
-      if let ring, ring.item === item {
-        let grow = animation("transform",
-          from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / target.width, start.height / target.height, 1)),
-          to: NSValue(caTransform3D: CATransform3DIdentity))
-        ring.layer.position = target.origin
-        ring.layer.transform = CATransform3DIdentity
-        ring.layer.opacity = 1
-        add(overviewAnimationGroup([position, grow, animation("opacity", from: 1 - openness)]), to: ring.layer)
-      }
-    }
-    if let dim {
-      dim.opacity = 0
-      add(animation("opacity", from: 1), to: dim)
-    }
-    for (shade, opacity) in arrivingDims {
-      shade.opacity = opacity
-      add(animation("opacity", from: opacity * (1 - openness)), to: shade)
+      addOverviewAnimation(overviewAnimationGroup(animations), to: layer, key: Self.animationKey,
+        duration: spring.duration, lead: lead, backwards: true)
     }
     CATransaction.commit()
   }

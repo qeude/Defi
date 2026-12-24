@@ -283,12 +283,8 @@ final class OverviewSurfaceScene {
   }
 
   /// Where the zoom shows each picture now, in the panel's top-left coordinates.
-  var shownFrames: [WindowID: CGRect] {
-    Dictionary(uniqueKeysWithValues: entries.map { id, item, _, _ in
-      let shown = item.presentation() ?? item
-      return (id, CGRect(x: shown.position.x, y: shown.position.y,
-        width: shown.bounds.width * shown.transform.m11, height: shown.bounds.height * shown.transform.m22))
-    })
+  var shownFrames: [WindowID?: CGRect] {
+    Dictionary(uniqueKeysWithValues: entries.map { ($0.0, overviewShownFrame($0.1)) })
   }
 
   /// Keeps each picture on the card it dissolves into, which already moves.
@@ -386,7 +382,14 @@ final class OverviewSurfaceScene {
   }
 }
 
-private func overviewCardFrames(_ projection: OverviewProjection) -> [WindowID: Rect] {
+@MainActor
+func overviewShownFrame(_ item: CALayer) -> CGRect {
+  let shown = item.presentation() ?? item
+  return CGRect(x: shown.position.x, y: shown.position.y,
+    width: shown.bounds.width * shown.transform.m11, height: shown.bounds.height * shown.transform.m22)
+}
+
+func overviewCardFrames(_ projection: OverviewProjection) -> [WindowID: Rect] {
   Dictionary(projection.workspaces.flatMap(\.windows).map { ($0.windowID, $0.frame) }) { first, _ in first }
 }
 

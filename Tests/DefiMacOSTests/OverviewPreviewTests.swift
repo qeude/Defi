@@ -307,6 +307,64 @@ struct OverviewPreviewTests {
     #expect(abs(start.m11 * window.width - desktop.width) < 2, "The card must not jump to its place in the Overview")
   }
 
+  @MainActor @Test(arguments: [true, false])
+  func aClosingSwipeFollowsTheFingersAfterAScroll(commit: Bool) throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      // Opened without its zoom, which would still be under way.
+      AccessibilityDisplayOptions.shared.reduceMotion = true
+      controller.open(snapshot: desk.snapshot([desk.shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      AccessibilityDisplayOptions.shared.reduceMotion = false
+      defer { controller.close(); controller.releaseIdleOverviewResources() }
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.handleSwipe(.began(opening: false))
+      controller.handleSwipe(.changed(progress: 0.4))
+      controller.handleSwipe(.ended(commit: commit))
+      #expect(controller.openingTransitionHistory.contains("follows:true"), "\(controller.openingTransitionHistory)")
+      #expect(controller.isOpen == !commit && controller.previewClosingCount == (commit ? 1 : 0))
+    }
+  }
+
+  @MainActor @Test func aReleasedClosingSwipeGoesOnFromThePoseTheFingersHeld() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let projection = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    func scene() throws -> OverviewPreviewClosingScene {
+      try #require(OverviewPreviewClosingScene(projection: projection, workspaceID: desk.shown.id,
+        screen: desk.screen, previews: [:], targets: targets, windows: desk.windows))
+    }
+    let held = try scene(), card = try #require(held.shownFrames[desk.floating])
+    #expect(panel.beginPreviewClosing(held))
+    #expect(panel.view.suppressedSurfaceWindowIDs == [desk.tiled, desk.floating], "No second copy of a card under the zoom")
+    held.setProgress(0)
+    #expect(abs(try #require(held.shownFrames[desk.floating]).width - window.width) < 0.5)
+    held.setProgress(0.5)
+    CATransaction.flush()
+
+    let released = try scene()
+    panel.hidePreviewScene(released, fromRest: false, spring: stillSpring)
+    let starts = (released.layer.sublayers ?? []).compactMap {
+      (($0.animation(forKey: "overview-preview-close") as? CAAnimationGroup)?.animations?
+        .compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "transform" }?.fromValue as? NSValue)?
+        .caTransform3DValue.m11
+    }
+    let middle = (card.width + window.width) / 2 / card.width
+    #expect(starts.contains { abs($0 - middle) < 0.02 }, "\(starts) should hold \(middle)")
+  }
+
   @MainActor @Test func theClosingZoomsRingLandsAsWideAsTheDesktops() throws {
     let desk = try UnshownDesk()
     defer { desk.close() }

@@ -735,10 +735,13 @@ public final class OverviewController: NSObject {
     close(commitScrollOffsets: false)
   }
 
+  private var zoomsBack: Bool {
+    nativeExitCanZoom && animationsEnabled && !AccessibilityDisplayOptions.shared.reduceMotion
+  }
+
   /// The windows can zoom back to the desktop they left: nothing scrolled or chose another place.
   private var canZoomBack: Bool {
-    nativeExitCanZoom && animationsEnabled && pinchedZoom == nil
-      && !AccessibilityDisplayOptions.shared.reduceMotion
+    zoomsBack && pinchedZoom == nil
       && snapshot?.monitors.allSatisfy({ monitor in
         let viewport = viewports[monitor.id] ?? OverviewViewport()
         return viewport.workspaceOffset == 0 && viewport.pan == 0 && monitor.workspaces.allSatisfy {
@@ -772,8 +775,17 @@ public final class OverviewController: NSObject {
         swipe?.choice = selection
         return
       }
-      guard canZoomBack else { return }
-      swipe?.interactive = panels.values.map { $0.beginSurfaceClosing() }.allSatisfy { $0 }
+      guard zoomsBack, let snapshot else { return }
+      let canZoomBack = self.canZoomBack
+      let offsets = landingOffsets, pictures = zoomPictures(for: snapshot)
+      let focus = overviewLandingFocus(chosen: nil, in: snapshot)
+      let follows = panels.values.map { panel in
+        (canZoomBack && panel.beginSurfaceClosing())
+          || closingScene(for: panel, committing: offsets[panel.monitorID], pictures: pictures, focus: focus)
+            .map(panel.beginPreviewClosing) == true
+      }.allSatisfy { $0 }
+      swipe?.interactive = follows
+      if !follows { for panel in panels.values { panel.dropPreviewScene() } }
     case .changed(let progress):
       guard swipe != nil else { return }
       swipe?.progress = progress
@@ -835,6 +847,41 @@ public final class OverviewController: NSObject {
     return offsets
   }
 
+  /// A scroll still under way lands where it was going, not between two columns.
+  private var landingOffsets: [MonitorID: [WorkspaceID: Double]] {
+    restingOffsets(viewports.merging(viewportAnimations.mapValues(\.to)) { _, landing in landing })
+  }
+
+  /// The zoom from the cards as they are now to the desktop, for an Overview that no longer shows
+  /// its opening's. `committing`: the offsets the close scrolls the strips to.
+  private func closingScene(for panel: OverviewPanel, committing offsets: [WorkspaceID: Double]?,
+    pictures: [WindowID: WindowPicture], focus: WindowID?) -> OverviewPreviewClosingScene? {
+    guard let snapshot, let monitor = snapshot.monitors.first(where: { $0.id == panel.monitorID }),
+      var workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
+      let viewport = snapshot.monitorFrames[monitor.id], let screen = screenForMonitor(monitor.id)
+    else { return nil }
+    let hiddenTabs = inactiveTabWindowIDs(workspace.columns)
+    // A scroll committed by the close moves the windows only after it, and the zoom lands where they will be.
+    let landingOffset = offsets?[workspace.id] ?? workspace.scrollOffset
+    let movingWindowIDs = landingOffset == workspace.scrollOffset ? [] : Set(workspace.columns.flatMap(\.windows))
+    workspace.scrollOffset = landingOffset
+    let targets = computeLayout(workspace: workspace, viewport: viewport,
+      windows: Array(snapshot.windows.values), settings: layout(on: monitor.id))
+      .filter { !hiddenTabs.contains($0.windowID) }
+      + workspace.floatingWindows.compactMap { id in
+        (snapshot.floatingFrames[id] ?? snapshot.windows[id]?.frame).map { FrameAssignment(windowID: id, frame: $0) }
+      }
+    return OverviewPreviewClosingScene(
+      // Cards a pan slid out of their strip still zoom back, from wherever they are.
+      projection: projection(for: panel, snapshot: snapshot, landing: true),
+      workspaceID: workspace.id, screen: screen, previews: pictures,
+      wallpaper: panel.view.desktopImage, cornerRadius: windowCornerRadius, targets: targets,
+      movingWindowIDs: movingWindowIDs, returnsParkedWindows: usesWorkspaceParking, windows: snapshot.windows,
+      dim: borderStyle.inactiveDim, focusedWindowID: focus,
+      floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
+      showsPictures: showsPictures)
+  }
+
   private func close(spring: OverviewSpring) {
     zoomBackSpring = spring
     zoomBackFromRest = false
@@ -847,8 +894,7 @@ public final class OverviewController: NSObject {
     // A swipe still on the trackpad no longer drives this Overview's zoom.
     let fromRest = zoomBackFromRest && swipe?.interactive != true
     swipe = nil
-    // A scroll still under way lands where it was going, not between two columns.
-    let landingOffsets = restingOffsets(viewports.merging(viewportAnimations.mapValues(\.to)) { _, landing in landing })
+    let landingOffsets = self.landingOffsets
     let scrollingMonitorIDs = Set(viewportAnimations.keys)
     let closingPictures = snapshot.map(zoomPictures) ?? [:]
     isOpen = false
@@ -897,45 +943,18 @@ public final class OverviewController: NSObject {
         continue
       }
       // Why the windows could not zoom back on their own pictures.
-      let zoomsBack = nativeExitCanZoom && animationsEnabled
-        && !AccessibilityDisplayOptions.shared.reduceMotion
       var surfaceRefusal = zoomsBack ? "changed" : "off"
       if canZoomBack { surfaceRefusal = hadSurfaceScene ? "moved" : "none" }
-      let committedOffsets = commitScrollOffsets ? landingOffsets[panel.monitorID] : nil
-      let monitor = snapshot?.monitors.first(where: { $0.id == panel.monitorID })
-      let activeWorkspace = monitor?.workspaces.first(where: { $0.id == monitor?.activeWorkspace })
-      let floating = activeWorkspace?.floatingWindows.isEmpty == false
-      if zoomsBack, let snapshot, let monitor, var workspace = activeWorkspace,
-        let viewport = snapshot.monitorFrames[monitor.id], let screen = screenForMonitor(monitor.id),
-        // Cards a pan slid out of their strip still zoom back, from wherever they are.
-        case let projection = self.projection(for: panel, snapshot: snapshot, landing: true),
-        case let hiddenTabs = inactiveTabWindowIDs(workspace.columns),
-        // A scroll committed by this close moves the windows only after it.
-        case let landingOffset = committedOffsets?[workspace.id] ?? workspace.scrollOffset,
-        case let movingWindowIDs = landingOffset == workspace.scrollOffset ? [] : Set(workspace.columns.flatMap(\.windows)),
-        let scene = OverviewPreviewClosingScene(projection: projection,
-          workspaceID: workspace.id, screen: screen, previews: closingPictures,
-          wallpaper: panel.view.desktopImage, cornerRadius: windowCornerRadius,
-          targets: computeLayout(workspace: {
-            // The zoom lands where the windows will be.
-            workspace.scrollOffset = landingOffset
-            return workspace
-          }(), viewport: viewport,
-            windows: Array(snapshot.windows.values), settings: layout(on: monitor.id))
-            .filter { !hiddenTabs.contains($0.windowID) }
-            + workspace.floatingWindows.compactMap { id in
-              (snapshot.floatingFrames[id] ?? snapshot.windows[id]?.frame).map { FrameAssignment(windowID: id, frame: $0) }
-            },
-          movingWindowIDs: movingWindowIDs, returnsParkedWindows: usesWorkspaceParking, windows: snapshot.windows,
-          dim: borderStyle.inactiveDim, focusedWindowID: landingFocus,
-          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
-          showsPictures: showsPictures)
+      if zoomsBack, let scene = closingScene(for: panel, committing: commitScrollOffsets ? landingOffsets[panel.monitorID] : nil,
+        pictures: closingPictures, focus: landingFocus)
       {
         panel.hidePreviewScene(scene, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID),
           spring: zoomBackSpring)
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
       } else {
+        let monitor = snapshot?.monitors.first(where: { $0.id == panel.monitorID })
+        let floating = monitor?.workspaces.first(where: { $0.id == monitor?.activeWorkspace })?.floatingWindows.isEmpty == false
         // Reduce Motion, or windows that are not where the zoom would land.
         if animationsEnabled { panel.fadeOut() } else { panel.hide() }
         recordOpeningTransition("close(\(animationsEnabled ? "dissolve" : "cut"),surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)

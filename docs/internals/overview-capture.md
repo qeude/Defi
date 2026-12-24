@@ -68,8 +68,10 @@ behind it, once the zoom's first pose hides them. They return as the closing
 zoom starts; the frosted glass stays to hide them, and dissolves with the cards
 once those land.
 
-Reverse animation is limited to unchanged native
-geometry and Overview offsets.
+The opening's scene runs backward only while the
+native geometry and Overview offsets are unchanged. After a scroll, a second
+scene takes the cards from where they are to where the windows will land; a
+closing swipe holds either one with the fingers.
 
 The same captures feed the [ribbon overlay](./ribbon-motion.md) outside the
 Overview.

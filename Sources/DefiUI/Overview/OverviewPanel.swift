@@ -80,6 +80,7 @@ final class OverviewPanel {
   /// Draws the fingers' progress at every refresh: the trackpad reports at 60 Hz.
   private lazy var progressChase = OverviewProgressChase { [weak self] progress in
     self?.surfaceScene?.setProgress(progress)
+    self?.previewClosingScene?.setProgress(progress)
     self?.fadeGlass(to: progress, spring: nil)
   }
   /// The windows matched the scene when the fingers began zooming it back.
@@ -295,7 +296,7 @@ final class OverviewPanel {
 
   /// Holds the zoom where the fingers put it, `progress` of the way into the Overview.
   func setSurfaceProgress(_ progress: Double) {
-    guard surfaceScene != nil else { return }
+    guard hasSurfaceScene else { return }
     surfaceHeld = true
     surfaceStartPending = false
     surfaceTask?.cancel()
@@ -372,15 +373,41 @@ final class OverviewPanel {
     return true
   }
 
+  /// The same for an Overview that scrolled away from its opening zoom.
+  func beginPreviewClosing(_ scene: OverviewPreviewClosingScene) -> Bool {
+    guard !openingTransitionInProgress, surfaceScene == nil else { return false }
+    progressChase.reset(to: showPreviewScene(scene) ?? 1)
+    return true
+  }
+
   /// Returns a zoom the fingers took back toward the desktop to the open Overview.
   func restoreSurfaceScene(spring: OverviewSpring) {
-    guard !openingTransitionInProgress, let surfaceScene else { return }
+    guard !openingTransitionInProgress, hasSurfaceScene else { return }
     // Back open, the windows may move again before a later close.
     closingVerified = false
     progressChase.stop()
-    surfaceScene.animate(opening: true, spring: spring)
+    surfaceScene?.animate(opening: true, spring: spring)
     MotionSignpost.span("overview-zoom", spring.duration)
     fadeGlass(to: 1, spring: spring)
+    guard let previewClosingScene else { return }
+    previewClosingScene.animate(opening: true, spring: spring)
+    let generation = surfaceGeneration
+    surfaceTask?.cancel()
+    surfaceTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(spring.duration)) } catch { return }
+      guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
+      dropPreviewScene()
+    }
+  }
+
+  /// Hands a held zoom's windows back to the cards, in one commit.
+  func dropPreviewScene() {
+    guard previewClosingScene != nil else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    cancelSurfaceTransition()
+    view.displayIfNeeded()
+    CATransaction.commit()
   }
 
   /// Captures load the WindowServer that composites the closing zoom: none start until it lands.
@@ -429,29 +456,12 @@ final class OverviewPanel {
 
   func hidePreviewScene(_ scene: OverviewPreviewClosingScene, fromRest: Bool,
     spring: OverviewSpring = .zoom) {
-    // The same compositor hold as the surface zoom's, unless a swipe already moved the scene.
-    let lead = fromRest && !openingTransitionInProgress ? zoomLead : 0
-    // Closing an opening still under way leaves from the poses on screen, not from the open Overview.
-    let shownGlass = openingTransitionInProgress ? closingProgress : nil, heldGlass = holdsGlass
-    if let shownGlass, let surfaceScene { scene.start(from: surfaceScene.shownFrames, openness: shownGlass) }
-    cancelSurfaceTransition()
-    if let shownGlass {
-      holdsGlass = heldGlass
-      fadingView.alphaValue = shownGlass
-      // Glass still coming in goes on until it hides the parked windows.
-      if !usesCapturedDesktop, !heldGlass { fadeGlass(to: 1, spring: spring) }
-    }
-    holdsGlass = !usesCapturedDesktop
-    view.displayIfNeeded()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    scene.cover(with: view.cardCopy)
-    previewClosingScene = scene
+    let isMoving = showPreviewScene(scene, spring: spring) != nil
+    // The same compositor hold as the surface zoom's, unless the zoom already moves.
+    let lead = fromRest && !isMoving ? zoomLead : 0
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
-    rootView.layer?.addSublayer(scene.layer)
     scene.animate(lead: lead, spring: spring)
-    CATransaction.commit()
     MotionSignpost.span("overview-zoom", spring.duration, after: lead)
     holdCaptures(for: spring.duration + lead)
     fadeGlass(to: 0, lead: lead, spring: spring)
@@ -462,6 +472,33 @@ final class OverviewPanel {
       if holdsGlass || zoomsWallpaper { dissolve() }
       else { await fadeInBars(clearOf: scene.landingFrames, generation: generation) }
     }
+  }
+
+  /// Lays `scene` over the cards it zooms. Over a zoom under way it leaves from the poses on
+  /// screen, not from the open Overview, and returns how much of the Overview they show.
+  private func showPreviewScene(_ scene: OverviewPreviewClosingScene, spring: OverviewSpring = .zoom) -> Double? {
+    let isMoving = openingTransitionInProgress || previewClosingScene != nil
+    let shown = isMoving ? closingProgress : nil, heldGlass = holdsGlass
+    if let shown, let frames = previewClosingScene?.shownFrames ?? surfaceScene?.shownFrames {
+      scene.start(from: frames, progress: shown)
+    }
+    cancelSurfaceTransition()
+    if let shown {
+      holdsGlass = heldGlass
+      fadingView.alphaValue = shown
+      // Glass still coming in goes on until it hides the parked windows.
+      if !usesCapturedDesktop, !heldGlass { fadeGlass(to: 1, spring: spring) }
+    }
+    holdsGlass = !usesCapturedDesktop
+    view.displayIfNeeded()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scene.cover(at: shown ?? 1, with: view.cardCopy)
+    view.suppressedSurfaceWindowIDs = scene.windowIDs
+    previewClosingScene = scene
+    rootView.layer?.addSublayer(scene.layer)
+    CATransaction.commit()
+    return shown
   }
 
   /// Fades the whole panel out, wallpaper included: ahead of a macOS Space slide it must not ride,
@@ -678,6 +715,7 @@ final class OverviewPanel {
 
   func moveScene(to projection: OverviewProjection) {
     dissolvingScene?.follow(projection)
+    previewClosingScene?.follow(projection)
     if openingTransitionInProgress, !surfaceHeld, let surfaceScene, surfaceScene.isCarried || surfaceScene.projection != projection {
       surfaceScene.carry(to: projection)
     }
