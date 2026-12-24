@@ -325,7 +325,7 @@ final class WindowCornerRadiusProvider {
   private let read: ((WindowID) -> Double?)?
   private let clock: () -> TimeInterval
   private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
-  private var squareSince: [WindowID: TimeInterval] = [:]
+  private var square: [WindowID: (since: TimeInterval, retainedAt: TimeInterval)] = [:]
 
   init(read: ((WindowID) -> Double?)? = nil,
     clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
@@ -336,9 +336,12 @@ final class WindowCornerRadiusProvider {
   /// Windows of another workspace come back: their radius outlives tracking for a while.
   func retain(windowIDs: Set<WindowID>) {
     let now = clock()
-    squareSince = squareSince.filter { windowIDs.contains($0.key) }
+    square = square.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
     cache = cache.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
-    for windowID in windowIDs { cache[windowID]?.retainedAt = now }
+    for windowID in windowIDs {
+      cache[windowID]?.retainedAt = now
+      square[windowID]?.retainedAt = now
+    }
   }
 
   func radius(for windowID: WindowID) -> Double {
@@ -347,9 +350,9 @@ final class WindowCornerRadiusProvider {
     if let native, native > 0 { cache[windowID] = (native, clock()) }
     guard native == 0 else { return resolvedWindowBorderRadius(nativeRadius: native) }
     // Also what a window reads as until its first frame reaches WindowServer: square only once it lasts.
-    let since = squareSince[windowID] ?? clock()
-    squareSince[windowID] = since
-    return clock() - since >= 1 ? 0 : defaultWindowCornerRadius
+    let now = clock(), since = square[windowID]?.since ?? now
+    square[windowID] = (since, now)
+    return now - since >= 1 ? 0 : defaultWindowCornerRadius
   }
 
   private func readRadius(for windowID: WindowID) -> Double? {

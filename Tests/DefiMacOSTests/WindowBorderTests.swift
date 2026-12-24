@@ -348,6 +348,8 @@ struct WindowBorderTests {
     #expect(provider.radius(for: square) == defaultWindowCornerRadius)
     now = 1
     #expect(provider.radius(for: square) == 0)
+    provider.retain(windowIDs: [])
+    #expect(provider.radius(for: square) == 0, "Back from another workspace, it is still square")
   }
 
   @Test
