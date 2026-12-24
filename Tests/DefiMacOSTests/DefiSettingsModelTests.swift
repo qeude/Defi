@@ -645,6 +645,30 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func anInPlaceSaveReachesAnOpenSettingsWindow() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appending(path: "config.toml")
+    try Data("[layout]\ngaps = 8\n".utf8).write(to: url)
+    let model = DefiSettingsModel(configURL: url)
+    model.startWatching()
+    defer { model.stopWatching() }
+
+    let (changes, change) = AsyncStream<Void>.makeStream()
+    withObservationTracking { _ = model.config } onChange: { change.finish() }
+    let deadline = Task {
+      // real-time: times out a real file-system event
+      try? await Task.sleep(for: .seconds(5))
+      change.finish()
+    }
+    try Data("[layout]\ngaps = 10\n".utf8).write(to: url)
+    for await _ in changes {}
+    deadline.cancel()
+    #expect(model.config.layout.gaps == 10)
+  }
+
+  @Test
   func externalReplacementRefreshesAndWinsOverPendingWrite() throws {
     try withConfig("[layout]\ngaps = 8\n") { url, model in
       try Data("[layout]\ngaps = 10\n".utf8).write(to: url, options: .atomic)
