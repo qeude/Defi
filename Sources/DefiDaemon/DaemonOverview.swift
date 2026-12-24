@@ -198,7 +198,7 @@ extension Daemon {
           windowPreviewsEnabled: config.overview.windowPreviews, droppedWindowID: droppedWindowID)
       } else {
         controller.prepare(windowPreviewsEnabled: config.overview.windowPreviews,
-          snapshot: snapshot, layout: layout, zoom: config.overview.zoom)
+          snapshot: snapshot, layout: layout, zoom: config.overview.zoom, animation: config.animation)
       }
       publishOverviewState()
     }
@@ -290,12 +290,12 @@ extension Daemon {
           overviewState.usesWorkspaceParking = parksWindows
           overviewOpenedAt = isOpen ? timestamp : nil
           platform.setOverviewPresentationActive(isOpen)
-          if parksWindows || (!isOpen && !overviewEditedMonitorIDs.isEmpty) {
+          if !isOpen, parksWindows || !overviewEditedMonitorIDs.isEmpty {
             applyCurrentLayout(monitorIDs: parksWindows ? nil : overviewEditedMonitorIDs,
               asynchronousPositions: true, updateVisibility: true,
-              positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: !isOpen,
+              positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: true,
               forcingFloatingFrameWritesFor: overviewFloatingFrameWriteIDs,
-              source: isOpen ? "overview-park" : "overview-restore")
+              source: "overview-restore")
           }
           if !isOpen {
             overviewEditedMonitorIDs.removeAll()
@@ -307,6 +307,14 @@ extension Daemon {
       presentationChanged: { [weak self] in self?.publishOverviewState() },
       idlePreparationRequested: { [weak self] in
         NavigationActor.enqueue { [weak self] in self?.updateOverviewIfOpen() }
+      },
+      windowsCovered: { [weak self] in
+        NavigationActor.enqueue { [weak self] in
+          guard let self, overviewState.isOpen, overviewState.usesWorkspaceParking,
+            !overviewExitPreparationActive else { return }
+          applyCurrentLayout(asynchronousPositions: true, updateVisibility: true,
+            positionTimeoutSeconds: 0.05, source: "overview-park")
+        }
       },
       waitsForNativeSelectionCommit: true,
       layoutCommand: { [weak self] command, windowID, appID, monitorID, workspaceID, generation in
@@ -346,6 +354,7 @@ extension Daemon {
         state.lastFloatingFrames[intent.windowID] = previousFloatingFrame
       }
       overviewEditedMonitorIDs.insert(intent.sourceMonitorID)
+      noteResizedParkedWindows(around: intent.windowID, from: intent.sourceWorkspaceID)
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       overviewFloatingFrameWriteIDs.formUnion(floatingUpdates.keys)
       platform.recordPerformanceTrace("overview-layout window=\(intent.windowID.rawValue) command=\(command)")
@@ -362,12 +371,32 @@ extension Daemon {
     }
   }
 
+  /// After an edit of a window, wherever it is: its old and new workspace may both be out of sight.
+  func noteResizedParkedWindows(around windowID: WindowID, from sourceWorkspaceID: WorkspaceID) {
+    let workspaceIDs = [sourceWorkspaceID, state.location(containing: windowID)?.workspaceID]
+    resizedParkedWindowIDs.formIntersection(state.windows.keys)
+    for monitor in state.monitors {
+      guard let viewport = viewportsByMonitor[monitor.id] else { continue }
+      for workspace in monitor.workspaces where workspaceIDs.contains(workspace.id) {
+        let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
+        for target in computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout(on: monitor.id)) {
+          guard let frame = state.windows[target.windowID]?.frame else { continue }
+          if abs(frame.width - target.frame.width) >= 1 || abs(frame.height - target.frame.height) >= 1 {
+            resizedParkedWindowIDs.insert(target.windowID)
+          } else {
+            resizedParkedWindowIDs.remove(target.windowID)
+          }
+        }
+      }
+    }
+  }
+
   @MainActor func publishOverviewState() {
     guard let controller = overviewController else { return }
     var projection = OverviewPresentationState(
       isOpen: controller.isOpen, usesWorkspaceParking: controller.usesWorkspaceParking,
       panelCount: controller.panelCount, retainedPanelCount: controller.retainedPanelCount,
-      permission: controller.previewPermissionState.rawValue,
+      permission: controller.previewPermissionState,
       captures: controller.inFlightPreviewCount, previews: controller.previewCacheCount,
       memoryBytes: controller.captureCacheBytes, failures: controller.previewFailureCount,
       firstPreviewMs: controller.firstPreviewMs, lastPreviewMs: controller.lastPreviewMs,
@@ -633,6 +662,7 @@ extension Daemon {
       preemptMouseGesture()
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
       snapScrollOffsetsToTargets()
+      noteResizedParkedWindows(around: windowID, from: sourceWorkspaceID)
       let affectedMonitorIDs: Set<MonitorID> = [sourceMonitorID, result.monitorID]
       applyCurrentLayout(
         monitorIDs: affectedMonitorIDs,
@@ -658,6 +688,22 @@ extension Daemon {
   }
 }
 
+/// What `status` says of Screen Recording. The Overview learns it when it opens; until then the grant itself answers.
+func screenRecordingStatus(
+  previewsEnabled: Bool, overview: OverviewPreviewPermissionState?, isGranted: () -> Bool
+) -> OverviewPreviewPermissionState {
+  guard previewsEnabled else { return .disabled }
+  if let overview, overview == .granted || overview == .denied { return overview }
+  return isGranted() ? .granted : .notDetermined
+}
+
+extension Daemon {
+  var screenRecordingStatus: OverviewPreviewPermissionState {
+    DefiDaemon.screenRecordingStatus(previewsEnabled: config.overview.windowPreviews, overview: overviewState.permission,
+      isGranted: { ScreenCaptureAccess.shared.isGranted() })
+  }
+}
+
 struct OverviewPresentationState: Sendable {
   var sessionGeneration: UInt64 = 0
   var renderPerformance = "none"
@@ -670,7 +716,7 @@ struct OverviewPresentationState: Sendable {
   var usesWorkspaceParking = false
   var panelCount = 0
   var retainedPanelCount = 0
-  var permission: String?
+  var permission: OverviewPreviewPermissionState?
   var captures = 0
   var previews = 0
   var memoryBytes = 0

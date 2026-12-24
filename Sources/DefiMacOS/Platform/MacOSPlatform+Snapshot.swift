@@ -173,7 +173,9 @@ extension SnapshotEngine {
       // their pass comes. Cacheless apps are always served immediately so a
       // fresh launch can never pop in late.
       let liveProcessIDs = Set(applications.keys)
-      if self.chunkedFullRefreshRemainingProcessIDs == nil {
+      // An inventory reads every app in this pass: one left for a later chunk would be read twice.
+      let refreshesInventory = forceApplicationInventoryRefresh || capturedTopologyRequiresFullSnapshot
+      if refreshesInventory || self.chunkedFullRefreshRemainingProcessIDs == nil {
         self.chunkedFullRefreshRemainingProcessIDs = liveProcessIDs
       }
       self.chunkedFullRefreshRemainingProcessIDs?.formIntersection(liveProcessIDs)
@@ -185,7 +187,7 @@ extension SnapshotEngine {
       let partition = budgetedFreshReadPartition(
         requestedProcessIDs: remaining,
         deferredProcessIDs: [],
-        eventPendingProcessIDs: urgentProcessIDs.union(cachelessProcessIDs),
+        eventPendingProcessIDs: refreshesInventory ? remaining : urgentProcessIDs.union(cachelessProcessIDs),
         predictedLatencyMS: { processID in
           frameCoordinator.predictedProcessLatency(processID: processID)
         },
@@ -309,17 +311,16 @@ extension SnapshotEngine {
       if let mock = self.discoveryMeasurementAccess?.snapshotCGWindows {
         copied = mock()
       } else if usesOnScreenOnlyCGWindows {
-        copied = copyOnScreenAndKnownCGWindows(
-          knownWindowIDs: incrementalCGWindowKnownIDs(
-            managedWindowIDs: Set(elements.keys).union(self.hiddenWindowIDs),
-            fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
-              .union(self.companionFullscreenHostByCompanionID.keys),
-            hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
-          ),
-          trackedFullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+        let known = incrementalCGWindowKnownIDs(
+          managedWindowIDs: Set(elements.keys).union(self.hiddenWindowIDs),
+          fullscreenWindowIDs: Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+            .union(self.companionFullscreenHostByCompanionID.keys),
+          hiddenNativeTabMemberIDs: Set(self.nativeTabHiddenMembersByWindowID.values.joined())
         )
+        let fullscreen = Set(self.nativeFullscreenProcessIDsByWindowID.keys)
+        copied = onMain { _ in copyOnScreenAndKnownCGWindows(knownWindowIDs: known, trackedFullscreenWindowIDs: fullscreen) }
       } else {
-        copied = copyCGWindowsIfAvailable()
+        copied = onMain { _ in copyCGWindowsIfAvailable() }
       }
       let copyDurationMS =
         (ProcessInfo.processInfo.systemUptime - copyStartedAt) * 1_000
@@ -927,7 +928,7 @@ extension SnapshotEngine {
     }
     // A retained window (unlisted or unreadable in AX) keeps a stale frame: WindowServer still knows where it sits.
     lazy var windowServerRecords = self.discoveryMeasurementAccess?.snapshotCGWindows.map { $0() }
-      ?? copyCGWindowsIfAvailable()
+      ?? onMain { _ in copyCGWindowsIfAvailable() }
     for (id, read) in frameCommitReads
     where read.expectation.verification == .requested && snapshotStartedAt >= read.expectation.deadline
       && nextRetainedWindowIDs.contains(id) && nextElements[id] != nil && !nativeFullscreenWindowIDs.contains(id)
@@ -1156,6 +1157,7 @@ extension SnapshotEngine {
         pressedWindowID: mouseFocusIntentWindowID, windows: currentCGWindows ?? lastCGWindowInventory ?? []),
       keyboardFocusIntentTimestamp: keyboardFocusIntentTimestamp,
       freshFrameObservationIDs: freshObservationIDs.subtracting(inconclusiveObservationIDs),
+      cachedWindowIDs: cachedSnapshotWindowIDs,
       targetMismatches: targetMismatches,
       pendingWindowIDs: self.cgWindowDiscoveryRetries.pendingWindowIDs
         .union(maskedWindowIDs.subtracting(discoveredWindowIDs)),

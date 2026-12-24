@@ -490,6 +490,99 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  /// A loading app shows a wrong width too, so only an answer counts, and it is asked again once open.
+  @Test(arguments: [(answered: false, accepts: false), (true, false), (true, true)]) @NavigationActor
+  func `A width refused while a window opens moves its neighbours only once the app answered`(
+    answered: Bool, accepts: Bool
+  ) async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), neighbour = desktop.openWindow()
+      let platform = desktop.daemon.platform
+      let asked = try #require(desktop.frame(of: window)), before = try #require(desktop.frame(of: neighbour))
+      var kept = asked
+      kept.width += 100
+      desktop.windows[window]?.enforcedMinimumWidth = kept.width
+      desktop.windows[window]?.frame = kept
+      platform.snapshotEngine.initialFrameSettlementDeadlines[window] = ProcessInfo.processInfo.systemUptime + 60
+      if answered {
+        platform.frameCoordinator.refusedSizes[window] = (
+          CGSize(width: asked.width, height: asked.height), CGSize(width: kept.width, height: kept.height))
+      }
+      let mismatch = FrameMismatch(windowID: window, actual: kept, target: asked)
+      desktop.sync(targetMismatches: [mismatch])
+      #expect(desktop.frame(of: neighbour) == before)
+      desktop.daemon.targetMismatchObservationState.observedSince[window]? -= widthMismatchStabilityDuration
+      desktop.sync(targetMismatches: [mismatch])
+      let gap = { try #require(desktop.frame(of: neighbour)).x - (try #require(desktop.frame(of: window)).maxX) }
+      #expect(try gap() == before.x - asked.maxX - (answered ? 0 : 100))
+      #expect(desktop.daemon.state.windows[window]?.minimumTiledWidth == (answered ? kept.width : nil))
+      #expect(desktop.daemon.pendingWork.contains("width-retry") == answered)
+      guard answered else { return }
+
+      if accepts { desktop.windows[window]?.enforcedMinimumWidth = nil }
+      // An unrelated window without an owner is looked up again for up to 25 s.
+      platform.transientOwnerResolutionRetryAfter[neighbour] = .infinity
+      #expect(desktop.daemon.askOpeningWidth(of: window))
+      desktop.answerWidthRequests()
+      #expect(desktop.widthRequests.map(\.width) == [asked.width])
+      #expect(desktop.frame(of: window)?.width == (accepts ? asked.width : kept.width))
+      #expect(try gap() == before.x - asked.maxX)
+      #expect(desktop.daemon.state.windows[window]?.minimumTiledWidth == (accepts ? nil : kept.width))
+    }
+  }
+
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A width refused while a window opens is asked again even if its first question is lost`(
+    calledOff: Bool
+  ) async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let asked = try #require(desktop.frame(of: window)).width
+      daemon.state.windows[window]?.minimumTiledWidth = asked + 100
+      desktop.windows[window]?.frame.width = asked + 100
+      if !calledOff { try desktop.run("focus-workspace down") }
+      daemon.openingWidthQuestions[window] = asked + 100
+      desktop.sync()
+      if calledOff {
+        await untilAsked(in: desktop)
+        daemon.cancelWidthRetry()
+        desktop.pendingWidthAnswers.removeAll()
+        desktop.widthRequests.removeAll()
+        daemon.openingWidthTask?.cancel()
+        await daemon.openingWidthTask?.value
+      } else {
+        await Task.yield()
+        #expect(desktop.widthRequests.isEmpty)
+        try desktop.run("focus-workspace up")
+      }
+      desktop.sync()
+      await untilAsked(in: desktop)
+      desktop.answerWidthRequests()
+      #expect(daemon.state.windows[window]?.minimumTiledWidth == nil && daemon.openingWidthQuestions.isEmpty)
+    }
+  }
+
+  @NavigationActor
+  private func untilAsked(in desktop: SimulatedDesktop) async {
+    for _ in 0..<100 where desktop.widthRequests.isEmpty { await Task.yield() }
+    #expect(desktop.widthRequests.count == 1)
+  }
+
+  @Test @NavigationActor
+  func `A window without an owner is looked up again without polling the desktop`() async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let deadline = ProcessInfo.processInfo.systemUptime + 5
+      let interval = daemon.platform.recommendedGlobalWindowListRefreshInterval
+      daemon.needsDesktopSync = false
+      daemon.platform.transientOwnerResolutionRetryAfter[window] = deadline
+      daemon.tick()
+      #expect(daemon.timerFrequencyHz == 0, "Waiting for a deadline needs one timer, not a poll")
+      #expect(daemon.platform.nextWindowDiscoveryRetryAt == deadline)
+      #expect(daemon.platform.recommendedGlobalWindowListRefreshInterval == interval, "No app but its own is read again")
+    }
+  }
+
   @Test @NavigationActor
   func `A held width key asks the window once`() async throws {
     try await withDesktop { desktop in
@@ -592,6 +685,23 @@ struct SimulatedDaemonJourneyTests {
         let flickTaps = desktop.swipe(vertical: false, steps: 4, deltaPerStep: -400, velocity: -4_000)
         #expect(flickTaps.count <= 4 && desktop.selectedWindowID() != before)
       }
+    }
+  }
+
+  @Test @NavigationActor
+  func `A command during a swipe glides on from it instead of cutting it`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
+      for _ in 0..<6 { desktop.openWindow() }
+      for command in ["focus-column first", "focus-column right", "set-column-width 50%", "focus-workspace down"] {
+        desktop.beginSwipe()
+        try desktop.run(command)
+        #expect(desktop.daemon.scrollPan == nil && desktop.scrollPanEndings == [.released], "\(command)")
+        desktop.scrollPanEndings = []
+      }
+      // Its fingers may never be seen lifting: the windows show where they are.
+      desktop.beginSwipe(vertical: true)
+      desktop.daemon.handleEventTapReenabled(at: ProcessInfo.processInfo.systemUptime)
+      #expect(desktop.scrollPanEndings == [.cut])
     }
   }
 
@@ -709,6 +819,12 @@ struct SimulatedDaemonJourneyTests {
       let mismatch = FrameMismatch(windowID: right, actual: try #require(desktop.frame(of: right)),
         target: try #require(desktop.daemon.floatingWindowFrames[right]))
       #expect(mismatch.actual.x == 500 && mismatch.target.x == 470)
+      // An app that has not answered yet may still make the move.
+      let coordinator = desktop.daemon.platform.frameCoordinator
+      coordinator.lock.withLock { coordinator.latestWriteSucceededByWindowID[right] = false }
+      for _ in 0..<3 { desktop.sync(targetMismatches: [mismatch]) }
+      #expect(desktop.daemon.floatingWindowFrames[right]?.x == 470)
+      coordinator.lock.withLock { coordinator.latestWriteSucceededByWindowID[right] = true }
       let settledWrites = desktop.writes.count
       for _ in 0..<3 { desktop.sync(targetMismatches: [mismatch]) }
       #expect(desktop.writeCount(to: right, since: settledWrites) == 0)
@@ -800,6 +916,23 @@ struct SimulatedDaemonJourneyTests {
       try desktop.run("toggle-floating")
       #expect(desktop.daemon.state.windows[finder]?.floating == false)
       #expect(!desktop.isParked(finder))
+    }
+  }
+
+  @Test @NavigationActor
+  func `A size read while parked corrects the next parking spot`() async throws {
+    try await withDesktop { desktop in
+      let first = desktop.openWindow()
+      for _ in 0..<3 { _ = desktop.openWindow() }
+      let real = try #require(desktop.frame(of: first))
+      #expect(desktop.isParked(first) && real.x < 0)
+      // State can still hold the size the window opened at, while snapshots wait for a pause in the commands.
+      desktop.daemon.state.updateWindowFrame(
+        Rect(x: real.x, y: real.y, width: real.width - 200, height: real.height), for: first)
+      desktop.daemon.acceptParkedSize(CGSize(width: real.width, height: real.height), for: first)
+      desktop.daemon.applyCurrentLayout()
+      let parked = try #require(desktop.frame(of: first))
+      #expect(parked.width == real.width && abs(parked.maxX - parkedSliverWidth) < 0.5)
     }
   }
 
@@ -1169,6 +1302,35 @@ struct SimulatedDaemonJourneyTests {
 
       try desktop.run("toggle-overview")
       #expect(!desktop.send("activate-floating").ok && desktop.selectedWindowID() == tiles[1])
+    }
+  }
+
+  @Test(arguments: [true, false]) @NavigationActor
+  func `A column resized out of sight has its new width before its workspace shows`(inOverview: Bool) async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.4\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let monitorID = try #require(daemon.activeMonitorID), before = try #require(desktop.frame(of: window))
+      try desktop.run("workspace b")
+      if inOverview {
+        try desktop.run("toggle-overview")
+        #expect(daemon.editLayoutFromOverview(try parseCommand("set-column-width 80%"), intent: OverviewWindowIntent(
+          windowID: window, expectedAppID: try #require(daemon.state.windows[window]).appID,
+          sourceMonitorID: monitorID, sourceWorkspaceID: WorkspaceID(rawValue: "a"))).ok)
+        try desktop.run("toggle-overview")
+      } else {
+        try desktop.run("on-window \(window.rawValue) set-column-width 80%")
+      }
+      desktop.sync()
+      let parked = try #require(desktop.frame(of: window))
+      #expect(parked.width > before.width * 1.9 && desktop.isParked(window))
+      // At the left edge macOS would refuse a size that leaves less than 24 points on screen.
+      let resize = try #require(desktop.writes.first { $0.windowID == window && $0.requested.width == parked.width })
+      #expect(resize.hidden && resize.requested.x > before.x)
+      let shown = desktop.writes.count
+      try desktop.run("workspace a")
+      desktop.sync()
+      #expect(desktop.writes.dropFirst(shown).filter { $0.windowID == window }.allSatisfy { $0.requested.width == parked.width })
     }
   }
 

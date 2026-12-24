@@ -85,8 +85,13 @@ extension Daemon {
         parkedFrame(assignment.frame, display: monitorSnapshot.physicalFrame,
           visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
       }
-      let park = { [windows = state.windows] (assignment: FrameAssignment) -> Rect in
+      let park = { [windows = state.windows, resizedParkedWindowIDs] (assignment: FrameAssignment) -> Rect in
         var frame = assignment.frame
+        if resizedParkedWindowIDs.contains(assignment.windowID) {
+          // macOS keeps 24 points of a window on screen when it resizes at the left edge, none at the right one.
+          frame.x = monitorSnapshot.physicalFrame.x + monitorSnapshot.physicalFrame.width
+          return parkAtLayoutSize(FrameAssignment(windowID: assignment.windowID, frame: frame))
+        }
         if let size = windows[assignment.windowID]?.frame {
           frame.width = size.width
           frame.height = size.height
@@ -254,6 +259,8 @@ extension Daemon {
     platform.windowProxyDroppedWindowID =
       source == "mouse-drop-animation" ? proxyDroppedWindowID : nil
     proxyDroppedWindowID = nil
+    platform.windowProxySentWindows = proxySentWindows
+    proxySentWindows = [:]
     // Incoming windows enter opposite to where the outgoing workspace leaves.
     // Consumed either way so the history stays current; with animations off (Reduce
     // Motion or `enabled = false`) the switch is immediate.
@@ -325,8 +332,10 @@ extension Daemon {
       focusCompletionAfterCommit: postCommitFocus.completion,
       cursorWarpIsCurrentAfterCommit: postCommitFocus.isCursorWarpCurrent,
       focusRequestIDAfterCommit: postCommitFocus.requestID,
-      acceptedFrameHandler: { [weak self] acceptedFrames, positionOnlyWindowIDs in
+      acceptedFrameHandler: { [weak self, resizedParkedWindowIDs] acceptedFrames, positionOnlyWindowIDs in
         guard let self else { return }
+        self.resizedParkedWindowIDs.subtract(
+          resizedParkedWindowIDs.intersection(acceptedFrames.keys).subtracting(positionOnlyWindowIDs))
         for (windowID, frame) in acceptedFrames {
           if !positionOnlyWindowIDs.contains(windowID),
             let requested = platformAssignments.first(where: { $0.windowID == windowID })?.frame
@@ -458,6 +467,25 @@ func workspaceSwitchShift(from previous: WorkspaceID, to active: WorkspaceID,
   let to = order.firstIndex(of: active) ?? order.count
   // Niri's stack: moving down slides the content up.
   return (to > from ? -1 : 1) * height
+}
+
+/// Vertical travel of windows a command sent from a shown workspace to another one of the same
+/// display: down to a workspace below, up to one above.
+func sentWindowTravel(
+  from previous: WindowLocationMap, monitors: [Monitor], heights: [MonitorID: Double]
+) -> [WindowID: Double] {
+  var travel: [WindowID: Double] = [:]
+  for monitor in monitors {
+    guard let height = heights[monitor.id],
+      let active = monitor.workspaces.firstIndex(where: { $0.id == monitor.activeWorkspace }) else { continue }
+    for (index, workspace) in monitor.workspaces.enumerated() where index != active {
+      for id in workspace.columns.flatMap(\.windows) + workspace.floatingWindows
+      where previous[id].map({ $0.monitorID == monitor.id && $0.workspaceID == monitor.activeWorkspace }) == true {
+        travel[id] = index > active ? height : -height
+      }
+    }
+  }
+  return travel
 }
 
 /// Leaves out windows on a display that shows a native fullscreen Space.

@@ -69,7 +69,7 @@ public struct InputConfig: Codable, Equatable, Sendable {
   public var overviewSwipesMoveStrip: Bool { scrollGestures && scrollGestureFingers == overviewGestureFingers }
   public var overviewGestureActive: Bool { overviewGesture && !overviewSwipesMoveStrip }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case focusFollowsMouse = "focus_follows_mouse"
     case focusFollowsMouseMaxScrollAmount =
       "focus_follows_mouse_max_scroll_amount"
@@ -114,7 +114,7 @@ public struct DecorationsConfig: Codable, Equatable, Sendable {
     self.borders = borders
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case borders
   }
 
@@ -159,7 +159,7 @@ public struct BordersConfig: Codable, Equatable, Sendable {
     self.placement = placement
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case enabled
     case width
     case color
@@ -217,7 +217,7 @@ public struct AnimationConfig: Codable, Equatable, Sendable {
     self.dampingRatio = dampingRatio
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case enabled
     case stiffness
     case dampingRatio = "damping_ratio"
@@ -256,7 +256,7 @@ public struct OverviewConfig: Codable, Equatable, Sendable {
     self.pinchZoom = pinchZoom
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case zoom
     case windowPreviews = "window_previews"
     case windowCornerRadius = "window_corner_radius"
@@ -330,7 +330,7 @@ public struct LayoutConfig: Codable, Equatable, Sendable {
     self.monitors = monitors
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case defaultColumnWidth = "default_column_width"
     case presetColumnWidths = "preset_column_widths"
     case presetWindowHeights = "preset_window_heights"
@@ -401,7 +401,7 @@ public struct MonitorLayoutConfig: Codable, Equatable, Sendable {
     self.outerLeftGap = outerLeftGap
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case defaultColumnWidth = "default_column_width"
     case presetColumnWidths = "preset_column_widths"
     case outerTopGap = "outer_top_gap"
@@ -464,7 +464,7 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
     self.columnsWidth = columnsWidth
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case enabled
     case workspaceStyle = "workspace_style"
     case indicator
@@ -514,7 +514,7 @@ public struct WorkspacesConfig: Codable, Equatable, Sendable {
     self.monitorIDs = monitorIDs
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case icons
     case names
     case defaultName = "default"
@@ -614,7 +614,7 @@ public struct Rule: Codable, Equatable, Sendable {
     self.pin = pin
   }
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case appID = "app_id"
     case title
     case titleRegex = "title_regex"

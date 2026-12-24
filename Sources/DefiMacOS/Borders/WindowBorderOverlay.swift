@@ -50,6 +50,8 @@ final class BorderOverlay {
   var orderingCount: Int { surfaces.reduce(0) { $0 + $1.orderingCount } }
 
   var dim: Double { Double(dimOpacity) }
+  /// What the dim shows now, on its way to `dim` while it fades.
+  var drawnDim: Float { dimSurface?.drawnOpacity ?? 0 }
 
   var showsDim: Bool { visible && !isPresentationHidden && dimOpacity > 0 && dimSurface?.isShown == true }
 
@@ -632,6 +634,7 @@ private final class BorderSegment {
     }
   }
 
+  var drawnOpacity: Float { drawnLayer.opacity }
   private var fade: BorderOpacityFade?
   func fadeOpacity(to opacity: Float, duration: CFTimeInterval) {
     stopFade()
@@ -826,6 +829,7 @@ private final class BorderOpacityFade {
     DispatchQueue.main.asyncAfter(deadline: .now() + self.duration + 0.1) { [weak self] in
       guard let self, isRunning else { return }
       apply(at: .infinity)
+      BorderOpacityFades.shared.removeFinished()
     }
   }
 
@@ -844,39 +848,57 @@ private final class BorderOpacityFade {
   }
 }
 
-/// Every running dim fade steps on one display link, which stops once none is left.
+/// Every running dim fade steps on one display link, paused while none runs: making one takes the
+/// main thread 2 ms, at the start of the motion the fade goes with.
 @MainActor
 private final class BorderOpacityFades: NSObject {
   static let shared = BorderOpacityFades()
   private var fades: [BorderOpacityFade] = []
   private var link: CADisplayLink?
+  private var linkScreen: NSScreen?
+
+  override private init() {
+    super.init()
+    // A link does not outlive a change of its display.
+    NotificationCenter.default.addObserver(self, selector: #selector(dropLink),
+      name: NSApplication.didChangeScreenParametersNotification, object: nil)
+  }
 
   func add(_ fade: BorderOpacityFade, view: NSView) {
+    let isFirst = fades.isEmpty
     fades.append(fade)
-    guard link == nil else { return }
-    // A dim panel created for this fade is not on a screen yet; its view's link would never
-    // tick and the fade would only snap to its end.
-    let link: CADisplayLink
-    if view.window?.screen == nil, let screen = NSScreen.main ?? NSScreen.screens.first {
-      link = screen.displayLink(target: self, selector: #selector(step))
+    guard isFirst || link == nil,
+      let screen = view.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    if linkScreen !== screen { dropLink() }
+    // Not the view's own link: it never ticks while a motion hides that view, or before its
+    // panel reaches a screen, and every fade sharing it would only snap to its end.
+    let link = link ?? {
+      let link = screen.displayLink(target: self, selector: #selector(step))
       link.preferredFrameRateRange = ribbonProxyFrameRateRange(Double(screen.maximumFramesPerSecond))
-    } else {
-      link = view.displayLink(target: self, selector: #selector(step))
-      link.preferredFrameRateRange = borderFrameRateRange(for: view)
-    }
-    link.add(to: .main, forMode: .common)
+      link.add(to: .main, forMode: .common)
+      return link
+    }()
+    link.isPaused = false
     self.link = link
+    linkScreen = screen
+  }
+
+  @objc private func dropLink() {
+    link?.invalidate()
+    link = nil
+    linkScreen = nil
   }
 
   @objc private func step(_ link: CADisplayLink) {
     let time = link.targetTimestamp
     fades.removeAll { !$0.isRunning }
     for fade in fades { fade.apply(at: time) }
+    removeFinished()
+  }
+
+  func removeFinished() {
     fades.removeAll { !$0.isRunning }
-    if fades.isEmpty {
-      link.invalidate()
-      self.link = nil
-    }
+    if fades.isEmpty { link?.isPaused = true }
   }
 }
 

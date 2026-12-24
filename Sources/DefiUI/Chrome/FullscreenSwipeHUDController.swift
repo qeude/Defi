@@ -40,6 +40,16 @@ public struct FullscreenSwipeHUDState: Sendable, Equatable {
   public let armed: Bool
 }
 
+/// Travel, as a fraction of a step, under which the HUD stays hidden.
+private let fullscreenSwipeHUDThreshold = 0.04
+private let fullscreenSwipeHUDCommit = 0.5
+
+/// Nothing at the threshold the pill shows from, so the fingers bring it in and take it back.
+package func fullscreenSwipePillOpacity(progress: Double) -> Double {
+  let threshold = fullscreenSwipeHUDThreshold / fullscreenSwipeHUDCommit
+  return min(max((progress - threshold) / 0.25, 0), 1) * (0.45 + 0.45 * progress)
+}
+
 /// Computes the HUD state for a blind fullscreen single-step swipe.
 /// `negative` is reached when `travel > 0` (left / up); `positive` when `travel < 0` (right / down).
 public func fullscreenSwipeHUDState(
@@ -51,13 +61,13 @@ public func fullscreenSwipeHUDState(
 ) -> FullscreenSwipeHUDState? {
   guard stepSize > 0 else { return nil }
   let raw = -(travel * scale) / stepSize
-  guard abs(raw) >= 0.04 else { return nil }
+  guard abs(raw) >= fullscreenSwipeHUDThreshold else { return nil }
   let target = raw < 0 ? negative : positive
   guard let target else { return nil }
   let magnitude = abs(raw)
   let armed = Int(raw.rounded()) != 0
-  let progress = min(magnitude / 0.5, 1.0)
-  let overpull = magnitude > 0.5 ? 1 - exp(-(magnitude - 0.5) * 1.4) : 0
+  let progress = min(magnitude / fullscreenSwipeHUDCommit, 1.0)
+  let overpull = magnitude > fullscreenSwipeHUDCommit ? 1 - exp(-(magnitude - fullscreenSwipeHUDCommit) * 1.4) : 0
   return FullscreenSwipeHUDState(target: target, progress: progress, overpull: overpull, armed: armed)
 }
 
@@ -128,7 +138,8 @@ public final class FullscreenSwipeHUDController {
     model.progress = state.progress
     model.overpull = state.overpull
     if model.armed != state.armed {
-      withAnimation(.spring(duration: 0.24, bounce: 0.28)) {
+      let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28)) {
         model.armed = state.armed
       }
     }
@@ -247,7 +258,7 @@ private struct FullscreenSwipeHUDView: View {
 
   private var pillOpacity: Double {
     guard model.visible else { return 0 }
-    return model.armed ? 1.0 : 0.45 + 0.45 * model.progress
+    return model.armed ? 1.0 : fullscreenSwipePillOpacity(progress: model.progress)
   }
 
   private var pillScale: CGFloat {

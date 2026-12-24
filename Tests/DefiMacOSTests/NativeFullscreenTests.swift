@@ -5,6 +5,7 @@ import DefiCore
 import DefiModel
 import DefiRuntime
 import Foundation
+import QuartzCore
 import Testing
 
 @testable import DefiMacOS
@@ -168,52 +169,90 @@ struct NativeFullscreenTests {
   func `Fullscreen exit starts frame settlement`() {
     let windowID = WindowID(rawValue: 1), platform = MacOSPlatform()
     platform.updateNativeFullscreenWindowIDs([windowID])
-    #expect(platform.isInitialFrameSettlementActive(for: windowID))
+    #expect(platform.initialFrameSettlementRemaining(for: windowID) != nil)
     platform.updateNativeFullscreenWindowIDs([])
-    #expect(platform.isInitialFrameSettlementActive(for: windowID))
+    #expect(platform.initialFrameSettlementRemaining(for: windowID) != nil)
   }
 
   @MainActor @Test
-  func placeholderPictureDrawsItsContentNotOnlyItsBackground() throws {
-    let image = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
-      size: CGSize(width: 400, height: 300), scale: 2, selected: true, accentColor: 0x7aa2f7))
-    #expect(image.width == 800 && image.height == 600)
-    // The title and icon sit in the middle third; the background alone is one flat colour.
-    let middle = try #require(image.cropping(to: CGRect(x: 200, y: 200, width: 400, height: 200)))
-    let context = try #require(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8,
-      bytesPerRow: 1_600, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+  func placeholderBadgeDrawsItsContent() throws {
+    let image = try #require(nativeFullscreenPlaceholderBadge(appID: "com.apple.finder", title: "Notes",
+      width: 352, scale: 2, selected: true))
+    let context = try #require(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+      bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.draw(middle, in: CGRect(x: 0, y: 0, width: 400, height: 200))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-    #expect((0..<(400 * 200)).filter { pixels[$0 * 4] > 128 }.count > 200)
+    #expect((0..<(image.width * image.height)).filter { pixels[$0 * 4] > 128 }.count > 200)
+    // Its icon's shadow fades out before the edge: nothing is cut.
+    #expect((0..<image.width).allSatisfy { pixels[$0 * 4 + 3] == 0 })
   }
 
-  @MainActor @Test
-  func `Placeholder selection draws the accent border`() throws {
-    let size = CGSize(width: 400, height: 300)
-    let plain = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
-      size: size, scale: 2, selected: false, accentColor: 0x7aa2f7))
-    let selected = try #require(nativeFullscreenPlaceholderImage(appID: "com.apple.finder", title: "Notes",
-      size: size, scale: 2, selected: true, accentColor: 0x7aa2f7))
-    let plainEdge = try #require(Self.pixel(plain, x: 400, y: 1))
-    let selectedEdge = try #require(Self.pixel(selected, x: 400, y: 1))
-    #expect(plainEdge != selectedEdge)
+  @NavigationActor @Test
+  func `A fullscreen slot draws its card once per look, whatever its size or workspace`() throws {
+    let platform = MacOSPlatform(), id = WindowID(rawValue: 9_100_001)
+    platform.updateNativeFullscreenWindowIDs([id])
+    let monitor = WindowProxyMonitor(viewport: Rect(x: 0, y: 0, width: 800, height: 600), windowIDs: [id])
+    func card(width: Double = 1400, title: String = "Notes", selected: Bool) throws -> NativeFullscreenPlaceholderCard {
+      platform.desiredSelectedWindowID = selected ? id : nil
+      platform.nativeFullscreenRibbonPlaceholders = [id: NativeFullscreenPlaceholder(windowID: id,
+        monitorID: MonitorID(rawValue: 1), appID: "com.apple.finder", title: title,
+        frame: Rect(x: 0, y: 0, width: width, height: 900))]
+      return try #require(platform.nativeFullscreenProxies(monitor, from: [:]).first?.card)
+    }
+    let selected = try card(selected: true), plain = try card(selected: false)
+    #expect(selected.badge !== plain.badge && selected.surface === plain.surface)
+    // Both looks are one size, so the icon and the title stay in place when the slot gains or loses the focus.
+    #expect(selected.badge.height == plain.badge.height && selected.badge.width == plain.badge.width)
+    // Its workspace leaves the screen and comes back.
+    platform.nativeFullscreenRibbonPlaceholders = [:]
+    #expect(platform.nativeFullscreenProxies(monitor, from: [:]).isEmpty)
+    #expect(try card(selected: true).badge === selected.badge && card(selected: false).badge === plain.badge)
+    // The slot's panel shows the same card, though AppKit rounds its size up.
+    let slot = try card(width: 1400.2, selected: true)
+    let panel = try #require(NativeFullscreenPlaceholderCards.shared.card(appID: "com.apple.finder", title: "Notes",
+      size: CGSize(width: 1401, height: 900), scale: slot.scale, accentColor: slot.accentColor, for: id, selected: true))
+    #expect(panel.badge === slot.badge && panel.surface === slot.surface)
+    #expect(try card(width: 700, selected: true).badge === selected.badge)
+    // At most a badge and a thumbnail: never a bitmap of the slot.
+    #expect(selected.badge.width * selected.badge.height + selected.surface.width * selected.surface.height < 1_000_000)
+    #expect(try card(title: "Other", selected: true).badge !== selected.badge)
+    platform.updateNativeFullscreenWindowIDs([])
+    platform.nativeFullscreenRibbonPlaceholders = [:]
+    _ = platform.nativeFullscreenProxies(monitor, from: [:])
+    #expect(try card(selected: true).badge !== selected.badge)
   }
 
-  static func pixel(_ image: CGImage, x: Int, y: Int) -> UInt32? {
-    guard let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
-      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = context.data
-    else { return nil }
-    context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-    let bytes = data.assumingMemoryBound(to: UInt8.self)
-    return UInt32(bytes[0]) << 16 | UInt32(bytes[1]) << 8 | UInt32(bytes[2])
+  @NavigationActor @Test
+  func `A card's layer shows its selection and gives way when its window comes back`() throws {
+    let presenter = RibbonProxyPresenter(display: 0), layer = presenter.makeLayer()
+    let id = WindowID(rawValue: 9_100_002), frame = Rect(x: 0, y: 0, width: 1400, height: 900)
+    func style(card selected: Bool?) throws {
+      let card = try selected.map { try #require(NativeFullscreenPlaceholderCards.shared.card(
+        appID: "com.apple.finder", title: "Notes", size: CGSize(width: 1400, height: 900), scale: 2,
+        accentColor: 0x7aa2f7, for: id, selected: $0)) }
+      _ = presenter.style(layer, for: RibbonProxyWindow(id: id, appID: "com.apple.finder", processID: 1,
+        from: frame, to: frame, card: card), selected: selected == true, dimFrom: 0, leaves: false)
+    }
+    func sublayer(_ name: String) -> CALayer? { layer.sublayers?.first { $0.name == name } }
+    try style(card: false)
+    #expect(sublayer("card")?.borderWidth == 1 && sublayer("content")?.isHidden == true)
+    try style(card: true)
+    #expect(sublayer("card")?.borderWidth == 2)
+    #expect(sublayer("card")?.borderColor == srgbCGColor(argb: 0x7aa2f7, alpha: 1))
+    let badge = try #require(ribbonProxySublayerFrames(layer, size: CGSize(width: 1400, height: 900), borderStyle: nil)
+      .first { $0.0.name == "badge" }?.1)
+    #expect(badge.midX == 700 && abs(badge.midY - 450) <= 0.5 && badge.width == 460)
+    try style(card: nil)
+    #expect(sublayer("card") == nil && sublayer("badge") == nil && sublayer("content")?.isHidden == false)
   }
 
   @MainActor @Test
   func `Placeholder manager tracks only current fullscreen slots`() {
-    let manager = NativeFullscreenPlaceholderManager()
+    var reads = 0
+    let manager = NativeFullscreenPlaceholderManager(readWindows: { reads += 1; return [] })
+    // One command lays out, focuses and activates: one WindowServer read serves them all.
+    #expect(manager.onScreenWindows().isEmpty && manager.onScreenWindows().isEmpty && reads == 1)
     let windowID = WindowID(rawValue: 1), siblingID = WindowID(rawValue: 2), otherID = WindowID(rawValue: 3)
     func slot(_ id: WindowID, monitor: UInt64, _ title: String, x: Double) -> NativeFullscreenPlaceholder {
       NativeFullscreenPlaceholder(windowID: id, monitorID: MonitorID(rawValue: monitor),

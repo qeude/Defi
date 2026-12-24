@@ -58,12 +58,18 @@ struct WindowCaptureService: Sendable {
   var canCapture: Bool { direct != nil || composite != nil }
   var canCaptureDirect: Bool { direct != nil }
 
+  /// `taken` is a direct capture the caller just made of the window at `fallbackFrame`, used instead of making another.
   func capture(
     number: CGWindowID,
     id: WindowID,
     processID: Int32,
-    fallbackFrame: Rect
+    fallbackFrame: Rect,
+    taken: CGImage? = nil
   ) -> WindowCaptureResult {
+    let taken = taken.map {
+      WindowCaptureImage(image: $0, frame: fallbackFrame, mode: .windowServer,
+        backdropRequired: nil)
+    }
     let previous = store.picture(id).flatMap { $0.processID == processID ? $0 : nil }
     if previous?.backdropRequired == true {
       if let image = compositeImage(number: number, id: id) {
@@ -72,7 +78,7 @@ struct WindowCaptureService: Sendable {
       return .preserved
     }
     if previous?.backdropRequired == false {
-      if let image = directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+      if let image = taken ?? directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
         return .image(image.withBackdropRequired(false))
       }
       if let image = compositeImage(number: number, id: id) {
@@ -80,7 +86,7 @@ struct WindowCaptureService: Sendable {
       }
       return .preserved
     }
-    if let direct = directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
+    if let direct = taken ?? directImage(number: number, id: id, fallbackFrame: fallbackFrame) {
       if !ribbonProxyImageHasOpaqueInterior(direct.image) {
         return .image(direct.withBackdropRequired(false))
       }

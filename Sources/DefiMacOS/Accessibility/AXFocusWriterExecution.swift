@@ -145,7 +145,10 @@ extension AXFocusWriter {
             break
           }
           let raiseStartedAt = operations.now()
+          let isTarget = CFEqual(element, request.element)
           let outcome = performForegroundRaise(
+            // A raise that timed out still happens once the app answers, so a busy floating app is asked once.
+            retries: isTarget,
             isCurrent: {
               isCurrent(queued) && inputGuardIsCurrent(request)
             },
@@ -164,7 +167,7 @@ extension AXFocusWriter {
           let elapsedMS = (operations.now() - raiseStartedAt) * 1_000
           raiseDurationMS += elapsedMS
           retried = retried || outcome.retried
-          if CFEqual(element, request.element) {
+          if isTarget {
             windowSelectionSucceeded = outcome.succeeded
           } else {
             floatingRaiseMS += elapsedMS

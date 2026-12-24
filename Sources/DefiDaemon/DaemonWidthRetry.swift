@@ -32,6 +32,49 @@ extension Daemon {
     }
   }
 
+  /// Asks once more when the window has finished opening: an app still loading may refuse a
+  /// width it takes a moment later.
+  func scheduleOpeningWidthRetry(for windowID: WindowID, after delay: TimeInterval) {
+    guard let refused = state.windows[windowID]?.minimumTiledWidth else { return }
+    openingWidthWaits += 1
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      self?.openingWidthWaits -= 1
+      self?.openingWidthQuestions[windowID] = refused
+      self?.askOpeningWidths()
+    }
+  }
+
+  /// Asks the windows on screen that still wait for their question; every desktop sync tries again,
+  /// as one may be on another workspace, or a command may call its question off.
+  func askOpeningWidths() {
+    openingWidthQuestions = openingWidthQuestions.filter { state.windows[$0.key]?.minimumTiledWidth == $0.value }
+    guard openingWidthTask == nil, openingWidthsAreDue else { return }
+    openingWidthTask = Task { [weak self] in
+      for _ in 0..<10 {
+        guard let self, openingWidthsAreDue else { break }
+        for windowID in openingWidthQuestions.keys where askOpeningWidth(of: windowID) { break }
+        try? await Task.sleep(for: .seconds(Self.widthRetryDelay))
+      }
+      self?.openingWidthTask = nil
+    }
+  }
+
+  private var openingWidthsAreDue: Bool {
+    !overviewState.isOpen && openingWidthQuestions.keys.contains {
+      !platform.isWindowHidden($0) && openingWidthRetry(for: $0, state: state, viewports: viewportsByMonitor) != nil
+    }
+  }
+
+  /// Returns false when there is nothing to ask, or while the desktop still moves or another question waits.
+  func askOpeningWidth(of windowID: WindowID) -> Bool {
+    guard scheduledWidthRetry == nil, activeWidthRetry == nil, !overviewState.isOpen,
+      let retry = openingWidthRetry(for: windowID, state: state, viewports: viewportsByMonitor), canAskWidth(retry)
+    else { return false }
+    startWidthRetry(retry)
+    return true
+  }
+
   /// Returns false while the desktop still moves.
   func runScheduledWidthRetry() -> Bool {
     guard let retry = scheduledWidthRetry, widthRetryIsCurrent(retry, state: state), !overviewState.isOpen
@@ -76,8 +119,10 @@ extension Daemon {
   }
 
   private func canAskWidth(_ retry: WidthRetry) -> Bool {
-    // A snapshot being read is fine: it moves nothing, and the asked window sits out its layout.
-    pendingWork.allSatisfy { ["width-retry", "desktop-sync"].contains($0) } && activelyResizedWindowID == nil
+    // A snapshot being read or a search for a window's owner is fine: neither moves a window, and the
+    // asked one sits out its layout.
+    pendingWork.allSatisfy { ["width-retry", "desktop-sync", "transient-windows"].contains($0) }
+      && activelyResizedWindowID == nil
       && !platform.isWindowHidden(retry.windowID)
       && state.windows[retry.windowID].map { abs($0.frame.width - retry.refusedWidth) < 1 } == true
   }
@@ -90,14 +135,19 @@ extension Daemon {
     let id = widthRetryCount
     activeWidthRetry = ActiveWidthRetry(id: id, retry: retry, answer: answer)
     platform.recordPerformanceTrace("width-retry window=\(retry.windowID.rawValue) width=\(Int(retry.width))")
-    platform.askWidth(retry.width, refusedWidth: retry.refusedWidth, for: retry.windowID) { [weak self] frame in
+    platform.askWidth(
+      retry.width, refusedWidth: retry.refusedWidth, for: retry.windowID, holdsDisplay: retry.followsCommand
+    ) { [weak self] frame in
       self?.finishWidthRetry(retry, id: id, frame: frame)
     }
   }
 
   private func finishWidthRetry(_ retry: WidthRetry, id: UInt64, frame: Rect?) {
     let active = activeWidthRetry?.id == id ? activeWidthRetry : nil
-    if active != nil { activeWidthRetry = nil }
+    if active != nil {
+      activeWidthRetry = nil
+      openingWidthQuestions[retry.windowID] = nil
+    }
     platform.recordPerformanceTrace(
       "width-retry-answer window=\(retry.windowID.rawValue) width=\(frame.map { Int($0.width) } ?? -1) current=\(active != nil)")
     guard !shouldShutdown, !restorationInFlight, desktopSessionActive else {
@@ -106,7 +156,7 @@ extension Daemon {
     }
     guard let frame, frame.width < retry.refusedWidth - 0.5 else {
       // A question called off says nothing about the app.
-      if active != nil { platform.showResizeRefusal(on: retry.windowID) }
+      if active != nil, retry.followsCommand { platform.showResizeRefusal(on: retry.windowID) }
       active?.answer(false)
       return
     }

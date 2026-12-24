@@ -4,9 +4,16 @@ import Darwin
 import DefiCore
 import DefiModel
 
+/// Reduce Motion and `[animation] enabled = false` make borders, dims and tab rails change at once.
+@MainActor
+func overlaySkipsFades() -> Bool {
+  !RibbonProxyStore.shared.spring.enabled || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+}
+
 @MainActor
 final class WindowBorderManager {
   private let radiusProvider = WindowCornerRadiusProvider()
+  private let skipsFades: @MainActor () -> Bool
   private var overlays: [WindowID: BorderOverlay] = [:]
   /// Hidden overlays of untracked windows, kept for the next workspace: creating border
   /// panels mid-motion costs the overlay about half of its 120 Hz frames.
@@ -16,6 +23,7 @@ final class WindowBorderManager {
   private var lastDisplayedFrames: [WindowID: Rect] = [:]
   private var compositorCommitPending = false
   private(set) var isSuppressed = false
+  init(skipsFades: @escaping @MainActor () -> Bool = overlaySkipsFades) { self.skipsFades = skipsFades }
   /// Windows each display's ribbon overlay draws itself: their native borders hide
   /// without teardown.
   private var presentationHiddenByDisplay: [UInt32: Set<WindowID>] = [:]
@@ -108,6 +116,8 @@ final class WindowBorderManager {
   var dimmedWindowIDs: Set<WindowID> {
     Set(overlays.compactMap { $0.value.isVisible && $0.value.dim > 0 ? $0.key : nil })
   }
+
+  func drawnDim(of windowID: WindowID) -> Float { overlays[windowID]?.drawnDim ?? 0 }
 
   /// Windows whose dim may be elevated: every shown overlay while the dim is on.
   var dimCandidateWindowIDs: Set<WindowID> {
@@ -269,7 +279,7 @@ final class WindowBorderManager {
         } else {
           overlay.hide()
         }
-        overlay.setDim(floating || previousActiveStaysLit ? 0 : style.inactiveDim, animated: true)
+        overlay.setDim(floating || previousActiveStaysLit ? 0 : style.inactiveDim, animated: !skipsFades())
       }
     }
     if let windowID { overlays[windowID]?.setDim(0, animated: false) }
@@ -382,6 +392,7 @@ final class WindowBorderManager {
     }
     let inactiveWindowIDs = Set(plan.inactive.map(\.windowID))
     let dimmedWindowIDs = Set(plan.dimmed.map(\.windowID))
+    let skipsFades = self.skipsFades()
     for assignment in desiredAssignments {
       guard let overlay = overlays[assignment.windowID] else { continue }
       let windowID = assignment.windowID
@@ -410,7 +421,7 @@ final class WindowBorderManager {
           $0.windowID != windowID && targetIntersects($0.frame, monitor: frame)
         })
       }
-      overlay.setDim(dimmedWindowIDs.contains(windowID) ? plan.style.inactiveDim : 0, animated: wasShown)
+      overlay.setDim(dimmedWindowIDs.contains(windowID) ? plan.style.inactiveDim : 0, animated: wasShown && !skipsFades)
     }
 
     var removedWindowIDs: [WindowID] = []

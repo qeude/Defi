@@ -15,6 +15,13 @@ alert: Settings shows the problem while it is open, `defi doctor` and
 that the current keyboard layout does not have is not an error: only that
 shortcut is inactive, and Settings says why.
 
+A key Defi does not read, misspelled or from another version, is not an error
+either: the rest of the file applies. Its path, such as `layout.gap`, goes to the
+log when the list changes, to `configUnknownKeys` in `defi status --json`, to
+`defi config check`, to `defi doctor` as a warning, and under the file's name in
+Settings › General. Names you choose, such as shortcuts and workspaces, are never
+reported.
+
 ## Per-display layout
 
 A column you move to another display adapts to the default width there. Say new
@@ -500,6 +507,11 @@ learned maximum: macOS also clamps growth at the display's edge, so its answer
 would prove nothing. In a stack only the window with the largest minimum is
 asked.
 
+While a window opens, a width its app has not taken may only mean that the app is
+still loading. Defi then learns a minimum only from an app that answered the
+resize with it, and asks once more, without holding the picture still, when the
+opening period of 2.5 s ends.
+
 `expand-column-to-available-width` resizes no other column. The fully visible
 columns stay in view, the ones after it sliding over by its growth, and partly
 visible columns move out of view. It does nothing when the focused column is not
@@ -572,6 +584,8 @@ More Gestures.
   the next column at most.
 - Vertically, the workspaces follow your fingers, one above or below at most. The
   switch completes or springs back, depending on where the flick would stop.
+- A shortcut during a swipe takes over from where the strip is drawn; the rest of
+  that swipe does nothing.
 - The mouse wheel moves one column or workspace per notch, at most one every
   150 ms.
 - On a Force Touch trackpad, a light tap marks each column or workspace the swipe
@@ -738,7 +752,8 @@ turn them on in Settings › Appearance:
   scroll that starts with Command held moves only the strip under the pointer.
   Three- and four-finger swipes scroll as before.
 - Opening the Overview zooms your windows out to their cards, and closing it zooms
-  them back, with or without previews. Reduce Motion or
+  them back, with or without previews. With `window_previews = false`, each window
+  turns into its plain card on the way and back into itself. Reduce Motion or
   `[animation].enabled = false` switches without zooming.
 
 The Overview opens with plain cards: icon and title, no picture. Everything else
@@ -756,7 +771,8 @@ pictures it already has at once and refreshes the cards in view. The zoom uses
 each visible window's full-resolution picture when its size still matches.
 
 Pictures stay in memory and contain no audio or cursor. The cache holds up to
-128 MiB of full-resolution pictures: the most recently shown windows keep full
+128 MiB of full-resolution pictures, or three screens of the largest display when
+that is more (about 170 MiB on 5K): the most recently shown windows keep full
 resolution, older ones shrink to 1,024 pixels on their longest edge and, when
 compressible, keep their full pixels compressed; smaller ones are dropped past
 the cap. A memory pressure warning lowers the cap to a quarter, never below
@@ -765,14 +781,15 @@ checks the window and process identity before showing a picture. Closed
 Overview panels and their desktop images are released right after the closing
 animation.
 
-A window without a picture animates as a placeholder card from its verified
-frame. Protected content and capture errors leave the cards fully usable. When
-permission, geometry, or a missing picture prevents a complete zoom, windows
-zoom as placeholder cards or the plain Overview opens instead. Changing the
-Overview projection returns to plain card previews. Escape zooms back when
-native frames and Overview offsets are unchanged; selecting another window or
-workspace uses the normal path. Freshness during typing or animated content,
-shadows, widgets, and native fullscreen windows remain limits.
+A window without a picture zooms as its plain card, icon and title, from its
+verified frame. Protected content and capture errors leave the cards fully
+usable. When geometry prevents a zoom, the plain Overview opens instead. A scroll during
+the opening zoom carries its pictures along; any other change of the projection
+returns to plain cards. Closing zooms every shown window of the workspace back
+to where the strip will rest: at the scrolled offset, or where the focused
+column is in view if the scroll hid it. The menu bar and the Dock then fade in.
+Freshness during typing or animated content, shadows, widgets, and
+native fullscreen windows remain limits.
 
 Sharing a whole display can include the Overview and the content in its cards;
 sharing one app or window normally does not include Defi's overlay.
@@ -792,6 +809,9 @@ Overview's selection ring follows. Width and layout do not change.
 Floating windows get only the focused-window border, never unfocused borders or
 the dim. Borders and the dim ignore clicks and, with `capture_enabled = false`,
 need no Screen Recording permission.
+
+A window that loses the focus darkens over 0.15 s. With `[animation].enabled =
+false` or Reduce Motion it darkens at once.
 
 With `placement = "outside"`, every tiled window reserves one border width on each
 side, drawn or not. Two 50% columns still fill the display exactly. Hidden windows

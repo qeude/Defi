@@ -127,6 +127,7 @@ struct ForegroundRaiseOutcome: Equatable {
 }
 
 func performForegroundRaise(
+  retries: Bool = true,
   isCurrent: () -> Bool,
   attempt: (Float) -> AXError
 ) -> ForegroundRaiseOutcome {
@@ -145,9 +146,9 @@ func performForegroundRaise(
       cancelled: true
     )
   }
-  guard initialResult != .success else {
+  guard initialResult != .success, retries else {
     return ForegroundRaiseOutcome(
-      succeeded: true,
+      succeeded: initialResult == .success,
       retried: false,
       cancelled: false
     )

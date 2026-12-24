@@ -9,6 +9,34 @@ import Synchronization
 
 private let enhancedUIRestoreDelay: TimeInterval = 0.12
 
+/// The app lanes a frame waits for. A newer frame ends the wait: an app too busy to answer then delays
+/// only its own windows, whose next writes queue behind it on its lane.
+final class FrameLanes: @unchecked Sendable {
+  private let condition = NSCondition()
+  private var running = 0
+  private var overtaken = false
+
+  func enter() { condition.withLock { running += 1 } }
+
+  func leave() {
+    condition.withLock {
+      running -= 1
+      if running == 0 { condition.broadcast() }
+    }
+  }
+
+  func overtake() {
+    condition.withLock {
+      overtaken = true
+      condition.broadcast()
+    }
+  }
+
+  func wait() {
+    condition.withLock { while running > 0, !overtaken { condition.wait() } }
+  }
+}
+
 final class ProcessWriteQueueReservation: @unchecked Sendable {
   let queue: DispatchQueue
   private weak var coordinator: AXFrameCoordinator?
@@ -37,7 +65,8 @@ final class ProcessWriteQueueReservation: @unchecked Sendable {
 extension AXFrameCoordinator {
   func applyFrame(
     _ frame: QueuedPositionFrame,
-    skippedProcesses: Set<pid_t>
+    skippedProcesses: Set<pid_t>,
+    lanes: FrameLanes = FrameLanes()
   ) -> (applied: Int, stale: Int) {
     guard isCurrent(generation: frame.generation) else {
       let stale = frame.writes.values.lazy.filter { !skippedProcesses.contains($0.processID) }.count
@@ -60,32 +89,45 @@ extension AXFrameCoordinator {
         lock.withLock { appendTraceLocked("phase g=\(frame.generation) kind=\(kind) windows=\(phase.count)") }
       }
       let batches = processWriteBatches(frame.writes, windowIDs: phase, skippedProcesses: skippedProcesses)
-      let group = DispatchGroup()
       for batch in batches {
-        group.enter()
+        lanes.enter()
+        frameWriteGroup.enter()
         // drain() waits on these from a user-interactive queue; a lower QoS would invert priority.
         enqueueProcessWrite(for: batch.processID, qos: .userInteractive, flags: .enforceQoS) { [self] in
-          defer { group.leave() }
+          defer { lanes.leave(); frameWriteGroup.leave() }
           let batchStartedAt = ProcessInfo.processInfo.systemUptime
           let result = applyBatch(batch, frame: frame)
-          accumulator.add(
+          // Per write, so an app with many windows is not mistaken for a slow one.
+          let latencyMS = (ProcessInfo.processInfo.systemUptime - batchStartedAt) * 1_000
+            / Double(max(result.attempted, 1))
+          guard !accumulator.add(
             applied: result.applied, stale: result.stale, processID: batch.processID,
-            // Per write, so an app with many windows is not mistaken for a slow one.
-            processLatencyMS: (ProcessInfo.processInfo.systemUptime - batchStartedAt) * 1_000
-              / Double(max(result.attempted, 1)),
-            attempted: result.attempted > 0
-          )
+            processLatencyMS: latencyMS, attempted: result.attempted > 0
+          ) else { return }
+          finishOvertakenBatch(result, processID: batch.processID, latencyMS: latencyMS, generation: frame.generation)
         }
       }
-      group.wait()
+      lanes.wait()
       // The arrivals phase is first: once it ends, nothing later needs to wait behind it.
       lock.withLock { activeFrameStagesVisibleBeforeParking = false }
     }
-    let result = accumulator.result
+    let result = accumulator.close()
     if !result.processLatencySamplesMS.isEmpty {
       recordProcessLatencySamples(result.processLatencySamplesMS)
     }
     return (result.applied, result.stale)
+  }
+
+  /// Accounts for an app that answered after a newer frame had taken over.
+  private func finishOvertakenBatch(_ result: BatchResult, processID: pid_t, latencyMS: Double, generation: UInt64) {
+    lock.withLock {
+      completedWrites += result.applied
+      skippedStaleWrites += result.stale
+      reportedSuccessfulWriteWindowIDsByGeneration[generation] = nil
+    }
+    guard result.attempted > 0 else { return }
+    recordProcessLatencySamples([processID: latencyMS])
+    writeSettledHandler?()
   }
 
   func processWriteBatches(
@@ -98,6 +140,8 @@ extension AXFrameCoordinator {
         if $0.value.processID != $1.value.processID {
           return $0.value.processID < $1.value.processID
         }
+        // An app answers one message at a time: its hidden windows wait behind the ones on screen.
+        if $0.value.isParked != $1.value.isParked { return $1.value.isParked }
         return $0.key.rawValue < $1.key.rawValue
       }
     return Dictionary(
@@ -303,11 +347,12 @@ extension AXFrameCoordinator {
         }
       }
     }
-    for (index, item) in batch.writes.enumerated() {
+    for (index, queued) in batch.writes.enumerated() {
       guard isCurrent(generation: frame.generation) else {
         stale += batch.writes.count - index
         break
       }
+      let item = (key: queued.key, value: rebasedToCompletedFrame(queued.value, windowID: queued.key))
       let point = item.value.point
       let size = item.value.size
       let writeStartedAt = ProcessInfo.processInfo.systemUptime
@@ -336,6 +381,7 @@ extension AXFrameCoordinator {
         && accessibilityWriter.independentBorderObservationAvailable()
       attempted += 1
       var timeoutWaitMS = 0.0
+      lock.withLock { inFlightWrites[item.key] = item.value }
       let writeResult = messagingTimeoutAccess.withTimeout(
         timeout,
         elements: applicationTimeoutManagedByBatch ? [item.value.element] : [item.value.application, item.value.element],
@@ -346,7 +392,10 @@ extension AXFrameCoordinator {
         // Growth that macOS would clamp to the display at the window's current
         // position resizes after the move instead.
         let currentPoint = completedPosition(for: item.key) ?? item.value.fromPoint
-        let resizesAfterMove = requiresAsynchronousSizeWrite && positionWriteRequired
+        // A window resized out of sight does so once at the right edge, where macOS takes any size.
+        let resizesParkedAtRight = requiresAsynchronousSizeWrite && positionWriteRequired
+          && item.value.isParked && point.x > currentPoint.x
+        let resizesAfterMove = resizesParkedAtRight || requiresAsynchronousSizeWrite && positionWriteRequired
           && (size.width > item.value.fromSize.width + 0.5 || size.height > item.value.fromSize.height + 0.5)
           && !requiresVerifiedOffscreenWrite(
             frame: Rect(x: point.x, y: point.y, width: size.width, height: size.height),
@@ -504,7 +553,7 @@ extension AXFrameCoordinator {
       let writeElapsedMS =
         (timeoutResetAt - writeStartedAt) * 1_000
       if sizeApplied, requiresAsynchronousSizeWrite {
-        recordCompletedActiveSizeWrite(windowID: item.key)
+        recordCompletedActiveSizeWrite(windowID: item.key, generation: frame.generation)
       }
       if successfulWrite.position || successfulWrite.size {
         reportSuccessfulWrite(
@@ -544,7 +593,13 @@ extension AXFrameCoordinator {
           incrementWriteCount: true,
           sizeWasReadBack: acceptedSize != nil
         )
+        lock.withLock {
+          refusedSizes[item.key] = acceptedSize.flatMap {
+            abs($0.width - size.width) >= 1 || abs($0.height - size.height) >= 1 ? (size, $0) : nil
+          }
+        }
       }
+      lock.withLock { inFlightWrites[item.key] = nil }
       guard isCurrent(generation: frame.generation) else {
         stale += 1
         lock.withLock {
@@ -698,7 +753,8 @@ extension AXFrameCoordinator {
   func readAcceptedFrames(
     for frame: QueuedPositionFrame,
     successfulWindowIDs: Set<WindowID>,
-    readbacks: [WindowID: WriteReadback] = [:]
+    readbacks: [WindowID: WriteReadback] = [:],
+    lanes: FrameLanes = FrameLanes()
   ) -> [BorderGeometryObservation] {
     guard let snapshotEngine else { return [] }
     let liveBorderWindowID = currentLiveBorderWindowID()
@@ -723,12 +779,11 @@ extension AXFrameCoordinator {
     let batches = Dictionary(grouping: unread, by: { $0.value.processID })
     let reservations = batches.mapValues { reserveProcessWriteQueue(for: $0[0].value.processID) }
     let results = Mutex<[BorderGeometryObservation]>(reused)
-    let group = DispatchGroup()
     for (processID, writes) in batches {
       guard let reservation = reservations[processID] else { continue }
-      group.enter()
+      lanes.enter()
       reservation.queue.async(qos: .userInteractive, flags: .enforceQoS) { [self, reservation] in
-        defer { reservation.release(); group.leave() }
+        defer { reservation.release(); lanes.leave() }
         var observed: [BorderGeometryObservation] = []
         for (_, write) in writes.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
           guard isCurrent(generation: frame.generation) else { break }
@@ -746,7 +801,7 @@ extension AXFrameCoordinator {
         results.withLock { $0.append(contentsOf: observed) }
       }
     }
-    group.wait()
+    lanes.wait()
     let accepted = snapshotEngine.reconcileAcceptedObservations(results.withLock { $0 })
     if !accepted.isEmpty {
       borderLiveGeometryHandler?(Dictionary(uniqueKeysWithValues: accepted.map { ($0.windowID, $0.frame) }))
@@ -784,8 +839,9 @@ extension AXFrameCoordinator {
     }
   }
 
-  func recordCompletedActiveSizeWrite(windowID: WindowID) {
-    lock.withLock { _ = activeWrites.removeValue(forKey: windowID) }
+  /// A write a newer frame overtook leaves that frame's own size owed.
+  func recordCompletedActiveSizeWrite(windowID: WindowID, generation: UInt64) {
+    lock.withLock { if generation >= activeGeneration { activeWrites[windowID] = nil } }
   }
 }
 

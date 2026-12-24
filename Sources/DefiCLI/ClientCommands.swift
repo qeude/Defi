@@ -183,6 +183,9 @@ enum Doctor {
       return Check(name: "config", status: "warn", detail: "the daemon kept its previous config: \(daemonError)",
         remedy: "save \(path) again")
     }
+    if let notice = Config.unknownKeysNotice(Config.unknownKeys(at: URL(filePath: path))) {
+      return Check(name: "config", status: "warn", detail: "\(path) is valid, but \(notice)", remedy: "defi config edit")
+    }
     return Check(name: "config", status: "ok", detail: FileManager.default.fileExists(atPath: path)
       ? "\(path) is valid" : "no config file; defaults apply")
   }
@@ -274,8 +277,8 @@ enum ConfigCommand {
     } catch {
       throw CLIFailure(code: "invalid-config", message: "\(url.path): \(error)")
     }
-    return FileManager.default.fileExists(atPath: url.path)
-      ? "\(url.path) is valid" : "no config file at \(url.path); defaults apply"
+    guard FileManager.default.fileExists(atPath: url.path) else { return "no config file at \(url.path); defaults apply" }
+    return "\(url.path) is valid" + (Config.unknownKeysNotice(Config.unknownKeys(at: url)).map { ", but \($0)" } ?? "")
   }
 
   private static func requireFile(_ url: URL) throws {

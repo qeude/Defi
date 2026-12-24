@@ -62,6 +62,9 @@ Quit Defi, then start `defi-daemon`, its background process, with `--config`:
 Defi keeps the last valid configuration. To see the problem, run
 `defi config check` or open Settings. Fix the line and save again.
 
+A key Defi does not know, such as a misspelled one, is ignored and the rest of the
+file applies. `defi config check` and Settings › General name it.
+
 <details>
 <summary>If Defi starts with an error in the file</summary>
 
@@ -1074,7 +1077,7 @@ works. Settings › General shows the permission.
 
 - Defi takes a picture of a window when something changes, never continuously.
 - Pictures stay in memory, with no audio and no cursor. Full-size ones take 128 MiB
-  at most, less when the Mac runs low on memory.
+  at most (about 170 MiB on a 5K display), less when the Mac runs low on memory.
 - If you share a whole display, people see the Overview and its cards.
 
 </details>

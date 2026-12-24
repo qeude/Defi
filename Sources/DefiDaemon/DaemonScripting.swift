@@ -36,6 +36,8 @@ struct StatusReport: Encodable {
   let displayArrangement: String
   let configPath: String
   let configError: String?
+  /// Keys of the config file that Defi does not read, as dotted paths.
+  let configUnknownKeys: [String]
   let monitors: Int
   let windows: Int
   let floating: Int
@@ -72,7 +74,9 @@ extension Daemon {
       work.append("focus")
     }
     if !pendingHotKeyCommands.isEmpty || commandFrameReadTask != nil { work.append("commands") }
-    if scheduledWidthRetry != nil || activeWidthRetry != nil { work.append("width-retry") }
+    if scheduledWidthRetry != nil || activeWidthRetry != nil || openingWidthWaits > 0 || openingWidthTask != nil {
+      work.append("width-retry")
+    }
     if mouseGestureSettlement != nil || scrollPan != nil { work.append("gesture") }
     if !pendingDisplaySyncDeadlines.isEmpty || displayReconciliationInFlight { work.append("displays") }
     if platform.hasPendingTransientOwnerResolution { work.append("transient-windows") }
@@ -208,10 +212,11 @@ extension Daemon {
       windowManagement: blocker == nil,
       windowManagementBlockedBy: blocker,
       accessibility: accessibility.statusName,
-      screenRecording: overviewState.permission ?? (config.overview.windowPreviews ? "not-determined" : "disabled"),
+      screenRecording: screenRecordingStatus.rawValue,
       displayArrangement: displayArrangementStatus,
       configPath: configURL.path,
       configError: configError,
+      configUnknownKeys: configUnknownKeys,
       monitors: latestMonitors.count,
       windows: managed,
       floating: state.windows.count - managed,
@@ -294,6 +299,7 @@ extension Daemon {
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       commandGeneration &+= 1
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
+      noteResizedParkedWindows(around: windowID, from: location.workspaceID)
       let forced = Set(floatingUpdates.keys)
       if !dispatchManagedLayoutAnimation(monitorIDs: [location.monitorID], forcingFloatingFrameWritesFor: forced) {
         snapScrollOffsetsToTargets()
@@ -410,6 +416,7 @@ extension Daemon {
       preemptMouseGesture()
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
       snapScrollOffsetsToTargets()
+      noteResizedParkedWindows(around: windowID, from: source.workspaceID)
       applyCurrentLayout(
         monitorIDs: [source.monitorID, result.monitorID], asynchronousPositions: true, updateVisibility: true,
         positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: true,

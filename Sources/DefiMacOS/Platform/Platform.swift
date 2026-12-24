@@ -77,14 +77,19 @@ func cgWindowDescriptions(_ windowIDs: [CGWindowID]) -> [NSDictionary]? {
 }
 
 extension NSDictionary {
-  var cgWindowID: CGWindowID? { (self[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
-  var cgWindowNumber: WindowID? { (self[kCGWindowNumber as String] as? NSNumber).map { WindowID(rawValue: $0.uint64Value) } }
-  var cgWindowOwnerPID: pid_t? { (self[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value }
-  var cgWindowLayer: Int? { (self[kCGWindowLayer as String] as? NSNumber)?.intValue }
-  var cgWindowAlpha: Double { (self[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 }
-  var cgWindowIsOnscreen: Bool { (self[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false }
+  /// A window list holds hundreds of rows: a `String` key is bridged and hashed again for each read.
+  func cgWindowValue(_ key: CFString) -> AnyObject? {
+    CFDictionaryGetValue(self, Unmanaged.passUnretained(key).toOpaque())
+      .map { Unmanaged<AnyObject>.fromOpaque($0).takeUnretainedValue() }
+  }
+  var cgWindowID: CGWindowID? { (cgWindowValue(kCGWindowNumber) as? NSNumber)?.uint32Value }
+  var cgWindowNumber: WindowID? { (cgWindowValue(kCGWindowNumber) as? NSNumber).map { WindowID(rawValue: $0.uint64Value) } }
+  var cgWindowOwnerPID: pid_t? { (cgWindowValue(kCGWindowOwnerPID) as? NSNumber)?.int32Value }
+  var cgWindowLayer: Int? { (cgWindowValue(kCGWindowLayer) as? NSNumber)?.intValue }
+  var cgWindowAlpha: Double { (cgWindowValue(kCGWindowAlpha) as? NSNumber)?.doubleValue ?? 1 }
+  var cgWindowIsOnscreen: Bool { (cgWindowValue(kCGWindowIsOnscreen) as? NSNumber)?.boolValue ?? false }
   var cgWindowBounds: CGRect? {
-    (self[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
+    (cgWindowValue(kCGWindowBounds) as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
   }
   var cgWindowRect: Rect? {
     cgWindowBounds.map { Rect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
@@ -209,13 +214,13 @@ func cgWindowRecord(_ item: NSDictionary) -> CGWindowRecord? {
   return CGWindowRecord(
     id: id,
     processID: ownerPID,
-    ownerName: item[kCGWindowOwnerName as String] as? String ?? "",
+    ownerName: item.cgWindowValue(kCGWindowOwnerName) as? String ?? "",
     layer: layer,
-    title: item[kCGWindowName as String] as? String ?? "",
+    title: item.cgWindowValue(kCGWindowName) as? String ?? "",
     frame: frame,
     isOnscreen: item.cgWindowIsOnscreen,
-    memoryUsage: (item[kCGWindowMemoryUsage as String] as? NSNumber)?.intValue,
-    alpha: (item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+    memoryUsage: (item.cgWindowValue(kCGWindowMemoryUsage) as? NSNumber)?.intValue,
+    alpha: (item.cgWindowValue(kCGWindowAlpha) as? NSNumber)?.doubleValue ?? 1
   )
 }
 

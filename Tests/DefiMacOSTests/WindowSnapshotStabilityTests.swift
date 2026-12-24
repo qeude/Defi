@@ -360,6 +360,33 @@ struct WindowSnapshotStabilityTests {
     #expect(engine.chunkedFullRefreshRemainingProcessIDs == nil)
   }
 
+  @MainActor @Test func forcedInventoryReadsEveryApplicationOnceInOnePass() {
+    let platform = makeTestPlatform()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let reads = DiscoveryReadFixture()
+    reads.failsProcess = nil
+    var access = reads.access()
+    access.snapshotCGWindows = { [] }
+    access.nativeFocus = { _ in nil }
+    access.runningProcessIDs = { [43, 44, 45] }
+    engine.discoveryMeasurementAccess = access
+    let factReads = Mutex<[pid_t: Int]>([:])
+    engine.readApplicationFacts = { pid, _ in
+      factReads.withLock { $0[pid, default: 0] += 1 }
+      return RunningApplicationFacts(
+        terminated: false, regular: true, hidden: false, bundleIdentifier: "app-\(pid)", localizedName: nil)
+    }
+    engine.primeCachedWindows(processIDs: [43, 44, 45])
+    // Together over the budget of one pass.
+    platform.frameCoordinator.predictedProcessLatencyMS = [43: 10, 44: 10, 45: 10]
+    _ = engine.snapshot(
+      config: Config(), forceFullWindowRefresh: true, forceApplicationInventoryRefresh: true)
+    #expect(reads.state.withLock { $0.listCalls } == [43: 1, 44: 1, 45: 1])
+    #expect(factReads.withLock { $0 } == [43: 1, 44: 1, 45: 1])
+    #expect(engine.chunkedFullRefreshRemainingProcessIDs == nil)
+  }
+
   @Test func borderInventoryRejectsEventsDuringCaptureAndExpiredSnapshots() {
     let engine = makeEngine()
     let inventory = CGWindowInventory(records: [], generation: 0, capturedAt: 10)

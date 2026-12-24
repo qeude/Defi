@@ -91,6 +91,10 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
   never blinks. Re-parking such windows by
   stacking order was tried: the order changes with every write, and the layout
   never settled.
+- A resize that would leave less than 24 points of a window on screen at the left
+  edge of a display is refused or widened; at the right edge any size is taken
+  (measured on macOS 27.3). A window resized while parked therefore takes its new
+  size at the right edge, then returns to the edge nearest its column.
 - Defi works with System Integrity Protection enabled.
 - Defi injects no code into another process.
 
@@ -105,6 +109,14 @@ Accessibility reports a minimized window only once its animation ends. WindowSer
 flags the window, then posts an event as the animation starts, 0.5 s earlier, so the
 ring leaves with the window (macOS 27.3). Without the symbols, the ring leaves at the
 Accessibility notification.
+
+WindowServer also posts an event as it shows a window on a Space. Accessibility reports a
+new window later, and never reports the first window of an app just launched, whose
+observer does not exist yet: macOS's own placement showed for 60 to 115 ms before the
+window slid into its column (macOS 27.3). Defi holds the screen from the event, and
+reads the window's tags and parent to leave popovers, panels and child windows alone.
+Without the symbols, the hold starts at the Accessibility notification, unless the window
+already shows: hiding it then would blink it, so it grows into its slot from where it is.
 
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this

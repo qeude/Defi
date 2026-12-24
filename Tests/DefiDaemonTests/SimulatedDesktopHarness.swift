@@ -122,6 +122,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   private var activeDetentLanding: (@Sendable (Double) -> Int?)?
   private var lastDetentLanding: Int?
   var scrollPanHapticLandings: [Int] = []
+  enum ScrollPanEnding { case released, cut }
+  var scrollPanEndings: [ScrollPanEnding] = []
 
   private var nextWindowRawID: UInt64 = 100
   private var nextProcessID: pid_t = 1_000
@@ -362,6 +364,13 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   func endScrollPan() {
     activeDetentLanding = nil
     lastDetentLanding = nil
+    scrollPanEndings.append(.released)
+  }
+
+  func cancelScrollPan() {
+    activeDetentLanding = nil
+    lastDetentLanding = nil
+    scrollPanEndings.append(.cut)
   }
 
   // MARK: Desktop operations
@@ -565,6 +574,17 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     sync()
   }
 
+  @discardableResult
+  func beginSwipe(vertical: Bool = false, at location: CGPoint? = nil) -> UInt64 {
+    let id = nextGestureID
+    nextGestureID &+= 1
+    let monitor = monitors.first { $0.id == daemon.activeMonitorID } ?? monitors[0]
+    let point = location ?? CGPoint(x: monitor.frame.midX, y: monitor.frame.midY)
+    clock += 0.01
+    daemon.handleScrollGesture(.panBegan(id: id, vertical: vertical, location: point, timestamp: clock))
+    return id
+  }
+
   /// Runs a simulated two-finger scroll pan gesture and returns every detent haptic landing.
   @discardableResult
   func swipe(
@@ -574,13 +594,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     velocity: Double = 0,
     at location: CGPoint? = nil
   ) -> [Int] {
-    let id = nextGestureID
-    nextGestureID &+= 1
-    let targetMonitor = monitors.first { $0.id == daemon.activeMonitorID } ?? monitors[0]
-    let point = location ?? CGPoint(x: targetMonitor.frame.midX, y: targetMonitor.frame.midY)
+    let id = beginSwipe(vertical: vertical, at: location)
     var taps: [Int] = []
-    clock += 0.01
-    daemon.handleScrollGesture(.panBegan(id: id, vertical: vertical, location: point, timestamp: clock))
     var travel = 0.0
     for _ in 0..<steps {
       travel += deltaPerStep

@@ -150,6 +150,9 @@ final class Daemon {
   var lastActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   nonisolated let hotKeyGeneration = Mutex<UInt64>(0)
   var overviewEditedMonitorIDs: Set<MonitorID> = []
+  /// Windows whose column was resized out of sight: they take its size where they are parked, since the
+  /// switch that shows them only moves them.
+  var resizedParkedWindowIDs: Set<WindowID> = []
   var overviewFloatingFrameWriteIDs: Set<WindowID> = []
   var overviewExitPreparationActive = false
   var overviewOpenedAt: TimeInterval?
@@ -171,6 +174,7 @@ final class Daemon {
   var nextPeriodicWindowRefreshAt: TimeInterval = 0
   var nextWindowListRefreshAt: TimeInterval = 0
   var nextApplicationInventoryRefreshAt: TimeInterval = 0
+  var watchdogRest = ObservationWatchdogRest()
   var activeMonitorID: MonitorID?
   var latestMonitors: [MonitorSnapshot] = []
   var layoutPlansByMonitor: [MonitorID: MonitorLayoutPlan] = [:]
@@ -187,6 +191,8 @@ final class Daemon {
   var configGeneration: UInt64 = 0
   /// Why the last reload failed, while Defi keeps the previous configuration.
   var configError: String?
+  /// Keys of the config file that Defi does not read, as dotted paths.
+  var configUnknownKeys: [String] = []
   /// Whether the last `idle` event said Defi was idle, so each change is sent once.
   var publishedIdle: Bool?
   var pendingHotKeyCommands: [HotKeyInvocation] = []
@@ -209,12 +215,19 @@ final class Daemon {
   var activeWidthRetry: ActiveWidthRetry?
   var widthRetryTask: Task<Void, Never>?
   var widthRetryCount: UInt64 = 0
+  /// Windows to ask again now that they have opened, with the width each refused meanwhile.
+  var openingWidthQuestions: [WindowID: Double] = [:]
+  var openingWidthTask: Task<Void, Never>?
+  /// Refused windows still opening, each to be asked again at the end of that period.
+  var openingWidthWaits = 0
   var lastWidthCommand: (command: Command, at: TimeInterval)?
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
   /// The window released by a proxied drop, until its drop layout is applied.
   var proxyDroppedWindowID: WindowID?
+  /// Windows a command sent to another workspace of their display, until its layout is applied.
+  var proxySentWindows: [WindowID: Double] = [:]
   /// The gesture ended in a drop on the overlay: what the native window does after it,
   /// such as macOS filling the screen on a release in the menu bar, is no resize to learn.
   var mouseGestureDroppedOnOverlay = false
@@ -225,6 +238,7 @@ final class Daemon {
   var proxyPreviewTarget: MouseDropTarget?
   /// Scrolls the strip under a dragged window held at a side edge, on the overlay only.
   var dragEdgeScroll: DragEdgeScroll?
+  var carriedDragReadAt: TimeInterval = 0
   /// The edge scroll offset the overlay last drew, while it draws one.
   var presentedEdgeScrollOffset: Double?
   var mouseGestureInitialFrame: Rect?
@@ -323,6 +337,7 @@ final class Daemon {
     if let topologyLoadError {
       log("workspace topology restore failed; starting without it: \(topologyLoadError)")
     }
+    noteUnknownConfigKeys(Config.unknownKeys(at: configURL))
     platform.setCommandDiagnosticHandler { [weak self, weak diagnostics] sample in
       diagnostics?.record(sample)
       if let reason = AutoMarkPolicy.reason(for: sample) {
@@ -334,6 +349,9 @@ final class Daemon {
     }
     platform.setFrameWriteSettledHandler { [weak self] in
       self?.scheduleTick()
+    }
+    platform.setParkedSizeHandler { [weak self] windowID, size in
+      self?.acceptParkedSize(size, for: windowID)
     }
     platform.setDiagnosticAnomalyHandler { [weak diagnostics] uptime, event in
       diagnostics?.recordAnomaly(uptime: uptime, event: event)
@@ -549,6 +567,7 @@ final class Daemon {
       needsDesktopSync = true
     }
     let now = ProcessInfo.processInfo.systemUptime
+    restWatchdogs(now: now)
     if platform.requestDueFrameCommitVerification(now: now) {
       needsDesktopSync = true
     }
@@ -612,14 +631,14 @@ final class Daemon {
         || platform.hasPendingFocusWrite
         || platform.hasPendingFrameWrites
         || platform.hasPendingFrameDebt
-        || platform.hasPendingTransientOwnerResolution
+        || platform.hasDueTransientOwnerResolution
       // A single stuck slow-app write must not pin the timer at 60 Hz:
       // decay while the pending set is unchanged, reset on any movement.
       if followUpPending {
         let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
           || focus.pendingPointerFocus != nil || platform.hasPendingFocusWrite
         let signature =
-          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
+          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasDueTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
         if signature == followUpTickSignature {
           followUpBackoffSteps = min(followUpBackoffSteps + 1, 2)
         } else {
@@ -638,32 +657,37 @@ final class Daemon {
         scheduleIdleTick()
       }
     }
-    let userInputIdleDuration =
-      now - platform.userInputTracker.latestEventTimestamp
+    // The overlay carries the window and previews its drop from the pointer alone, so a desktop
+    // read per moved frame only costs frames; four a second still see a window closing meanwhile.
+    if liveBorderGesture, modDrag == nil, dragEdgeScroll != nil, platform.windowProxyCarrying,
+      !platform.hasPendingWindowTopologyEvent
+    {
+      guard now - carriedDragReadAt >= 0.25 else { return }
+      carriedDragReadAt = now
+    }
+    let latestInputAt = platform.userInputTracker.latestEventTimestamp
     let desktopRefreshInterval = reliableObservationRefreshInterval(
       reliableObservation: platform.hasReliableDesktopObservation
     )
     let windowListRefreshInterval = platform.recommendedGlobalWindowListRefreshInterval
     let applicationInventoryInterval =
       platform.recommendedApplicationInventoryRefreshInterval
-    let periodicWindowRefreshDue = observationWatchdogRefreshIsReady(
-      due: now >= nextPeriodicWindowRefreshAt,
-      interval: desktopRefreshInterval,
-      userInputIdleDuration: userInputIdleDuration
+    let periodicWindowRefreshDue = now >= observationWatchdogReadyAt(
+      deadline: nextPeriodicWindowRefreshAt, interval: desktopRefreshInterval, latestInputAt: latestInputAt
     )
     let windowListRequest = windowDiscoveryRefreshRequest(
       now: now, globalDeadline: nextWindowListRefreshAt, interval: windowListRefreshInterval,
       retryDeadline: platform.nextWindowDiscoveryRetryAt,
-      userInputIdleDuration: userInputIdleDuration,
-      dueProcessIDs: platform.dueWindowDiscoveryRetryProcessIDs(now: now)
+      latestInputAt: latestInputAt,
+      // The read under way serves them, or leaves them due for the next tick.
+      dueProcessIDs: desktopSnapshotInFlight ? [] : platform.dueWindowDiscoveryRetryProcessIDs(now: now)
     )
     let windowListRefreshDue = windowListRequest.due
     let targetedWindowRetryRefresh = windowListRequest.targeted
     let globalWindowListRefreshDue = windowListRequest.global
-    let applicationInventoryRefreshDue = observationWatchdogRefreshIsReady(
-      due: now >= nextApplicationInventoryRefreshAt,
-      interval: applicationInventoryInterval,
-      userInputIdleDuration: userInputIdleDuration
+    let applicationInventoryRefreshDue = now >= observationWatchdogReadyAt(
+      deadline: nextApplicationInventoryRefreshAt, interval: applicationInventoryInterval,
+      latestInputAt: latestInputAt
     )
     let commandQuietPeriodElapsed =
       now - latestCommandInputTimestamp >= 0.3

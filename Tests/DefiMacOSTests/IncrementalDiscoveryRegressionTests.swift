@@ -112,6 +112,12 @@ struct IncrementalDiscoveryRegressionTests {
     #expect(reads.state.withLock { $0.attributeCalls } == 1)
     #expect(reads.state.withLock { $0.relationshipCalls } == 1)
     #expect(engine.transientOwnerResolutionAttempts[window.id] == 1)
+
+    // The next lookup reads that app alone, at its deadline.
+    engine.transientOwnerResolutionRetryAfter[window.id] = 1_000
+    #expect(engine.nextProcessWindowRetryAt(now: 900) == 1_000)
+    #expect(engine.dueProcessWindowRetryIDs(now: 999).isEmpty)
+    #expect(engine.dueProcessWindowRetryIDs(now: 1_000) == [41])
   }
 
   @MainActor @Test func nonBatchedPreparationKeepsRelationshipsOnly() {

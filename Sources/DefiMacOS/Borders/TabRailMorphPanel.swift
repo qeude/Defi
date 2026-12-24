@@ -15,6 +15,7 @@ final class TabMorphModel {
   var items: [TabMorphItem] = []
   var selectedIndex: Int = 0
   var isExpanded: Bool = false
+  var isVisible = true
 }
 
 /// Morphs the tab rail into a compact Liquid Glass list during keyboard tab switches.
@@ -62,7 +63,8 @@ final class TabRailMorphPanel {
       height: canvasHeight.rounded())
     if panel.frame != targetFrame { panel.setFrame(targetFrame, display: true) }
 
-    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduceMotion = overlaySkipsFades()
+    model.isVisible = true
     if !isActive {
       isActive = true
       model.items = items
@@ -100,7 +102,7 @@ final class TabRailMorphPanel {
     collapseTask?.cancel()
     collapseGeneration &+= 1
     let generation = collapseGeneration
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    if overlaySkipsFades() {
       hideImmediately()
       onFinished()
       return
@@ -113,6 +115,21 @@ final class TabRailMorphPanel {
       guard !Task.isCancelled, let self, self.collapseGeneration == generation else { return }
       self.hideImmediately()
       onFinished()
+    }
+  }
+
+  /// Its column moves or lost the focus, and shows its own rail again: the list fades where it stands.
+  func fadeOut() {
+    guard isActive, !overlaySkipsFades() else { return hideImmediately() }
+    collapseTask?.cancel()
+    collapseGeneration &+= 1
+    let generation = collapseGeneration
+    isActive = false
+    withAnimation(.easeOut(duration: 0.12)) { model.isVisible = false }
+    collapseTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(140))
+      guard !Task.isCancelled, let self, collapseGeneration == generation else { return }
+      hideImmediately()
     }
   }
 
@@ -137,6 +154,7 @@ private struct TabRailMorphRootView: View {
         FallbackListMorphView(model: model)
       }
     }
+    .opacity(model.isVisible ? 1 : 0)
     .padding(.leading, 16)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
   }

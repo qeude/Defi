@@ -44,7 +44,8 @@ stop() {
       # macOS's menu bar relaunches an app that quits a second after its launch: wait until it stays gone.
       (( ++quiet < 3 )) || return 0
     else
-      (( quiet == 0 )) || cli service stop >/dev/null
+      # A relaunch takes 20 ms, too fast to see the first one gone, and may not listen yet: ask again.
+      (( quiet == 0 && try % 5 != 4 )) || cli service stop >/dev/null
       quiet=0
     fi
     sleep "$POLL"

@@ -7,8 +7,8 @@
 // 120 Hz: a light Instruments recording (Hitches and Points of Interest, ~30 MB) attached to the daemon
 // gives the compositor's renders, and Defi's `motion` signposts say when something animates.
 // Per action and trial: time from the action to its first render, share of render gaps <= 10 ms inside animations, worst gap (spikes over
-// SYSTEM_SPIKE_MS, which macOS shows with Defi stopped, are counted apart), hitches, daemon CPU and
-// wakeups (proc_pid_rusage), AX writes; per trial: idle CPU, idle wakeups and memory.
+// SYSTEM_SPIKE_MS, which macOS shows with Defi stopped, are counted apart), hitches, daemon CPU,
+// instructions in millions (`minstr`, which the load of the Mac barely moves) and wakeups (proc_pid_rusage), AX writes; per trial: idle CPU, idle wakeups and memory.
 // Builds alternate ABBA... so drift hits both; run A against A first to learn each metric's noise.
 // Each late gap (over LATE_MS) inside a motion lists the Defi work that overlapped it (`cause` signposts:
 // AX writes, captures, commits, border panels, snapshots, landing polls), or "no Defi event".
@@ -72,8 +72,9 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
     try body()
     sleep(seconds: pause)
     let after = try usage(pid)  // before the status read, whose cost is not the action's
-    var entry = costs[name]?.object ?? Object([("cpu_ms", 0.0), ("wakeups", 0)])
+    var entry = costs[name]?.object ?? Object([("cpu_ms", 0.0), ("minstr", 0.0), ("wakeups", 0)])
     entry["cpu_ms"] = .double(entry["cpu_ms"]!.number! + (after.cpuMS - before.cpuMS))
+    entry["minstr"] = .double(entry["minstr"]!.number! + Double(after.instructions - before.instructions) / 1e6)
     entry["wakeups"] = .int(Int(entry["wakeups"]!.number!) + after.wakeups - before.wakeups)
     for ((key, value), (_, old)) in zip(try counters(), counted) {
       entry[key] = .int(Int(entry[key]?.number ?? 0) + value - old)
@@ -156,6 +157,24 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
       try setUp("pad", then: "toggle-scratchpad-window")  // parks it: the scratchpad starts hidden
     }
 
+    if only == "fullscreen" {
+      // w1's slot between two windows. DEFI_PROBE_WINDOWED=1 leaves it a window: the same commands without a slot.
+      // Wide columns: with two in view, selecting the slot would move nothing.
+      for id in ["w0", "w1", "w2"] {
+        _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), id)))
+        _ = try command("set-column-width", "80%")
+        sleep(seconds: 0.8)
+      }
+      if (environment["DEFI_PROBE_WINDOWED"] ?? "").isEmpty {
+        _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), "w1")))
+        sleep(seconds: 0.8)
+        try fixture.ask("fullscreen", [("id", "w1")])
+        sleep(seconds: 3)
+      }
+      _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), "w0")))
+      sleep(seconds: 2)
+    }
+
     if only == "pin" {
       // Two apps in turn: the columns beside the focused one pass under the pinned ones.
       for n in 0..<4 {
@@ -201,6 +220,29 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
           try go("overview-open", "toggle-overview", pause: or(1))
           try go("overview-close", "toggle-overview", pause: or(1))
         }
+        continue
+      case "fullscreen":
+        for _ in 0..<4 {
+          try go("slot-select", "focus-column", "right")
+          try go("slot-leave", "focus-column", "right")
+          try go("slot-select", "focus-column", "left")
+          try go("slot-leave", "focus-column", "left")
+        }
+        for _ in 0..<4 {
+          try act("slot-burst", 1.2) {
+            for direction in ["right", "right", "left", "right", "left", "left"] {
+              _ = try command("focus-column", direction)
+              sleep(seconds: 0.12)
+            }
+          }
+        }
+        _ = try command("focus-column", "right")  // the slot, which each switch leaves and comes back to
+        sleep(seconds: 1.2)
+        for direction in Array(repeating: ["down", "up"], count: 4).flatMap({ $0 }) {
+          try go("slot-workspace", "focus-workspace", direction)
+        }
+        _ = try command("focus-column", "left")
+        sleep(seconds: 1.2)
         continue
       case "window":
         try openAndClose(4)
@@ -451,7 +493,7 @@ func trial(_ out: String, _ label: String, _ rounds: Int, _ only: String?, profi
 
 let usageText = """
   usage: fluidity_probe [-h] [--bundle BUNDLE] [--trials TRIALS] [--rounds ROUNDS]
-                        [--only {column,overview,cheatsheet,workspace,window,scratchpad,resize,drag,pin}]
+                        [--only {column,overview,cheatsheet,workspace,window,scratchpad,resize,drag,fullscreen,pin}]
                         [--native | --profile | --cost-only]
                         output
   """
@@ -468,7 +510,7 @@ func probe(_ arguments: [String]) throws {
   var output: String?, bundles: [String] = [], trials = 2, rounds = 1, only: String?
   var native = false, profile = false, costOnly = false
   var args = arguments
-  let choices = ["column", "overview", "cheatsheet", "workspace", "window", "scratchpad", "resize", "drag", "pin"]
+  let choices = ["column", "overview", "cheatsheet", "workspace", "window", "scratchpad", "resize", "drag", "fullscreen", "pin"]
   while !args.isEmpty {
     var arg = args.removeFirst()
     var inline: String?

@@ -332,6 +332,27 @@ struct WindowBorderTests {
   }
 
   @Test
+  func cornerRadiusIsReadAgainUntilWindowServerKnowsIt() {
+    let window = WindowID(rawValue: 1), square = WindowID(rawValue: 2)
+    var reads = 0, now = 0.0
+    // A window reads as nothing, then as square, until its first frame reaches WindowServer.
+    var answers: [Double?] = [nil, 0, 16, 20]
+    let provider = WindowCornerRadiusProvider(read: { id in
+      guard id == window else { return 0 }
+      reads += 1
+      return answers.removeFirst()
+    }, clock: { now })
+    #expect([provider.radius(for: window), provider.radius(for: window)]
+      == [defaultWindowCornerRadius, defaultWindowCornerRadius])
+    #expect([provider.radius(for: window), provider.radius(for: window)] == [16, 16] && reads == 3)
+    #expect(provider.radius(for: square) == defaultWindowCornerRadius)
+    now = 1
+    #expect(provider.radius(for: square) == 0)
+    provider.retain(windowIDs: [])
+    #expect(provider.radius(for: square) == 0, "Back from another workspace, it is still square")
+  }
+
+  @Test
   func displayedBorderFramePrefersNewerWrittenPosition() {
     let observed = Rect(x: 4, y: 34, width: 1977, height: 1360)
     // An unverified position write after the observation moves the border.

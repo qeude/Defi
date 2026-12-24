@@ -68,27 +68,6 @@ public func overviewWorkspaceStride(
   max((boundsHeight - workspaceGap * 2) * zoom, 1) + workspaceGap
 }
 
-public func interpolateOverviewViewport(
-  from: OverviewViewport,
-  to: OverviewViewport,
-  progress: Double
-) -> OverviewViewport {
-  let progress = min(max(progress, 0), 1)
-  let workspaceOffset = from.workspaceOffset
-    + (to.workspaceOffset - from.workspaceOffset) * progress
-  var horizontalOffsets: [WorkspaceID: Double] = [:]
-  for workspaceID in Set(from.horizontalOffsets.keys).union(to.horizontalOffsets.keys) {
-    let start = from.horizontalOffsets[workspaceID] ?? to.horizontalOffsets[workspaceID] ?? 0
-    let end = to.horizontalOffsets[workspaceID] ?? start
-    horizontalOffsets[workspaceID] = start + (end - start) * progress
-  }
-  return OverviewViewport(
-    workspaceOffset: workspaceOffset,
-    horizontalOffsets: horizontalOffsets,
-    pan: from.pan + (to.pan - from.pan) * progress
-  )
-}
-
 public func overviewProjectionReordersExistingCards(
   from: OverviewProjection, to: OverviewProjection
 ) -> Bool {
@@ -236,6 +215,11 @@ public struct OverviewProjection: Equatable, Sendable {
     self.monitorID = monitorID
     self.workspaces = workspaces
     self.overlayWindowID = overlayWindowID
+  }
+
+  /// The cards to capture: those in `bounds`, and those a scroll would bring in that have no picture yet.
+  public func windowIDsToCapture(in bounds: Rect, hasPicture: (WindowID) -> Bool) -> [WindowID] {
+    workspaces.flatMap(\.windows).filter { $0.frame.intersects(bounds) || !hasPicture($0.windowID) }.map(\.windowID)
   }
 
   public func hitTest(_ point: OverviewPoint) -> OverviewHit? {

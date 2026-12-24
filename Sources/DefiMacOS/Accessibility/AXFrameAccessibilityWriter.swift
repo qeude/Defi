@@ -94,7 +94,10 @@ final class AXFrameAccessibilityWriter {
       }
       for _ in 0..<2 {
         guard shouldApply() else { return (false, nil) }
-        guard apply(write, point: point) == .success else { continue }
+        let result = apply(write, point: point)
+        // Another try would wait out a second timeout; the delayed parking check covers a lost write.
+        if result == .cannotComplete { return (false, nil) }
+        guard result == .success else { continue }
         guard let actual = readPosition(write.element) else { return (true, nil) }
         if parkedPositionHolds(actual, target: point) {
           return (true, actual)

@@ -451,6 +451,18 @@ struct WindowLifecycleTests {
     #expect(try layout(state, viewport: viewport).height == requested.height)
   }
 
+  @Test func `A window served from the snapshot cache keeps the size its app accepted since`() throws {
+    let config = Config()
+    var state = makeSingleMonitorState(monitorID, config: config)
+    let opening = testWindow(1, frame: Rect(x: 40, y: 40, width: 640, height: 440), monitorID: monitorID)
+    try discoverWindow(opening, decision: RuleDecision(), state: &state)
+    state.updateWindowFrame(Rect(x: 8, y: 8, width: 1_515, height: 1_296), for: opening.id)
+    reconcileWindows([opening], config: config, cachedWindowIDs: [opening.id], state: &state)
+    #expect(state.windows[opening.id]?.frame.width == 1_515 && state.windows[opening.id]?.frame.height == 1_296)
+    reconcileWindows([opening], config: config, state: &state)
+    #expect(state.windows[opening.id]?.frame == opening.frame, "A fresh read still replaces it")
+  }
+
   @Test(arguments: [
     (Rect(x: 8, y: 8, width: 304, height: 624), false, 320.0, 640.0),
     (Rect(x: 0, y: 0, width: 430, height: 860), true, 430.0, 860.0),

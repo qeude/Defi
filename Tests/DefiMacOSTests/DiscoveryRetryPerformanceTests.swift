@@ -101,7 +101,7 @@ struct DiscoveryRetryPerformanceTests {
           interval: interval, reset: false)
         let due = platform.dueWindowDiscoveryRetryProcessIDs(now: now)
         return (windowDiscoveryRefreshRequest(now: now, globalDeadline: nextGlobal, interval: interval,
-          retryDeadline: retry, userInputIdleDuration: 2, dueProcessIDs: due), due)
+          retryDeadline: retry, latestInputAt: -10, dueProcessIDs: due), due)
       }
       guard decision.0.due else { continue }
       passes += 1

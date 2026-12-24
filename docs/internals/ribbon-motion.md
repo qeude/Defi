@@ -47,6 +47,22 @@ controls. The probe now also judges cadence: the share of render gaps of at most
 between runs than within one, so a gain counts only when every trial lies beyond
 every pooled base trial (`script/tools/fluidity_report`).
 
+## A new window
+
+macOS shows a new window at its own size and place before Defi can move it. The
+overlay holds the previous picture of the screen from that moment, then the
+neighbours make room at once, and the window opens inside its slot when its app
+has drawn it at the slot's size: 34 to 131 ms after the neighbours start, over ten
+openings. Opening it at once instead showed its first size in a corner of the slot,
+over a flat colour, for up to 200 ms. An app that has not drawn within 250 ms opens
+with the picture it has. An app blocked while it launches keeps the screen still
+for up to 0.8 s; lifting the hold at 0.5 s showed macOS's placement.
+
+WindowServer reports the window about 1 ms after it is ordered in, so a window
+ordered in just before a refresh can still show for one frame at macOS's placement.
+Holding before Defi knows what the window is would hold the screen for every
+popover.
+
 ## Lead before a motion from rest
 
 The compositor drops frames in the first 50 ms after the commit, while the
@@ -117,6 +133,13 @@ On a 120 Hz built-in display, four openings and closings with the glass held
 the compositor 100 to 167 ms five times, long enough to hide half the zoom; the
 visual effect view held it twice, and a flat tint never. The two look alike
 behind the Overview.
+
+Replacing that live blur with a picture of the wallpaper blurred once is not
+worth it. On a 5K display at 120 Hz, under a panel built like the Overview with
+15 cards, both keep the GPU as busy at rest (under 1 %) and while the cards
+scroll (73 % against 70-72 %, and 72-73 % with no blur at all), because nothing
+behind them changes. Only the fade of the live blur during the zoom costs more:
+81 % against 71-73 %, about 0.8 ms a frame for 0.22 s.
 
 Measure with rest between actions (`DEFI_PROBE_REST=4` for the probe): one
 second apart, the compositor still holds what the previous action showed, and

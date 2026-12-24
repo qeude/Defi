@@ -39,6 +39,22 @@ final class NativeFullscreenPlaceholderManager {
   private var selectedPlaceholderID: WindowID?
   private var pendingKey: (windowID: WindowID, requestedAt: TimeInterval)?
   private var keyObservers: [NSObjectProtocol] = []
+  private let readWindows: () -> [NSDictionary]
+  private var windowsRead: (at: TimeInterval, infos: [NSDictionary])?
+
+  init(readWindows: @escaping () -> [NSDictionary] = { cgWindowInfoList() ?? [] }) {
+    self.readWindows = readWindows
+  }
+
+  /// The windows on screen, read once for a command's layout, its focus and Defi's activation: each read
+  /// waits for WindowServer, busy with the motion that command started.
+  func onScreenWindows() -> [NSDictionary] {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let windowsRead, now - windowsRead.at < 0.1 { return windowsRead.infos }
+    let infos = readWindows()
+    windowsRead = (ProcessInfo.processInfo.systemUptime, infos)
+    return infos
+  }
 
   /// The selected placeholder takes the keyboard, so Return reaches it instead of the window left behind.
   /// `leavingFullscreenSpace` is an explicit request to go back from the window's own Space.
@@ -46,7 +62,8 @@ final class NativeFullscreenPlaceholderManager {
     // Without a handler Return opens nothing.
     guard activationHandler != nil else { return }
     // On its own Space, a refocus must not pull the user out, nor let an older request do it.
-    guard leavingFullscreenSpace || monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false).isEmpty else {
+    guard leavingFullscreenSpace || monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false,
+      cgWindowInfos: onScreenWindows()).isEmpty else {
       pendingKey = nil
       return
     }
@@ -60,7 +77,12 @@ final class NativeFullscreenPlaceholderManager {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.keyPendingPanel() } },
         NSWorkspace.shared.notificationCenter.addObserver(
           forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.keyPendingPanel() } },
+        ) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.windowsRead = nil
+            self?.keyPendingPanel()
+          }
+        },
       ]
     }
     keyPendingPanel()
@@ -80,7 +102,7 @@ final class NativeFullscreenPlaceholderManager {
     }
     // Only a fullscreen window really on screen sends Defi back through the anchor; a mismatch
     // alone is a switch in progress, or an anchor left on a fullscreen Space.
-    let showing = knownShowing ?? monitorsShowingFullscreenSpace(fullscreenWindows)
+    let showing = knownShowing ?? monitorsShowingFullscreenSpace(fullscreenWindows, cgWindowInfos: onScreenWindows())
     let away = monitorsAwayFromDesktop(Set(anchors.keys).union(panels.values.map(\.monitorID)), showing: showing)
     let panel = panels[pending.windowID]
     if let panel, !away.contains(panel.monitorID) {
@@ -261,8 +283,8 @@ final class NativeFullscreenPlaceholderManager {
     let screenIDs = Set(NSScreen.screens.compactMap {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { MonitorID(rawValue: $0.uint64Value) }
     })
-    // One WindowServer list per sync: the keyboard hand-off below reads the same one.
-    let showing = monitorsShowingFullscreenSpace(fullscreenWindows)
+    let onScreen = placeholders.isEmpty && fullscreenWindows.isEmpty ? [] : onScreenWindows()
+    let showing = monitorsShowingFullscreenSpace(fullscreenWindows, cgWindowInfos: onScreen)
     let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs), showing: showing)
     let anchorless = suppressedMonitorIDs.filter { anchors[$0] == nil }
     // Every display showing its desktop gets an anchor, so a first fullscreen Space has a way back.
@@ -277,12 +299,10 @@ final class NativeFullscreenPlaceholderManager {
     }
 
     var surfacesChanged = !removedWindowIDs.isEmpty
-    let onscreenHostWindowIDs: Set<WindowID> = placeholders.isEmpty
-      ? []
-      : Set((cgWindowInfoList() ?? []).compactMap { info in
-          guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
-          return WindowID(rawValue: UInt64(id))
-        })
+    let onscreenHostWindowIDs = Set(onScreen.compactMap { info -> WindowID? in
+      guard info.cgWindowLayer == 0, let id = info.cgWindowID else { return nil }
+      return WindowID(rawValue: UInt64(id))
+    })
     for placeholder in placeholders {
       let panel: NativeFullscreenPlaceholderPanel
       if let existing = panels[placeholder.windowID] {
@@ -389,6 +409,7 @@ private final class NativeFullscreenPlaceholderPanel {
   ) {
     self.placeholder = placeholder
     placeholderView = NativeFullscreenPlaceholderView(
+      windowID: placeholder.windowID,
       appID: placeholder.appID,
       title: placeholder.title
     )
@@ -536,18 +557,21 @@ private final class KeyPanel: NSPanel {
 
 @MainActor
 private final class NativeFullscreenPlaceholderView: NSView {
+  private let windowID: WindowID
   private var appID: String
   private var title: String
   private var selected = false
   private var accentColor: UInt32 = 0
   var onClick: ((Int) -> Void)?
 
-  init(appID: String, title: String) {
+  init(windowID: WindowID, appID: String, title: String) {
+    self.windowID = windowID
     self.appID = appID
     self.title = title
     super.init(frame: .zero)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
+    layer?.addSublayer(badge)
     update(appID: appID, title: title)
   }
 
@@ -555,6 +579,8 @@ private final class NativeFullscreenPlaceholderView: NSView {
   required init?(coder: NSCoder) {
     nil
   }
+
+  private let badge = CALayer()
 
   override var wantsUpdateLayer: Bool { true }
 
@@ -566,10 +592,15 @@ private final class NativeFullscreenPlaceholderView: NSView {
     onClick?(event.clickCount)
   }
 
-  // The same picture the overlay carries during motions, so the handoff is invisible.
+  // The same card the overlay carries during motions, so the handoff is invisible.
   override func updateLayer() {
-    layer?.contents = nativeFullscreenPlaceholderImage(appID: appID, title: title, size: bounds.size,
-      scale: window?.backingScaleFactor ?? 2, selected: selected, accentColor: accentColor)
+    guard let layer, let card = NativeFullscreenPlaceholderCards.shared.card(appID: appID, title: title,
+      size: bounds.size, scale: window?.backingScaleFactor ?? 2, accentColor: accentColor, for: windowID,
+      selected: selected) else { return }
+    withoutCAAnimation {
+      card.dress(layer, badge: badge)
+      badge.frame = nativeFullscreenBadgeFrame(badge.bounds.size, in: bounds.size)
+    }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -629,39 +660,93 @@ private func nativeFullscreenPlaceholderAppName(_ appID: String) -> String {
   placeholderAppIdentity(appID).name
 }
 
-/// The placeholder card: drawn by Defi, so the overlay never needs to capture it.
-func nativeFullscreenPlaceholderImage(appID: String, title: String, size: CGSize, scale: CGFloat,
-  selected: Bool, accentColor: UInt32) -> CGImage? {
-  let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
-  guard width > 0, height > 0,
-    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-  else { return nil }
-  context.scaleBy(x: scale, y: scale)
-  let previous = NSGraphicsContext.current
-  NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-  defer { NSGraphicsContext.current = previous }
+/// A slot's card, drawn by Defi so the overlay never captures it. Only its badge is a bitmap at full resolution:
+/// one of the whole slot took 73 ms and 52 MiB on a 5K display, for each look and each size.
+struct NativeFullscreenPlaceholderCard: @unchecked Sendable {
+  /// The lit background, small enough to redraw for any size: the compositor stretches it.
+  let surface: CGImage
+  let badge: CGImage
+  let scale: CGFloat
+  let selected: Bool
+  let accentColor: UInt32
 
-  let bounds = CGRect(origin: .zero, size: size)
-  let cornerRadius: CGFloat = 12
-  context.saveGState()
-  context.addPath(CGPath(roundedRect: bounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius,
-    transform: nil))
-  context.clip()
-  drawPlaceholderSurface(context, in: bounds)
-  drawPlaceholderBadge(context, appID: appID, title: title, in: bounds, selected: selected)
-  context.restoreGState()
+  func dress(_ card: CALayer, badge layer: CALayer) {
+    if card.contents as AnyObject? !== surface { card.contents = surface }
+    card.contentsGravity = .resize
+    card.cornerRadius = 12
+    card.masksToBounds = true
+    card.borderWidth = selected ? 2 : 1
+    card.borderColor = selected ? srgbCGColor(argb: accentColor, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14)
+    if layer.contents as AnyObject? !== badge { layer.contents = badge }
+    layer.contentsScale = scale
+    layer.bounds.size = CGSize(width: CGFloat(badge.width) / scale, height: CGFloat(badge.height) / scale)
+  }
+}
 
-  let borderWidth: CGFloat = selected ? 2 : 1
-  context.addPath(CGPath(
-    roundedRect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-    cornerWidth: cornerRadius - borderWidth / 2, cornerHeight: cornerRadius - borderWidth / 2,
-    transform: nil))
-  context.setLineWidth(borderWidth)
-  context.setStrokeColor(
-    (selected ? srgbNSColor(argb: accentColor, alpha: 1) : NSColor.white.withAlphaComponent(0.14)).cgColor)
-  context.strokePath()
+/// The badge's room for its icon's shadow, on every side.
+private let placeholderBadgePadding: CGFloat = 20
+
+/// Centered on whole points, so its text stays sharp.
+func nativeFullscreenBadgeFrame(_ badge: CGSize, in size: CGSize) -> CGRect {
+  CGRect(x: ((size.width - badge.width) / 2).rounded(), y: ((size.height - badge.height) / 2).rounded(),
+    width: badge.width, height: badge.height)
+}
+
+/// The cards, shared by the strip's panels and the overlay that carries them in motions. A window keeps both looks
+/// of its badge, selected and not, as long as it is in native fullscreen: neither a selection nor a switch to
+/// another workspace and back draws anything.
+final class NativeFullscreenPlaceholderCards: Sendable {
+  private struct Badge: Equatable {
+    let appID: String, title: String, width: CGFloat, scale: CGFloat
+  }
+  private struct Entry: @unchecked Sendable {
+    var badge: Badge?
+    var looks: [Bool: CGImage] = [:]
+    var surface: (size: CGSize, image: CGImage)?
+  }
+
+  static let shared = NativeFullscreenPlaceholderCards()
+  private let entries = Mutex<[WindowID: Entry]>([:])
+
+  func card(appID: String, title: String, size: CGSize, scale: CGFloat, accentColor: UInt32, for windowID: WindowID,
+    selected: Bool) -> NativeFullscreenPlaceholderCard? {
+    // AppKit rounds a panel's size up to whole points: rounded alike, a slot's layout size gives the same card.
+    let size = CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    guard size.width > 0, size.height > 0 else { return nil }
+    let wanted = Badge(appID: appID, title: title, width: max(min(size.width - 48, 420), 1), scale: scale)
+    return entries.withLock { entries in
+      var entry = entries[windowID] ?? Entry()
+      if entry.badge != wanted { (entry.badge, entry.looks) = (wanted, [:]) }
+      if entry.surface?.size != size { entry.surface = nativeFullscreenPlaceholderSurface(size).map { (size, $0) } }
+      if entry.looks[selected] == nil {
+        entry.looks[selected] = nativeFullscreenPlaceholderBadge(appID: appID, title: title, width: wanted.width,
+          scale: scale, selected: selected)
+      }
+      entries[windowID] = entry
+      guard let surface = entry.surface?.image, let badge = entry.looks[selected] else { return nil }
+      return NativeFullscreenPlaceholderCard(surface: surface, badge: badge, scale: scale, selected: selected,
+        accentColor: accentColor)
+    }
+  }
+
+  func keep(only windowIDs: Set<WindowID>) {
+    entries.withLock { $0 = $0.filter { windowIDs.contains($0.key) } }
+  }
+}
+
+private func placeholderContext(_ size: CGSize, scale: CGFloat) -> CGContext? {
+  let context = CGContext(data: nil, width: Int((size.width * scale).rounded(.up)),
+    height: Int((size.height * scale).rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+  context?.scaleBy(x: scale, y: scale)
+  return context
+}
+
+/// Gradients only, so an eighth of the size loses nothing.
+private func nativeFullscreenPlaceholderSurface(_ size: CGSize) -> CGImage? {
+  guard let context = placeholderContext(size, scale: 1.0 / 8) else { return nil }
+  drawPlaceholderSurface(context, in: CGRect(x: 0, y: 0, width: size.width + 8, height: size.height + 8))
   return context.makeImage()
 }
 
@@ -702,9 +787,9 @@ private func drawPlaceholderSurface(_ context: CGContext, in bounds: CGRect) {
     radius: max(bounds.width, bounds.height) * 0.42)
 }
 
-/// Centered icon, title, status and, when selected, a Return keycap directly on the card surface.
-private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: String, in bounds: CGRect,
-  selected: Bool) {
+/// Icon, title, status and, when selected, a Return keycap, with room around them for the icon's shadow.
+func nativeFullscreenPlaceholderBadge(appID: String, title: String, width textWidth: CGFloat, scale: CGFloat,
+  selected: Bool) -> CGImage? {
   let identity = placeholderAppIdentity(appID)
   let icon = identity.icon ?? NSImage(named: NSImage.applicationIconName)
   let paragraph = NSMutableParagraphStyle()
@@ -729,18 +814,20 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
 
   let iconSide: CGFloat = 72
   let keycapHeight: CGFloat = 24
-  let textWidth = max(min(bounds.width - 48, 420), 1)
   let titleSize = titleText.size(), statusSize = statusText.size()
   let symbolSize = symbol?.size ?? .zero
   let statusWidth = statusSize.width + (symbol == nil ? 0 : symbolSize.width + 6)
   let keyWidth = selected ? keyText.size().width + 22 : 0
   let titleHeight = ceil(titleSize.height)
   let statusHeight = ceil(max(statusSize.height, symbolSize.height))
-  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + (selected ? 14 + keycapHeight : 0)
-  let pillRect = CGRect(x: ((bounds.width - textWidth) / 2).rounded(),
-    y: ((bounds.height - totalHeight) / 2).rounded(), width: textWidth, height: totalHeight)
-
-  context.saveGState()
+  // With the keycap's room even without one: the content stays in place when the slot gains or loses the focus.
+  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + 14 + keycapHeight
+  let pillRect = CGRect(x: placeholderBadgePadding, y: placeholderBadgePadding, width: textWidth, height: totalHeight)
+  guard let context = placeholderContext(pillRect.insetBy(dx: -placeholderBadgePadding, dy: -placeholderBadgePadding).size,
+    scale: scale) else { return nil }
+  let previous = NSGraphicsContext.current
+  NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+  defer { NSGraphicsContext.current = previous }
   var top = pillRect.maxY
   let iconRect = CGRect(x: (pillRect.midX - iconSide / 2).rounded(), y: top - iconSide,
     width: iconSide, height: iconSide)
@@ -781,5 +868,5 @@ private func drawPlaceholderBadge(_ context: CGContext, appID: String, title: St
     keyText.draw(with: CGRect(x: keycapRect.minX, y: keycapRect.minY + (keycapHeight - ceil(keyText.size().height)) / 2,
       width: keycapRect.width, height: ceil(keyText.size().height)), options: [.usesLineFragmentOrigin])
   }
-  context.restoreGState()
+  return context.makeImage()
 }

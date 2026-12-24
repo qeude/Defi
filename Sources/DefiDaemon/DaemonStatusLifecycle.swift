@@ -40,8 +40,7 @@ extension Daemon {
     let pointerTransitionCount = hotKeys?.pointerTransitionCount ?? 0
     let overviewOpen = overviewState.isOpen
     let overviewPanels = overviewState.panelCount
-    let overviewPermission = overviewState.permission
-      ?? (config.overview.windowPreviews ? "not-determined" : "disabled")
+    let overviewPermission = screenRecordingStatus.rawValue
     let overviewCaptures = overviewState.captures
     let overviewPreviews = overviewState.previews
     let overviewPreviewCacheMiB = String(
@@ -293,6 +292,21 @@ extension Daemon {
     return min(max(refreshRate, 30), 240)
   }
 
+  /// Puts off due watchdogs while the Mac is left alone. The tick itself stays, to notice its return.
+  func restWatchdogs(now: TimeInterval) {
+    let due = min(nextPeriodicWindowRefreshAt, nextWindowListRefreshAt, nextApplicationInventoryRefreshAt)
+    guard now >= due, platform.hasReliableDesktopObservation,
+      platform.hasReliableApplicationLifecycleObservation,
+      platform.recommendedGlobalWindowListRefreshInterval >= 1,
+      watchdogRest.holds(
+        at: now, eventCount: observedPlatformEventCount, latestInputAt: platform.latestHumanInputAt)
+    else { return }
+    let next = now + reliableObservationRefreshInterval(reliableObservation: true)
+    nextPeriodicWindowRefreshAt = max(nextPeriodicWindowRefreshAt, next)
+    nextWindowListRefreshAt = max(nextWindowListRefreshAt, next)
+    nextApplicationInventoryRefreshAt = max(nextApplicationInventoryRefreshAt, next)
+  }
+
   func scheduleIdleTick() {
     let now = ProcessInfo.processInfo.systemUptime
     let userInputAt = platform.userInputTracker.latestEventTimestamp
@@ -309,7 +323,7 @@ extension Daemon {
           platform.recommendedApplicationInventoryRefreshInterval),
       ]
     )
-    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(30))
+    timer?.schedule(deadline: .now() + delay, leeway: .milliseconds(Int(max(30, delay * 100))))
     timerFrequencyHz = 0
   }
 
@@ -486,9 +500,7 @@ func idleDesktopRefreshDelay(
   deadlinesAndIntervals: [(deadline: TimeInterval, interval: TimeInterval)]
 ) -> TimeInterval {
   let deadline = deadlinesAndIntervals.map { entry in
-    entry.interval >= 1
-      ? max(entry.deadline, latestInputAt + 1)
-      : entry.deadline
+    observationWatchdogReadyAt(deadline: entry.deadline, interval: entry.interval, latestInputAt: latestInputAt)
   }.min() ?? now + 30
   return max(deadline - now, 0.3)
 }

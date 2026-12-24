@@ -50,12 +50,28 @@ app controls its own filter.
 ## Zoom
 
 Opening and closing the Overview zoom the real windows to their cards and back.
+Every zoom runs on a critically damped spring: Niri's `overview-open-close` from
+rest, so a key press shows at once, and a softer one after a swipe, which carries
+the fingers' speed.
 The zoom does not depend on previews: it uses Defi-owned Core Animation layers,
 never native-window scale or opacity changes, and draws from a ready capture,
 then the bounded preview cache, then lightweight cards, all from verified native
 geometry. Fallback layers are released at the end of opening so progressive
-previews remain visible. Reverse animation is limited to unchanged native
-geometry and Overview offsets.
+previews remain visible.
+
+With `overview.window_previews = false`, the zoom still uses the pictures the
+animations keep and fades each into the plain card the open Overview shows, so
+nothing is captured for the Overview but the desktop. Without Screen Recording,
+or with animations off too, there is no picture of the desktop to cover the
+windows with: the panel is transparent and the windows are parked out from
+behind it, once the zoom's first pose hides them. They return as the closing
+zoom starts; the frosted glass stays to hide them, and dissolves with the cards
+once those land.
+
+The opening's scene runs backward only while the
+native geometry and Overview offsets are unchanged. After a scroll, a second
+scene takes the cards from where they are to where the windows will land; a
+closing swipe holds either one with the fingers.
 
 The same captures feed the [ribbon overlay](./ribbon-motion.md) outside the
 Overview.

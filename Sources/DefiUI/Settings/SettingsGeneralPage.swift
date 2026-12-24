@@ -78,6 +78,13 @@ struct GeneralSettingsView: View {
               .lineLimit(1)
               .truncationMode(.middle)
               .textSelection(.enabled)
+            if !model.unknownKeys.isEmpty {
+              Text("Unknown keys, ignored: \(model.unknownKeys.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            }
           }
           Spacer(minLength: 8)
           Button("Open") { model.openConfiguration() }

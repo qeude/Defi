@@ -8,6 +8,9 @@ import ScreenCaptureKit
 @testable import DefiMacOS
 @testable import DefiUI
 
+/// Takes about ten minutes, so a zoom has barely moved when a test looks at it.
+private let stillSpring = OverviewSpring(velocity: 0, remaining: 1, stiffness: 0.000_24)
+
 private let windowPixelsBitmapInfo = CGBitmapInfo(rawValue:
   CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
 
@@ -29,13 +32,438 @@ struct OverviewPreviewTests {
       targets: [], windows: [:]))
     let item = try #require(scene.layer.sublayers?.first)
     #expect(item.frame == CGRect(x: 100, y: 80, width: 320, height: 200))
-    scene.animate(duration: 0.22)
+    scene.animate()
     #expect(abs(item.frame.width - scene.layer.bounds.width) < 0.5)
     #expect(abs(item.frame.height - scene.layer.bounds.height) < 0.5)
     #expect(item.frame.origin == .zero)
     #expect(item.cornerRadius == 0)
     // A scale would stretch the cropped wallpaper: the card grows its bounds instead.
     #expect(CATransform3DIsIdentity(item.transform))
+  }
+
+  /// One tiled and one floating window, described on the real display without existing there.
+  @MainActor
+  private final class UnshownDesk {
+    let screen: NSScreen
+    let monitorID: MonitorID
+    let display: Rect
+    let tiled: WindowID, floating: WindowID
+    let shown: Workspace
+    private(set) var windows: [WindowID: Window]
+    private var frames: [WindowID: Rect] = [:]
+
+    init() throws {
+      screen = try #require(NSScreen.main)
+      let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+      monitorID = MonitorID(rawValue: number.uint64Value)
+      let origin = overviewScreenOrigin(screen)
+      display = Rect(x: origin.x, y: origin.y, width: screen.frame.width, height: screen.frame.height)
+      (tiled, floating) = (WindowID(rawValue: 9_000_001), WindowID(rawValue: 9_000_002))
+      shown = Workspace(id: WorkspaceID(rawValue: "shown"),
+        columns: [Column(window: tiled, width: .fraction(0.5))], floatingWindows: [floating])
+      windows = [
+        tiled: Window(id: tiled, appID: "test", title: "Tiled", frame: display, processID: getpid()),
+        floating: Window(id: floating, appID: "test", title: "Floating",
+          frame: Rect(x: display.x + 80, y: display.y + 90, width: 400, height: 300), processID: getpid()),
+      ]
+      windows[floating]?.floating = true
+      frames[floating] = windows[floating]?.frame
+      overviewWindowDescriptions = { [unowned self] in $0.compactMap(describe) }
+      try place(tiled, asIn: shown)
+    }
+
+    private func describe(_ number: CGWindowID) -> NSDictionary? {
+      frames[WindowID(rawValue: UInt64(number))].map { frame in
+        [kCGWindowNumber: number, kCGWindowOwnerPID: getpid(),
+          kCGWindowBounds: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height).dictionaryRepresentation]
+      }
+    }
+
+    func addWindow() -> WindowID {
+      let id = WindowID(rawValue: floating.rawValue + UInt64(windows.count))
+      windows[id] = Window(id: id, appID: "test", title: "Added", frame: display, processID: getpid())
+      return id
+    }
+
+    /// Moves a window to where `workspace` lays it out.
+    func place(_ id: WindowID, asIn workspace: Workspace) throws {
+      frames[id] = try #require(computeLayout(workspace: workspace, viewport: display, windows: Array(windows.values),
+        settings: LayoutSettings()).first { $0.windowID == id }?.frame)
+    }
+
+    /// At the size it had before a resize in the Overview, which reaches it only on its way back.
+    func park(_ id: WindowID) {
+      frames[id]?.x = display.x + display.width - 1
+      frames[id]?.width /= 2
+    }
+
+    func close() { overviewWindowDescriptions = ribbonProxyWindowDescriptions }
+
+    func snapshot(_ workspaces: [Workspace]) -> OverviewSnapshot {
+      OverviewSnapshot(monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: shown.id)],
+        monitorFrames: [monitorID: display], windows: windows, activeMonitorID: monitorID)
+    }
+
+    func zoomScene(pictures: [WindowID: WindowPicture] = [:], showsPictures: Bool = true) throws -> OverviewSurfaceScene {
+      let projection = projectOverview(snapshot: snapshot([shown]), monitorID: monitorID,
+        bounds: Rect(x: 0, y: 0, width: display.width, height: display.height), viewport: OverviewViewport(),
+        layout: LayoutSettings(), zoom: 0.5)
+      return try #require(OverviewSurfaceScene(projection: projection, workspaceID: shown.id, screen: screen,
+        pictures: pictures, windows: windows, showsPictures: showsPictures))
+    }
+  }
+
+  @MainActor private func withMotion(_ body: () throws -> Void) rethrows {
+    // CI machines reduce motion, which leaves no animation to check.
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
+    try body()
+  }
+
+  @MainActor @Test func closingZoomsBackAWorkspaceWithAFloatingWindow() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([desk.shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      // Another workspace in view: the opening's own zoom cannot simply run backward.
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  @MainActor @Test func closingZoomsBackAWorkspaceWithATabbedColumn() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      // Both windows as the tabs of one column: the second is hidden behind the first.
+      let column = Column(windows: [desk.tiled, desk.floating], focusedWindow: 0, width: .fraction(0.33), display: .tabbed)
+      let next = desk.addWindow(), last = desk.addWindow()
+      let shown = Workspace(id: desk.shown.id,
+        columns: [column, Column(window: next, width: .fraction(0.33)), Column(window: last, width: .fraction(0.5))])
+      for id in [desk.tiled, next, last] { try desk.place(id, asIn: shown) }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  /// With the scroll settled, then while it runs. The daemon keeps the focused column in view, so a
+  /// scroll that hides it lands back where it was, and one that keeps it lands where it was going.
+  @MainActor @Test(arguments: [2, 0.05], [false, true])
+  func closingZoomsOntoTheStripWhereItRests(drawnAt: TimeInterval, staysInView: Bool) throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let ids = [desk.tiled, desk.floating, desk.addWindow()]
+      var shown = Workspace(id: desk.shown.id, columns: ids.map {
+        Column(window: $0, width: .fraction(staysInView ? 0.4 : 0.8))
+      })
+      shown.focusedColumn = staysInView ? 1 : 0
+      for id in ids { try desk.place(id, asIn: shown) }
+      var committed: [Double?] = []
+      let controller = makeController(notificationCenter: NotificationCenter(),
+        commitScrollOffsets: { committed.append($0[desk.monitorID]?[shown.id]) })
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      controller.handleKey(.right)
+      controller.renderFrame(on: desk.monitorID, at: drawnAt, interval: 1.0 / 120)
+      // The daemon moves the windows after this: they are still where the Overview left them.
+      controller.close()
+      #expect(controller.previewClosingCount == 1, "\(controller.openingTransitionHistory)")
+      let offset = try #require(committed.first ?? nil)
+      #expect(abs(offset - (staysInView ? 0.2 : 0)) < 1e-9)
+    }
+  }
+
+  /// Without a picture of the desktop the windows are parked while the Overview is open, and return as
+  /// it closes: straight back, or after another workspace was in view.
+  @MainActor @Test(arguments: [false, true])
+  func closingZoomsBackOntoParkedWindows(navigates: Bool) throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let shown = Workspace(id: desk.shown.id, columns: desk.shown.columns)
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.screenCaptureAccess = ScreenCaptureAccess(check: { false })
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      defer { controller.releaseIdleOverviewResources() }
+      desk.park(desk.tiled)
+      if navigates {
+        controller.handleKey(.workspaceDown)
+        controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      }
+      controller.close()
+      #expect(controller.openingTransitionHistory.contains(navigates ? "close(preview" : "close(surface)"),
+        "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  /// A window with a picture turns into its card and back; without one its card stands in throughout.
+  @MainActor @Test(arguments: [true, false])
+  func aZoomWithoutPreviewsShowsThePlainCards(hasPicture: Bool) throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let frame = try #require(desk.windows[desk.floating]?.frame)
+    let picture = WindowPicture(contents: try makeRGBImage(width: 40, height: 30),
+      size: CGSize(width: frame.width, height: frame.height), capturedAt: 0)
+    let scene = try desk.zoomScene(pictures: hasPicture ? [desk.floating: picture] : [:], showsPictures: false)
+    let card = CALayer()
+    card.bounds = CGRect(x: 0, y: 0, width: 200, height: 150)
+    scene.cover(at: 0) { $0 == desk.floating ? card : nil }
+    let cover = try #require(card.superlayer)
+    #expect(cover.opacity == (hasPicture ? 0 : 1), "The zoom starts on the windows")
+    scene.setProgress(0.25)
+    #expect(cover.opacity == (hasPicture ? 0.25 : 1))
+    scene.animate(opening: true)
+    #expect(cover.opacity == 1)
+    #expect(scene.finishOpening() == [desk.tiled, desk.floating], "At rest the Overview's own cards show")
+    scene.animate(opening: false)
+    #expect(cover.opacity == (hasPicture ? 0 : 1))
+  }
+
+  @MainActor @Test func aScrollDuringTheOpeningSlidesTheZoomAlong() throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let shown = Workspace(id: desk.shown.id, columns: [desk.tiled, desk.floating].map {
+        Column(window: $0, width: .fraction(0.8))
+      })
+      for id in [desk.tiled, desk.floating] { try desk.place(id, asIn: shown) }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      controller.open(snapshot: desk.snapshot([shown]), layout: LayoutSettings(), windowPreviewsEnabled: false)
+      // Left open, its motion would hold back the frame reads of every later test.
+      defer { controller.close(); controller.releaseIdleOverviewResources() }
+      controller.handleKey(.right)
+      controller.renderFrame(on: desk.monitorID, at: 0.05, interval: 1.0 / 120)
+      #expect(!controller.openingTransitionHistory.contains("interrupted"), "\(controller.openingTransitionHistory)")
+    }
+  }
+
+  @MainActor @Test func aCarriedPictureMovesAsFarAsItsCard() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let scene = try desk.zoomScene(), picture = try #require(scene.layer.sublayers?.first)
+    func card(_ projection: OverviewProjection) throws -> Rect {
+      try #require(projection.workspaces.first?.windows.first { $0.windowID == desk.tiled }).frame
+    }
+    func projection(zoom: Double) -> OverviewProjection {
+      projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+        bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+        viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: zoom)
+    }
+    let scrolled = projection(zoom: 0.5)
+    #expect(scene.canCarry(to: scrolled) && !scene.canCarry(to: projection(zoom: 0.4)))
+    scene.carry(to: scrolled)
+    let slide = try #require(picture.animation(forKey: "overview-carry") as? CABasicAnimation)
+    let moved = try #require(slide.toValue as? NSValue).pointValue, distance = try card(scrolled).x - card(scene.projection).x
+    #expect(slide.isAdditive && distance != 0 && moved == NSPoint(x: distance, y: 0))
+
+    let emptied = try desk.zoomScene()
+    emptied.carry(to: projectOverview(snapshot: desk.snapshot([Workspace(id: desk.shown.id)]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5))
+    #expect(emptied.isCarried, "The pictures of windows closed during the zoom must leave at its end")
+  }
+
+  @MainActor @Test func closingDuringTheOpeningLeavesFromThePoseOnScreen() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let opening = try desk.zoomScene()
+    let desktop = try #require(opening.shownFrames[desk.floating])
+    panel.presentSurfaceScene(opening, windowIDs: [desk.tiled, desk.floating])
+    // Slow enough that the zoom has barely left the desktop when the closing replaces it.
+    panel.finishSurfaceOpening(spring: stillSpring)
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    let closing = try #require(OverviewPreviewClosingScene(projection: opening.projection, workspaceID: desk.shown.id,
+      screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
+      floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
+    panel.hidePreviewScene(closing, fromRest: true, spring: stillSpring)
+    let ring = try #require(closing.layer.sublayers?.first { $0.name == "ring" })
+    let zoom = try #require(ring.animation(forKey: "overview-preview-close") as? CAAnimationGroup)
+    let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }
+      .first { $0.keyPath == "transform" }?.fromValue as? NSValue).caTransform3DValue
+    #expect(abs(start.m11 * window.width - desktop.width) < 2, "The card must not jump to its place in the Overview")
+  }
+
+  @MainActor @Test(arguments: [true, false])
+  func aClosingSwipeFollowsTheFingersAfterAScroll(commit: Bool) throws {
+    try withMotion {
+      let desk = try UnshownDesk()
+      defer { desk.close() }
+      let controller = makeController(notificationCenter: NotificationCenter())
+      controller.offscreenClock = { 0 }
+      // Opened without its zoom, which would still be under way.
+      AccessibilityDisplayOptions.shared.reduceMotion = true
+      controller.open(snapshot: desk.snapshot([desk.shown, Workspace(id: WorkspaceID(rawValue: "below"), columns: [])]),
+        layout: LayoutSettings(), windowPreviewsEnabled: false)
+      AccessibilityDisplayOptions.shared.reduceMotion = false
+      defer { controller.close(); controller.releaseIdleOverviewResources() }
+      controller.handleKey(.workspaceDown)
+      controller.renderFrame(on: desk.monitorID, at: 1, interval: 1.0 / 120)
+      controller.handleSwipe(.began(opening: false))
+      controller.handleSwipe(.changed(progress: 0.4))
+      controller.handleSwipe(.ended(commit: commit))
+      #expect(controller.openingTransitionHistory.contains("follows:true"), "\(controller.openingTransitionHistory)")
+      #expect(controller.isOpen == !commit && controller.previewClosingCount == (commit ? 1 : 0))
+    }
+  }
+
+  @MainActor @Test func aReleasedClosingSwipeGoesOnFromThePoseTheFingersHeld() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let projection = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    func scene() throws -> OverviewPreviewClosingScene {
+      try #require(OverviewPreviewClosingScene(projection: projection, workspaceID: desk.shown.id,
+        screen: desk.screen, previews: [:], targets: targets, windows: desk.windows))
+    }
+    let held = try scene(), card = try #require(held.shownFrames[desk.floating])
+    #expect(panel.beginPreviewClosing(held))
+    #expect(panel.view.suppressedSurfaceWindowIDs == [desk.tiled, desk.floating], "No second copy of a card under the zoom")
+    held.setProgress(0)
+    #expect(abs(try #require(held.shownFrames[desk.floating]).width - window.width) < 0.5)
+    held.setProgress(0.5)
+    let scrolled = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+      viewport: OverviewViewport(workspaceOffset: 0.2), layout: LayoutSettings(), zoom: 0.5)
+    let scrolledCard = try #require(scrolled.workspaces.first?.windows.first { $0.windowID == desk.floating }).frame
+    let before = try #require(held.shownFrames[desk.floating])
+    panel.moveScene(to: scrolled)
+    #expect(abs(try #require(held.shownFrames[desk.floating]).minY - before.minY - (scrolledCard.y - card.minY) / 2) < 0.5,
+      "A scroll still settling carries the card while the fingers rest")
+    CATransaction.flush()
+
+    let released = try scene()
+    panel.hidePreviewScene(released, fromRest: false, spring: stillSpring)
+    let starts = (released.layer.sublayers ?? []).compactMap {
+      (($0.animation(forKey: "overview-preview-close") as? CAAnimationGroup)?.animations?
+        .compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "transform" }?.fromValue as? NSValue)?
+        .caTransform3DValue.m11
+    }
+    let middle = (card.width + window.width) / 2 / card.width
+    #expect(starts.contains { abs($0 - middle) < 0.02 }, "\(starts) should hold \(middle)")
+  }
+
+  @MainActor @Test func aCancelledClosingSwipeWithoutPreviewsGivesTheCardsBack() async throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let scene = try desk.zoomScene(showsPictures: false), brief = OverviewSpring(velocity: 0, remaining: 1, stiffness: 100_000)
+    panel.presentSurfaceScene(scene, windowIDs: [desk.tiled, desk.floating])
+    panel.finishSurfaceOpening(spring: brief)
+    await panel.surfaceTask?.value
+    #expect(panel.beginSurfaceClosing() && !panel.view.suppressedSurfaceWindowIDs.isEmpty)
+    panel.setSurfaceProgress(0.5)
+    panel.restoreSurfaceScene(spring: brief)
+    await panel.surfaceTask?.value
+    #expect(panel.view.suppressedSurfaceWindowIDs.isEmpty && scene.layer.superlayer == nil,
+      "Copies left over the cards would keep old titles")
+  }
+
+  @MainActor @Test func theClosingZoomsRingLandsAsWideAsTheDesktops() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let window = try #require(desk.windows[desk.floating]?.frame)
+    let projection = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5)
+    let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
+      settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
+    let scene = try #require(OverviewPreviewClosingScene(projection: projection, workspaceID: desk.shown.id,
+      screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
+      floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
+    scene.animate()
+    let ring = try #require(scene.layer.sublayers?.first { $0.name == "ring" })
+    #expect(CATransform3DIsIdentity(ring.transform) && ring.bounds.size == CGSize(width: window.width, height: window.height))
+  }
+
+  @MainActor @Test func reopeningDuringTheClosingZoomContinuesFromThePoseOnScreen() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let first = try desk.zoomScene(), ids: Set = [desk.tiled, desk.floating]
+    panel.presentSurfaceScene(first, windowIDs: ids)
+    panel.finishSurfaceOpening()
+    first.setProgress(1)
+    CATransaction.flush()
+    // Slow enough that the zoom has barely left the Overview when the next opening replaces it.
+    #expect(panel.hideSurfaceSceneIfUnchanged(focusedWindowID: nil, fromRest: true, spring: stillSpring))
+
+    let second = try desk.zoomScene(), card = try #require(second.layer.sublayers?.first)
+    let desktop = card.frame.width
+    panel.presentSurfaceScene(second, windowIDs: ids)
+    panel.finishSurfaceOpening(spring: stillSpring)
+    #expect(panel.glassView.alphaValue == 1 && panel.glassView.layer?.animation(forKey: "overview-glass-fade") == nil,
+      "The glass hides the windows being parked again")
+    let overview = try #require(second.projection.workspaces.first?.windows.first).frame.width
+    let zoom = try #require(card.animation(forKey: "overview-surface") as? CAAnimationGroup)
+    let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }
+      .first { $0.keyPath == "transform" }?.fromValue as? NSValue).caTransform3DValue
+    #expect(abs(start.m11 * desktop - overview) < 2, "The card must leave from the closing zoom's pose")
+  }
+
+  @MainActor @Test func theOpeningPicturesDissolveOnTheirMovingCards() throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let scene = try desk.zoomScene(), picture = try #require(scene.layer.sublayers?.first)
+    panel.presentSurfaceScene(scene, windowIDs: [desk.tiled, desk.floating])
+    scene.setProgress(1)
+    let rest = picture.position
+    let scrolled = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+      viewport: OverviewViewport(horizontalOffsets: [desk.shown.id: 0.1]), layout: LayoutSettings(), zoom: 0.4)
+    panel.invalidateSurfaceScene(ifProjectionChanged: scrolled)
+    panel.moveScene(to: scrolled)
+    let card = try #require(scrolled.workspaces.first?.windows.first { $0.windowID == desk.tiled }).frame
+    #expect(picture.position == CGPoint(x: card.x, y: card.y) && picture.position != rest)
+  }
+
+  @Test func theClosingZoomLightsTheWindowThatGetsTheFocus() {
+    let monitor = MonitorID(rawValue: 1), ids = [1, 2, 3].map { WindowID(rawValue: $0) }
+    let shown = Workspace(id: WorkspaceID(rawValue: "shown"),
+      columns: [Column(window: ids[0], width: .fraction(0.5)), Column(window: ids[1], width: .fraction(0.5))])
+    let other = Workspace(id: WorkspaceID(rawValue: "other"), columns: [Column(window: ids[2], width: .fraction(0.5))])
+    let snapshot = OverviewSnapshot(monitors: [Monitor(id: monitor, workspaces: [shown, other], activeWorkspace: shown.id)],
+      monitorFrames: [:], windows: [:], activeMonitorID: monitor)
+    #expect(overviewLandingFocus(
+      chosen: .window(windowID: ids[1], monitorID: monitor, workspaceID: shown.id), in: snapshot) == ids[1])
+    #expect(overviewLandingFocus(chosen: nil, in: snapshot) == ids[0], "A cancel leaves the focus where it was")
   }
 
   @Test func parkedWindowsZoomFromTheirPlaceInTheStrip() {
@@ -57,13 +485,14 @@ struct OverviewPreviewTests {
   @MainActor
   private func makeController(
     idlePreparationRequested: (@MainActor () -> Void)? = nil,
-    notificationCenter: NotificationCenter = .default
+    notificationCenter: NotificationCenter = .default,
+    commitScrollOffsets: @escaping OverviewController.ScrollCommitHandler = { _ in }
   ) -> OverviewController {
     OverviewController(
       focusWindow: { _, _, _, _ in }, focusWorkspace: { _, _ in },
       drop: { _, _, _, _, _ in }, activateMonitor: { _ in }, openStateChanged: { _ in },
       idlePreparationRequested: idlePreparationRequested ?? {},
-      notificationCenter: notificationCenter, commitScrollOffsets: { _ in })
+      notificationCenter: notificationCenter, commitScrollOffsets: commitScrollOffsets)
   }
 
   private func waitForQueued(_ limiter: OverviewCaptureLimiter) async {
@@ -213,11 +642,15 @@ struct OverviewPreviewTests {
     #expect(window.firstResponder === view.filterField, "Clearing the query keeps keyboard input")
   }
 
-  @Test("Without previews or Screen Recording the Overview parks windows; permission is requested once")
+  @Test("Without Screen Recording, or anything that takes pictures, the Overview parks windows; permission is requested once")
   func overviewDegradesWithoutCapturePermission() {
-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: false, screenCaptureAccessGranted: true))
-    #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: false))
-    #expect(!overviewUsesWorkspaceParking(windowPreviewsEnabled: true, screenCaptureAccessGranted: true))
+    for (previews, animations, granted, parks) in [
+      (true, true, true, false), (false, true, true, false), (true, false, true, false),
+      (false, false, true, true), (true, true, false, true), (false, true, false, true),
+    ] {
+      #expect(overviewUsesWorkspaceParking(windowPreviewsEnabled: previews, animationsEnabled: animations,
+        screenCaptureAccessGranted: granted) == parks, "\(previews) \(animations) \(granted)")
+    }
     #expect(overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: false))
     #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: false, hasRequestedPermission: true))
     #expect(!overviewShouldRequestCapturePermission(screenCaptureAccessGranted: true, hasRequestedPermission: false))

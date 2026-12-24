@@ -24,7 +24,10 @@ public final class OverviewController: NSObject {
   private let activateMonitorHandler: MonitorHandler
   private let presentationChanged: @MainActor @Sendable () -> Void
   private var idlePreparationRetry: Task<Void, Never>?
+  var screenCaptureAccess = ScreenCaptureAccess.shared
   private let idlePreparationRequested: @MainActor @Sendable () -> Void
+  /// The opening hides the real windows: they can be parked unseen.
+  private let windowsCovered: @MainActor () -> Void
   private let openStateHandler: OpenStateHandler
   private let scrollCommitHandler: ScrollCommitHandler
   private var panels: [MonitorID: OverviewPanel] = [:]
@@ -97,7 +100,8 @@ public final class OverviewController: NSObject {
   private var attemptedPreviewWindowIDs = Set<WindowID>()
   private var hasRequestedPreviewPermission = false
   private var alignSelectionOnNextUpdate = false
-  private var animationsEnabled = true
+  private var animation = OverviewStyle.standard.animation
+  private var animationsEnabled: Bool { animation.enabled }
   private var configuredZoom = OverviewStyle.standard.zoom
   /// A pinch's zoom, for this Overview session only.
   private var pinchedZoom: Double?
@@ -152,8 +156,7 @@ public final class OverviewController: NSObject {
   }
   private var swipe: OverviewSwipeState?
   private var skipsOpeningUntil: CFTimeInterval = 0
-  private var zoomBackDuration: TimeInterval = 0.22
-  private var zoomBackSpring: OverviewSpring?
+  private var zoomBackSpring = OverviewSpring.zoom
   /// False for a zoom the fingers already moved, which must not pause before it goes on.
   private var zoomBackFromRest = true
   public private(set) var isOpen = false
@@ -179,6 +182,7 @@ public final class OverviewController: NSObject {
     openStateChanged: @escaping OpenStateHandler,
     presentationChanged: @escaping @MainActor @Sendable () -> Void = {},
     idlePreparationRequested: @escaping @MainActor @Sendable () -> Void = {},
+    windowsCovered: @escaping @MainActor () -> Void = {},
     waitsForNativeSelectionCommit: Bool = false,
     scheduleAfter: @escaping @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
       DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
@@ -195,6 +199,7 @@ public final class OverviewController: NSObject {
     openStateHandler = openStateChanged
     self.presentationChanged = presentationChanged
     self.idlePreparationRequested = idlePreparationRequested
+    self.windowsCovered = windowsCovered
     self.waitsForNativeSelectionCommit = waitsForNativeSelectionCommit
     self.scheduleAfter = scheduleAfter
     self.notificationCenter = notificationCenter
@@ -283,7 +288,7 @@ public final class OverviewController: NSObject {
       // Ask before presenting: the overview panel would cover the system prompt.
       // A refusal is remembered for the session; the overview then opens with cards.
       if windowPreviewsEnabled, overviewShouldRequestCapturePermission(
-        screenCaptureAccessGranted: ScreenCaptureAccess.shared.isGranted(),
+        screenCaptureAccessGranted: screenCaptureAccess.isGranted(),
         hasRequestedPermission: hasRequestedPreviewPermission
       ) {
         hasRequestedPreviewPermission = true
@@ -300,7 +305,8 @@ public final class OverviewController: NSObject {
     windowPreviewsEnabled: Bool,
     snapshot: OverviewSnapshot? = nil,
     layout: LayoutSettings = LayoutSettings(),
-    zoom: Double = OverviewStyle.standard.zoom
+    zoom: Double = OverviewStyle.standard.zoom,
+    animation: AnimationConfig = OverviewStyle.standard.animation
   ) {
     defer { presentationChanged() }
     // A closing zoom still owns its texture; idle refresh must wait for its handoff.
@@ -318,8 +324,8 @@ public final class OverviewController: NSObject {
     }
     idlePreparationRetry?.cancel(); idlePreparationRetry = nil
     usesWorkspaceParking = overviewUsesWorkspaceParking(
-      windowPreviewsEnabled: windowPreviewsEnabled,
-      screenCaptureAccessGranted: windowPreviewsEnabled && ScreenCaptureAccess.shared.isGranted()
+      windowPreviewsEnabled: windowPreviewsEnabled, animationsEnabled: animation.enabled,
+      screenCaptureAccessGranted: screenCaptureAccess.isGranted()
     )
     self.windowPreviewsEnabled = windowPreviewsEnabled
     let monitorIDs = Set(NSScreen.screens.compactMap { screen in
@@ -327,10 +333,11 @@ public final class OverviewController: NSObject {
         .map { MonitorID(rawValue: $0.uint64Value) }
     })
     preparePanels(monitorIDs: monitorIDs)
+    if let snapshot { for panel in panels.values { panel.view.prepareIcons(for: snapshot.windows.values) } }
     // Missing pictures only: the opening shows every window without a capture of its own.
     if !usesWorkspaceParking, !isUnderMemoryPressure, let snapshot {
       WindowCaptureCache.shared.refreshForOverview(
-        overviewCaptureRequests(snapshot: snapshot, shown: nil),
+        windowPreviewsEnabled ? overviewCaptureRequests(snapshot: snapshot, shown: nil) : [],
         displays: monitorIDs.compactMap { CGDirectDisplayID(exactly: $0.rawValue) }, landing: false)
       showSharedDesktops(fadeDuration: 0)
     }
@@ -354,6 +361,10 @@ public final class OverviewController: NSObject {
       panel.view.showsSearchBar = showsSearchBar
       panel.openingTransitionChanged = { [weak self] event in
         self?.recordOpeningTransition(event, monitorID: monitorID)
+      }
+      panel.openingFinished = { [weak self] in
+        guard let self, isOpen else { return }
+        updatePanels(scheduleCaptures: false, only: monitorID)
       }
       panel.view.filterField.onAction = { [weak self] action in
         self?.handleKey(action)
@@ -394,15 +405,15 @@ public final class OverviewController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     previewCacheExpiry?.cancel()
     previewCacheExpiry = nil
-    animationsEnabled = animation.enabled
+    self.animation = animation
     configuredZoom = zoom
     pinchedZoom = nil
     pinchTarget = nil
     self.windowCornerRadius = windowCornerRadius
     self.windowPreviewsEnabled = windowPreviewsEnabled
     usesWorkspaceParking = overviewUsesWorkspaceParking(
-      windowPreviewsEnabled: windowPreviewsEnabled,
-      screenCaptureAccessGranted: ScreenCaptureAccess.shared.isGranted()
+      windowPreviewsEnabled: windowPreviewsEnabled, animationsEnabled: animation.enabled,
+      screenCaptureAccessGranted: screenCaptureAccess.isGranted()
     )
     preparePanels(monitorIDs: Set(snapshot.monitors.map(\.id)))
     for panel in panels.values { panel.window.title = "Defi Overview" }
@@ -450,16 +461,18 @@ public final class OverviewController: NSObject {
       : AccessibilityDisplayOptions.shared.reduceMotion
       ? OverviewPanel.wallpaperFadeDuration : overviewOpenFadeDuration
     var zooming: [MonitorID: OverviewPanel] = [:]
+    let pictures = zoomPictures(for: snapshot)
     for (monitorID, panel) in panels {
       if animationsEnabled, !AccessibilityDisplayOptions.shared.reduceMotion,
         let projection = projections[monitorID],
         let monitor = snapshot.monitors.first(where: { $0.id == monitorID }),
         let screen = screenForMonitor(monitorID),
         let scene = OverviewSurfaceScene(projection: projection,
-          workspaceID: monitor.activeWorkspace, screen: screen, pictures: previews,
+          workspaceID: monitor.activeWorkspace, screen: screen, pictures: pictures,
           windows: snapshot.windows, cornerRadius: windowCornerRadius,
           dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
-          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
+          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
+          showsPictures: showsPictures)
       {
         let ids = Set(scene.nativeFrames.keys)
         // Zoomed with their own fresh picture: no recapture swaps it mid-zoom.
@@ -467,8 +480,13 @@ public final class OverviewController: NSObject {
         surfaceWindowIDs.formUnion(capturedIDs)
         attemptedPreviewWindowIDs.formUnion(capturedIDs)
         zoomedWindowIDs.formUnion(ids)
-        panel.presentSurfaceScene(scene, windowIDs: ids)
-        zooming[monitorID] = panel
+        if panel.presentSurfaceScene(scene, windowIDs: ids), swipe?.opening != true {
+          panel.finishSurfaceOpening()
+          CATransaction.flush()
+          recordOpeningTransition("zoom(resumed)", monitorID: monitorID)
+        } else {
+          zooming[monitorID] = panel
+        }
         surfaceTransitionCount += 1
       } else {
         surfaceFallbackCount += 1
@@ -484,12 +502,18 @@ public final class OverviewController: NSObject {
     CATransaction.flush()
     let commitMs = Int((CACurrentMediaTime() - commitStart) * 1_000)
     if let swipe, swipe.opening, !zooming.isEmpty { self.swipe?.interactive = true }
+    // The real windows leave only once the zoom covers them on every display.
+    var uncovered = swipe?.opening == true ? [] : Set(zooming.keys)
+    if uncovered.isEmpty { windowsCovered() }
     for (monitorID, panel) in zooming {
       recordOpeningTransition("zoom(commitMs:\(commitMs))", monitorID: monitorID)
       if let swipe, swipe.opening {
         panel.setSurfaceProgress(swipe.progress)
       } else {
-        panel.startSurfaceSceneWhenPresented(duration: 0.22)
+        panel.openingPresented = { [weak self] in
+          if uncovered.remove(monitorID) != nil, uncovered.isEmpty { self?.windowsCovered() }
+        }
+        panel.startSurfaceSceneWhenPresented()
       }
     }
     schedulePreviewsIfNeeded()
@@ -549,7 +573,7 @@ public final class OverviewController: NSObject {
     self.monitorLayouts = monitorLayouts ?? [:]
     borderStyle = WindowBorderStyle(config: borders,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    animationsEnabled = animation.enabled
+    self.animation = animation
     configuredZoom = zoom
     self.windowCornerRadius = windowCornerRadius
     var movedSelectionPositions: (
@@ -607,15 +631,13 @@ public final class OverviewController: NSObject {
         let rebase = Double(previousIndex - activeIndex)
         viewport.workspaceOffset += rebase
         viewports[monitor.id] = viewport
-        if let animation = viewportAnimations[monitor.id],
+        if var animation = viewportAnimations[monitor.id],
           abs(animation.to.workspaceOffset + rebase) < 0.000_001 {
           // Matching activation changes the origin, not the visual timeline.
-          var from = animation.from, to = animation.to
-          from.workspaceOffset += rebase
-          to.workspaceOffset += rebase
-          viewportAnimations[monitor.id] = OverviewViewportAnimation(
-            from: from, to: to, startedAt: animation.startedAt, duration: animation.duration)
-          viewportTargets[monitor.id] = to
+          animation.from.workspaceOffset += rebase
+          animation.to.workspaceOffset += rebase
+          viewportAnimations[monitor.id] = animation
+          viewportTargets[monitor.id] = animation.to
         } else {
           cancelAnimations(on: monitor.id)
           viewport.workspaceOffset = 0
@@ -713,10 +735,13 @@ public final class OverviewController: NSObject {
     close(commitScrollOffsets: false)
   }
 
+  private var zoomsBack: Bool {
+    nativeExitCanZoom && animationsEnabled && !AccessibilityDisplayOptions.shared.reduceMotion
+  }
+
   /// The windows can zoom back to the desktop they left: nothing scrolled or chose another place.
   private var canZoomBack: Bool {
-    nativeExitCanZoom && animationsEnabled && pinchedZoom == nil
-      && !AccessibilityDisplayOptions.shared.reduceMotion
+    zoomsBack && pinchedZoom == nil
       && snapshot?.monitors.allSatisfy({ monitor in
         let viewport = viewports[monitor.id] ?? OverviewViewport()
         return viewport.workspaceOffset == 0 && viewport.pan == 0 && monitor.workspaces.allSatisfy {
@@ -750,8 +775,17 @@ public final class OverviewController: NSObject {
         swipe?.choice = selection
         return
       }
-      guard canZoomBack else { return }
-      swipe?.interactive = panels.values.map { $0.beginSurfaceClosing() }.allSatisfy { $0 }
+      guard zoomsBack, let snapshot else { return }
+      let canZoomBack = self.canZoomBack
+      let offsets = landingOffsets, pictures = zoomPictures(for: snapshot)
+      let focus = overviewLandingFocus(chosen: nil, in: snapshot)
+      let follows = panels.values.map { panel in
+        (canZoomBack && panel.beginSurfaceClosing())
+          || closingScene(for: panel, committing: offsets[panel.monitorID], pictures: pictures, focus: focus)
+            .map(panel.beginPreviewClosing) == true
+      }.allSatisfy { $0 }
+      swipe?.interactive = follows
+      if !follows { for panel in panels.values { panel.dropPreviewScene() } }
     case .changed(let progress):
       guard swipe != nil else { return }
       swipe?.progress = progress
@@ -766,41 +800,92 @@ public final class OverviewController: NSObject {
       // Layouts that arrived while the fingers held the zoom apply once it lets go.
       for panel in panels.values { panel.surfaceHeld = false }
       // The rest of the zoom springs on from the fingers' speed.
-      let spring = swipe.interactive ? OverviewSpring(velocity: commit ? velocity : -velocity,
-        remaining: commit ? 1 - swipe.progress : swipe.progress) : nil
-      let remaining = spring?.duration ?? max(0.22 * (commit ? 1 - swipe.progress : swipe.progress), 0.08)
+      let spring = OverviewSpring(velocity: !swipe.interactive ? 0 : commit ? velocity : -velocity,
+        remaining: commit ? 1 - swipe.progress : swipe.progress, stiffness: OverviewSpring.releaseStiffness)
       let generation = sessionGeneration
-      DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
+      DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration) { [weak self] in
         guard let self, isOpen, sessionGeneration == generation else { return }
         updatePanels(scheduleCaptures: false)
       }
       switch (swipe.opening, commit) {
       case (true, true):
-        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining, fromRest: false, spring: spring) }
+        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(spring: spring) }
       case (true, false):
         guard isOpen else {
           // The opening it asked for is still on its way.
           skipsOpeningUntil = CACurrentMediaTime() + 0.5
           return
         }
-        close(duration: remaining, spring: spring)
+        close(spring: swipe.interactive ? spring : .zoom)
       case (false, true):
         if let choice = swipe.choice, let windowID = choice.windowID, snapshot?.windows[windowID] != nil {
           choose(choice, on: choice.location.monitorID)
         } else {
-          close(duration: swipe.interactive ? remaining : 0.22, spring: spring)
+          close(spring: swipe.interactive ? spring : .zoom)
         }
       case (false, false):
-        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining, spring: spring) }
+        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(spring: spring) }
       }
     }
   }
 
-  private func close(duration: TimeInterval, spring: OverviewSpring?) {
-    zoomBackDuration = duration
+  /// Where each strip rests after a close: the daemon keeps the focused column in view, and
+  /// committing any other offset moved the windows once more after the zoom.
+  private func restingOffsets(_ viewports: [MonitorID: OverviewViewport]) -> [MonitorID: [WorkspaceID: Double]] {
+    var offsets = viewports.mapValues(\.horizontalOffsets)
+    guard let snapshot else { return offsets }
+    let windows = Array(snapshot.windows.values)
+    for monitor in snapshot.monitors {
+      guard let viewport = snapshot.monitorFrames[monitor.id] else { continue }
+      for var workspace in monitor.workspaces {
+        guard let offset = offsets[monitor.id]?[workspace.id] else { continue }
+        (workspace.scrollOffset, workspace.targetScrollOffset) = (offset, offset)
+        offsets[monitor.id]?[workspace.id] = focusedColumnScrollTarget(
+          workspace: workspace, viewport: viewport, windows: windows, settings: layout(on: monitor.id)).offset
+      }
+    }
+    return offsets
+  }
+
+  /// A scroll still under way lands where it was going, not between two columns.
+  private var landingOffsets: [MonitorID: [WorkspaceID: Double]] {
+    restingOffsets(viewports.merging(viewportAnimations.mapValues(\.to)) { _, landing in landing })
+  }
+
+  /// The zoom from the cards as they are now to the desktop, for an Overview that no longer shows
+  /// its opening's. `committing`: the offsets the close scrolls the strips to.
+  private func closingScene(for panel: OverviewPanel, committing offsets: [WorkspaceID: Double]?,
+    pictures: [WindowID: WindowPicture], focus: WindowID?) -> OverviewPreviewClosingScene? {
+    guard let snapshot, let monitor = snapshot.monitors.first(where: { $0.id == panel.monitorID }),
+      var workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }),
+      let viewport = snapshot.monitorFrames[monitor.id], let screen = screenForMonitor(monitor.id)
+    else { return nil }
+    let hiddenTabs = inactiveTabWindowIDs(workspace.columns)
+    // A scroll committed by the close moves the windows only after it, and the zoom lands where they will be.
+    let landingOffset = offsets?[workspace.id] ?? workspace.scrollOffset
+    let movingWindowIDs = landingOffset == workspace.scrollOffset ? [] : Set(workspace.columns.flatMap(\.windows))
+    workspace.scrollOffset = landingOffset
+    let targets = computeLayout(workspace: workspace, viewport: viewport,
+      windows: Array(snapshot.windows.values), settings: layout(on: monitor.id))
+      .filter { !hiddenTabs.contains($0.windowID) }
+      + workspace.floatingWindows.compactMap { id in
+        (snapshot.floatingFrames[id] ?? snapshot.windows[id]?.frame).map { FrameAssignment(windowID: id, frame: $0) }
+      }
+    return OverviewPreviewClosingScene(
+      // Cards a pan slid out of their strip still zoom back, from wherever they are.
+      projection: projection(for: panel, snapshot: snapshot, landing: true),
+      workspaceID: workspace.id, screen: screen, previews: pictures,
+      wallpaper: panel.view.desktopImage, cornerRadius: windowCornerRadius, targets: targets,
+      movingWindowIDs: movingWindowIDs, returnsParkedWindows: usesWorkspaceParking, windows: snapshot.windows,
+      dim: borderStyle.inactiveDim, focusedWindowID: focus,
+      floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
+      showsPictures: showsPictures)
+  }
+
+  private func close(spring: OverviewSpring) {
     zoomBackSpring = spring
     zoomBackFromRest = false
-    defer { zoomBackDuration = 0.22; zoomBackSpring = nil; zoomBackFromRest = true }
+    defer { zoomBackSpring = .zoom; zoomBackFromRest = true }
     close()
   }
 
@@ -809,7 +894,9 @@ public final class OverviewController: NSObject {
     // A swipe still on the trackpad no longer drives this Overview's zoom.
     let fromRest = zoomBackFromRest && swipe?.interactive != true
     swipe = nil
-    let closingPreviews = previews
+    let landingOffsets = self.landingOffsets
+    let scrollingMonitorIDs = Set(viewportAnimations.keys)
+    let closingPictures = snapshot.map(zoomPictures) ?? [:]
     isOpen = false
     let restorePID = selectionCommitPending ? nil : previousApplicationPID
     previousApplicationPID = nil
@@ -826,7 +913,7 @@ public final class OverviewController: NSObject {
     }
     previewCacheExpiry = expiry
     // Retain textures only through the closing handoff, zoom and fade, not for a minute afterward.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22 + OverviewPanel.wallpaperFadeDuration + 0.1, execute: expiry)
+    DispatchQueue.main.asyncAfter(deadline: .now() + zoomBackSpring.duration + OverviewPanel.wallpaperFadeDuration + 0.1, execute: expiry)
     sessionGeneration &+= 1
     edgeScroll = nil
     drag = nil
@@ -839,55 +926,38 @@ public final class OverviewController: NSObject {
     attemptedPreviewWindowIDs.removeAll(keepingCapacity: true)
     stopOverviewAnimations()
     if commitScrollOffsets {
-      scrollCommitHandler(viewports.mapValues(\.horizontalOffsets))
+      scrollCommitHandler(landingOffsets)
     }
     openStateHandler(false)
     let closingPanels = Array(panels.values)
     // Selection already commits focus/layout through the daemon. Whether this
     // close commits viewport offsets must not disable a safe visual handoff.
-    let canZoomBack = self.canZoomBack
+    // A committed scroll moves the windows even before its first frame shows.
+    let canZoomBack = self.canZoomBack && scrollingMonitorIDs.isEmpty
+    let landingFocus = overviewLandingFocus(chosen: commitScrollOffsets ? nil : selection, in: snapshot)
     for panel in closingPanels {
       let hadSurfaceScene = panel.hasSurfaceScene
-      if canZoomBack && panel.hideSurfaceSceneIfUnchanged(duration: zoomBackDuration,
-        focusedWindowID: selection?.windowID, fromRest: fromRest, spring: zoomBackSpring) {
+      if canZoomBack && panel.hideSurfaceSceneIfUnchanged(
+        focusedWindowID: landingFocus, fromRest: fromRest, spring: zoomBackSpring) {
         recordOpeningTransition("close(surface)", monitorID: panel.monitorID)
         continue
       }
       // Why the windows could not zoom back on their own pictures.
-      let zoomsBack = nativeExitCanZoom && animationsEnabled
-        && !AccessibilityDisplayOptions.shared.reduceMotion
       var surfaceRefusal = zoomsBack ? "changed" : "off"
       if canZoomBack { surfaceRefusal = hadSurfaceScene ? "moved" : "none" }
-      let committedOffsets = commitScrollOffsets ? viewports[panel.monitorID]?.horizontalOffsets : nil
-      let monitor = snapshot?.monitors.first(where: { $0.id == panel.monitorID })
-      let activeWorkspace = monitor?.workspaces.first(where: { $0.id == monitor?.activeWorkspace })
-      let floating = activeWorkspace?.floatingWindows.isEmpty == false
-      if zoomsBack, let snapshot, let monitor, var workspace = activeWorkspace, !floating,
-        let viewport = snapshot.monitorFrames[monitor.id], let screen = screenForMonitor(monitor.id),
-        // Cards a pan slid out of their strip still zoom back, from wherever they are.
-        case let projection = self.projection(for: panel, snapshot: snapshot, includeOffscreenContent: true),
-        let scene = OverviewPreviewClosingScene(projection: projection,
-          workspaceID: workspace.id, screen: screen, previews: closingPreviews,
-          wallpaper: panel.view.desktopImage, cornerRadius: windowCornerRadius,
-          targets: computeLayout(workspace: {
-            // A scroll committed by this close: the zoom lands where the windows will be.
-            workspace.scrollOffset = committedOffsets?[workspace.id] ?? workspace.scrollOffset
-            return workspace
-          }(), viewport: viewport,
-            windows: Array(snapshot.windows.values), settings: layout(on: monitor.id)),
-          windows: snapshot.windows,
-          dim: borderStyle.inactiveDim, focusedWindowID: selection?.windowID,
-          floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle)
+      if zoomsBack, let scene = closingScene(for: panel, committing: commitScrollOffsets ? landingOffsets[panel.monitorID] : nil,
+        pictures: closingPictures, focus: landingFocus)
       {
-        panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest)
+        panel.hidePreviewScene(scene, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID),
+          spring: zoomBackSpring)
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
-      } else if animationsEnabled, AccessibilityDisplayOptions.shared.reduceMotion {
-        panel.fadeOut()
-        recordOpeningTransition("close(dissolve)", monitorID: panel.monitorID)
       } else {
-        panel.hide()
-        recordOpeningTransition("close(cut,surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)
+        let monitor = snapshot?.monitors.first(where: { $0.id == panel.monitorID })
+        let floating = monitor?.workspaces.first(where: { $0.id == monitor?.activeWorkspace })?.floatingWindows.isEmpty == false
+        // Reduce Motion, or windows that are not where the zoom would land.
+        if animationsEnabled { panel.fadeOut() } else { panel.hide() }
+        recordOpeningTransition("close(\(animationsEnabled ? "dissolve" : "cut"),surface:\(surfaceRefusal),exit:\(nativeExitCanZoom),animation:\(animationsEnabled),floating:\(floating),reduceMotion:\(AccessibilityDisplayOptions.shared.reduceMotion))", monitorID: panel.monitorID)
       }
     }
   }
@@ -1006,7 +1076,7 @@ public final class OverviewController: NSObject {
       return
     }
     let generation = sessionGeneration
-    scheduleAfter(overviewTransitionDuration) { [weak self] in
+    scheduleAfter(overviewViewportStop(animation)) { [weak self] in
       guard let self, isOpen, sessionGeneration == generation else { return }
       selectionAlignmentFinished = true
       finishSelectionCloseIfReady()
@@ -1409,6 +1479,7 @@ public final class OverviewController: NSObject {
       attemptedPreviewWindowIDs.subtract(invalidated)
       let projection = displayedProjection(target: target, on: monitorID, now: now, reduceMotion: reduceMotion)
       projections[monitorID] = projection
+      panel.moveScene(to: projection)
       // The cards can move under a still pointer: an edge scroll, the wheel, a window that closes.
       if let drag, drag.targetMonitorID == monitorID {
         let point = panel.localPoint(fromScreen: drag.screenPoint)
@@ -1433,8 +1504,9 @@ public final class OverviewController: NSObject {
     if scheduleCaptures { schedulePreviewsIfNeeded() }
   }
 
+  /// `landing`: every card, off screen too, and the tabs the desktop shows rather than the selection's.
   private func projection(
-    for panel: OverviewPanel, snapshot: OverviewSnapshot, includeOffscreenContent: Bool = false
+    for panel: OverviewPanel, snapshot: OverviewSnapshot, landing: Bool = false
   ) -> OverviewProjection {
     let bounds = panel.view.projectionBounds
     return projectOverview(
@@ -1442,7 +1514,7 @@ public final class OverviewController: NSObject {
       bounds: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
       viewport: viewports[panel.monitorID] ?? OverviewViewport(), layout: layout,
       monitorLayouts: monitorLayouts, zoom: overviewZoom,
-      includeOffscreenContent: includeOffscreenContent, shownTab: selection?.windowID,
+      includeOffscreenContent: landing, shownTab: landing ? nil : selection?.windowID,
       draggedWindow: (drag ?? releasedDrag)?.windowID
     )
   }
@@ -1464,10 +1536,10 @@ public final class OverviewController: NSObject {
   }
 
   private func schedulePreviewsIfNeeded() {
-    guard windowPreviewsEnabled, isOpen, previewTask == nil,
+    guard windowPreviewsEnabled || !usesWorkspaceParking, isOpen, previewTask == nil,
       previewPermissionState != .denied, let snapshot
     else { return }
-    let requests = overviewCaptureRequests(snapshot: snapshot, shown: projections).filter {
+    let requests = !windowPreviewsEnabled ? [] : overviewCaptureRequests(snapshot: snapshot, shown: projections).filter {
       !attemptedPreviewWindowIDs.contains($0.id)
     }
     let displays = desktopRequests >= Self.desktopRequestLimit || usesWorkspaceParking ? [] : panels.keys
@@ -1491,10 +1563,9 @@ public final class OverviewController: NSObject {
       if generation == sessionGeneration { previewTask = nil }
       presentationChanged()
     }
-    guard windowPreviewsEnabled, isOpen, generation == sessionGeneration, !Task.isCancelled
-    else { return }
-    if !ScreenCaptureAccess.shared.isGranted() {
-      guard overviewShouldRequestCapturePermission(
+    guard isOpen, generation == sessionGeneration, !Task.isCancelled else { return }
+    if !screenCaptureAccess.isGranted() {
+      guard windowPreviewsEnabled, overviewShouldRequestCapturePermission(
         screenCaptureAccessGranted: false,
         hasRequestedPermission: hasRequestedPreviewPermission
       ) else {
@@ -1517,7 +1588,7 @@ public final class OverviewController: NSObject {
       previewPermissionState = .denied
       return
     }
-    previewPermissionState = .granted
+    if windowPreviewsEnabled { previewPermissionState = .granted }
     WindowCaptureCache.shared.refreshForOverview(requests, displays: displays, landing: true)
     // Every card counts as shown; the zoomed windows stay sharp first, for the next zoom.
     WindowCaptureStore.shared.markShown(Array(zoomedWindowIDs), at: CACurrentMediaTime() + 0.001)
@@ -1527,7 +1598,14 @@ public final class OverviewController: NSObject {
   /// projections every window is warmed, unshown, for the next opening.
   private func overviewCaptureRequests(snapshot: OverviewSnapshot,
     shown projections: [MonitorID: OverviewProjection]?) -> [RibbonProxyRefresh] {
-    let shown = projections.map { Set($0.values.flatMap { $0.workspaces.flatMap(\.windows).map(\.windowID) }) }
+    let shown = projections.map { projections in
+      Set(projections.flatMap { monitorID, projection -> [WindowID] in
+        guard let bounds = panels[monitorID]?.view.bounds else { return [] }
+        return projection.windowIDsToCapture(
+          in: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
+          hasPicture: { WindowCaptureStore.shared.picture($0) != nil })
+      })
+    }
     return snapshot.windows.values.compactMap { window in
       guard let processID = window.processID, shown?.contains(window.id) ?? true else { return nil }
       return RibbonProxyRefresh(id: window.id, appID: window.appID, processID: processID,
@@ -1538,7 +1616,20 @@ public final class OverviewController: NSObject {
   /// The shared pictures of this snapshot's windows, owner-checked.
   private func sharedPreviews(for snapshot: OverviewSnapshot) -> [WindowID: WindowPicture] {
     // Permission, not the parking mode chosen at opening: previews enabled mid-session show.
-    guard windowPreviewsEnabled, ScreenCaptureAccess.shared.isGranted() else { return [:] }
+    guard windowPreviewsEnabled, screenCaptureAccess.isGranted() else { return [:] }
+    return sharedPictures(for: snapshot)
+  }
+
+  /// The open Overview's cards show pictures, not the plain icon and title.
+  private var showsPictures: Bool { windowPreviewsEnabled && !usesWorkspaceParking }
+
+  /// What the zooms show of the windows: with previews off, the pictures the animations keep.
+  private func zoomPictures(for snapshot: OverviewSnapshot) -> [WindowID: WindowPicture] {
+    if windowPreviewsEnabled { return previews }
+    return usesWorkspaceParking ? [:] : sharedPictures(for: snapshot)
+  }
+
+  private func sharedPictures(for snapshot: OverviewSnapshot) -> [WindowID: WindowPicture] {
     let store = WindowCaptureStore.shared
     return Dictionary(uniqueKeysWithValues: snapshot.windows.compactMap { id, window in
       store.picture(id).flatMap {
@@ -1548,7 +1639,10 @@ public final class OverviewController: NSObject {
   }
 
   private func capturesArrived() {
-    guard isOpen, windowPreviewsEnabled, let snapshot else { return }
+    guard isOpen, let snapshot else { return }
+    guard windowPreviewsEnabled else {
+      return showSharedDesktops(fadeDuration: animationsEnabled ? overviewDesktopFadeDuration : 0)
+    }
     defer { presentationChanged() }
     let latest = sharedPreviews(for: snapshot)
     let removed = previews.keys.filter { latest[$0] == nil }
@@ -1709,9 +1803,11 @@ public final class OverviewController: NSObject {
       updatePanels()
       return
     }
+    // Where the motion under way is at this instant, not in the frame last drawn, which is for a later one.
+    let start = now, running = viewportAnimations[monitorID]
     viewportAnimations[monitorID] = OverviewViewportAnimation(
-      from: current, to: target, startedAt: now, duration: overviewTransitionDuration
-    )
+      from: running?.viewport(at: start) ?? current, to: target,
+      velocity: running?.velocity(at: start) ?? OverviewViewport(), startedAt: start, spring: animation)
     projectionAnimations[monitorID] = nil
     link.isPaused = false
     beginMotion(on: monitorID)
@@ -1782,18 +1878,16 @@ public final class OverviewController: NSObject {
       || projectionAnimations[monitorID] != nil
     let reduceMotion = AccessibilityDisplayOptions.shared.reduceMotion
     if let animation = viewportAnimations[monitorID] {
-      let elapsed = frameTime - animation.startedAt
-      if !animationsEnabled || reduceMotion || elapsed >= animation.duration {
-        viewports[monitorID] = animation.to
-        viewportAnimations[monitorID] = nil
-      } else {
-        let progress = animatedScalar(from: 0, to: 1, elapsed: elapsed, duration: animation.duration)
-        viewports[monitorID] = interpolateOverviewViewport(from: animation.from, to: animation.to, progress: progress)
-      }
+      let settled = !animationsEnabled || reduceMotion || animation.isSettled(at: frameTime)
+      viewports[monitorID] = settled ? animation.to : animation.viewport(at: frameTime)
+      if settled { viewportAnimations[monitorID] = nil }
     }
+    // One commit: the pictures of a dissolving zoom reached the screen a refresh before their cards.
+    CATransaction.begin()
     if geometryChanged { updatePanels(scheduleCaptures: false, only: monitorID, at: frameTime) }
     updatePreviewFade(on: monitorID)
     view?.displayIfNeeded()
+    CATransaction.commit()
     if (view?.renderCount ?? 0) > rendersBefore {
       renderedFrames += 1
       renderedSeconds += CACurrentMediaTime() - started

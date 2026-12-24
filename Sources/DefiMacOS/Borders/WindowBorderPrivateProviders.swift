@@ -103,20 +103,35 @@ enum SkyLight {
   private static let iteratorTags: IteratorTagsFunc? = symbol("SLSWindowIteratorGetTags")
   private typealias NotifyProc = @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?) -> Void
   private typealias RegisterNotifyFunc = @convention(c) (NotifyProc, UInt32, UnsafeMutableRawPointer?) -> Int32
+  private static let registerNotify: RegisterNotifyFunc? = symbol("SLSRegisterNotifyProc", "CGSRegisterNotifyProc")
   @MainActor private static var minimizeAnimationHandler: (@MainActor () -> Void)?
+  @MainActor private static var shownWindowHandler: (@MainActor (CGWindowID) -> Void)?
 
   /// Accessibility reports a minimized window once its animation ends, 0.5 s late. WindowServer
   /// posts this event as the animation starts.
   @MainActor static func observeMinimizeAnimations(_ handler: @escaping @MainActor () -> Void) {
     let registers = minimizeAnimationHandler == nil
     minimizeAnimationHandler = handler
-    guard registers, iteratorTags != nil,
-      let register: RegisterNotifyFunc = symbol("SLSRegisterNotifyProc", "CGSRegisterNotifyProc")
-    else { return }
+    guard registers, iteratorTags != nil, let registerNotify else { return }
     let windowAnimationStarted: UInt32 = 1327
-    _ = register({ _, _, _, _ in
+    _ = registerNotify({ _, _, _, _ in
       DispatchQueue.main.async { SkyLight.minimizeAnimationHandler?() }
     }, windowAnimationStarted, nil)
+  }
+
+  /// WindowServer posts this event as it shows a window on a Space, before its app's
+  /// Accessibility notification, which the first window of an app just launched has none of.
+  @MainActor static func observeShownWindows(_ handler: @escaping @MainActor (CGWindowID) -> Void) {
+    let registers = shownWindowHandler == nil
+    shownWindowHandler = handler
+    guard registers, let registerNotify else { return }
+    let windowAddedToSpace: UInt32 = 1325
+    _ = registerNotify({ _, data, length, _ in
+      // The Space's ID, then the window's number.
+      guard let data, length >= 12 else { return }
+      let number = data.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
+      DispatchQueue.main.async { SkyLight.shownWindowHandler?(number) }
+    }, windowAddedToSpace, nil)
   }
 
   static func isMinimized(_ windowID: WindowID) -> Bool {
@@ -127,6 +142,11 @@ enum SkyLight {
   private typealias IteratorIDFunc = @convention(c) (UnsafeRawPointer?) -> UInt32
   private static let iteratorWindowID: IteratorIDFunc? = symbol("SLSWindowIteratorGetWindowID")
   private static let iteratorParentID: IteratorIDFunc? = symbol("SLSWindowIteratorGetParentID")
+
+  static func windowTraits(_ rawWindowID: UInt32) -> (tags: UInt64, parentID: UInt32)? {
+    guard let iteratorTags, let iteratorParentID else { return nil }
+    return withWindowIterator(for: rawWindowID) { (iteratorTags($0), iteratorParentID($0)) }
+  }
 
   /// Each window's parent, for those that have one: sheets and child windows, which macOS
   /// moves with their parent. Empty when the symbols are missing.
@@ -302,20 +322,37 @@ final class WindowCornerRadiusProvider {
     @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
 
   private let iteratorCornerRadii: IteratorCornerRadiiFunc? = SkyLight.symbol("SLSWindowIteratorGetCornerRadii")
+  private let read: ((WindowID) -> Double?)?
+  private let clock: () -> TimeInterval
   private var cache: [WindowID: (radius: Double, retainedAt: TimeInterval)] = [:]
+  private var square: [WindowID: (since: TimeInterval, retainedAt: TimeInterval)] = [:]
+
+  init(read: ((WindowID) -> Double?)? = nil,
+    clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    self.read = read
+    self.clock = clock
+  }
 
   /// Windows of another workspace come back: their radius outlives tracking for a while.
   func retain(windowIDs: Set<WindowID>) {
-    let now = ProcessInfo.processInfo.systemUptime
+    let now = clock()
+    square = square.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
     cache = cache.filter { windowIDs.contains($0.key) || now - $0.value.retainedAt < 120 }
-    for windowID in windowIDs { cache[windowID]?.retainedAt = now }
+    for windowID in windowIDs {
+      cache[windowID]?.retainedAt = now
+      square[windowID]?.retainedAt = now
+    }
   }
 
   func radius(for windowID: WindowID) -> Double {
     if let cached = cache[windowID] { return cached.radius }
-    let radius = resolvedWindowBorderRadius(nativeRadius: readRadius(for: windowID))
-    cache[windowID] = (radius, ProcessInfo.processInfo.systemUptime)
-    return radius
+    let native = read.map { $0(windowID) } ?? readRadius(for: windowID)
+    if let native, native > 0 { cache[windowID] = (native, clock()) }
+    guard native == 0 else { return resolvedWindowBorderRadius(nativeRadius: native) }
+    // Also what a window reads as until its first frame reaches WindowServer: square only once it lasts.
+    let now = clock(), since = square[windowID]?.since ?? now
+    square[windowID] = (since, now)
+    return now - since >= 1 ? 0 : defaultWindowCornerRadius
   }
 
   private func readRadius(for windowID: WindowID) -> Double? {
@@ -332,7 +369,7 @@ final class WindowCornerRadiusProvider {
       let value = Unmanaged<NSNumber>.fromOpaque(
         UnsafeMutableRawPointer(mutating: rawValue)
       ).takeUnretainedValue().doubleValue
-      return value > 0 && value.isFinite ? value : nil
+      return value >= 0 && value.isFinite ? value : nil
     }
   }
 }

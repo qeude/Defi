@@ -65,13 +65,35 @@ struct FocusMutationTests {
       floatingRaiseMS: 8_000))
   }
 
+  /// The app still raises the window once it answers, so asking twice only delays the next focus.
+  @Test func aBusyFloatingAppIsAskedOnce() {
+    let floating = AXUIElementCreateApplication(-73)
+    let raises = Mutex(0)
+    let writer = AXFocusWriter(operations: AXFocusOperations(
+      targetIsFocused: { _, _ in true },
+      setMain: { _ in .success },
+      raise: { element in
+        guard CFEqual(element, floating) else { return .success }
+        raises.withLock { $0 += 1 }
+        return .cannotComplete
+      },
+      applicationIsActive: { _ in false },
+      awaitFrontmostProcess: { _, _, _ in },
+      prepareActivation: { { _ in .success } },
+      withTimeout: { _, _, perform in perform() }
+    ))
+    writer.submit(request(-71, foreground: true)) { #expect($0.result == .completed) }
+    writer.queue.sync {}
+    #expect(raises.withLock { $0 } == 1)
+  }
+
   private func untimed(_ completion: NativeFocusCompletion) -> NativeFocusCompletion {
     NativeFocusCompletion(result: completion.result, recoveryRequest: completion.recoveryRequest)
   }
 
   private enum Gap: String, CaseIterable {
     case validation, mainAdmission, retryAdmission, foregroundAdmission
-    case foregroundRetryAdmission, activationPreparation, inFlightMain
+    case activationPreparation, inFlightMain
   }
 
   private struct State {
@@ -81,7 +103,6 @@ struct FocusMutationTests {
     var selected = 0
     var timeouts = 0
     var mainCalls = 0
-    var foregroundCalls = 0
     var completions: [Int: [NativeFocusCompletion]] = [:]
   }
 
@@ -153,8 +174,7 @@ struct FocusMutationTests {
       },
       raise: { element in
         if CFEqual(element, foreground) {
-          let call = state.withLock { value in value.foregroundCalls += 1; return value.foregroundCalls }
-          return mutate(element, gap != .foregroundRetryAdmission || call > 1)
+          return mutate(element, true)
         }
         return mutate(element, !CFEqual(element, oldElement) && !failTarget)
       },
@@ -175,7 +195,6 @@ struct FocusMutationTests {
         if (gap == .mainAdmission && isOld && ordinal == 1)
           || (gap == .retryAdmission && isOld && ordinal == 2)
           || (gap == .foregroundAdmission && isForeground && ordinal == 2)
-          || (gap == .foregroundRetryAdmission && isForeground && ordinal == 3)
         { pause() }
         perform()
       }
@@ -224,7 +243,7 @@ struct FocusMutationTests {
       #expect(proof.selected == 72)
       #expect(proof.old.count == 1)
       #expect(proof.old.first?.result ==
-        ([.foregroundAdmission, .foregroundRetryAdmission, .activationPreparation].contains(gap)
+        ([.foregroundAdmission, .activationPreparation].contains(gap)
           ? .supersededAfterMutation : .superseded))
       #expect(proof.old.first?.recoveryRequest == nil)
       #expect(proof.target == [NativeFocusCompletion(result: .completed, recoveryRequest: nil)])

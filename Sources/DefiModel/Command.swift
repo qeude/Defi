@@ -135,7 +135,7 @@ public enum Command: Equatable, Codable, Sendable {
     case .moveColumnToWorkspace(_, follow: false), .moveWindowToWorkspaceTarget(_, follow: false),
       .sendWindowToWorkspace:
       return CommandEffects(
-        movesWindowBetweenWorkspaces: true, movesWindowsAcrossMonitors: true)
+        resizesManagedLayout: true, movesWindowBetweenWorkspaces: true, movesWindowsAcrossMonitors: true)
     case .moveWindowToWorkspace:
       return CommandEffects(
         activatesWorkspace: true, movesWindowBetweenWorkspaces: true,

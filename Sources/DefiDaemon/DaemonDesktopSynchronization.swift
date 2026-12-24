@@ -179,7 +179,8 @@ extension Daemon {
         // Continue when the preceding chunk completes, never by spinning ticks
         // that can only supersede a snapshot still waiting on Accessibility.
         needsDesktopSync = true
-        scheduleTick()
+        // Background reads wait for the motion to end: retrying at once would spin until then.
+        if platform.windowProxiesMoving { setTimerFrequency(60) } else { scheduleTick() }
       }
       publishIdleTransition()
     }
@@ -199,7 +200,8 @@ extension Daemon {
     nextWindowListRefreshAt = windowDiscoveryGlobalDeadline(
       current: nextWindowListRefreshAt, now: snapshotCompletedAt,
       interval: platform.recommendedGlobalWindowListRefreshInterval,
-      globalRefresh: forceWindowListRefresh, targetedRefresh: targetedWindowRetryRefresh
+      globalRefresh: forceWindowListRefresh || forceApplicationInventoryRefresh,
+      targetedRefresh: targetedWindowRetryRefresh
     )
     let nextInventoryAt = snapshotCompletedAt + platform.recommendedApplicationInventoryRefreshInterval
     nextApplicationInventoryRefreshAt = forceApplicationInventoryRefresh
@@ -347,6 +349,7 @@ extension Daemon {
       explicitlyRemovedWindowIDs: snapshot.explicitlyDestroyedWindowIDs.union(windowsClosedWhileStopped),
       pendingWindowIDs: snapshot.pendingWindowIDs,
       hiddenWindowIDs: snapshot.hiddenWindowIDs,
+      cachedWindowIDs: snapshot.cachedWindowIDs,
       viewports: viewportsByMonitor,
       nativeFocusedWindowID: snapshot.focusedWindowID,
       frontmostProcessID: snapshot.frontmostProcessID,
@@ -356,6 +359,14 @@ extension Daemon {
       now: snapshotCompletedAt,
       state: &state
     )
+    if forceWindowListRefresh || forceApplicationInventoryRefresh {
+      watchdogRest.recordRefresh(
+        at: snapshotCompletedAt,
+        foundChange: displayGeometryChanged || state.windows.mapValues(\.frame) != previousObservedWindowFrames,
+        eventCount: observedPlatformEventCount, latestInputAt: platform.latestHumanInputAt
+      )
+    }
+    scheduleLateTitleReads(for: Set(state.lateTitleRuleCandidates.keys).subtracting(lateTitleRuleCandidateIDs))
     // A window hidden while parked is observed off screen: keep the frame it returns to.
     for index in state.hiddenWindows.indices {
       guard let frame = floatingWindowFrames[state.hiddenWindows[index].window.id] else { continue }
@@ -1189,6 +1200,7 @@ extension Daemon {
     if !snapshot.leftMouseButtonDown && mouseGestureSettlement == nil {
       mouseGestureScrollAnchor = nil
     }
+    askOpeningWidths()
   }
 
 }

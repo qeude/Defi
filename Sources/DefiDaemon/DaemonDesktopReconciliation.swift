@@ -249,7 +249,10 @@ extension Daemon {
       let previous = lastTiledSizeMismatches.updateValue(mismatch, forKey: mismatch.windowID)
       if let requested = floatingWindowFrames[mismatch.windowID] {
         // A report about an older target must not undo a newer move, such as one waiting for the Overview to close.
-        if mismatch == previous, roundsTo(mismatch.target, requested) {
+        // Nor does an app that has not answered yet refuse the move: it is asked again, or gets there late.
+        if mismatch == previous, roundsTo(mismatch.target, requested),
+          !platform.latestFrameWriteFailed(for: mismatch.windowID)
+        {
           acceptSettledFloatingFrame(mismatch.actual, for: mismatch.windowID)
         }
         continue
@@ -262,6 +265,27 @@ extension Daemon {
         mismatch.actual, requested: mismatch.target, for: mismatch.windowID, settled: true)
     }
     lastTiledSizeMismatches = lastTiledSizeMismatches.filter { state.windows[$0.key] != nil }
+  }
+
+  func scheduleLateTitleReads(for openedWindowIDs: Set<WindowID>) {
+    guard !openedWindowIDs.isEmpty, config.rules.contains(where: { $0.title != nil || $0.titleRegex != nil })
+    else { return }
+    let processIDs = Set(openedWindowIDs.compactMap { state.windows[$0]?.processID })
+    platform.scheduleLateTitleReads(processIDs: processIDs) { [weak self] processID in
+      guard let self, state.lateTitleRuleCandidates.keys.contains(where: { state.windows[$0]?.processID == processID })
+      else { return }
+      platform.requestWindowTopologyRefresh(processID: processID)
+      needsDesktopSync = true
+      scheduleTick()
+    }
+  }
+
+  /// The next parking spot follows the size the app really has.
+  func acceptParkedSize(_ size: CGSize, for windowID: WindowID) {
+    guard platform.isWindowHidden(windowID), var frame = state.windows[windowID]?.frame else { return }
+    frame.width = size.width
+    frame.height = size.height
+    state.updateWindowFrame(frame, for: windowID)
   }
 
   /// The next move or center starts from where macOS left a floating window, not from the frame asked for.
@@ -307,17 +331,22 @@ extension Daemon {
         state.windows[mismatch.windowID]?.minimumTiledWidth == nil
           || mismatch.actual.width > mismatch.target.width,
         state.windows[mismatch.windowID]?.maximumTiledWidth == nil,
-        !state.pendingNativeFullscreenWidthResetWindowIDs.contains(mismatch.windowID),
-        !platform.isInitialFrameSettlementActive(for: mismatch.windowID)
+        !state.pendingNativeFullscreenWidthResetWindowIDs.contains(mismatch.windowID)
       else {
         continue
       }
-      _ = learnTiledWindowWidthConstraint(
+      // While a window opens, only a minimum its app answered with counts: a loading app leaves
+      // any width, and nothing asks again for a maximum.
+      let opening = platform.initialFrameSettlementRemaining(for: mismatch.windowID, now: now)
+      guard opening == nil || mismatch.actual.width > mismatch.target.width && platform.appRefusedWidth(of: mismatch)
+      else { continue }
+      let learned = learnTiledWindowWidthConstraint(
         mismatch.windowID,
         actualFrame: mismatch.actual,
         state: &state,
         viewports: viewportsByMonitor
       )
+      if learned, let opening { scheduleOpeningWidthRetry(for: mismatch.windowID, after: opening) }
     }
   }
 }

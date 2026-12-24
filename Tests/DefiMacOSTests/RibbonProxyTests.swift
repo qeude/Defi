@@ -25,6 +25,18 @@ struct RibbonProxyTests {
     #expect(leaving.first?.to == Rect(x: 700, y: -760, width: 200, height: 300))
   }
 
+  @Test func `A window sent to another workspace leaves toward it, not to its parking slot`() {
+    let sent = WindowID(rawValue: 1), next = WindowID(rawValue: 2)
+    func column(_ x: Double) -> Rect { Rect(x: x, y: 40, width: 500, height: 700) }
+    let parked = Rect(x: 999, y: 40, width: 500, height: 700)
+    let plan = windowProxyMotion(ribbonTargets: [next: column(0)], otherTargets: [sent: parked],
+      previousLogical: [sent: column(0), next: column(500)], observed: [sent: column(0), next: column(500)],
+      sent: [sent: 800])
+    let byID = Dictionary(uniqueKeysWithValues: plan.map { ($0.id, $0) })
+    #expect(byID[sent]?.from == column(0) && byID[sent]?.to == Rect(x: 0, y: 840, width: 500, height: 700))
+    #expect(byID[next]?.from == column(500) && byID[next]?.to == column(0))
+  }
+
   @Test func `A released swipe moves a parked window with the stack, not to its parking slot`() {
     let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
     let parked = CGRect(x: 999, y: 100, width: 400, height: 600)
@@ -307,6 +319,32 @@ struct RibbonProxyTests {
     let byID = Dictionary(uniqueKeysWithValues: plan.map { ($0.id, $0) })
     #expect(byID[opened]?.from == column(1506))
     #expect(byID[opened]?.to == column(762))
+  }
+
+  // Tags and parents read from macOS 27.3 as each window showed.
+  @Test(arguments: [
+    (0x300_0001_0048_2001, 0, true),  // a window
+    (0x300_0001_0008_2401, 0, true),  // a window without a title bar (Electron)
+    (0x1_0048_2001, 0, false),  // a fixed-size settings window
+    (0x1_0048_6001, 0, false),  // a panel
+    (0x1_0008_2001, 0, false),  // a splash screen, an open panel
+    (0x1_400c_2081, 118_166, false),  // a child window, a popover
+    (0x84_0401_000c_2000, 0, false),  // the surface of a fullscreen zoom
+  ] as [(UInt64, UInt32, Bool)])
+  func onlyAWindowTheRibbonOpensHoldsTheScreen(tags: UInt64, parentID: UInt32, holds: Bool) {
+    let frame = Rect(x: 606, y: 412, width: 688, height: 524)
+    #expect(shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: (tags, parentID)) == holds)
+    #expect(!shownWindowOpensColumn(layer: 3, frame: frame, alpha: 1, traits: (tags, parentID)))
+    #expect(!shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: nil))
+  }
+
+   func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
+    let announcedFirst: CGWindowID = 4_000_001, shownFirst: CGWindowID = 4_000_002
+    #expect(!windowOpenedBefore(announcedFirst, processID: 1))
+    #expect(!windowOpenedBefore(announcedFirst, processID: 1, shown: true))
+    #expect(windowOpenedBefore(announcedFirst, processID: 1, shown: true))
+    #expect(!windowOpenedBefore(shownFirst, processID: 1, shown: true))
+    #expect(windowOpenedBefore(shownFirst, processID: 1))
   }
 
   @Test func openedWindowLandsAtItsSlotHeightNotItsSpawnHeight() {
@@ -728,9 +766,19 @@ struct RibbonProxyTests {
     #expect(ring.cornerRadius == 20)
   }
 
+  @Test(.timeLimit(.minutes(1))) func aBlockedCaptureDoesNotHoldTheMotionPastItsWait() async {
+    // Freed only once the wait has returned, as WindowServer frees a capture long after the deadline.
+    let (freed, free) = AsyncStream.makeStream(of: Void.self)
+    let blocked = await ribbonProxyWait(atMost: 0.001) { for await _ in freed {}; return true }
+    free.finish()
+    #expect(blocked == nil)
+    #expect(await ribbonProxyWait(atMost: 60) { true } == true)
+  }
+
   @Test func resizeCommitReadyRejectsUnpaintedBackingBufferOnWiden() throws {
-    func makeImage(width: Int, height: Int, paintRightStrip: Bool) -> CGImage {
+    func makeImage(width: Int, height: Int, paintRightStrip: Bool, titleBar: Int = 0) -> CGImage {
       var pixels = [UInt8](repeating: 20, count: width * height * 4)
+      for i in 0..<(titleBar * width * 4) { pixels[i] = 60 }
       for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = 255 }
       if paintRightStrip {
         for y in 40..<(height - 40) {
@@ -751,11 +799,20 @@ struct RibbonProxyTests {
     let unchanged = makeImage(width: 200, height: 200, paintRightStrip: false)
     let shrunk = makeImage(width: 120, height: 200, paintRightStrip: false)
     #expect(!ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1))
+    // AppKit widens the title bar before the app paints under it.
+    #expect(!ribbonProxyResizeCommitReady(makeImage(width: 400, height: 200, paintRightStrip: false, titleBar: 28),
+      from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(paintedWiden, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(blankWiden, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1, resizedFor: 0.06))
     #expect(!ribbonProxyResizeCommitReady(unchanged, from: from, to: wider, scale: 1))
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
+    // macOS zooms a window it opens: 900x632 first reads as 892x627.
+    #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
+      from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1, opening: true))
+    #expect(!ribbonProxyResized(CGSize(width: 900, height: 632), to: CGSize(width: 892, height: 627), opening: true))
+    #expect(ribbonProxyResized(CGSize(width: 2560, height: 1400), to: CGSize(width: 2552, height: 1400), opening: false),
+      "A small resize is one, however wide the window")
   }
 
   @Test @NavigationActor func transparentUnmanagedStillDrawsNoShadowDimBorderOrEdgeFill() throws {

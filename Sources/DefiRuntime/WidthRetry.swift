@@ -12,6 +12,8 @@ public struct WidthRetry: Equatable, Sendable {
   /// The column's width once the app accepts, and the one the command left it.
   public let columnWidth: ColumnWidth
   public let currentColumnWidth: ColumnWidth
+  /// False for a width refused while the window opened: its column keeps its own, focused or not.
+  public var followsCommand = true
 }
 
 /// The retry `command` calls for, given the states before and after it. Nil unless a learned
@@ -37,12 +39,7 @@ public func widthRetry(
   else { return nil }
 
   func width(in state: RuntimeState) -> Double? {
-    guard let workspace = state.activeWorkspace(on: monitorID) else { return nil }
-    return computeLayout(
-      workspace: workspace, viewport: viewport,
-      windows: workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] },
-      settings: state.layout(on: monitorID)
-    ).first { $0.windowID == widest.id }?.frame.width
+    state.tiledWidth(of: widest.id, on: monitorID, viewport: viewport)
   }
   guard let kept = width(in: next), abs(kept - refused) < 1 else { return nil }
 
@@ -66,15 +63,37 @@ public func widthRetry(
     columnWidth: relaxedColumn.column.width, currentColumnWidth: column.column.width)
 }
 
-/// Whether the column still waits for this answer: focused, on screen, and at the width the
-/// command left it.
+/// The question for a width a window refused while it opened, as its app may only have been
+/// loading. Nil once another width, workspace or neighbour in its column decides.
+public func openingWidthRetry(
+  for windowID: WindowID, state: RuntimeState, viewports: [MonitorID: Rect]
+) -> WidthRetry? {
+  guard let (monitorID, workspaceID) = state.location(containing: windowID), let viewport = viewports[monitorID],
+    let column = state.tiledColumn(containing: windowID, on: monitorID)?.column,
+    let window = state.windows[windowID], let refused = window.minimumTiledWidth,
+    refused > (window.declaredMinimumTiledWidth ?? 0) + 0.5
+  else { return nil }
+  var relaxed = state
+  relaxed.windows[windowID]?.minimumTiledWidth = window.declaredMinimumTiledWidth
+  guard let asked = relaxed.tiledWidth(of: windowID, on: monitorID, viewport: viewport), asked < refused - 1
+  else { return nil }
+  let retry = WidthRetry(
+    windowID: windowID, workspaceID: workspaceID, width: asked, refusedWidth: refused,
+    columnWidth: column.width, currentColumnWidth: column.width, followsCommand: false)
+  return widthRetryIsCurrent(retry, state: state) ? retry : nil
+}
+
+/// Whether the column still waits for this answer: on screen, at the width it had when asked,
+/// and focused if a command asked.
 public func widthRetryIsCurrent(_ retry: WidthRetry, state: RuntimeState) -> Bool {
   guard let monitorIndex = state.workspaceLocation(for: retry.workspaceID)?.monitorIndex,
-    let column = state.focusedTiledColumn(on: state.monitors[monitorIndex].id)
+    case let monitorID = state.monitors[monitorIndex].id,
+    let (workspaceID, index, column) = state.tiledColumn(containing: retry.windowID, on: monitorID),
+    !retry.followsCommand || state.focusedTiledColumn(on: monitorID)?.index == index
   else { return false }
-  return column.workspaceID == retry.workspaceID && column.column.windows.contains(retry.windowID)
-    && column.column.width == retry.currentColumnWidth
-    && column.column.preMaximizedWidth == nil
+  return workspaceID == retry.workspaceID
+    && column.width == retry.currentColumnWidth
+    && column.preMaximizedWidth == nil
     && state.windows[retry.windowID]?.minimumTiledWidth == retry.refusedWidth
     && !state.nativeFullscreenWindowIDs.contains(retry.windowID)
 }
@@ -85,20 +104,21 @@ public func acceptWidthRetry(
   _ retry: WidthRetry, actualWidth: Double, state: inout RuntimeState, viewports: [MonitorID: Rect]
 ) -> Bool {
   guard actualWidth < retry.refusedWidth - 0.5, widthRetryIsCurrent(retry, state: state),
-    let (monitorIndex, workspaceIndex) = state.workspaceLocation(for: retry.workspaceID)
+    let (monitorIndex, workspaceIndex) = state.workspaceLocation(for: retry.workspaceID),
+    case let monitorID = state.monitors[monitorIndex].id,
+    let (_, index, before) = state.tiledColumn(containing: retry.windowID, on: monitorID)
   else { return false }
   let declared = state.windows[retry.windowID]?.declaredMinimumTiledWidth
   // A few points off is the app snapping to its grid, not a bound.
   state.windows[retry.windowID]?.minimumTiledWidth =
     actualWidth <= retry.width + tiledWidthRoundingLimit ? declared : max(declared ?? 0, actualWidth)
   state.windows[retry.windowID]?.tiledSizeAcceptance = nil
-  let focused = state.monitors[monitorIndex].workspaces[workspaceIndex].focusedColumn
-  let before = state.monitors[monitorIndex].workspaces[workspaceIndex].columns[focused]
-  state.monitors[monitorIndex].workspaces[workspaceIndex].columns[focused].width = retry.columnWidth
-  let monitorID = state.monitors[monitorIndex].id
-  scrollToResizedColumn(
-    from: before, in: &state.monitors[monitorIndex].workspaces[workspaceIndex],
-    viewport: viewports[monitorID], windows: state.windows, settings: state.layout(on: monitorID))
+  if retry.followsCommand {
+    state.monitors[monitorIndex].workspaces[workspaceIndex].columns[index].width = retry.columnWidth
+    scrollToResizedColumn(
+      from: before, in: &state.monitors[monitorIndex].workspaces[workspaceIndex],
+      viewport: viewports[monitorID], windows: state.windows, settings: state.layout(on: monitorID))
+  }
   synchronizeScrollOffsets(state: &state, viewports: viewports)
   return true
 }
@@ -111,5 +131,23 @@ extension RuntimeState {
       workspace.columns.indices.contains(workspace.focusedColumn)
     else { return nil }
     return (workspace.id, workspace.focusedColumn, workspace.columns[workspace.focusedColumn])
+  }
+
+  fileprivate func tiledColumn(
+    containing windowID: WindowID, on monitorID: MonitorID
+  ) -> (workspaceID: WorkspaceID, index: Int, column: Column)? {
+    guard let workspace = activeWorkspace(on: monitorID),
+      let index = workspace.columns.firstIndex(where: { $0.windows.contains(windowID) })
+    else { return nil }
+    return (workspace.id, index, workspace.columns[index])
+  }
+
+  fileprivate func tiledWidth(of windowID: WindowID, on monitorID: MonitorID, viewport: Rect) -> Double? {
+    guard let workspace = activeWorkspace(on: monitorID) else { return nil }
+    return computeLayout(
+      workspace: workspace, viewport: viewport,
+      windows: workspace.columns.flatMap(\.windows).compactMap { windows[$0] },
+      settings: layout(on: monitorID)
+    ).first { $0.windowID == windowID }?.frame.width
   }
 }

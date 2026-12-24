@@ -79,6 +79,36 @@ struct WindowCaptureServiceTests {
     #expect(calls.withLock { $0 } == (direct: beforeFailure.direct, composite: beforeFailure.composite + 2))
   }
 
+  @Test func aCaptureTheCallerJustMadeIsNotMadeAgain() throws {
+    let image = try makeImage(red: 0.2, green: 0.2, blue: 0.2)
+    let frame = Rect(x: 0, y: 0, width: 100, height: 50), id = WindowID(rawValue: 7)
+    let calls = Mutex(0)
+    let store = WindowCaptureStore()
+    let service = WindowCaptureService(
+      direct: { _ in
+        calls.withLock { $0 += 1 }
+        return [image]
+      },
+      composite: { _, _ in image }, nativeFrame: { _ in frame }, isFullyOnScreen: { _ in true }, store: store)
+    // The first capture of a window reads its backdrop, which needs a second direct one.
+    guard case .image(let first) = service.capture(number: 7, id: id, processID: 42, fallbackFrame: frame,
+      taken: image)
+    else {
+      Issue.record("Expected a captured image")
+      return
+    }
+    #expect(first.backdropRequired == false && calls.withLock { $0 } == 1)
+    store.setPicture(try #require(windowPicture(first)), for: RibbonProxyRefresh(
+      id: id, appID: "com.example.opaque", processID: 42, frame: frame, distance: 0))
+    guard case .image(let second) = service.capture(number: 7, id: id, processID: 42, fallbackFrame: frame,
+      taken: image)
+    else {
+      Issue.record("Expected a captured image")
+      return
+    }
+    #expect(second.frame == frame && calls.withLock { $0 } == 1)
+  }
+
   @Test func aWindowOffScreenKeepsItsPictureInsteadOfTheDesktopBehindIt() throws {
     let own = try makeImage(red: 0.2, green: 0.2, blue: 0.2)
     let desktop = try makeImage(red: 0.9, green: 0.9, blue: 0.9)

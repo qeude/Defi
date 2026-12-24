@@ -601,7 +601,7 @@ extension Daemon {
         return .success(refusal?.rawValue ?? "ok")
       }
       let previouslySelectedWindowID = commandMonitorID.flatMap { state.selectedWindowID(on: $0) }
-      cancelScrollPan()
+      let releasedPanMonitorID = releaseScrollPan()
       commandGeneration &+= 1
       let currentCommandGeneration = commandGeneration
       let validationMS = (ProcessInfo.processInfo.systemUptime - commandStartedAt) * 1_000
@@ -675,6 +675,10 @@ extension Daemon {
         }
       }
       let nextWindowMonitorIDsMap = state.windowLocationMap()
+      if mutatesWorkspaceWindows, !switchesWorkspace {
+        proxySentWindows = sentWindowTravel(from: preCommandWindowMonitorIDs, monitors: state.monitors,
+          heights: physicalMonitorFrames.mapValues(\.height))
+      }
       let resultMonitorID =
         intendedWorkspaceID.flatMap {
           state.workspaceLocation(for: $0).map { state.monitors[$0.monitorIndex].id }
@@ -791,7 +795,7 @@ extension Daemon {
           resultMonitorID: resultMonitorID,
           previousWindowMonitorIDs: previousWindowMonitorIDs,
           nextWindowMonitorIDs: nextWindowMonitorIDs
-        )
+        ).union([releasedPanMonitorID].compactMap { $0 })
       let dispatchedAnimation: Bool
       if animatedManagedLayout {
         dispatchedAnimation = dispatchManagedLayoutAnimation(
@@ -925,13 +929,14 @@ extension Daemon {
             asynchronousPositions: true,
             updateVisibility: true,
             positionTimeoutSeconds: 0.05,
+            animated: releasedPanMonitorID != nil,
             positionsOnly: speculativeRibbonNavigation,
             // A new tab lands over the old one before the old one parks, so the column never shows empty.
             stagesVisibleBeforeParking: switchesWorkspace,
             postCommitFocus: postCommitFocus,
             forcingFloatingFrameWritesFor: forcedFloatingWindowIDs,
             commandPerformance: commandPerformance,
-            source: switchesWorkspace ? "workspace-command" : "command"
+            source: switchesWorkspace ? "workspace-command" : releasedPanMonitorID != nil ? "command-animation" : "command"
           )
         }
       }

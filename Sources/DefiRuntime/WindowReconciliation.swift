@@ -182,6 +182,7 @@ public func reconcileWindows(
   explicitlyRemovedWindowIDs: Set<WindowID> = [],
   pendingWindowIDs: Set<WindowID> = [],
   hiddenWindowIDs: Set<WindowID> = [],
+  cachedWindowIDs: Set<WindowID> = [],
   viewports: [MonitorID: Rect] = [:],
   nativeFocusedWindowID: WindowID? = nil,
   frontmostProcessID: pid_t? = nil,
@@ -331,8 +332,9 @@ public func reconcileWindows(
         } else {
           updated.tiledSizeAcceptance = nil
         }
-        if existing.intrinsicSize,
-          !externallyChangedWindowIDs.contains(window.id)
+        if existing.intrinsicSize && !externallyChangedWindowIDs.contains(window.id)
+          // Not read this time: the size its app accepted since is newer.
+          || !existing.floating && cachedWindowIDs.contains(window.id)
         {
           updated.frame.width = existing.frame.width
           updated.frame.height = existing.frame.height

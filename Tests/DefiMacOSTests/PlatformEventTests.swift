@@ -1,3 +1,4 @@
+import DefiConfig
 import DefiRuntime
 import AppKit
 import ApplicationServices
@@ -35,6 +36,18 @@ struct PlatformEventTests {
     let nextWarpGeneration = platform.cursorWarpGeneration.withLock { $0 }
     platform.invalidateFocusRecovery()
     #expect(platform.cursorWarpGeneration.withLock { $0 } != nextWarpGeneration)
+  }
+
+  /// A snapshot asked for during a motion waits a frame first.
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A snapshot under way keeps its platform`(waitsForMotion: Bool) async {
+    let moving = Mutex(waitsForMotion)
+    await withCheckedContinuation { continuation in
+      let platform = MacOSPlatform()
+      platform.snapshotEngine.overlayMoving = { moving.withLock { defer { $0 = false }; return $0 } }
+      platform.beginSnapshot(config: Config(), forceFullWindowRefresh: false, forceWindowListRefresh: false,
+        forceApplicationInventoryRefresh: false) { _ in continuation.resume() }
+    }
   }
 
   @Test @NavigationActor
@@ -389,9 +402,6 @@ struct PlatformEventTests {
     #expect([due(known: false, now: 11), due(known: false, now: 12), due(known: true, now: 11),
       due(known: true, now: 12), due(known: false, attempts: 8, retryAfter: nil, now: 10)]
       == [false, true, false, true, false])
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [14, 12], now: 10) == 2)
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [9], now: 10) == 0)
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [], now: 10) == nil)
   }
 
 
@@ -936,9 +946,37 @@ struct PlatformEventTests {
   func reliableObservationWatchdogsWaitForIdleButFallbacksStayImmediate() {
     #expect(reliableObservationRefreshInterval(reliableObservation: true)
       > reliableObservationRefreshInterval(reliableObservation: false))
-    #expect(!observationWatchdogRefreshIsReady(due: true, interval: 30, userInputIdleDuration: 0.5))
-    #expect(observationWatchdogRefreshIsReady(due: true, interval: 30, userInputIdleDuration: 1))
-    #expect(observationWatchdogRefreshIsReady(due: true, interval: 0.3, userInputIdleDuration: 0))
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 90) == 100)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 110) == 115)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 30, latestInputAt: 500) == 220)
+    #expect(observationWatchdogReadyAt(deadline: 100, interval: 0.3, latestInputAt: 110) == 100)
+  }
+
+  @Test
+  func watchdogsRestOnlyWhileNothingHappens() {
+    var rest = ObservationWatchdogRest()
+    var refreshes: [TimeInterval] = []
+    func tick(until end: TimeInterval, changesAt: TimeInterval? = nil, eventCount: Int = 0, inputAt: TimeInterval = -1) {
+      var now = (refreshes.last ?? 0) + 30
+      while now <= end {
+        if !rest.holds(at: now, eventCount: eventCount, latestInputAt: inputAt) {
+          rest.recordRefresh(at: now, foundChange: now == changesAt, eventCount: eventCount, latestInputAt: inputAt)
+          refreshes.append(now)
+        }
+        now += 30
+      }
+    }
+    tick(until: 1_200)
+    #expect(refreshes == [30, 60, 120, 240, 480, 780, 1_080])
+    // Input, an event, or a change found brings the usual pace back.
+    tick(until: 1_200, inputAt: 1_085)
+    #expect(refreshes.suffix(3) == [1_110, 1_140, 1_170])
+    tick(until: 1_350, inputAt: 1_085)
+    #expect(refreshes.suffix(2) == [1_230, 1_350])
+    tick(until: 1_410, eventCount: 1, inputAt: 1_085)
+    #expect(refreshes.suffix(2) == [1_380, 1_410])
+    tick(until: 1_530, changesAt: 1_440, eventCount: 1, inputAt: 1_085)
+    #expect(refreshes.suffix(3) == [1_440, 1_470, 1_500])
   }
 
   @Test
@@ -1153,6 +1191,25 @@ struct PlatformEventTests {
     defer { monitor.stop() }
     monitor.refresh(applications: [pid: []])
     #expect(monitor.observationCoverage.applicationObservers == 1)
+  }
+
+  /// A fullscreen slot takes the keyboard by bringing Defi to the front. Read as a focus change, it waited
+  /// up to 2 s for a managed window to confirm it, reading the desktop all along.
+  @Test @MainActor
+  func defiInFrontForItsOwnCardLeavesNoFocusToResolve() {
+    _ = NSApplication.shared  // Without it macOS gives this process no NSRunningApplication identity.
+    var events: [PlatformEventKind] = [], ownActivations = 0
+    let tracker = UserInputTracker()
+    let monitor = PlatformEventMonitor(handler: { kind, _ in events.append(kind) }, userInputTracker: tracker,
+      ownActivationHandler: { ownActivations += 1 })
+    monitor.start()
+    defer { monitor.stop() }
+    events = []
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+    #expect(events.isEmpty && ownActivations == 1)
+    #expect(tracker.activeProcessID == getpid())
+    #expect(tracker.pendingApplicationActivation(frontmostProcessID: getpid()) == nil)
   }
 
   @Test
@@ -1514,7 +1571,8 @@ struct PlatformEventTests {
   }
 
   @Test func dimRisesAboveNormalWindowsOnlyWhereNothingOverlapsItsWindow() {
-    // Two tiled windows side by side, a third under another app's window, and Defi's own surface.
+    // Two tiled windows side by side, one of them over a parked window's sliver, a third under
+    // another app's window, and Defi's own surface.
     let entries = [
       Self.entry(1, 7, Self.normal, Rect(x: 0, y: 0, width: 800, height: 1_000)),
       Self.entry(2, 7, Self.normal, Rect(x: 800, y: 0, width: 800, height: 1_000)),
@@ -1522,14 +1580,16 @@ struct PlatformEventTests {
       Self.entry(4, 9, Self.normal, Rect(x: 2_000, y: 100, width: 300, height: 300)),
       Self.entry(7, 9, Self.floating, Rect(x: 100, y: 100, width: 300, height: 300)),
       Self.entry(5, 99, Self.normal, Rect(x: 0, y: 0, width: 1_600, height: 1_000)),
+      Self.entry(8, 9, Self.normal, Rect(x: 1_599, y: 0, width: 800, height: 1_000)),
     ]
     let elevated = windowDimElevations(
       dimmed: Set([1, 2, 3, 6].map(WindowID.init(rawValue:))),
-      entries: entries, ownProcessID: 99, knownWindowIDs: [])
+      entries: entries, ownProcessID: 99, knownWindowIDs: [], hiddenWindowIDs: [WindowID(rawValue: 8)])
     #expect(elevated == [WindowID(rawValue: 1), WindowID(rawValue: 2)])
     // A pinned window keeps its raised dim over a column passing under it, not under a window over it.
     let pinned: Set = [WindowID(rawValue: 3), WindowID(rawValue: 4)]
-    #expect(windowDimElevations(dimmed: pinned, pinned: pinned, entries: entries, ownProcessID: 99, knownWindowIDs: [])
+    #expect(windowDimElevations(dimmed: pinned, pinned: pinned, entries: entries, ownProcessID: 99, knownWindowIDs: [],
+      hiddenWindowIDs: [WindowID(rawValue: 8)])
       == [WindowID(rawValue: 3)])
   }
 

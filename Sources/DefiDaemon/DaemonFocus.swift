@@ -73,6 +73,10 @@ extension Daemon {
     pendingPointerRest = nil
     guard desktopSessionGeneration == rest.session, commandGeneration == rest.generation else { return }
     let invocation = rest.invocation
+    // The event names the window under the pointer; no overlay hides another when that one is managed.
+    if let windowID = invocation.windowID, windowID == lastPointerWindowID, state.windows[windowID] != nil {
+      return applyPointerMotion(invocation, pointerWindowID: windowID)
+    }
     pointerHitTestTask = Task { [weak self] in
       guard let self else { return }
       let hit = await platform.managedWindowID(

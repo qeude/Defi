@@ -39,13 +39,6 @@ func transientOwnerResolutionIsDue(
   return (retryAfter ?? 0) <= now
 }
 
-func transientOwnerResolutionRefreshInterval(
-  retryAfter: [TimeInterval],
-  now: TimeInterval
-) -> TimeInterval? {
-  retryAfter.min().map { max($0 - now, 0) }
-}
-
 func transientOwnerWindowIDsToRevalidate(
   candidateIDs: Set<WindowID>,
   processIDs: [WindowID: pid_t],
@@ -337,11 +330,8 @@ extension SnapshotEngine {
         minimizedWindows[processID] = []
         transientGeometryWindows[processID] = []
         let appID: String
-        let facts = applicationFacts(
-          processID,
-          runningApplication.application,
-          refresh: forceApplicationInventoryRefresh
-        )
+        // The filter above just read them; an event since then has dropped them.
+        let facts = applicationFacts(processID, runningApplication.application, refresh: false)
         if runningApplication.application != nil {
           guard let facts, !facts.terminated, facts.regular else {
             ignoredProcessReasonsByProcess[processID] = "non-regular-application"

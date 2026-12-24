@@ -6707,6 +6707,16 @@
         }
       }
     },
+    "Unknown keys, ignored: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知键，已忽略：%@"
+          }
+        }
+      }
+    },
     "unknown" : {
       "localizations" : {
         "zh-Hans" : {

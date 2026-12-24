@@ -452,7 +452,9 @@ struct DaemonCommandPolicyTests {
       idleDesktopRefreshDelay(now: now, latestInputAt: input, deadlinesAndIntervals: deadlines)
     }
     #expect(delay(now: 10, input: 0, [(40, 30), (25, 30)]) == 15)
-    #expect(abs(delay(now: 10, input: 9.8, [(9, 30)]) - 0.8) < 1e-9)
+    #expect(abs(delay(now: 10, input: 9.8, [(9, 30)]) - 4.8) < 1e-9)
+    // Someone who never pauses cannot postpone it forever.
+    #expect(delay(now: 128, input: 128, [(9, 30)]) == 1)
     #expect(delay(now: 10, input: 10, [(9, 0.3), (40, 30)]) == 0.3)
     #expect(delay(now: 10, input: 10, [(40, 30), (10.5, 0.1)]) == 0.5)
     #expect(delay(now: 10.6, input: 10.6, [(40, 30), (10.5, 0.1)]) == 0.3)

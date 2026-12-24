@@ -409,6 +409,15 @@ final class OverviewView: NSView {
     return overlay
   }
 
+  /// A still copy of a window's card, for the zooms.
+  func cardCopy(_ windowID: WindowID) -> CALayer? {
+    guard let root = cardLayers[windowID]?.root, root.bounds.width > 0, root.bounds.height > 0 else { return nil }
+    let copy = overviewLayerCopy(root)
+    // The zoom rounds its own corners.
+    copy.cornerRadius = 0
+    return copy
+  }
+
   private func renderCard(
     _ card: OverviewWindowProjection,
     window: Window,
@@ -788,6 +797,11 @@ final class OverviewView: NSView {
     }
     labelImages[key] = image
     return image
+  }
+
+  /// Loads the icons ahead of the first opening, whose zoom would show placeholders.
+  func prepareIcons(for windows: some Sequence<Window>) {
+    for window in windows { _ = icon(for: window) }
   }
 
   private func icon(for window: Window) -> NSImage {

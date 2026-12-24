@@ -5,6 +5,7 @@ enum ObservationRetryLane: Hashable, Sendable {
   case focus
   case lifecycle(pid_t?)
   case creation(pid_t)
+  case lateTitle(pid_t)
 }
 
 @MainActor

@@ -75,9 +75,12 @@ final class SnapshotEngine: @unchecked Sendable {
     forceApplicationInventoryRefresh: Bool,
     completion: @escaping @NavigationActor @Sendable (DesktopSnapshot) -> Void
   ) {
-    precondition(host != nil, "host must be assigned")
+    guard let host else { preconditionFailure("host must be assigned") }
+    // The platform outlives a pass under way: a test can let go of it before that.
+    let platform = AssumedThreadSafe(host)
     snapshotQueue.async { [weak self] in
       guard let self else { return }
+      defer { withExtendedLifetime(platform) {} }
       let result = self.snapshot(
         config: config,
         forceFullWindowRefresh: forceFullWindowRefresh,
@@ -90,6 +93,7 @@ final class SnapshotEngine: @unchecked Sendable {
 
   /// Runs main-actor work from the engine. Joins the main thread when called
   /// off it; executes inline when already there (synchronous test path).
+  /// Reads of WindowServer's window list belong here too: see docs/internals/runtime-isolation.md.
   func onMain<T>(_ work: @MainActor (MacOSPlatform) -> T) -> T {
     precondition(
       host != nil,
@@ -712,15 +716,13 @@ extension SnapshotEngine {
     let sizeConstraints = windowSizeConstraintsForSnapshot(
       previousWindow: previousWindow, overviewActive: self.overviewPresentationActive
     ) {
-      let provider = host!.borderBoundsProvider
-      if !provider.constraintProbeSettled {
-        onMain { platform in
-          if let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
-            provider.probe(ownedWindowID: ownedWindowID)
-          }
+      onMain { platform in
+        let provider = platform.borderBoundsProvider
+        if !provider.constraintProbeSettled, let ownedWindowID = platform.borderManager.ownedSurfaceWindowID {
+          provider.probe(ownedWindowID: ownedWindowID)
         }
+        return provider.sizeConstraints(for: windowID)
       }
-      return provider.sizeConstraints(for: windowID)
     }
     let monitorID = monitor(containing: frame, monitors: monitors)?.id
     return .discovered(
@@ -1212,12 +1214,14 @@ extension SnapshotEngine {
   }
 
   func dueProcessWindowRetryIDs(now: TimeInterval) -> Set<pid_t> {
-    Set(synchronizeProcessWindowRetryDeadlines(now: now).compactMap {
-      $0.value <= now + 0.000001 ? $0.key : nil
-    })
+    let owners = self.processIDs, ownerRetries = self.transientOwnerResolutionRetryAfter
+    let deadlines = Array(synchronizeProcessWindowRetryDeadlines(now: now))
+      + ownerRetries.compactMap { id, deadline in owners[id].map { ($0, deadline) } }
+    return Set(deadlines.compactMap { processID, deadline in deadline <= now + 0.000001 ? processID : nil })
   }
 
   func nextProcessWindowRetryAt(now: TimeInterval) -> TimeInterval? {
-    synchronizeProcessWindowRetryDeadlines(now: now).values.min()
+    let ownerRetries = self.transientOwnerResolutionRetryAfter
+    return (Array(synchronizeProcessWindowRetryDeadlines(now: now).values) + ownerRetries.values).min()
   }
 }

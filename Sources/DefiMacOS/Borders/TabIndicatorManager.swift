@@ -99,6 +99,15 @@ struct TabLabelState: Equatable {
   }
 }
 
+/// Gives the ribbon overlay, which draws the same rails in motion, the colours of the current appearance.
+@MainActor
+func reportTabIndicatorColors() {
+  // NSApp is nil in tests.
+  guard let appearance = NSApp?.effectiveAppearance else { return }
+  let colors = TabIndicatorColors(appearance: appearance)
+  NavigationActor.enqueue { RibbonProxyPresenter.tabIndicatorColors = colors }
+}
+
 /// The tab rails of the columns at rest. While an overlay motion draws a column, the
 /// overlay draws its rail too and the panel here stays hidden, as a border does.
 @MainActor
@@ -198,7 +207,8 @@ final class TabIndicatorManager {
       if animated {
         morphPanel.collapse { [weak self] in self?.restoreMorphedRail() }
       } else {
-        dismissMorphImmediately()
+        morphPanel.fadeOut()
+        restoreMorphedRail()
       }
       label.hide()
     }
@@ -343,7 +353,7 @@ private final class TabIndicatorView: NSView {
     let previous = self.placement
     if placement.indicator.tabs != previous?.indicator.tabs { hovered = nil }
     self.placement = placement
-    let animate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let animate = animated && !overlaySkipsFades()
     if animate, let previous, previous.indicator.tabs == placement.indicator.tabs,
       previous.labels == placement.labels
     {
@@ -399,6 +409,7 @@ private final class TabIndicatorView: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     redraw()
+    reportTabIndicatorColors()
   }
 
   /// The tab whose icon is nearest the pointer, along the rail.

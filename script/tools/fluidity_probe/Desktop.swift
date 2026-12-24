@@ -397,17 +397,17 @@ func waitOwned(_ fixtures: [Fixture], _ expected: [Expected], _ workspace: Strin
 
 // MARK: Daemon cost
 
-/// CPU ms, wakeups and footprint MiB of a process, read without spawning one.
-func usage(_ pid: Int32) throws -> (cpuMS: Double, wakeups: Int, footprintMiB: Double, residentMiB: Double) {
-  var info = rusage_info_v2()
+/// CPU ms, instructions, wakeups and footprint MiB of a process, read without spawning one.
+func usage(_ pid: Int32) throws -> (cpuMS: Double, instructions: Int, wakeups: Int, footprintMiB: Double, residentMiB: Double) {
+  var info = rusage_info_v4()
   let status = withUnsafeMutablePointer(to: &info) {
-    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
   }
   if status != 0 { throw ProbeError("proc_pid_rusage \(pid)") }
   var timebase = mach_timebase_info_data_t()
   mach_timebase_info(&timebase)
   // Python divides the integers exactly; both fit a double, so one division rounds the same.
   let ticks = Double((info.ri_user_time + info.ri_system_time) * UInt64(timebase.numer)) / Double(timebase.denom)
-  return (ticks / 1e6, Int(info.ri_pkg_idle_wkups + info.ri_interrupt_wkups),
+  return (ticks / 1e6, Int(info.ri_instructions), Int(info.ri_pkg_idle_wkups + info.ri_interrupt_wkups),
           Double(info.ri_phys_footprint) / 1048576, Double(info.ri_resident_size) / 1048576)
 }

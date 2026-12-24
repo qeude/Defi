@@ -163,11 +163,11 @@ extension MacOSPlatform {
     emitCommandDiagnostics()
   }
 
-  func recordCommandFirstWrite(
+  func recordCommandWrite(
     _ context: CommandPerformanceContext,
     at timestamp: TimeInterval
   ) {
-    guard let latency = commandLatency.recordFirstWrite(context, at: timestamp)
+    guard let latency = commandLatency.recordWrite(context, at: timestamp)
     else { return }
     frameCoordinator.recordTrace(
       "command-first-write cg=\(context.generation) ms=\(String(format: "%.2f", latency))"
@@ -353,6 +353,12 @@ extension MacOSPlatform {
     presentationStatus.lifecycleReliable
   }
 
+  /// Any key, click, scroll, or pointer motion, unlike the input tracker.
+  public nonisolated var latestHumanInputAt: TimeInterval {
+    ProcessInfo.processInfo.systemUptime
+      - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+  }
+
   public var recommendedApplicationInventoryRefreshInterval: TimeInterval {
     reliableObservationRefreshInterval(
       reliableObservation: hasReliableApplicationLifecycleObservation
@@ -360,15 +366,12 @@ extension MacOSPlatform {
   }
 
   public var recommendedGlobalWindowListRefreshInterval: TimeInterval {
-    let base = windowListRefreshInterval(
+    windowListRefreshInterval(
       hasPendingShortRetry: cgWindowInventoryRetryAttempts.map { unmatchedWindowRetryIsPending(attempts: $0) } == true,
       reliableTopologyObservation: hasReliableWindowTopologyObservation,
       hasScopedTopologyFallback: snapshotEngine.hasCompletedWindowSnapshot
         && !processIDsWithoutReliableTopologyCoverage().isEmpty
     )
-    return min(base, transientOwnerResolutionRefreshInterval(
-      retryAfter: Array(transientOwnerResolutionRetryAfter.values), now: snapshotEngine.discoveryNow
-    ) ?? base)
   }
 
   public var nextWindowDiscoveryRetryAt: TimeInterval? {
@@ -384,6 +387,12 @@ extension MacOSPlatform {
   public func dueWindowDiscoveryRetryProcessIDs(now: TimeInterval) -> Set<pid_t> {
     snapshotEngine.dueCGWindowDiscoveryRetryProcessIDs(now: now)
       .union(snapshotEngine.dueProcessWindowRetryIDs(now: now))
+  }
+
+  /// The second lookup follows the first at once; the later ones wait for their deadline.
+  public var hasDueTransientOwnerResolution: Bool {
+    let now = snapshotEngine.discoveryNow
+    return transientOwnerResolutionRetryAfter.values.contains { $0 <= now }
   }
 
   public var hasPendingTransientOwnerResolution: Bool {

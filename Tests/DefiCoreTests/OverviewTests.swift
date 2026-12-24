@@ -190,6 +190,25 @@ struct OverviewTests {
   }
 
   @Test
+  func `Captures take the cards on screen, and those beyond it only while they have no picture`() {
+    let workspaces = (1...3).map { number in
+      Workspace(id: WorkspaceID(rawValue: String(number)),
+        columns: [Column(window: WindowID(rawValue: UInt64(number)), width: .fraction(1))], focusedColumn: 0)
+    }
+    let windows = Dictionary(uniqueKeysWithValues: (1...3).map { (number: UInt64) in
+      let id = WindowID(rawValue: number)
+      return (id, Window(id: id, appID: "app", title: "", frame: monitorFrame))
+    })
+    // At half size the screen shows a neighbour's near half; the workspace two away is off screen.
+    let projection = project(makeSnapshot(workspaces: workspaces, windows: windows))
+    #expect(projection.workspaces.count == 3)
+    let pictured = projection.windowIDsToCapture(in: monitorFrame, hasPicture: { _ in true })
+    #expect(pictured.map(\.rawValue) == [1, 2])
+    let missing = projection.windowIDsToCapture(in: monitorFrame, hasPicture: { $0.rawValue != 3 })
+    #expect(missing.map(\.rawValue) == [1, 2, 3])
+  }
+
+  @Test
   func `Adjacent active workspace projections retain entering and leaving ribbons`() {
     let workspaceIDs = (1...9).map { WorkspaceID(rawValue: String($0)) }
     let workspaces = workspaceIDs.map { Workspace(id: $0) }
@@ -311,32 +330,6 @@ struct OverviewTests {
     #expect(start.hiddenTiledWindowCountAfter > 0)
     #expect(middle.hiddenTiledWindowCountBefore > 0)
     #expect(middle.hiddenTiledWindowCountAfter < start.hiddenTiledWindowCountAfter)
-  }
-
-  @Test
-  func `Viewport interpolation moves both axes without losing offsets`() {
-    let first = WorkspaceID(rawValue: "first")
-    let second = WorkspaceID(rawValue: "second")
-    let third = WorkspaceID(rawValue: "third")
-
-    let viewport = interpolateOverviewViewport(
-      from: OverviewViewport(
-        workspaceOffset: 0,
-        horizontalOffsets: [first: 0, second: 2]
-      ),
-      to: OverviewViewport(
-        workspaceOffset: 2,
-        horizontalOffsets: [first: 4, third: 3]
-      ),
-      progress: 0.25
-    )
-
-    #expect(viewport.workspaceOffset == 0.5)
-    #expect(viewport.horizontalOffsets[first] == 1)
-    #expect(viewport.horizontalOffsets[second] == 2)
-    #expect(viewport.horizontalOffsets[third] == 3)
-    #expect(interpolateOverviewViewport(from: OverviewViewport(pan: 1), to: OverviewViewport(pan: -1),
-      progress: 0.25).pan == 0.5)
   }
 
   @Test

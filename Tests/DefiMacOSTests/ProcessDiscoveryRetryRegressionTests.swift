@@ -27,7 +27,7 @@ struct ProcessDiscoveryRetryRegressionTests {
       #expect(due == (tickTime >= 0.1 ? [42] : []))
       let request = windowDiscoveryRefreshRequest(
         now: tickTime, globalDeadline: 10, interval: 1,
-        retryDeadline: deadline, userInputIdleDuration: 2, dueProcessIDs: due
+        retryDeadline: deadline, latestInputAt: -10, dueProcessIDs: due
       )
       #expect(request.due == (tickTime >= 0.1))
       #expect(request.targeted == (tickTime >= 0.1))

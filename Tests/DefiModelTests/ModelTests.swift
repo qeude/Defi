@@ -242,9 +242,12 @@ struct ModelTests {
     (Command.moveColumnToMonitor(.right), true),
     (Command.moveWindowToMonitor(.right), true),
     (Command.moveWorkspaceToMonitor(.right), true),
+    (Command.sendWindowToWorkspace(WorkspaceID(rawValue: "2")), true),
+    (Command.moveColumnToWorkspace(.relative(.down), follow: false), true),
+    (Command.moveColumnToWorkspace(.relative(.down), follow: true), false),
     (Command.centerColumn, false),
   ])
-  func onlyMonitorMovesAnimateWithoutEditingTheSelection(testCase: (command: Command, expected: Bool)) {
+  func onlyWindowMovesAnimateWithoutEditingTheSelection(testCase: (command: Command, expected: Bool)) {
     #expect(testCase.command.editsSelectedLayout == false)
     #expect(testCase.command.animatesManagedLayout == testCase.expected)
   }

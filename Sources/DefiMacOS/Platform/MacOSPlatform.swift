@@ -60,13 +60,19 @@ public final class MacOSPlatform {
   /// Scratchpad windows, which slide in from above the screen as they show and back up as they park.
   public var scratchpadWindowIDs: Set<WindowID> = []
   /// The overlay is drawing a motion; desktop reads wait for its landing.
-  public nonisolated var windowProxiesMoving: Bool { RibbonProxyStore.shared.isMoving }
+  public nonisolated var windowProxiesMoving: Bool { snapshotEngine.overlayMoving() }
   /// Set by the daemon each tick: a snapshot it let through mid-motion must not wait for the landing.
   public var snapshotsInterruptMotion = false
   public func setFrameWriteSettledHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
   ) {
     frameCoordinator.writeSettledHandler = { NavigationActor.enqueue(handler) }
+  }
+  /// Reports the size a parked window really has when its parking spot assumed another one.
+  public func setParkedSizeHandler(
+    _ handler: @escaping @NavigationActor @Sendable (WindowID, CGSize) -> Void
+  ) {
+    frameCoordinator.parkedSizeHandler = { id, size in NavigationActor.enqueue { handler(id, size) } }
   }
   public func setWindowProxyMotionStoppedHandler(
     _ handler: @escaping @NavigationActor @Sendable () -> Void
@@ -178,6 +184,9 @@ public final class MacOSPlatform {
 
   /// The tiled window just released by the pointer; it starts from where it was dropped.
   public var windowProxyDroppedWindowID: WindowID?
+  /// Windows a command just sent to another workspace of their display, with the vertical
+  /// travel that takes them out of view toward it.
+  public var windowProxySentWindows: [WindowID: Double] = [:]
 
   /// Hands a window dragged by the pointer to the overlay: its proxy follows the
   /// pointer over every window drawn where it is now. `grab` is the window's centre from the
@@ -265,7 +274,7 @@ public final class MacOSPlatform {
   /// The gesture gave way to something else: the windows show where they really are.
   public func cancelScrollPan() {
     if let simulatedBackend {
-      simulatedBackend.endScrollPan()
+      simulatedBackend.cancelScrollPan()
       return
     }
     ScrollPanDetents.shared.end()
@@ -346,27 +355,21 @@ public final class MacOSPlatform {
   public var windowIDRaisedByNextFocus: WindowID?
   /// The pinned windows a strip window passes under: raised after each focus change.
   public var pinnedWindowIDsOverStrip: Set<WindowID> = []
-  private var nativeFullscreenPictures: [WindowID: (key: String, image: CGImage)] = [:]
 
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])
     -> [RibbonProxyWindow] {
-    nativeFullscreenPictures = nativeFullscreenPictures.filter { nativeFullscreenRibbonPlaceholders[$0.key] != nil }
+    NativeFullscreenPlaceholderCards.shared.keep(only: nativeFullscreenWindowIDs.union(nativeFullscreenRibbonPlaceholders.keys))
     return nativeFullscreenRibbonPlaceholders.compactMap { id, window -> RibbonProxyWindow? in
       guard monitor.windowIDs.contains(id) else { return nil }
       let to = window.frame
       let scale = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.scale ?? 2
-      let selected = id == desiredSelectedWindowID
-      let accent = RibbonProxyPresenter.borderStyle?.activeColor ?? 0
-      let key =
-        "\(window.appID)|\(window.title)|\(to.width)x\(to.height)@\(scale)|\(selected)|\(accent)"
-      let image = nativeFullscreenPictures[id].flatMap { $0.key == key ? $0.image : nil }
-        ?? nativeFullscreenPlaceholderImage(appID: window.appID, title: window.title,
-          size: CGSize(width: to.width, height: to.height), scale: scale, selected: selected, accentColor: accent)
-      guard let image else { return nil }
-      nativeFullscreenPictures[id] = (key, image)
+      guard let card = NativeFullscreenPlaceholderCards.shared.card(appID: window.appID, title: window.title,
+        size: CGSize(width: to.width, height: to.height), scale: scale,
+        accentColor: RibbonProxyPresenter.borderStyle?.activeColor ?? 0, for: id,
+        selected: id == desiredSelectedWindowID) else { return nil }
       return RibbonProxyWindow(id: id, appID: window.appID, processID: 0,
-        from: previous[id] ?? to, to: to, picture: image)
+        from: previous[id] ?? to, to: to, card: card)
     }
   }
   /// Ribbon moves an animated layout could not write yet; the layout that writes them animates.
@@ -438,9 +441,9 @@ public final class MacOSPlatform {
       overlayMoving: snapshotEngine.overlayMoving(),
       waited: ProcessInfo.processInfo.systemUptime - requestedAt
     ) {
-      NavigationActor.shared.queue.asyncAfter(deadline: .now() + Double(frameRefreshInterval)) { [weak self] in
+      NavigationActor.shared.queue.asyncAfter(deadline: .now() + Double(frameRefreshInterval)) {
         NavigationActor.assumeIsolated {
-          self?.beginSnapshot(config: config, forceFullWindowRefresh: false,
+          self.beginSnapshot(config: config, forceFullWindowRefresh: false,
             forceWindowListRefresh: false, forceApplicationInventoryRefresh: false,
             requestedAt: requestedAt, completion: completion)
         }
@@ -559,7 +562,6 @@ public final class MacOSPlatform {
   @MainActor lazy var delayedObservationCampaigns = DelayedObservationCampaigns()
   @MainActor var observationMeasurementAccess: ObservationMeasurementAccess?
   @MainActor var eventMonitor: PlatformEventMonitor?
-  @MainActor var runningApplications: [pid_t: NSRunningApplication] = [:]
   nonisolated var mouseResizeGesturePending: Bool { get { snapshotEngine.mouseResizeGesturePending } set { snapshotEngine.mouseResizeGesturePending = newValue } }
   nonisolated var mouseFocusReleasePending: Bool { get { snapshotEngine.mouseFocusReleasePending } set { snapshotEngine.mouseFocusReleasePending = newValue } }
   nonisolated var nativeFocusEventGeneration: UInt64 { get { snapshotEngine.nativeFocusEventGeneration } set { snapshotEngine.nativeFocusEventGeneration = newValue } }
@@ -610,6 +612,7 @@ public final class MacOSPlatform {
   /// Accessibility was revoked: focus no longer reaches Defi, so no border or dim shows.
   @MainActor var bordersLackAccessibility = false
   @MainActor var borderTrustTimer: Timer?
+  @MainActor var borderTrustHint: NSObjectProtocol?
   var desiredSelectedWindowID: WindowID?
   /// Pointer focus waits while an app's own menu or palette has focus: moving
   /// out of it would focus another window and close it.
@@ -752,11 +755,23 @@ public final class MacOSPlatform {
     return (cgWindowInfoList() ?? []).contains { $0.cgWindowNumber.map(windowIDs.contains) == true }
   }
 
-  public func isInitialFrameSettlementActive(
+  /// How long the window has left to settle after it opened, or nil once it has.
+  public func initialFrameSettlementRemaining(
     for windowID: WindowID,
     now: TimeInterval = ProcessInfo.processInfo.systemUptime
-  ) -> Bool {
-    initialFrameSettlementDeadlines[windowID].map { $0 > now } ?? false
+  ) -> TimeInterval? {
+    initialFrameSettlementDeadlines[windowID].flatMap { $0 > now ? $0 - now : nil }
+  }
+
+  /// Whether the app itself answered the last resize with the width its window still has. An app
+  /// busy loading leaves a wrong width too, but has answered nothing.
+  public func appRefusedWidth(of mismatch: FrameMismatch) -> Bool {
+    frameCoordinator.appRefusedWidth(of: mismatch)
+  }
+
+  /// Whether the application left the last frame asked of this window unanswered.
+  public func latestFrameWriteFailed(for windowID: WindowID) -> Bool {
+    frameCoordinator.latestWriteSucceeded(for: windowID) == false
   }
 
   public func requestFrameRefresh(for windowID: WindowID) {

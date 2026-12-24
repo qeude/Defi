@@ -11,11 +11,58 @@ let overviewOpenFadeDuration: TimeInterval = 0.14
 let overviewDesktopFadeDuration: TimeInterval = 0.25
 let overviewEdgeScrollSpeed = 0.2 / 0.15
 
+/// The strip's spring, on each of the viewport's axes.
 struct OverviewViewportAnimation {
-  let from: OverviewViewport
-  let to: OverviewViewport
+  var from: OverviewViewport
+  var to: OverviewViewport
+  /// Per second: what the motion it replaces was doing.
+  var velocity = OverviewViewport()
   let startedAt: TimeInterval
-  let duration: TimeInterval
+  let spring: AnimationConfig
+
+  func viewport(at time: TimeInterval) -> OverviewViewport {
+    axes(at: time) { travel, to, elapsed, launch in to - travel * spring.remaining(after: elapsed, velocity: launch) }
+  }
+
+  func velocity(at time: TimeInterval) -> OverviewViewport {
+    axes(at: time) { travel, _, elapsed, launch in travel * spring.rate(after: elapsed, velocity: launch) }
+  }
+
+  /// Within half a point of its target, where a workspace or a display width is about a thousand, and nearly still.
+  func isSettled(at time: TimeInterval) -> Bool {
+    let left = viewport(at: time), speed = velocity(at: time)
+    func still(_ left: Double, _ speed: Double) -> Bool { abs(left) < 0.000_5 && abs(speed) < 0.000_5 * spring.omega }
+    return still(left.workspaceOffset - to.workspaceOffset, speed.workspaceOffset)
+      && still(left.pan - to.pan, speed.pan)
+      && left.horizontalOffsets.allSatisfy { id, offset in
+        still(offset - to.horizontalOffsets[id, default: offset], speed.horizontalOffsets[id, default: 0])
+      }
+  }
+
+  private func axes(
+    at time: TimeInterval, _ value: (_ travel: Double, _ to: Double, _ elapsed: Double, _ launch: Double) -> Double
+  ) -> OverviewViewport {
+    let elapsed = max(time - startedAt, 0)
+    func axis(_ from: Double, _ to: Double, _ velocity: Double) -> Double {
+      // Launched as the ribbon is: no faster than the spring's own rate, so a short travel never flies past its end.
+      let launch = from == to ? 0 : min(max(velocity / (to - from), -spring.omega), spring.omega)
+      return value(to - from, to, elapsed, launch)
+    }
+    return OverviewViewport(
+      workspaceOffset: axis(from.workspaceOffset, to.workspaceOffset, velocity.workspaceOffset),
+      horizontalOffsets: from.horizontalOffsets.merging(to.horizontalOffsets) { from, _ in from }
+        .reduce(into: [:]) { offsets, start in
+          offsets[start.key] = axis(start.value, to.horizontalOffsets[start.key] ?? start.value,
+            velocity.horizontalOffsets[start.key] ?? 0)
+        },
+      pan: axis(from.pan, to.pan, velocity.pan))
+  }
+}
+
+/// When a viewport motion of one workspace or display width visibly stops, for the closing that waits for it.
+func overviewViewportStop(_ spring: AnimationConfig) -> TimeInterval {
+  let step = 1.0 / 120
+  return step * Double((0..<120).last { abs(spring.remaining(after: Double($0) * step)) > 0.003 } ?? 0) + step
 }
 
 struct OverviewProjectionAnimation {
@@ -37,11 +84,14 @@ func overviewScrollAxis(for delta: NSPoint) -> OverviewScrollAxis? {
   return abs(delta.y) >= abs(delta.x) ? .vertical : .horizontal
 }
 
+/// The Overview covers the windows with a picture of the desktop. Without one, or with nothing that
+/// takes pictures, its panel stays transparent and the windows are parked out from behind it.
 func overviewUsesWorkspaceParking(
   windowPreviewsEnabled: Bool,
-  screenCaptureAccessGranted: Bool
+  animationsEnabled: Bool,
+  screenCaptureAccessGranted: @autoclosure () -> Bool
 ) -> Bool {
-  !windowPreviewsEnabled || !screenCaptureAccessGranted
+  !((windowPreviewsEnabled || animationsEnabled) && screenCaptureAccessGranted())
 }
 
 func overviewShouldRequestCapturePermission(
@@ -427,3 +477,10 @@ struct OverviewAppSearchMetadata: Equatable {
   }
 }
 
+
+/// The window focused once the desktop is back: the chosen one, or after a cancel the one that kept the focus.
+func overviewLandingFocus(chosen: OverviewSelection?, in snapshot: OverviewSnapshot?) -> WindowID? {
+  if let chosen { return chosen.windowID }
+  let monitor = snapshot?.monitors.first { $0.id == snapshot?.activeMonitorID }
+  return monitor?.workspaces.first { $0.id == monitor?.activeWorkspace }?.selectedWindowID
+}

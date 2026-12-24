@@ -310,9 +310,9 @@ extension MacOSPlatform {
         binding: binding
       )
       if isParked || needsVerifiedOffscreenWrite {
+        // Not a settlement target too: parking keeps the window at its own size.
         parkingTargets[assignment.windowID] = write
-      }
-      if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
+      } else if settlementDeadlines[assignment.windowID].map({ $0 > now }) == true {
         initialSettlementTargets[assignment.windowID] = write
       }
       if intent?.position == true || asynchronousSizeWriteIsRequired(
@@ -445,7 +445,7 @@ extension MacOSPlatform {
     if !writePerformanceByWindowID.isEmpty {
       commandSuccessfulWrite = { [weak self, writePerformanceByWindowID] windowID, timestamp in
         guard let writePerformance = writePerformanceByWindowID[windowID] else { return }
-        NavigationActor.enqueue { self?.recordCommandFirstWrite(writePerformance, at: timestamp) }
+        NavigationActor.enqueue { self?.recordCommandWrite(writePerformance, at: timestamp) }
       }
     }
     frameCoordinator.submit(
@@ -583,6 +583,13 @@ func windowProxyMovedFloats(_ targets: [WindowID: Rect], floating: Set<WindowID>
   }.keys)
 }
 
+/// A new window grows in its slot, as in Niri. Only one that macOS already showed elsewhere
+/// (its app opened it before any hold) travels from there: vanishing first would blink.
+func windowProxyOpening(_ slot: Rect, placed: Rect?, covered: Bool) -> (from: Rect, appears: Bool) {
+  guard let placed, !covered else { return (slot, true) }
+  return (placed, false)
+}
+
 /// How far a column leans while it presses into place: towards its edge when pinned, back from it
 /// when unpinned. One that travels there only presses.
 func windowProxyDockingLean(pinned: Bool, from: Rect, to: Rect, viewport: Rect) -> Double {
@@ -603,10 +610,11 @@ func windowProxyScratchpadSlide(shows: Bool, shown: Rect, viewport: Rect) -> (fr
 func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID: Rect],
   previousLogical: [WindowID: Rect], observed: [WindowID: Rect], verticalShift: Double? = nil,
   settled: [WindowID: RibbonProxySettle] = [:], dropped: WindowID? = nil, opened: Set<WindowID> = [],
-  movedFloats: Set<WindowID> = [], viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
+  movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
+  viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
   let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
-    previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
+    sent[id] != nil ? nil : previousLogical[id].map { CGPoint(x: to.x - $0.x, y: to.y - $0.y) }
   }.first ?? .zero
   // The pointer, not the app, placed the dropped window: it settles where its
   // neighbours on this display do (a notched display clamps them all alike).
@@ -638,8 +646,9 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
     // off with the others, the landing then waited for a window that never left.
     let arrives = verticalShift != nil && ribbonTargets[id] == nil
       && viewport.map { windowProxyVisibleOverlap(target, $0) > 2 } ?? false
-    let leavingFrom = verticalShift != nil && ribbonTargets[id] == nil && !arrives ? previousLogical[id] ?? native : nil
-    let logicalTo = leavingFrom.map { Rect(x: $0.x, y: $0.y + shared.y, width: $0.width, height: $0.height) }
+    let leavingShift = ribbonTargets[id] == nil && !arrives ? verticalShift ?? sent[id] : nil
+    let leavingFrom = leavingShift.map { _ in previousLogical[id] ?? native }
+    let logicalTo = leavingFrom.map { Rect(x: $0.x, y: $0.y + (leavingShift ?? 0), width: $0.width, height: $0.height) }
       ?? target
     // Native clamping (a few points) owns the vertical extent; a real height change,
     // like stacking into a column, takes the layout's.
@@ -705,6 +714,8 @@ extension MacOSPlatform {
       }
       // Its windows are absent from this layout's ribbon, not leaving it.
       guard monitor.laidOut else {
+        // The new window opened on another display.
+        if !newlyDiscoveredWindowIDs.isEmpty { presenter.releaseHold() }
         if let released { presenter.landDrop(after: released, reaches: releasedTarget) }
         if monitor.workspaceShift != nil { slid = false }
         continue
@@ -725,6 +736,7 @@ extension MacOSPlatform {
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
           hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
+            || !owned.isDisjoint(with: windowProxySentWindows.keys)
             || windowProxyDroppedWindowID.map(owned.contains) == true,
           workspaceShift: monitor.workspaceShift))
       if let released, !shown { presenter.landDrop(after: released, reaches: releasedTarget) }
@@ -786,7 +798,7 @@ extension MacOSPlatform {
     guard let duration else {
       presenter.supersedeIfTargetsChanged(assignments, generation: frameSubmissionGeneration)
       // No overlay for this opening: a hold for it would only freeze the screen over the window.
-      if !moves, !opened.isDisjoint(with: monitor.windowIDs) { presenter.releaseHold() }
+      if !moves, !opened.isEmpty { presenter.releaseHold() }
       let area = RibbonProxyStore.shared.screen(containing: viewport)?.visibleFrame
       // Every managed window on the display: the active ribbon by distance, then
       // other workspaces so a vertical switch finds their pictures warm.
@@ -813,7 +825,8 @@ extension MacOSPlatform {
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
-      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats, viewport: viewport)
+      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats,
+      sent: windowProxySentWindows, viewport: viewport)
     if let shift = workspaceShift {
       ribbonProxyLogger.notice("workspace-switch shift=\(Int(shift))")
     }
@@ -828,27 +841,33 @@ extension MacOSPlatform {
         let processID = window.processID, windowProxyVisibleOverlap(frame, viewport) > 1.01 else { return nil }
       return RibbonProxyRefresh(id: plan.id, appID: window.appID, processID: processID, frame: frame, distance: 0)
     }
-    captureSpawnedWindows(spawned)
-    // macOS already shows these where they spawned or exited fullscreen: they travel from there
-    // into their slot instead of jumping from an old ribbon position.
+    let covered = presenter.coversScreen
+    // Behind the overlay, one that changes size shows only once redrawn: its first look is never needed.
+    let slots = Dictionary(planned.map { ($0.id, $0.to) }) { first, _ in first }
+    captureSpawnedWindows(spawned.filter { window in
+      !covered || slots[window.id].map { ribbonProxyPictureMatches(captured: window.frame.cgSize, native: $0) } == true
+    })
+    // Where macOS placed these when they opened or left fullscreen.
     let returningFrames = Dictionary(returningToCapture.map { ($0.id, $0.frame) }) { first, _ in first }
     let spawnedFrames = Dictionary(spawned.map { ($0.id, $0.frame) }) { first, _ in first }
       .merging(returningFrames) { spawned, _ in spawned }
     var proxies = planned.compactMap { plan -> RibbonProxyWindow? in
       guard let window = windows[plan.id], let processID = window.processID else { return nil }
-      let appears = opened.contains(plan.id) && spawnedFrames[plan.id] == nil
       if let shows = toggledScratchpad[plan.id] {
         let (from, to) = windowProxyScratchpadSlide(shows: shows, shown: shows ? plan.to : observed[plan.id] ?? plan.from,
           viewport: viewport)
         return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
           from: from, to: to, floats: true)
       }
-      let from = plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from
+      let start = opened.contains(plan.id)
+        ? windowProxyOpening(plan.from, placed: spawnedFrames[plan.id], covered: covered)
+        : (from: plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from, appears: false)
       let pinned = pinnedWindowIDs.contains(plan.id)
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
-        from: from, to: plan.to, appears: appears, pinned: pinned,
+        from: start.from, to: plan.to, appears: start.appears,
+        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil, pinned: pinned,
         dockingLean: docked.contains(plan.id)
-          ? windowProxyDockingLean(pinned: pinned, from: from, to: plan.to, viewport: viewport) : nil,
+          ? windowProxyDockingLean(pinned: pinned, from: start.from, to: plan.to, viewport: viewport) : nil,
         tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)
@@ -883,6 +902,8 @@ extension MacOSPlatform {
             // from before the motion (a new window's spawn place) flashed there once.
             if windowIDs.isEmpty {
               self.refreshWindowBorderGeometry(windowIDs: self.borderManager.liveGeometryWindowIDs, includingHidden: true)
+              // A window the motion brought in has no ring or dim yet, and the overlay waits for them.
+              self.presentRefreshWindowBorders(landed: true)
             }
             self.borderManager.setPresentationHidden(windowIDs, for: display, departed: departed, landed: landed)
             self.tabIndicatorManager.setPresentationHidden(windowIDs, for: display)
@@ -915,7 +936,7 @@ extension MacOSPlatform {
   /// The display a new window lands on: the selected window's, as Defi places it there.
   func holdWindowProxiesForOpening(_ processID: pid_t, windowNumber: CGWindowID?) {
     // shortcut: an app rule sending the window to another display or floating it holds
-    // the screen still for 0.5 s; read the app rules here if that shows up.
+    // the screen still until the layout; read the app rules here if that shows up.
     guard let monitor = windowProxyMonitors.first(where: { monitor in
       desiredSelectedWindowID.map(monitor.windowIDs.contains) ?? false
     }) ?? windowProxyMonitors.first else { return }
@@ -1000,7 +1021,7 @@ extension MacOSPlatform {
   /// Asks one window for a narrower width, outside any layout, and reports the frame it
   /// settles at. Nil when the app could not be asked.
   public func askWidth(
-    _ width: Double, refusedWidth: Double, for windowID: WindowID,
+    _ width: Double, refusedWidth: Double, for windowID: WindowID, holdsDisplay: Bool,
     completion: @escaping @NavigationActor @Sendable (Rect?) -> Void
   ) {
     if let simulatedBackend {
@@ -1008,8 +1029,10 @@ extension MacOSPlatform {
     }
     guard let binding = snapshotEngine.borderGeometryTargets(for: [windowID]).first else { return completion(nil) }
     let asked = ProcessInfo.processInfo.systemUptime
-    widthAskedAt = asked
-    holdWindowProxies(asking: windowID)
+    if holdsDisplay {
+      widthAskedAt = asked
+      holdWindowProxies(asking: windowID)
+    }
     frameCoordinator.askWidth(
       width, refusedWidth: refusedWidth, binding: binding,
       enhancedUIWasEnabled: snapshotEngine.enhancedUIByProcess[binding.processID] == true

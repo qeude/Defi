@@ -524,7 +524,7 @@ public enum ConfigError: Error, Equatable, CustomStringConvertible, Sendable {
   }
 }
 
-private struct RawConfig: Decodable {
+struct RawConfig: Decodable {
   var input: InputConfig?
   var layout: LayoutConfig?
   var animation: AnimationConfig?
@@ -538,7 +538,7 @@ private struct RawConfig: Decodable {
   var keys: [String: String]?
   var rules: [Rule]?
 
-  enum CodingKeys: String, CodingKey {
+  enum CodingKeys: String, CodingKey, CaseIterable {
     case input
     case layout
     case animation

@@ -325,6 +325,20 @@ struct FrameCommitTests {
     #expect(coordinator.successfulFinalWritesByGeneration[1] == nil)
   }
 
+  @Test(arguments: [(false, 1), (true, 2)])
+  func parkedWriteIsRepeatedOnlyForAnAppThatAnswered(answers: Bool, expected: Int) {
+    let attempts = Mutex(0)
+    let writer = AXFrameAccessibilityWriter(
+      positionWriter: { _, _ in attempts.withLock { $0 += 1 }; return answers },
+      positionReader: { _ in .zero })
+    let write = AsyncPositionWrite.test(
+      processID: -1, fromPoint: .zero, point: CGPoint(x: 999, y: 40),
+      fromSize: CGSize(width: 800, height: 700), size: CGSize(width: 800, height: 700),
+      isParked: true)
+    #expect(!writer.applyPosition(write, point: write.point))
+    #expect(attempts.withLock { $0 } == expected)
+  }
+
   @Test func supersededFramesSkipQueueAndEnhancedUISetup() {
     let coordinator = AXFrameCoordinator()
     coordinator.latestGeneration = 2
@@ -362,12 +376,74 @@ struct FrameCommitTests {
     // A final position must still wait for its deferred size write.
     coordinator.activeWrites[target] = makeMotionWrite(fromX: 900, toX: 100, sizeChanged: true)
     #expect(coordinator.pendingWindowIDs == [target, sibling])
-    coordinator.recordCompletedActiveSizeWrite(windowID: target)
+    coordinator.recordCompletedActiveSizeWrite(windowID: target, generation: 10)
     #expect(coordinator.pendingWindowIDs == [sibling])
 
     // Completion of an older generation cannot release a replacement target.
     coordinator.latestGeneration = 11
     #expect(coordinator.pendingWindowIDs == [target, sibling])
+  }
+
+  /// An app too busy to answer delays its own windows, not the next frame of the others.
+  @Test func busyAppDoesNotHoldTheNextFrameOfOtherApps() {
+    let busyID = WindowID(rawValue: 1), freeID = WindowID(rawValue: 2)
+    let busyAsked = DispatchSemaphore(value: 0), busyAnswers = DispatchSemaphore(value: 0)
+    let freeMoved = DispatchSemaphore(value: 0), nextFrameDone = DispatchSemaphore(value: 0)
+    let busyAnswered = Mutex(false)
+    let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
+      positionWriter: { write, _ in
+        guard write.processID == 41 else { freeMoved.signal(); return true }
+        busyAsked.signal()
+        busyAnswers.wait()
+        busyAnswered.withLock { $0 = true }
+        return true
+      },
+      positionReader: { _ in CGPoint(x: 1511, y: 40) }))
+    let settled = Mutex<[Set<WindowID>]>([])
+    coordinator.writeSettledHandler = { [unowned coordinator] in
+      settled.withLock { $0.append(coordinator.pendingWindowIDs) }
+    }
+    let parked = makeMotionWrite(fromX: 0, toX: 1511, processID: 41, isParked: true)
+    coordinator.submit([busyID: parked], source: "command-animation")
+    #expect(busyAsked.wait(timeout: .now() + 3) == .success)
+
+    coordinator.submit([freeID: makeMotionWrite(fromX: 900, toX: 0, processID: 42)], source: "command-animation",
+      completion: { if $0.completedLatest, $0.successfulWindowIDs == [freeID] { nextFrameDone.signal() } })
+    #expect(freeMoved.wait(timeout: .now() + 3) == .success)
+    #expect(nextFrameDone.wait(timeout: .now() + 3) == .success)
+    #expect(!busyAnswered.withLock { $0 })
+    // Until the app answers, its window is still on its way.
+    #expect(coordinator.pendingWindowIDs == [busyID] && coordinator.isBusy(for: busyID) && coordinator.isBusy)
+    #expect(coordinator.frameMatchesPendingInternalWrite(
+      windowID: busyID, actual: Rect(x: 1511, y: 40, width: 900, height: 700)))
+
+    busyAnswers.signal()
+    coordinator.invalidateAndWaitForWrites()
+    #expect(busyAnswered.withLock { $0 }, "A restore must not start before the last write landed")
+    #expect(!coordinator.isBusy && settled.withLock { $0.last } == [])
+    #expect(coordinator.predictedProcessLatencyMS[41] != nil)
+  }
+
+  /// An app answers one message at a time, so its hidden windows wait behind the ones on screen.
+  @Test func anAppsVisibleWritesPrecedeItsParkedOnes() {
+    let parked = WindowID(rawValue: 1), shown = WindowID(rawValue: 2), other = WindowID(rawValue: 3)
+    let writes = [
+      parked: makeMotionWrite(fromX: 0, toX: 1511, isParked: true), shown: makeMotionWrite(fromX: 900, toX: 0),
+      other: makeMotionWrite(fromX: 0, toX: 900, processID: 43),
+    ]
+    let batches = AXFrameCoordinator().processWriteBatches(writes, windowIDs: Set(writes.keys), skippedProcesses: [])
+    #expect(batches.first { $0.processID == 42 }?.writes.map(\.key) == [shown, parked])
+  }
+
+  /// The write a newer frame overtook finishes later: the newer frame's own size is still owed.
+  @Test func overtakenSizeWriteDoesNotSettleTheNextFrame() {
+    let id = WindowID(rawValue: 1), coordinator = AXFrameCoordinator()
+    coordinator.activeGeneration = 2
+    coordinator.activeWrites[id] = makeMotionWrite(fromX: 0, toX: 100, sizeChanged: true)
+    coordinator.recordCompletedActiveSizeWrite(windowID: id, generation: 1)
+    #expect(coordinator.activeWrites[id] != nil)
+    coordinator.recordCompletedActiveSizeWrite(windowID: id, generation: 2)
+    #expect(coordinator.activeWrites[id] == nil)
   }
 
   @Test
@@ -385,7 +461,7 @@ struct FrameCommitTests {
       windowID: windowID, actual: Rect(x: 401, y: 40, width: 900, height: 700)))
     #expect(!coordinator.frameMatchesPendingInternalWrite(windowID: windowID, actual: completed))
 
-    coordinator.recordCompletedActiveSizeWrite(windowID: windowID)
+    coordinator.recordCompletedActiveSizeWrite(windowID: windowID, generation: 1)
     #expect(!coordinator.frameMatchesPendingInternalWrite(
       windowID: windowID, actual: Rect(x: 400, y: 40, width: 900, height: 700)))
 
@@ -492,8 +568,11 @@ struct FrameCommitTests {
       timeoutSeconds: 0.016, isParked: true, requiresVerifiedOffscreenWrite: true)
     let schedule = ParkingVerificationSchedule(expectedPoint: point, deadline: ProcessInfo.processInfo.systemUptime + 1.4, monitorFrames: [display])
     coordinator.parkingVerificationSchedules[windowID] = schedule
+    let reported = Mutex<[CGSize]>([])
+    coordinator.parkedSizeHandler = { _, size in reported.withLock { $0.append(size) } }
     coordinator.verifyParkingTarget(windowID: windowID, expectedPoint: point, schedule: schedule, isFinalCheck: true)
     #expect(position.withLock { $0 } == repaired ?? point)
+    #expect(reported.withLock { $0 } == [CGSize(width: 487, height: 714)], "The next spot must use the real size")
     #expect(coordinator.parkingVerificationSchedules[windowID] == nil)
   }
 
@@ -591,11 +670,13 @@ struct FrameCommitTests {
   @Test
   func `Only attempted batches record a latency sample`() {
     let accumulator = FrameResultAccumulator()
-    accumulator.add(applied: 0, stale: 1, processID: 42, processLatencyMS: 0.1, attempted: false)
-    accumulator.add(applied: 2, stale: 0, processID: 43, processLatencyMS: 5, attempted: true)
-    #expect(accumulator.result.applied == 2)
-    #expect(accumulator.result.stale == 1)
-    #expect(accumulator.result.processLatencySamplesMS == [43: 5])
+    #expect(accumulator.add(applied: 0, stale: 1, processID: 42, processLatencyMS: 0.1, attempted: false))
+    #expect(accumulator.add(applied: 2, stale: 0, processID: 43, processLatencyMS: 5, attempted: true))
+    let result = accumulator.close()
+    #expect(result.applied == 2)
+    #expect(result.stale == 1)
+    #expect(result.processLatencySamplesMS == [43: 5])
+    #expect(!accumulator.add(applied: 1, stale: 0, processID: 44, processLatencyMS: 80, attempted: true))
   }
 
   @Test

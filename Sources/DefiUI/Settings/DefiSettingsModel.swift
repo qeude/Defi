@@ -90,6 +90,8 @@ public final class DefiSettingsModel {
   public private(set) var displays: [SettingsDisplayOption] = []
   public private(set) var displayNames: [String] = []
   public private(set) var message: String?
+  /// Keys of the file that Defi does not read, as dotted paths.
+  private(set) var unknownKeys: [String] = []
   public private(set) var accessibilityState: AccessibilityPermissionState = .denied
   public private(set) var launchAtLoginEnabled = false
   public private(set) var launchAtLoginNotice: String?
@@ -100,7 +102,9 @@ public final class DefiSettingsModel {
   private(set) var pendingBorderColors: [String: String] = [:]
   @ObservationIgnored private var borderColorSave: Task<Void, Never>?
   @ObservationIgnored private let configURL: URL
-  @ObservationIgnored private var lastWrittenData: Data?
+  @ObservationIgnored private var lastWrittenData: Data? {
+    didSet { unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? [] }
+  }
   @ObservationIgnored private var textInputObserver: CFRunLoopObserver?
   @ObservationIgnored private var configWatcher: ConfigFileWatcher?
   @ObservationIgnored private var layoutObserver: KeyboardLayoutObserver?
@@ -111,6 +115,7 @@ public final class DefiSettingsModel {
     self.configURL = configURL
     do {
       lastWrittenData = try Self.read(configURL)
+      unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? []
       config = try lastWrittenData.map(Config.decode) ?? Config()
     } catch {
       config = DefiSettingsRuntimeStatus.shared.lastValidConfig ?? Config()

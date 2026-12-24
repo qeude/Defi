@@ -8,7 +8,9 @@ import Testing
 
 @MainActor
 struct OverviewNavigationTests {
+  // No display has these IDs: opened on a real one, the Overview would show on the developer's desktop.
   private let testMonitor = MonitorID(rawValue: .max)
+  private static let leftMonitor = MonitorID(rawValue: .max - 1), rightMonitor = MonitorID(rawValue: .max)
 
   private func makeWindow(
     _ id: WindowID, appID: String = "test", title: String = "Window", processID: Int32? = nil
@@ -434,9 +436,9 @@ struct OverviewNavigationTests {
 
   private static func twoMonitorSnapshot(routingFrames: [MonitorID: Rect] = [:]) -> OverviewSnapshot {
     let ids = (1...3).map { WindowID(rawValue: UInt64($0)) }
-    let left = Monitor(id: MonitorID(rawValue: 1), workspaces: [Workspace(id: WorkspaceID(rawValue: "left"),
+    let left = Monitor(id: Self.leftMonitor, workspaces: [Workspace(id: WorkspaceID(rawValue: "left"),
       columns: [Column(window: ids[0], width: .fraction(0.5))])], activeWorkspace: WorkspaceID(rawValue: "left"))
-    let right = Monitor(id: MonitorID(rawValue: 2), workspaces: [Workspace(id: WorkspaceID(rawValue: "right"),
+    let right = Monitor(id: Self.rightMonitor, workspaces: [Workspace(id: WorkspaceID(rawValue: "right"),
       columns: [Column(window: ids[1], width: .fraction(0.5)), Column(window: ids[2], width: .fraction(0.5))],
       focusedColumn: 1)], activeWorkspace: WorkspaceID(rawValue: "right"))
     return OverviewSnapshot(monitors: [left, right],
@@ -454,7 +456,7 @@ struct OverviewNavigationTests {
     controller.handleKey(.monitor(.left))
     controller.handleKey(.monitor(.right))
     controller.handleKey(.monitor(.right))
-    #expect(activated == [MonitorID(rawValue: 2)])
+    #expect(activated == [Self.rightMonitor])
     controller.handleKey(.select)
     #expect(focused == [WindowID(rawValue: 3)])
   }
@@ -467,8 +469,8 @@ struct OverviewNavigationTests {
     controller.handleKey(.moveToMonitor(.left))
     #expect(drops.isEmpty)
     controller.handleKey(.moveToMonitor(.right))
-    #expect(drops.count == 1 && drops.first?.0 == WindowID(rawValue: 1) && drops.first?.1 == MonitorID(rawValue: 1))
-    #expect(drops.first?.2 == .newColumn(monitorID: MonitorID(rawValue: 2), workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2))
+    #expect(drops.count == 1 && drops.first?.0 == WindowID(rawValue: 1) && drops.first?.1 == Self.leftMonitor)
+    #expect(drops.first?.2 == .newColumn(monitorID: Self.rightMonitor, workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2))
   }
 
   @Test func monitorShortcutsFollowTheArrangedDeskOverTechnicalFrames() {
@@ -476,14 +478,14 @@ struct OverviewNavigationTests {
     let controller = makeController(drop: { _, _, _, _, target in drops.append(target) })
     // The desk puts the second monitor left of the first, unlike its technical frame.
     controller.open(snapshot: Self.twoMonitorSnapshot(routingFrames: [
-      MonitorID(rawValue: 1): Rect(x: 0, y: 0, width: 1000, height: 800),
-      MonitorID(rawValue: 2): Rect(x: -1000, y: 0, width: 1000, height: 800),
+      Self.leftMonitor: Rect(x: 0, y: 0, width: 1000, height: 800),
+      Self.rightMonitor: Rect(x: -1000, y: 0, width: 1000, height: 800),
     ]), layout: LayoutSettings(), windowPreviewsEnabled: false)
     defer { controller.close(); controller.close() }
     controller.handleKey(.moveToMonitor(.right))
     #expect(drops.isEmpty)
     controller.handleKey(.moveToMonitor(.left))
-    #expect(drops == [.newColumn(monitorID: MonitorID(rawValue: 2), workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2)])
+    #expect(drops == [.newColumn(monitorID: Self.rightMonitor, workspaceID: WorkspaceID(rawValue: "right"), columnIndex: 2)])
   }
 
   /// An Overview with one window in each of its workspaces, laid out off screen, whose frames the test draws one by one.
@@ -519,10 +521,17 @@ struct OverviewNavigationTests {
 
     /// Draws every refresh of a 120 Hz display for `seconds`.
     func play(_ seconds: Double) {
-      for _ in 0..<Int((seconds * 120).rounded(.up)) {
-        time += 1.0 / 120
-        controller.renderFrame(on: monitorID, at: time, interval: 1.0 / 120)
-      }
+      for _ in 0..<Int((seconds * 120).rounded(.up)) { draw(after: 1.0 / 120) }
+    }
+    func draw(after interval: Double) {
+      time += interval
+      controller.renderFrame(on: monitorID, at: time, interval: interval)
+    }
+    /// How fast the window's card moves right now, in points per second.
+    func speed(of index: Int) throws -> CGFloat {
+      let before = try minY(index)
+      draw(after: 1.0 / 2_000)
+      return (try minY(index) - before) * 2_000
     }
 
     func view() throws -> OverviewView {
@@ -639,6 +648,26 @@ struct OverviewNavigationTests {
     overview.play(1)
     #expect(abs(try overview.minY(2) - (try overview.restingMinY(2, active: 1))) <= 1,
       "An unrelated workspace activation must supersede the predicted destination")
+  }
+
+  @Test func navigationKeepsItsSpeedWhenAnotherArrowRetargetsIt() throws {
+    // CI machines reduce motion, which leaves no animation to check.
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
+    let overview = try OffscreenOverview(windowCount: 5, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 1)
+    defer { controller.close(); controller.close() }
+    controller.handleKey(.down)
+    let launch = abs(try overview.speed(of: 1))
+    overview.play(0.05)
+    let before = try overview.speed(of: 1)
+    #expect(abs(before) > 1_000 && launch < abs(before) / 4, "A spring leaves from rest")
+    controller.handleKey(.down)
+    let after = try overview.speed(of: 1)
+    #expect(abs(after - before) < abs(before) * 0.1, "A second arrow must not kick the cards")
+    overview.play(1)
+    #expect(abs(try overview.minY(1) - (try overview.restingMinY(1, active: 3))) <= 0.5)
   }
 
   @Test func filterFieldShowsTheQueryAndDimsOtherCards() throws {

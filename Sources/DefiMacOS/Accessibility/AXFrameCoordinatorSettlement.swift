@@ -290,19 +290,20 @@ extension AXFrameCoordinator {
       parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
     {
       lock.withLock { completedParkingChecks += 1 }
+      reportParkedSize(CGSize(width: native.width, height: native.height), write: write, windowID: windowID)
       verified = true
       return
     }
     AXMessagingTimeoutAccess.shared.withTimeout(max(write.timeoutSeconds, minimumFrameReadbackTimeout), elements: [write.application, write.element]) {
       guard let actual = accessibilityWriter.readPosition(write.element) else { return }
       // The spot assumed the window's last known size; an app that sized it otherwise shows more.
+      let actualSize = accessibilityWriter.readSize(write.element) ?? write.size
       let target = parkedPointKeepingSliver(
-        expectedPoint, spotSize: write.size,
-        actualSize: accessibilityWriter.readSize(write.element) ?? write.size,
-        monitorFrames: schedule.monitorFrames)
+        expectedPoint, spotSize: write.size, actualSize: actualSize, monitorFrames: schedule.monitorFrames)
       guard parkingVerificationIsCurrent(windowID: windowID, expectedPoint: expectedPoint, schedule: schedule)
       else { return }
       lock.withLock { completedParkingChecks += 1 }
+      reportParkedSize(actualSize, write: write, windowID: windowID)
       guard !parkedPositionHolds(actual, target: target) else {
         verified = true
         return
@@ -330,6 +331,11 @@ extension AXFrameCoordinator {
         )
       }
     }
+  }
+
+  private func reportParkedSize(_ size: CGSize, write: AsyncPositionWrite, windowID: WindowID) {
+    guard abs(size.width - write.size.width) >= 1 || abs(size.height - write.size.height) >= 1 else { return }
+    parkedSizeHandler?(windowID, size)
   }
 
   func parkingVerificationIsCurrent(
@@ -388,9 +394,11 @@ extension AXFrameCoordinator {
 
 func traceEventIsDiagnosticAnomaly(_ event: String) -> Bool {
   [
+    "command-focus-exhausted ",
     "focus-recovery ",
     "initial-repair ",
     "parking-repair ",
+    "parking-unverified ",
     "slow ",
     "slow-lane ",
     "stale-completion ",

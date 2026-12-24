@@ -145,6 +145,35 @@ struct FrameSettlementVerificationTests {
     await apply([FrameAssignment(windowID: id, frame: frame)], platform: platform)
   }
 
+  /// Two reads far enough apart to call a drift stable: the second one repairs it.
+  private func settle(_ id: WindowID, on coordinator: AXFrameCoordinator) {
+    coordinator.verifyInitialSettlementTarget(windowID: id)
+    coordinator.lock.withLock {
+      coordinator.initialSettlementDriftSamples[id] = coordinator.initialSettlementDriftSamples[id].map {
+        InitialSettlementDriftSample(generation: $0.generation, frame: $0.frame, observedAt: $0.observedAt - 1)
+      }
+    }
+    coordinator.verifyInitialSettlementTarget(windowID: id)
+  }
+
+  /// A parked window waits at its own size, which its parked frame may not know yet.
+  @MainActor @Test func settlementResizesAWindowOnlyOnceItIsShown() async {
+    let (platform, reads, id, start) = await fixture()
+    defer { withExtendedLifetime(platform) {} }
+    platform.snapshotEngine.initialFrameSettlementDeadlines[id] = start + 60
+    await apply([FrameAssignment(windowID: id, frame: Rect(x: 3999, y: 37, width: 640, height: 440))],
+      platform: platform, hiddenWindowIDs: [id])
+    let real = Rect(x: 3999, y: 37, width: 1515, height: 1100)
+    setFrame(real, id: id, reads: reads)
+    settle(id, on: platform.frameCoordinator)
+    #expect(frame(of: id, in: reads) == real)
+
+    let column = Rect(x: 8, y: 37, width: 1515, height: 902)
+    await apply(column, id: id, platform: platform)
+    settle(id, on: platform.frameCoordinator)
+    #expect(frame(of: id, in: reads) == column)
+  }
+
   @MainActor @Test(arguments: [false, true])
   func silentRollbackIsReadAfterQuarantine(earlyMatch: Bool) async {
     let (platform, reads, id, start) = await fixture()
