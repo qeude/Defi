@@ -1425,13 +1425,20 @@ final class DesktopE2ETests: XCTestCase {
     let zooms = controller.surfaceTransitionCount
     controller.open(snapshot: fixtureSnapshot, layout: layout, windowPreviewsEnabled: false)
     try await Task.sleep(for: .milliseconds(600))
-    XCTAssertEqual(WindowCaptureStore.shared.count, 0, "Opting out of previews must not request any capture")
     XCTAssertEqual(controller.surfaceTransitionCount, zooms + 1, "The zoom must run from verified native frames without previews")
     XCTAssertTrue(controller.openingTransitionHistory.contains("started(surfaces:0,"), controller.openingTransitionHistory)
     controller.close()
-    // Animations off: neither zoom may run, and the log names the cut.
+    // Animations off too: neither zoom may run, the log names the cut, and no picture is taken.
+    let settledCaptures = await waitUntil(timeout: 5) { !WindowCaptureCache.shared.isCapturing }
+    XCTAssertTrue(settledCaptures)
+    WindowCaptureStore.shared.clear()
     controller.open(snapshot: fixtureSnapshot, layout: layout, animation: AnimationConfig(enabled: false),
       windowPreviewsEnabled: false)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertEqual(WindowCaptureStore.shared.count, 0, "Without previews and animations no window may be captured")
+    XCTAssertTrue(screens.compactMap { self.monitorID(of: $0) }.allSatisfy {
+      WindowCaptureStore.shared.background(CGDirectDisplayID($0.rawValue)) == nil
+    }, "Without previews and animations no desktop may be captured")
     controller.close()
     XCTAssertTrue(controller.openingTransitionHistory.contains("close(cut,surface:off,exit:true,animation:false,"),
       controller.openingTransitionHistory)
