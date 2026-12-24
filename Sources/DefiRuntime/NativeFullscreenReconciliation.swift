@@ -189,8 +189,8 @@ private func resumeNativeFullscreenWindow(
       preMaximizedWidth: placement.column.preMaximizedWidth,
       display: placement.column.display
     )
-    // A pinned window leaving fullscreen pins again unless another column was pinned since.
-    if let pin = placement.column.pin, pinnedColumnIndices(workspace.columns).isEmpty {
+    // A pinned window leaving fullscreen pins again unless another column took its edge since.
+    if let pin = placement.column.pin, pinnedColumnIndices(workspace.columns)[pin] == nil {
       column.pin = pin
     }
     workspace.columns.insert(column, at: insertionIndex)

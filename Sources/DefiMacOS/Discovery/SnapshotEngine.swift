@@ -640,7 +640,8 @@ extension SnapshotEngine {
     let title = attributes.title
     let role = attributes.role
     let subrole = attributes.subrole
-    let decision = config.decision(appID: appID, title: title, role: role, subrole: subrole)
+    let decision = config.decision(
+      appID: appID, title: title, role: role, subrole: subrole, displays: monitors.compactMap(\.name))
     guard let publicCGWindows = publicCGWindows() else {
       return .unavailable
     }

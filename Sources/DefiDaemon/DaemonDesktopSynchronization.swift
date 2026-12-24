@@ -290,7 +290,8 @@ extension Daemon {
       }),
       names: Dictionary(uniqueKeysWithValues: snapshot.monitors.compactMap { monitor in
         monitor.name.map { (monitor.id, $0) }
-      })
+      }),
+      keyboardWindowID: previousSelectedWindowID
     )
     if displayGeometryChanged {
       focus.requeuePreservedFocusAfterMonitorRetention(
@@ -373,7 +374,7 @@ extension Daemon {
     where (!previouslyManagedWindowIDs.contains(windowID) && !restoredWindowIDs.contains(windowID))
       || lateTitleRuledWindowIDs.contains(windowID) {
       guard let window = state.windows[windowID] else { continue }
-      let decision = config.decision(for: window)
+      let decision = config.decision(for: window, displays: latestMonitors.compactMap(\.name))
       // Windows already open when Defi starts, or returning from minimize or hide, stay where
       // they are unless a rule moves them.
       if decision.monitor != nil
@@ -743,6 +744,11 @@ extension Daemon {
         }
       } else if nativeFocusAccepted {
         ignoredRedundantNativeFocusCount += 1
+        // Command-Tab brings every window of the app forward, over the pinned ones too.
+        if snapshot.nativeFocusIsApplicationActivation {
+          platform.raiseWindows(platform.pinnedWindowIDsOverStrip.subtracting([focusedWindowID])
+            .sorted { $0.rawValue < $1.rawValue })
+        }
       }
       if nativeFocusAccepted && deferredMouseFocusReady {
         if focusedWindowID != snapshot.mouseFocusIntentWindowID,
@@ -778,6 +784,7 @@ extension Daemon {
     // A released tiled window glides from where it was dropped into its slot.
     var animatesMouseDrop = false
     var releasedResizeFrame: Rect?
+    var releasedResizeWindowID: WindowID?
     if let modDrag, !displayGeometryChanged {
       // It drives itself; only its window going away ends it here.
       if state.windows[modDrag.windowID] == nil {
@@ -947,6 +954,7 @@ extension Daemon {
           let releasedFrame = platform.windowServerFrame(gestureWindowID) ?? actualFrame
           if !droppedOnOverlay, mouseFrameWasResized(from: mouseGestureInitialFrame, to: releasedFrame) {
             releasedResizeFrame = releasedFrame
+            releasedResizeWindowID = gestureWindowID
           }
           let now = ProcessInfo.processInfo.systemUptime
           animatesMouseDrop = animationsEnabled && state.windows[gestureWindowID]?.floating == false
@@ -1103,6 +1111,17 @@ extension Daemon {
         return self.state.selectedWindowID(on: monitorID) == windowID
       }
     }
+    // macOS leaves the keyboard with the previous app, and its window in front, when a background
+    // window's edge is dragged, though the press selected that window.
+    let resizedFocusWindowID = releasedResizeFrame == nil ? nil : activeMonitorID.flatMap {
+      state.selectedWindowID(on: $0)
+    }.flatMap { windowID in
+      let processID = state.windows[windowID]?.processID
+      let hasKeyboard = snapshot.focusedWindowID == windowID
+        && (snapshot.frontmostProcessID.map { $0 == processID } ?? true)
+      return windowID == releasedResizeWindowID && !hasKeyboard ? windowID : nil
+    }
+    platform.windowIDRaisedByNextFocus = resizedFocusWindowID
     applyCurrentLayout(
       monitorIDs: animatesNativeFocus ? nativeAnimationMonitorID.map { [$0] } : nil,
       asynchronousPositions: true,
@@ -1113,6 +1132,8 @@ extension Daemon {
       positionsOnly: animatesNativeFocus || nativeWorkspaceTransition != nil,
       stagesVisibleBeforeParking: nativelyActivatedWorkspace && nativeWorkspaceTransition == nil,
       postCommitFocus: PostCommitFocus(
+        windowID: resizedFocusWindowID,
+        inputTimestamp: resizedFocusWindowID == nil ? nil : snapshot.latestUserInputTimestamp,
         cursorWarpWindowID: nativeCursorWarpWindowID,
         cursorWarpInputTimestamp: nativeCursorWarpInputTimestamp,
         isCursorWarpCurrent: nativeCursorWarpIsCurrentAfterCommit

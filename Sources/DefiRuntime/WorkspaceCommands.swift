@@ -63,7 +63,7 @@ func moveFocusedSelectionToWorkspace(
     sourceMonitorIndex != destination.monitorIndex
       || sourceWorkspaceIndex != destination.workspaceIndex
   else { return }
-  // The pinned column shows on every workspace, so it has none to move to.
+  // A pinned column shows on every workspace, so it has none to move to.
   let source = state.monitors[sourceMonitorIndex].workspaces[sourceWorkspaceIndex]
   if source.focusedLayer == .tiled,
     pinnedColumnIndices(source.columns).values.contains(source.focusedColumn)
@@ -194,9 +194,9 @@ func moveFocusedSelection(
   var transferredColumnIndex: Int?
   if var column = transferredColumn {
     widthScale.apply(to: &column)
-    // The target monitor's own pinned column keeps its place.
-    if column.pin != nil, !pinnedColumnIndices(
-      state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].columns).isEmpty
+    // The target monitor's own column pinned to that edge keeps its place.
+    if let pin = column.pin, pinnedColumnIndices(
+      state.monitors[targetMonitorIndex].workspaces[targetWorkspaceIndex].columns)[pin] != nil
     {
       column.pin = nil
     }
@@ -388,8 +388,8 @@ func moveActiveWorkspaceToMonitor(
   var workspace = state.monitors[sourceMonitorIndex].workspaces.remove(
     at: sourceWorkspaceIndex
   )
-  // The pinned column belongs to the monitor, so it stays behind.
-  let pinned = removePinnedColumn(from: &workspace)
+  // Pinned columns belong to the monitor, so they stay behind.
+  let pinned = removePinnedColumns(from: &workspace)
   let sourceViewport = viewports[sourceMonitorID] ?? monitorFrames[sourceMonitorID]
   let targetViewport = viewports[targetMonitorID] ?? monitorFrames[targetMonitorID]
   let widthScale = state.displayWidthScale(
@@ -408,9 +408,9 @@ func moveActiveWorkspaceToMonitor(
     let activeIndex = min(sourceWorkspaceIndex, state.monitors[sourceMonitorIndex].workspaces.count - 1)
     state.monitors[sourceMonitorIndex].activeWorkspace =
       state.monitors[sourceMonitorIndex].workspaces[activeIndex].id
-    if let pinned {
+    for column in pinned {
       insertPinnedColumn(
-        pinned, into: &state.monitors[sourceMonitorIndex].workspaces[activeIndex],
+        column, into: &state.monitors[sourceMonitorIndex].workspaces[activeIndex],
         settings: state.layout(on: sourceMonitorID))
     }
   }

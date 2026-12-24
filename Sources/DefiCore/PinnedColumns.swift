@@ -1,38 +1,31 @@
 import DefiModel
 
-/// The pinned column, keyed by its edge: the first column that claims a pin. One pin at most,
-/// so the strip has a single inner edge to clear; a later claim stays in the strip until
-/// `normalizeColumnPins` clears it.
+/// The pinned columns, keyed by their edge: the first column that claims each. A later claim
+/// stays in the strip until `normalizeColumnPins` clears it.
 public func pinnedColumnIndices(_ columns: [Column]) -> [ColumnPin: Int] {
-  guard let index = columns.firstIndex(where: { $0.pin != nil }) else { return [:] }
-  return [columns[index].pin!: index]
+  var pins: [ColumnPin: Int] = [:]
+  for (index, column) in columns.enumerated() {
+    if let pin = column.pin, pins[pin] == nil { pins[pin] = index }
+  }
+  return pins
 }
 
-/// Removes the pinned column, keeping the focused column where it is when possible.
-public func removePinnedColumn(from workspace: inout Workspace) -> Column? {
-  guard let index = pinnedColumnIndices(workspace.columns).values.first else { return nil }
+/// Removes the pinned columns, left then right, keeping the focused column where it is when possible.
+public func removePinnedColumns(from workspace: inout Workspace) -> [Column] {
+  ColumnPin.allCases.compactMap { removePinnedColumn($0, from: &workspace) }
+}
+
+/// Removes the column pinned to `edge`, keeping the focused column where it is when possible.
+public func removePinnedColumn(_ edge: ColumnPin, from workspace: inout Workspace) -> Column? {
+  guard let index = pinnedColumnIndices(workspace.columns)[edge] else { return nil }
   let column = workspace.columns.remove(at: index)
   if workspace.focusedColumn > index { workspace.focusedColumn -= 1 }
   workspace.focusedColumn = min(workspace.focusedColumn, max(workspace.columns.count - 1, 0))
   return column
 }
 
-/// `clearingPinnedEdge` for an offset chosen outside the layout, such as an Overview scroll.
-public func clearingPinnedEdge(
-  _ offset: Double,
-  in workspace: Workspace,
-  viewport: Rect,
-  windowsByID: [WindowID: Window],
-  settings: LayoutSettings
-) -> Double {
-  clearingPinnedEdge(
-    offset, columns: workspace.columns,
-    widths: columnWidthsInViewports(
-      workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings))
-}
-
 /// Adds a pinned column at its edge, keeping the focused column, and settles the strip
-/// beside it at once so no column straddles its edge.
+/// beside it at once.
 public func insertPinnedColumn(
   _ column: Column,
   into workspace: inout Workspace,
@@ -48,43 +41,26 @@ public func insertPinnedColumn(
   workspace.scrollOffset = workspace.targetScrollOffset
 }
 
-/// `offset` moved, if needed, so no scrolling column straddles the pinned column's inner
-/// edge: macOS cannot clip a window, so one there would cover the pinned column or, parked,
-/// leave a hole. The straddling column leaves the view; `keeping` never does.
-public func clearingPinnedEdge(
-  _ offset: Double,
-  columns: [Column],
-  widths: [Double],
-  keeping: Int? = nil
-) -> Double {
-  guard let edge = pinnedColumnIndices(columns).keys.first else { return offset }
-  let lefts = widths.indices.map { widths.prefix($0).reduce(0, +) }
-  let boundary = edge == .left ? offset : offset + 1
-  let tolerance = 1e-4
-  guard let straddler = widths.indices.first(where: {
-    $0 != keeping && widths[$0] > 0
-      && lefts[$0] < boundary - tolerance && lefts[$0] + widths[$0] > boundary + tolerance
-  }) else { return offset }
-  return edge == .left ? lefts[straddler] + widths[straddler] : lefts[straddler] - 1
-}
-
-/// The windows of the pinned column, which stay put while the strip scrolls.
+/// The windows of the pinned columns, which stay put while the strip scrolls.
 public func pinnedWindowIDs(_ columns: [Column]) -> Set<WindowID> {
   Set(pinnedColumnIndices(columns).values.flatMap { columns[$0].windows })
 }
 
-/// The widest a pinned column gets, in whole-strip widths, so the strip keeps room to scroll.
-public let maximumPinnedColumnFraction = 0.5
+/// The widest a pinned column of `columns` gets, in whole-strip widths, so the strip keeps
+/// room to scroll: half alone, a third when both edges have one.
+public func maximumPinnedColumnFraction(in columns: [Column]) -> Double {
+  pinnedColumnIndices(columns).count > 1 ? 1.0 / 3 : 0.5
+}
 
 /// Each pinned column's width, gaps included. A pinned column resolves its width against the
-/// whole strip, up to `maximumPinnedColumnFraction`; the scrolling columns share what it leaves.
+/// whole strip, up to `maximumPinnedColumnFraction(in:)`; the scrolling columns share what it leaves.
 func pinnedColumnWidths(
   _ columns: [Column],
   viewport: Rect,
   windowsByID: [WindowID: Window],
   settings: LayoutSettings
 ) -> [ColumnPin: Double] {
-  let limit = stripViewport(viewport, settings: settings).width * maximumPinnedColumnFraction
+  let limit = stripViewport(viewport, settings: settings).width * maximumPinnedColumnFraction(in: columns)
   return pinnedColumnIndices(columns).mapValues {
     min(
       columnLayoutWidths(
@@ -123,7 +99,7 @@ public func scrollingStripWidth(
   ).width
 }
 
-/// Each column's slot, gaps included, at the workspace's scroll offset: the pinned column at
+/// Each column's slot, gaps included, at the workspace's scroll offset: a pinned column at
 /// its edge of the whole strip, the others scrolling beside it.
 public func columnSlots(
   _ workspace: Workspace,
@@ -154,7 +130,7 @@ public func columnSlots(
 }
 
 /// The scrolling columns' widths in points, gaps included: their fractions count in the whole
-/// strip, as without a pin, and none grows past the room the pinned column leaves.
+/// strip, as without a pin, and none grows past the room the pinned columns leave.
 func scrollingColumnWidths(
   _ columns: [Column],
   viewport: Rect,
@@ -181,7 +157,7 @@ private func minimumSlotWidth(
     .map { $0 + columnHorizontalGaps(column, settings: settings) } ?? 0
 }
 
-/// Moves the pinned column to its end of the columns and returns any other claim to the
+/// Moves each pinned column to its end of the columns and returns any other claim to the
 /// strip, keeping the focused column.
 public func normalizeColumnPins(_ workspace: inout Workspace) {
   let pins = pinnedColumnIndices(workspace.columns)
@@ -204,7 +180,8 @@ public func normalizeColumnPins(_ workspace: inout Workspace) {
 }
 
 /// Pins the focused column to `edge`, or returns it to the strip when it is already there.
-/// A column already at that edge takes the focused column's place in the strip; an
+/// A column already at that edge takes the focused column's place, in the strip or at the
+/// other edge; the column pinned to the other edge stays. An
 /// unpinned column returns at the edge of the view it was pinned to. The strip keeps
 /// its first visible column in place.
 public func togglePinnedColumn(
@@ -244,15 +221,17 @@ public func togglePinnedColumn(
       returnToStrip(focused, from: pin)
     } else {
       focused.pin = edge
+      if var occupant = slots[edge] {
+        occupant.pin = pin
+        slots[pin] = occupant
+      }
       slots[edge] = focused
     }
   } else {
     let position = strip.firstIndex(of: focused)!
     strip.remove(at: position)
     if position < anchor { anchor -= 1 }
-    // The column pinned so far, at either edge, takes the focused column's place.
-    for (_, occupant) in slots { insert(occupant, at: position) }
-    slots = [:]
+    if let occupant = slots[edge] { insert(occupant, at: position) }
     focused.pin = edge
     slots[edge] = focused
   }
@@ -269,6 +248,85 @@ public func togglePinnedColumn(
   workspace.targetScrollOffset = offset
   workspace.targetScrollOffset = focusedColumnTargetScrollOffset(
     workspace: workspace, viewport: viewport, windows: windows, settings: settings)
+}
+
+/// What a pinned column's resize may do: how wide its slot gets, and how far, in points, the
+/// strip scrolls from where it is heading before its first and after its last column.
+public struct PinnedColumnReach: Equatable, Sendable {
+  public let edge: ColumnPin
+  public let maximumWidth: Double
+  public let before: Double
+  public let after: Double
+
+  public init(edge: ColumnPin, maximumWidth: Double, before: Double, after: Double) {
+    self.edge = edge
+    self.maximumWidth = maximumWidth
+    self.before = before
+    self.after = after
+  }
+
+  /// How many points the strip scrolls back when the column leaves it `room` more points: none,
+  /// unless a gap would open past its last column. A strip at its end stays there.
+  func scrollsBack(room: Double) -> Double {
+    if room > 0 { return min(max(room - after, 0), max(before, 0)) }
+    return edge == .right && before > 0.5 && abs(after) < 0.5 ? room : 0
+  }
+
+  /// How far the strip moves on screen when the column's inner edge moves by `delta`.
+  public func stripShift(innerEdge delta: Double) -> Double {
+    edge == .left ? delta + scrollsBack(room: -delta) : scrollsBack(room: delta)
+  }
+}
+
+public func pinnedColumnReaches(
+  _ workspace: Workspace,
+  viewport: Rect,
+  windowsByID: [WindowID: Window],
+  settings: LayoutSettings
+) -> [ColumnPin: PinnedColumnReach] {
+  let pins = pinnedColumnIndices(workspace.columns)
+  guard !pins.isEmpty else { return [:] }
+  let limit = stripViewport(viewport, settings: settings).width
+    * maximumPinnedColumnFraction(in: workspace.columns)
+  let strip = scrollingStripWidth(
+    workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  let content = scrollingColumnWidths(
+    workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings).reduce(0, +)
+  let before = workspace.targetScrollOffset * strip
+  return Dictionary(uniqueKeysWithValues: pins.map { edge, index in
+    (edge, PinnedColumnReach(
+      edge: edge,
+      maximumWidth: max(limit, minimumSlotWidth(
+        workspace.columns[index], windowsByID: windowsByID, settings: settings)),
+      before: before, after: content - strip - before))
+  })
+}
+
+/// Keeps the strip against a pinned column whose width changed since `previous`, as against
+/// an edge of the screen: scroll offsets count in the strip's width, which changed with it.
+public func followPinnedColumnResize(
+  from previous: Workspace,
+  in workspace: inout Workspace,
+  viewport: Rect,
+  windowsByID: [WindowID: Window],
+  settings: LayoutSettings
+) {
+  let columns = workspace.columns
+  guard let edge = pinnedColumnIndices(columns).first(where: { edge, index in
+    pinnedColumnIndices(previous.columns)[edge].map { previous.columns[$0].width != columns[index].width } ?? false
+  })?.key,
+    let reach = pinnedColumnReaches(
+      previous, viewport: viewport, windowsByID: windowsByID, settings: settings)[edge]
+  else { return }
+  let old = scrollingStripWidth(
+    previous.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  let new = scrollingStripWidth(
+    columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  let back = reach.scrollsBack(room: new - old)
+  func followed(_ offset: Double) -> Double { (offset * old - back) / new }
+  workspace.scrollOffset = followed(workspace.scrollOffset)
+  workspace.targetScrollOffset = followed(workspace.targetScrollOffset)
+  if let held = workspace.scrollFocus?.heldOffset { workspace.scrollFocus?.heldOffset = followed(held) }
 }
 
 /// The first and last scrolling columns in view at the target offset: fully in view when

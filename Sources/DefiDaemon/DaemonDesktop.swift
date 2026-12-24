@@ -54,6 +54,7 @@ extension Daemon {
     layoutPlansByMonitor = layoutPlansByMonitor.filter {
       liveMonitorIDs.contains($0.key)
     }
+
     for monitorIndex in state.monitors.indices {
       let monitor = state.monitors[monitorIndex]
       if let monitorIDs, !monitorIDs.contains(monitor.id),
@@ -97,6 +98,8 @@ extension Daemon {
       var monitorNativeFullscreenPlaceholderAssignments: [FrameAssignment] = []
       var monitorNativeFullscreenRibbonFrames: [FrameAssignment] = []
       var monitorHiddenWindowIDs = Set<WindowID>()
+
+      var pinnedOverStrip: (pinned: Set<WindowID>, beneath: Set<WindowID>) = ([], [])
       for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
         let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
         let workspaceWindows = workspace.columns
@@ -113,19 +116,21 @@ extension Daemon {
         let sizedFrames = layout.map(preserveIntrinsicSize)
         if workspace.id == monitor.activeWorkspace && !overviewParksWindows {
           let inactiveTabs = inactiveTabWindowIDs(workspace.columns)
+
           ribbonFrames.append(contentsOf: sizedFrames.filter { !inactiveTabs.contains($0.windowID) })
+          let pinned = pinnedWindowIDs(workspace.columns)
           let strip = continuousStripFramesForActiveWorkspace(
             sizedFrames,
             viewport: scrollingViewport(
               workspace.columns, viewport: viewport, windowsByID: state.windows,
               settings: settings),
-            pinned: pinnedWindowIDs(workspace.columns),
-            focused: Set(workspace.columns.indices.contains(workspace.focusedColumn)
-              ? workspace.columns[workspace.focusedColumn].windows : []),
+            pinned: pinned,
+
             hidden: inactiveTabs,
             // A hidden tab waits at its column's size: shown, it only moves, with nothing to redraw.
             park: { inactiveTabs.contains($0.windowID) ? parkAtLayoutSize($0) : park($0) }
           )
+          pinnedOverStrip = pinnedWindowsOverStrip(strip, pinned: pinned)
           monitorAssignments.append(contentsOf: strip.frames)
           monitorBorderAssignments.append(contentsOf: strip.frames)
           monitorHiddenWindowIDs.formUnion(inactiveTabs)
@@ -183,7 +188,9 @@ extension Daemon {
         nativeFullscreenPlaceholderAssignments:
           monitorNativeFullscreenPlaceholderAssignments,
         nativeFullscreenRibbonFrames: monitorNativeFullscreenRibbonFrames,
-        hiddenWindowIDs: monitorHiddenWindowIDs
+        hiddenWindowIDs: monitorHiddenWindowIDs,
+
+        pinnedOverStrip: pinnedOverStrip
       )
       layoutPlansByMonitor[monitor.id] = plan
       assignments.append(contentsOf: plan.assignments)
@@ -230,6 +237,7 @@ extension Daemon {
       raised: shownScratchpadWindowIDs)
     if !raise.order.isEmpty { platform.raiseWindows(raise.order) }
     shownScratchpadWindowIDs = raise.raised
+    raisePinnedWindows(selected: selectedWindowID, focusFollows: postCommitFocus.windowID != nil)
     let tracesWindowCreation = platform.hasNewlyDiscoveredWindows
     let borderStartedAt = ProcessInfo.processInfo.systemUptime
     let layoutMS =
@@ -283,6 +291,21 @@ extension Daemon {
     platform.pinnedWindowIDs = Set(state.monitors.flatMap { monitor in
       monitor.workspaces.filter { $0.id == monitor.activeWorkspace }.flatMap { pinnedWindowIDs($0.columns) }
     })
+    platform.pinnedColumnReaches = state.monitors.reduce(into: [:]) { reaches, monitor in
+      guard let viewport = viewports[monitor.id],
+        let workspace = monitor.workspaces.first(where: { $0.id == monitor.activeWorkspace }) else { return }
+      let settings = state.layout(on: monitor.id)
+      let pins = pinnedColumnIndices(workspace.columns)
+      for (edge, reach) in DefiCore.pinnedColumnReaches(
+        workspace, viewport: viewport, windowsByID: state.windows, settings: settings) {
+        guard let column = pins[edge].map({ workspace.columns[$0] }) else { continue }
+        for windowID in column.windows {
+          reaches[windowID] = PinnedColumnReach(edge: edge,
+            maximumWidth: reach.maximumWidth - columnHorizontalGaps(column, settings: settings),
+            before: reach.before, after: reach.after)
+        }
+      }
+    }
     modDraggableWindowIDs.withLock { $0 = movableWindowIDs }
     platform.apply(
       platformAssignments,
@@ -330,8 +353,10 @@ extension Daemon {
     let otherMonitorSelections = Set(state.monitors.compactMap {
       $0.id == self.activeMonitorID ? nil : self.state.selectedTiledWindowID(on: $0.id)
     })
+    let pinnedWindowIDs = platform.pinnedWindowIDs
     platform.enqueuePresentation {
       $0.borderFloatingWindowIDs = floatingWindowIDs
+      $0.borderPinnedWindowIDs = pinnedWindowIDs
       $0.borderOtherMonitorSelections = otherMonitorSelections
       // Not reordered meanwhile: an ordered panel would move onto the fullscreen Space.
       $0.presentSuspendBorderOrderingOnFullscreenDisplays(fullscreenSuspendedWindowIDs)
@@ -400,6 +425,29 @@ extension Daemon {
     }
     return shifts
   }
+}
+
+extension Daemon {
+  /// Keeps the pinned columns above the strip columns passing under them, as macOS leaves the last
+  /// window raised on top. A focus change raises them itself, once the app it activates is forward.
+  private func raisePinnedWindows(selected: WindowID?, focusFollows: Bool) {
+    let overStrip = state.monitors.compactMap { layoutPlansByMonitor[$0.id]?.pinnedOverStrip }
+    let pinned = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.pinned) }
+    let beneath = overStrip.reduce(into: Set<WindowID>()) { $0.formUnion($1.beneath) }
+    platform.pinnedWindowIDsOverStrip = pinned
+    let raises = !focusFollows && pinnedWindowsNeedRaise(beneath: beneath, selected: selected, raised: raisedPins)
+    raisedPins = (beneath, selected)
+    if raises {
+      platform.raiseWindows(pinned.filter { $0 != selected }.sorted { $0.rawValue < $1.rawValue })
+    }
+  }
+}
+
+/// Whether a strip window may have come above a pinned one since they were last raised.
+func pinnedWindowsNeedRaise(
+  beneath: Set<WindowID>, selected: WindowID?, raised: (beneath: Set<WindowID>, selected: WindowID?)
+) -> Bool {
+  !beneath.isEmpty && (selected != raised.selected || !beneath.isSubset(of: raised.beneath))
 }
 
 /// Vertical travel of a switch within one monitor's workspace stack, as it was before

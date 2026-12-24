@@ -475,6 +475,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         nativeFullscreenWindowIDs: nativeFullscreenWindowIDs,
         focusedWindowID: focusedWindowID,
         nativeFocusChanged: nativeFocusChanged,
+        latestUserInputTimestamp: daemon.platform.userInputTracker.latestEventTimestamp,
         externallyChangedFrames: externallyChangedFrames,
         leftMouseButtonDown: leftMouseButtonDown,
         mouseResizeGestureObserved: mouseResizeGestureObserved,

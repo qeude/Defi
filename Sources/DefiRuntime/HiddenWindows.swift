@@ -111,8 +111,10 @@ extension RuntimeState {
         from: hidden.monitorID, to: monitorID,
         sourceViewport: hidden.viewport, targetViewport: viewports[monitorID]
       ).apply(to: &column)
-      // One pinned column per monitor: one pinned meanwhile keeps the edge.
-      if monitors[monitorIndex].workspaces.contains(where: { !pinnedColumnIndices($0.columns).isEmpty }) {
+      // One pinned column per edge: one pinned meanwhile keeps it.
+      if let pin = column.pin,
+        monitors[monitorIndex].workspaces.contains(where: { pinnedColumnIndices($0.columns)[pin] != nil })
+      {
         column.pin = nil
       }
       hidden.insertColumn(
@@ -149,10 +151,10 @@ extension RuntimeState {
     {
       return location
     }
-    // The scratchpad and the pinned column belong to the monitor, not to a workspace.
+    // The scratchpad and pinned columns belong to the monitor, not to a workspace.
     var ridesActiveWorkspace = hidden.inScratchpad
-    if let column = hidden.column, column.pin != nil {
-      let pinned = monitor.workspaces.flatMap(\.columns).first { $0.pin != nil }
+    if let column = hidden.column, let pin = column.pin {
+      let pinned = monitor.workspaces.flatMap(\.columns).first { $0.pin == pin }
       ridesActiveWorkspace = pinned.map { $0.windows.contains(where: column.windows.contains) } ?? true
     }
     if ridesActiveWorkspace,

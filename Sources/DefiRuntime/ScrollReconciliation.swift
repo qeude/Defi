@@ -4,21 +4,16 @@ import DefiModel
 @discardableResult
 public func applyOverviewScrollOffsets(
   _ offsets: [MonitorID: [WorkspaceID: Double]],
-  viewports: [MonitorID: Rect] = [:],
   state: inout RuntimeState
 ) -> Set<MonitorID> {
   var changedMonitorIDs = Set<MonitorID>()
   for monitorIndex in state.monitors.indices {
     let monitorID = state.monitors[monitorIndex].id
     guard let workspaceOffsets = offsets[monitorID] else { continue }
-    let settings = state.layout(on: monitorID)
     for workspaceIndex in state.monitors[monitorIndex].workspaces.indices {
       let workspaceID = state.monitors[monitorIndex].workspaces[workspaceIndex].id
       let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-      guard let scrolled = workspaceOffsets[workspaceID], scrolled.isFinite else { continue }
-      let offset = viewports[monitorID].map {
-        clearingPinnedEdge(scrolled, in: workspace, viewport: $0, windowsByID: state.windows, settings: settings)
-      } ?? scrolled
+      guard let offset = workspaceOffsets[workspaceID], offset.isFinite else { continue }
       guard workspace.scrollOffset != offset || workspace.targetScrollOffset != offset else {
         continue
       }
@@ -126,6 +121,7 @@ public func learnTiledWindowWidth(
     allowsMaximized: true
   ) else { return false }
   state.windows[windowID]?.tiledSizeAcceptance = nil
+  let previous = state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
   state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
     .columns[learned.columnIndex].width = .pixels(learned.width)
   // A dragged edge ends the maximize: the user chose this width.
@@ -133,7 +129,15 @@ public func learnTiledWindowWidth(
     .columns[learned.columnIndex].preMaximizedWidth = nil
   // A dragged left edge keeps the window where it was released: the ribbon before it
   // scrolls by the same amount, as the overlay showed during the drag.
-  // A pinned column stays at its edge, so its resize moves no strip.
+  // A pinned column stays at its edge, and the strip follows its inner one.
+  if previous.columns[learned.columnIndex].pin != nil,
+    let viewport = viewports[state.monitors[learned.monitorIndex].id]
+  {
+    followPinnedColumnResize(
+      from: previous, in: &state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex],
+      viewport: viewport, windowsByID: state.windows,
+      settings: state.layout(on: state.monitors[learned.monitorIndex].id))
+  }
   let leftEdgeShift = learned.targetX - actualFrame.x
   let workspace = state.monitors[learned.monitorIndex].workspaces[learned.workspaceIndex]
   if abs(leftEdgeShift) >= 1, workspace.columns[learned.columnIndex].pin == nil,

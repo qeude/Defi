@@ -375,6 +375,8 @@ extension MacOSPlatform {
     )
     let recoveryIntentGeneration = focusRecoveryIntentGeneration
     let frameAcceptedAt = frameCoordinator.lastAcceptedWriteAt(for: windowID)
+    let raisesTarget = windowIDRaisedByNextFocus == windowID
+    windowIDRaisedByNextFocus = nil
     return focusWriter.submit(
       AsyncFocusRequest(
         element: element,
@@ -383,7 +385,7 @@ extension MacOSPlatform {
         selectsSpecificWindow: selectsSpecificWindow,
         validatesSpecificWindowFocus: !selectsSpecificWindow,
         activatesApplication: activatesApplication,
-        foregroundWindowElements: foregroundFloatingWindowElements(
+        foregroundWindowElements: (raisesTarget ? [element] : []) + foregroundWindowElements(
           above: windowID
         ),
         inputGuard: maximumUserInputTimestamp.map {
@@ -615,13 +617,17 @@ extension MacOSPlatform {
     focusFrame(windowID).flatMap { frame in lastMonitorFrames.first { targetIntersects(frame, monitor: $0) } }
   }
 
-  private func foregroundFloatingWindowElements(
+  /// What stays above the strip once `targetWindowID` has the focus: the pinned windows it passes
+  /// under, on every display since an app comes forward on all of them, then the floating ones.
+  private func foregroundWindowElements(
     above targetWindowID: WindowID
   ) -> [AXUIElement] {
+    let pinned = pinnedWindowIDsOverStrip.subtracting([targetWindowID])
+      .sorted { $0.rawValue < $1.rawValue }.compactMap { elements[$0] }
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
     guard !floatingWindowIDs.contains(targetWindowID),
       let targetMonitor = focusDisplay(for: targetWindowID)
-    else { return [] }
+    else { return pinned }
 
     var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
       windowID in
@@ -635,7 +641,7 @@ extension MacOSPlatform {
         return remaining.remove(windowID) == nil ? nil : windowID
       }
     ordered.append(contentsOf: remaining.sorted { $0.rawValue < $1.rawValue })
-    return ordered.compactMap { elements[$0] }
+    return pinned + ordered.compactMap { elements[$0] }
   }
 
   private func submitFocusRecoveryFallback(
