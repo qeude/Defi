@@ -50,6 +50,9 @@ app controls its own filter.
 ## Zoom
 
 Opening and closing the Overview zoom the real windows to their cards and back.
+Every zoom runs on a critically damped spring: Niri's `overview-open-close` from
+rest, so a key press shows at once, and a softer one after a swipe, which carries
+the fingers' speed.
 The zoom does not depend on previews: it uses Defi-owned Core Animation layers,
 never native-window scale or opacity changes, and draws from a ready capture,
 then the bounded preview cache, then lightweight cards, all from verified native

@@ -1336,7 +1336,7 @@ final class DesktopE2ETests: XCTestCase {
     let scene = try XCTUnwrap(OverviewSurfaceScene(projection: projection, workspaceID: workspace.id,
       screen: screen, pictures: [windowID: picture], windows: windows))
     XCTAssertEqual(scene.surfaceWindowIDs, [windowID])
-    scene.animate(opening: true, duration: 0)
+    scene.animate(opening: true)
     let texture = try XCTUnwrap(scene.layer.sublayers?.first)
     XCTAssertTrue((texture.contents as AnyObject?) === picture.contents, "The zoom must draw the shared picture, not a copy")
     XCTAssertEqual(texture.cornerRadius * texture.transform.m11, 12, accuracy: 0.01,

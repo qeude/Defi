@@ -28,13 +28,12 @@ final class OverviewPlainCards {
     }
   }
 
-  func animate(opening: Bool, duration: TimeInterval, timing: CAMediaTimingFunction?,
-    lead: CFTimeInterval = 0, spring: OverviewSpring? = nil) {
+  func animate(opening: Bool, lead: CFTimeInterval, spring: OverviewSpring) {
     for (cover, isBare) in covers {
       let fade = overviewBasicAnimation("opacity", from: (cover.presentation() ?? cover).opacity, spring: spring)
       cover.opacity = opening || isBare ? 1 : 0
-      addOverviewAnimation(fade, to: cover, key: "overview-card", duration: duration,
-        timing: timing, lead: lead, backwards: true)
+      addOverviewAnimation(fade, to: cover, key: "overview-card", duration: spring.duration,
+        lead: lead, backwards: true)
     }
   }
 }

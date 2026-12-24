@@ -146,17 +146,18 @@ final class OverviewPreviewClosingScene {
     self.openness = Float(min(max(openness, 0), 1))
   }
 
-  /// `fromRest` false: the fingers let the zoom go mid-motion, and it eases out from their speed.
-  func animate(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true) {
-    let timing = CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut)
+  func animate(lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
     func add(_ animation: CAAnimation, to layer: CALayer) {
       addOverviewAnimation(animation, to: layer, key: "overview-preview-close",
-        duration: duration, timing: timing, lead: lead)
+        duration: spring.duration, lead: lead)
+    }
+    func animation(_ keyPath: String, from: Any, to: Any? = nil) -> CABasicAnimation {
+      overviewBasicAnimation(keyPath, from: from, to: to, spring: spring)
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     plainCards?.setProgress(Double(openness))
-    plainCards?.animate(opening: false, duration: duration, timing: timing, lead: lead)
+    plainCards?.animate(opening: false, lead: lead, spring: spring)
     for (id, item, source, target) in entries {
       let start = id.flatMap { starts[$0] } ?? source
       item.position = target.origin
@@ -164,35 +165,35 @@ final class OverviewPreviewClosingScene {
       if endsSquare {
         // The card crops the wallpaper: growing its bounds uncovers the rest, where a scale would stretch the crop.
         item.bounds.size = target.size
-        resize = overviewBasicAnimation("bounds",
+        resize = animation("bounds",
           from: NSValue(rect: CGRect(origin: .zero, size: source.size)), to: NSValue(rect: item.bounds))
       } else {
         item.transform = CATransform3DMakeScale(target.width / source.width, target.height / source.height, 1)
-        resize = overviewBasicAnimation("transform",
+        resize = animation("transform",
           from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / source.width, start.height / source.height, 1)),
           to: NSValue(caTransform3D: item.transform))
       }
       item.cornerRadius = endsSquare ? 0 : cornerRadius * source.width / target.width
-      let radius = overviewBasicAnimation("cornerRadius", from: cornerRadius * source.width / start.width, to: item.cornerRadius)
-      let position = overviewBasicAnimation("position", from: NSValue(point: start.origin), to: NSValue(point: target.origin))
+      let radius = animation("cornerRadius", from: cornerRadius * source.width / start.width, to: item.cornerRadius)
+      let position = animation("position", from: NSValue(point: start.origin), to: NSValue(point: target.origin))
       add(overviewAnimationGroup([position, resize, radius]), to: item)
       if let ring, ring.item === item {
-        let grow = overviewBasicAnimation("transform",
+        let grow = animation("transform",
           from: NSValue(caTransform3D: CATransform3DMakeScale(start.width / target.width, start.height / target.height, 1)),
           to: NSValue(caTransform3D: CATransform3DIdentity))
         ring.layer.position = target.origin
         ring.layer.transform = CATransform3DIdentity
         ring.layer.opacity = 1
-        add(overviewAnimationGroup([position, grow, overviewBasicAnimation("opacity", from: 1 - openness)]), to: ring.layer)
+        add(overviewAnimationGroup([position, grow, animation("opacity", from: 1 - openness)]), to: ring.layer)
       }
     }
     if let dim {
       dim.opacity = 0
-      add(overviewBasicAnimation("opacity", from: 1), to: dim)
+      add(animation("opacity", from: 1), to: dim)
     }
     for (shade, opacity) in arrivingDims {
       shade.opacity = opacity
-      add(overviewBasicAnimation("opacity", from: opacity * (1 - openness)), to: shade)
+      add(animation("opacity", from: opacity * (1 - openness)), to: shade)
     }
     CATransaction.commit()
   }

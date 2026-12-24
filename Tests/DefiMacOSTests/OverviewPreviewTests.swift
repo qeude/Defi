@@ -8,6 +8,9 @@ import ScreenCaptureKit
 @testable import DefiMacOS
 @testable import DefiUI
 
+/// Takes about ten minutes, so a zoom has barely moved when a test looks at it.
+private let stillSpring = OverviewSpring(velocity: 0, remaining: 1, stiffness: 0.000_24)
+
 private let windowPixelsBitmapInfo = CGBitmapInfo(rawValue:
   CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
 
@@ -29,7 +32,7 @@ struct OverviewPreviewTests {
       targets: [], windows: [:]))
     let item = try #require(scene.layer.sublayers?.first)
     #expect(item.frame == CGRect(x: 100, y: 80, width: 320, height: 200))
-    scene.animate(duration: 0.22)
+    scene.animate()
     #expect(abs(item.frame.width - scene.layer.bounds.width) < 0.5)
     #expect(abs(item.frame.height - scene.layer.bounds.height) < 0.5)
     #expect(item.frame.origin == .zero)
@@ -227,10 +230,10 @@ struct OverviewPreviewTests {
     #expect(cover.opacity == (hasPicture ? 0 : 1), "The zoom starts on the windows")
     scene.setProgress(0.25)
     #expect(cover.opacity == (hasPicture ? 0.25 : 1))
-    scene.animate(opening: true, duration: 1)
+    scene.animate(opening: true)
     #expect(cover.opacity == 1)
     #expect(scene.finishOpening() == [desk.tiled, desk.floating], "At rest the Overview's own cards show")
-    scene.animate(opening: false, duration: 1)
+    scene.animate(opening: false)
     #expect(cover.opacity == (hasPicture ? 0 : 1))
   }
 
@@ -283,14 +286,14 @@ struct OverviewPreviewTests {
     let desktop = try #require(opening.shownFrames[desk.floating])
     panel.presentSurfaceScene(opening, windowIDs: [desk.tiled, desk.floating])
     // Slow enough that the zoom has barely left the desktop when the closing replaces it.
-    panel.finishSurfaceOpening(duration: 600)
+    panel.finishSurfaceOpening(spring: stillSpring)
     let window = try #require(desk.windows[desk.floating]?.frame)
     let targets = computeLayout(workspace: desk.shown, viewport: desk.display, windows: Array(desk.windows.values),
       settings: LayoutSettings()) + [FrameAssignment(windowID: desk.floating, frame: window)]
     let closing = try #require(OverviewPreviewClosingScene(projection: opening.projection, workspaceID: desk.shown.id,
       screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
       floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
-    panel.hidePreviewScene(closing, duration: 600, fromRest: true)
+    panel.hidePreviewScene(closing, fromRest: true, spring: stillSpring)
     let ring = try #require(closing.layer.sublayers?.first { $0.name == "ring" })
     let zoom = try #require(ring.animation(forKey: "overview-preview-close") as? CAAnimationGroup)
     let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }
@@ -310,7 +313,7 @@ struct OverviewPreviewTests {
     let scene = try #require(OverviewPreviewClosingScene(projection: projection, workspaceID: desk.shown.id,
       screen: desk.screen, previews: [:], targets: targets, windows: desk.windows, focusedWindowID: desk.floating,
       floatingWindowIDs: [desk.floating], borderStyle: WindowBorderStyle(config: BordersConfig(enabled: true))))
-    scene.animate(duration: 1)
+    scene.animate()
     let ring = try #require(scene.layer.sublayers?.first { $0.name == "ring" })
     #expect(CATransform3DIsIdentity(ring.transform) && ring.bounds.size == CGSize(width: window.width, height: window.height))
   }
@@ -323,16 +326,16 @@ struct OverviewPreviewTests {
     defer { panel.close() }
     let first = try desk.zoomScene(), ids: Set = [desk.tiled, desk.floating]
     panel.presentSurfaceScene(first, windowIDs: ids)
-    panel.finishSurfaceOpening(duration: 0)
+    panel.finishSurfaceOpening()
     first.setProgress(1)
     CATransaction.flush()
     // Slow enough that the zoom has barely left the Overview when the next opening replaces it.
-    #expect(panel.hideSurfaceSceneIfUnchanged(duration: 600, focusedWindowID: nil, fromRest: true))
+    #expect(panel.hideSurfaceSceneIfUnchanged(focusedWindowID: nil, fromRest: true, spring: stillSpring))
 
     let second = try desk.zoomScene(), card = try #require(second.layer.sublayers?.first)
     let desktop = card.frame.width
     panel.presentSurfaceScene(second, windowIDs: ids)
-    panel.finishSurfaceOpening(duration: 600)
+    panel.finishSurfaceOpening(spring: stillSpring)
     let overview = try #require(second.projection.workspaces.first?.windows.first).frame.width
     let zoom = try #require(card.animation(forKey: "overview-surface") as? CAAnimationGroup)
     let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }

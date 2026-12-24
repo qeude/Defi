@@ -80,7 +80,7 @@ final class OverviewPanel {
   /// Draws the fingers' progress at every refresh: the trackpad reports at 60 Hz.
   private lazy var progressChase = OverviewProgressChase { [weak self] progress in
     self?.surfaceScene?.setProgress(progress)
-    self?.fadeGlass(to: progress, duration: 0)
+    self?.fadeGlass(to: progress, spring: nil)
   }
   /// The windows matched the scene when the fingers began zooming it back.
   private var closingVerified = false
@@ -252,26 +252,26 @@ final class OverviewPanel {
 
   /// Starts the zoom once its first pose is on screen. A cold panel can take several
   /// frames to appear, and a zoom whose clock ran meanwhile would show only its end.
-  func startSurfaceSceneWhenPresented(duration: TimeInterval) {
+  func startSurfaceSceneWhenPresented() {
     let generation = surfaceGeneration, requested = CACurrentMediaTime()
     surfaceTask = Task { [weak self] in
       // A late or missing report never holds the zoom longer than this.
       do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-      self?.startSurfaceScene(duration: duration, generation: generation, requested: requested)
+      self?.startSurfaceScene(generation: generation, requested: requested)
     }
     let reported = presentationProbe?.notifyWhenPresented { [weak self] in
       Task { @MainActor in
-        self?.startSurfaceScene(duration: duration, generation: generation, requested: requested)
+        self?.startSurfaceScene(generation: generation, requested: requested)
       }
     } ?? false
-    if !reported { startSurfaceScene(duration: duration, generation: generation, requested: requested) }
+    if !reported { startSurfaceScene(generation: generation, requested: requested) }
   }
 
-  private func startSurfaceScene(duration: TimeInterval, generation: UInt64, requested: CFTimeInterval) {
+  private func startSurfaceScene(generation: UInt64, requested: CFTimeInterval) {
     guard surfaceStartPending, surfaceGeneration == generation else { return }
     openingTransitionChanged?("presented(ms:\(Int((CACurrentMediaTime() - requested) * 1_000)))")
     reportPresented()
-    finishSurfaceOpening(duration: duration, lead: zoomLead)
+    finishSurfaceOpening(lead: zoomLead)
   }
 
   private func reportPresented() {
@@ -301,19 +301,18 @@ final class OverviewPanel {
     progressChase.chase(progress, on: window.screen)
   }
 
-  /// Plays the rest of the opening from the pose on screen; `spring` carries the fingers' speed.
-  func finishSurfaceOpening(duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true,
-    spring: OverviewSpring? = nil) {
+  /// Plays the rest of the opening from the pose on screen.
+  func finishSurfaceOpening(lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
     guard openingTransitionInProgress, let scene = surfaceScene else { return }
     let generation = surfaceGeneration
     surfaceStartPending = false
     surfaceTask?.cancel()
     progressChase.stop()
-    scene.animate(opening: true, duration: duration, lead: lead, fromRest: fromRest, spring: spring)
-    MotionSignpost.span("overview-zoom", duration, after: lead)
-    fadeGlass(to: 1, duration: duration, lead: lead, spring: spring)
+    scene.animate(opening: true, lead: lead, spring: spring)
+    MotionSignpost.span("overview-zoom", spring.duration, after: lead)
+    fadeGlass(to: 1, lead: lead, spring: spring)
     surfaceTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
+      do { try await Task.sleep(for: .seconds(spring.duration + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
       // One commit: released cards draw in the frame their zoom layers leave, never a frame apart.
       CATransaction.begin()
@@ -372,14 +371,14 @@ final class OverviewPanel {
   }
 
   /// Returns a zoom the fingers took back toward the desktop to the open Overview.
-  func restoreSurfaceScene(duration: TimeInterval, spring: OverviewSpring? = nil) {
+  func restoreSurfaceScene(spring: OverviewSpring) {
     guard !openingTransitionInProgress, let surfaceScene else { return }
     // Back open, the windows may move again before a later close.
     closingVerified = false
     progressChase.stop()
-    surfaceScene.animate(opening: true, duration: duration, fromRest: false, spring: spring)
-    MotionSignpost.span("overview-zoom", duration)
-    fadeGlass(to: 1, duration: duration, spring: spring)
+    surfaceScene.animate(opening: true, spring: spring)
+    MotionSignpost.span("overview-zoom", spring.duration)
+    fadeGlass(to: 1, spring: spring)
   }
 
   /// Captures load the WindowServer that composites the closing zoom: none start until it lands.
@@ -393,8 +392,8 @@ final class OverviewPanel {
     }
   }
 
-  func hideSurfaceSceneIfUnchanged(duration: TimeInterval, focusedWindowID: WindowID?, fromRest: Bool,
-    spring: OverviewSpring? = nil) -> Bool {
+  func hideSurfaceSceneIfUnchanged(focusedWindowID: WindowID?, fromRest: Bool,
+    spring: OverviewSpring = .zoom) -> Bool {
     // The fingers zooming it back just checked the windows: no second WindowServer read at release.
     guard let surfaceScene, let screen = window.screen,
       (!fromRest && closingVerified) || canLand(surfaceScene, on: screen) else { return false }
@@ -412,12 +411,13 @@ final class OverviewPanel {
     surfaceGeneration &+= 1
     let generation = surfaceGeneration
     liftSurfaceScene(surfaceScene)
-    surfaceScene.animate(opening: false, duration: duration, lead: lead, fromRest: fromRest, spring: spring)
-    MotionSignpost.span("overview-zoom", duration, after: lead)
-    holdCaptures(for: duration + lead)
-    fadeGlass(to: 0, duration: duration, lead: lead, spring: spring)
+    surfaceScene.animate(opening: false, lead: lead, spring: spring)
+    MotionSignpost.span("overview-zoom", spring.duration, after: lead)
+    holdCaptures(for: spring.duration + lead)
+    fadeGlass(to: 0, lead: lead, spring: spring)
+    let landing = holdsGlass ? spring.nearlyLanded : spring.duration
     surfaceTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
+      do { try await Task.sleep(for: .seconds(landing + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
       if holdsGlass { dissolve() }
       else { await fadeInBars(clearOf: Array(surfaceScene.nativeFrames.values), generation: generation) }
@@ -425,7 +425,8 @@ final class OverviewPanel {
     return true
   }
 
-  func hidePreviewScene(_ scene: OverviewPreviewClosingScene, duration: TimeInterval, fromRest: Bool) {
+  func hidePreviewScene(_ scene: OverviewPreviewClosingScene, fromRest: Bool,
+    spring: OverviewSpring = .zoom) {
     // The same compositor hold as the surface zoom's, unless a swipe already moved the scene.
     let lead = fromRest && !openingTransitionInProgress ? zoomLead : 0
     // Closing an opening still under way leaves from the poses on screen, not from the open Overview.
@@ -442,13 +443,14 @@ final class OverviewPanel {
     let generation = surfaceGeneration
     let zoomsWallpaper = scene.zoomsWallpaper
     rootView.layer?.addSublayer(scene.layer)
-    scene.animate(duration: duration, lead: lead, fromRest: fromRest)
+    scene.animate(lead: lead, spring: spring)
     CATransaction.commit()
-    MotionSignpost.span("overview-zoom", duration, after: lead)
-    holdCaptures(for: duration + lead)
-    fadeGlass(to: 0, duration: duration, lead: lead)
+    MotionSignpost.span("overview-zoom", spring.duration, after: lead)
+    holdCaptures(for: spring.duration + lead)
+    fadeGlass(to: 0, lead: lead, spring: spring)
+    let landing = holdsGlass ? spring.nearlyLanded : spring.duration
     surfaceTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(duration + lead)) } catch { return }
+      do { try await Task.sleep(for: .seconds(landing + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
       if holdsGlass { dissolve() }
       else if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) }
@@ -574,11 +576,10 @@ final class OverviewPanel {
   }
 
   /// Compositor-driven with a 120 Hz preference: an AppKit animator stays on the main
-  /// thread's clock and never asks ProMotion for more than 60 Hz.
-  private func fadeGlass(to alpha: CGFloat, duration: TimeInterval, lead: CFTimeInterval = 0,
-    spring: OverviewSpring? = nil) {
+  /// thread's clock and never asks ProMotion for more than 60 Hz. Without a `spring`, at once.
+  private func fadeGlass(to alpha: CGFloat, lead: CFTimeInterval = 0, spring: OverviewSpring?) {
     let view = fadingView
-    guard let layer = view.layer, duration > 0 else {
+    guard let layer = view.layer, let spring else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       view.layer?.removeAnimation(forKey: "overview-glass-fade")
@@ -587,10 +588,8 @@ final class OverviewPanel {
       return
     }
     // On the cards' spring, so the glass settles with them.
-    let fade = spring?.animation("opacity") ?? CABasicAnimation(keyPath: "opacity")
+    let fade = spring.animation("opacity")
     fade.fromValue = (layer.presentation() ?? layer).opacity
-    fade.duration = duration
-    fade.preferredFrameRateRange = overviewAnimationFrameRate
     if lead > 0 {
       fade.beginTime = layer.convertTime(CACurrentMediaTime() + lead, from: nil)
       fade.fillMode = .backwards
@@ -797,32 +796,43 @@ final class OverviewPresentationProbe {
   }
 }
 
-/// A swipe's release, as Mission Control's: a critically damped spring that starts at the
-/// fingers' speed. Its start speed stays under the spring's own rate, so it never overshoots.
+/// The Overview's zoom: a critically damped spring. Its start speed stays under the spring's own
+/// rate, so it never overshoots.
 struct OverviewSpring {
-  static let stiffness = 560.0
-  static let omega = stiffness.squareRoot()
+  /// A zoom from rest, on Niri's `overview-open-close`: it is halfway after 60 ms.
+  static let zoom = OverviewSpring(velocity: 0, remaining: 1, stiffness: 800)
+  /// A swipe's release, as Mission Control's.
+  static let releaseStiffness = 560.0
+  let stiffness: Double
   /// Toward the end, in remaining distances per second, as `CASpringAnimation` reads it.
   let velocity: Double
   /// Until the zoom is a thousandth of the whole transition from its end.
   let duration: TimeInterval
+  /// Until a hundredth is left, when a dissolve can start over the end of the zoom.
+  let nearlyLanded: TimeInterval
 
   /// `velocity` is the transition's progress per second toward its end; `remaining` the share left.
-  init(velocity: Double, remaining: Double) {
-    let remaining = min(max(remaining, 0.001), 1), omega = Self.omega
-    self.velocity = min(max(velocity / remaining, -omega), omega)
-    var time = 0.0
-    while time < 1, (1 + (omega - self.velocity) * time) * exp(-omega * time) > 0.001 / remaining {
-      time += 1.0 / 240
+  init(velocity: Double, remaining: Double, stiffness: Double) {
+    let remaining = min(max(remaining, 0.001), 1), omega = stiffness.squareRoot()
+    self.stiffness = stiffness
+    let launch = min(max(velocity / remaining, -omega), omega)
+    self.velocity = launch
+    func time(until share: Double) -> TimeInterval {
+      var time = 0.0
+      while time * omega < 24, (1 + (omega - launch) * time) * exp(-omega * time) > share / remaining {
+        time += 0.1 / omega
+      }
+      return max(time, 1.0 / 60)
     }
-    duration = max(time, 1.0 / 60)
+    duration = time(until: 0.001)
+    nearlyLanded = time(until: 0.01)
   }
 
   func animation(_ keyPath: String) -> CASpringAnimation {
     let spring = CASpringAnimation(keyPath: keyPath)
     spring.mass = 1
-    spring.stiffness = Self.stiffness
-    spring.damping = 2 * Self.omega
+    spring.stiffness = stiffness
+    spring.damping = 2 * stiffness.squareRoot()
     spring.initialVelocity = velocity
     spring.duration = duration
     spring.preferredFrameRateRange = overviewAnimationFrameRate

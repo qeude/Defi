@@ -156,8 +156,7 @@ public final class OverviewController: NSObject {
   }
   private var swipe: OverviewSwipeState?
   private var skipsOpeningUntil: CFTimeInterval = 0
-  private var zoomBackDuration: TimeInterval = 0.22
-  private var zoomBackSpring: OverviewSpring?
+  private var zoomBackSpring = OverviewSpring.zoom
   /// False for a zoom the fingers already moved, which must not pause before it goes on.
   private var zoomBackFromRest = true
   public private(set) var isOpen = false
@@ -482,7 +481,7 @@ public final class OverviewController: NSObject {
         attemptedPreviewWindowIDs.formUnion(capturedIDs)
         zoomedWindowIDs.formUnion(ids)
         if panel.presentSurfaceScene(scene, windowIDs: ids), swipe?.opening != true {
-          panel.finishSurfaceOpening(duration: 0.22)
+          panel.finishSurfaceOpening()
           CATransaction.flush()
           recordOpeningTransition("zoom(resumed)", monitorID: monitorID)
         } else {
@@ -514,7 +513,7 @@ public final class OverviewController: NSObject {
         panel.openingPresented = { [weak self] in
           if uncovered.remove(monitorID) != nil, uncovered.isEmpty { self?.windowsCovered() }
         }
-        panel.startSurfaceSceneWhenPresented(duration: 0.22)
+        panel.startSurfaceSceneWhenPresented()
       }
     }
     schedulePreviewsIfNeeded()
@@ -789,32 +788,31 @@ public final class OverviewController: NSObject {
       // Layouts that arrived while the fingers held the zoom apply once it lets go.
       for panel in panels.values { panel.surfaceHeld = false }
       // The rest of the zoom springs on from the fingers' speed.
-      let spring = swipe.interactive ? OverviewSpring(velocity: commit ? velocity : -velocity,
-        remaining: commit ? 1 - swipe.progress : swipe.progress) : nil
-      let remaining = spring?.duration ?? max(0.22 * (commit ? 1 - swipe.progress : swipe.progress), 0.08)
+      let spring = OverviewSpring(velocity: !swipe.interactive ? 0 : commit ? velocity : -velocity,
+        remaining: commit ? 1 - swipe.progress : swipe.progress, stiffness: OverviewSpring.releaseStiffness)
       let generation = sessionGeneration
-      DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
+      DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration) { [weak self] in
         guard let self, isOpen, sessionGeneration == generation else { return }
         updatePanels(scheduleCaptures: false)
       }
       switch (swipe.opening, commit) {
       case (true, true):
-        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(duration: remaining, fromRest: false, spring: spring) }
+        for panel in panels.values where swipe.interactive { panel.finishSurfaceOpening(spring: spring) }
       case (true, false):
         guard isOpen else {
           // The opening it asked for is still on its way.
           skipsOpeningUntil = CACurrentMediaTime() + 0.5
           return
         }
-        close(duration: remaining, spring: spring)
+        close(spring: spring)
       case (false, true):
         if let choice = swipe.choice, let windowID = choice.windowID, snapshot?.windows[windowID] != nil {
           choose(choice, on: choice.location.monitorID)
         } else {
-          close(duration: swipe.interactive ? remaining : 0.22, spring: spring)
+          close(spring: swipe.interactive ? spring : .zoom)
         }
       case (false, false):
-        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(duration: remaining, spring: spring) }
+        for panel in panels.values where swipe.interactive && isOpen { panel.restoreSurfaceScene(spring: spring) }
       }
     }
   }
@@ -837,11 +835,10 @@ public final class OverviewController: NSObject {
     return offsets
   }
 
-  private func close(duration: TimeInterval, spring: OverviewSpring?) {
-    zoomBackDuration = duration
+  private func close(spring: OverviewSpring) {
     zoomBackSpring = spring
     zoomBackFromRest = false
-    defer { zoomBackDuration = 0.22; zoomBackSpring = nil; zoomBackFromRest = true }
+    defer { zoomBackSpring = .zoom; zoomBackFromRest = true }
     close()
   }
 
@@ -870,7 +867,7 @@ public final class OverviewController: NSObject {
     }
     previewCacheExpiry = expiry
     // Retain textures only through the closing handoff, zoom and fade, not for a minute afterward.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22 + OverviewPanel.wallpaperFadeDuration + 0.1, execute: expiry)
+    DispatchQueue.main.asyncAfter(deadline: .now() + zoomBackSpring.duration + OverviewPanel.wallpaperFadeDuration + 0.1, execute: expiry)
     sessionGeneration &+= 1
     edgeScroll = nil
     drag = nil
@@ -893,7 +890,7 @@ public final class OverviewController: NSObject {
     let landingFocus = overviewLandingFocus(chosen: commitScrollOffsets ? nil : selection, in: snapshot)
     for panel in closingPanels {
       let hadSurfaceScene = panel.hasSurfaceScene
-      if canZoomBack && panel.hideSurfaceSceneIfUnchanged(duration: zoomBackDuration,
+      if canZoomBack && panel.hideSurfaceSceneIfUnchanged(
         focusedWindowID: landingFocus, fromRest: fromRest, spring: zoomBackSpring) {
         recordOpeningTransition("close(surface)", monitorID: panel.monitorID)
         continue
@@ -933,7 +930,7 @@ public final class OverviewController: NSObject {
           floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
           showsPictures: showsPictures)
       {
-        panel.hidePreviewScene(scene, duration: 0.22, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID))
+        panel.hidePreviewScene(scene, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID))
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
       } else {

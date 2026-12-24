@@ -317,29 +317,24 @@ final class OverviewSurfaceScene {
   }
 
   /// Sets each card's dim to `share` of the desktop's: 1 at the desktop pose, 0 in the Overview.
-  private func fadeDims(toward share: Double, duration: TimeInterval, timing: CAMediaTimingFunction?,
-    lead: CFTimeInterval = 0, spring: OverviewSpring? = nil) {
+  private func fadeDims(toward share: Double, lead: CFTimeInterval, spring: OverviewSpring) {
     for (windowID, shade) in dims {
       let fade = overviewBasicAnimation("opacity", from: (shade.presentation() ?? shade).opacity, spring: spring)
       shade.opacity = lit(windowID) ? 0 : dim * Float(min(max(share, 0), 1))
-      addOverviewAnimation(fade, to: shade, key: "overview-dim", duration: duration,
-        timing: timing, lead: lead, backwards: true)
+      addOverviewAnimation(fade, to: shade, key: "overview-dim", duration: spring.duration,
+        lead: lead, backwards: true)
     }
   }
 
   /// `lead` starts a zoom from rest that much later: its first frames reach the compositor
-  /// before its clock runs, as the ribbon's do. A zoom the fingers let go of (`fromRest` false)
-  /// eases out only: easing in from a standstill braked the motion the fingers had under way.
-  /// A `spring` replaces the curve: it carries the fingers' speed into the rest of the zoom.
-  func animate(opening: Bool, duration: TimeInterval, lead: CFTimeInterval = 0, fromRest: Bool = true,
-    spring: OverviewSpring? = nil) {
-    let timing = spring == nil ? CAMediaTimingFunction(name: fromRest ? .easeInEaseOut : .easeOut) : nil
+  /// before its clock runs, as the ribbon's do.
+  func animate(opening: Bool, lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
     if !opening { syncRing(opacity: 0) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (id, item, source, target) in entries {
       // A closing zoom lands on the real window, which the filter never dims.
-      if !opening { fadeOpacity(item, to: 1, duration: duration) }
+      if !opening { fadeOpacity(item, to: 1, duration: spring.duration) }
       let end = opening ? target : source
       // A scene not committed yet has no presentation: it leaves from the pose it was given.
       let start = item.presentation() ?? item
@@ -361,7 +356,7 @@ final class OverviewSurfaceScene {
         from: NSValue(caTransform3D: startTransform), to: NSValue(caTransform3D: item.transform), spring: spring)
       // A frame composited before the commit lands draws the start, not the end.
       addOverviewAnimation(overviewAnimationGroup([position, transform, radius, crop]),
-        to: item, key: "overview-surface", duration: duration, timing: timing, lead: lead, backwards: true)
+        to: item, key: "overview-surface", duration: spring.duration, lead: lead, backwards: true)
       if let ring, ring.id == id {
         // The ring rides its card and fades toward the desktop's own, which takes over at the end.
         let fade = overviewBasicAnimation("opacity",
@@ -370,17 +365,17 @@ final class OverviewSurfaceScene {
         ring.layer.position = item.position
         ring.layer.transform = item.transform
         addOverviewAnimation(overviewAnimationGroup([position, transform, fade]),
-          to: ring.layer, key: "overview-surface", duration: duration, timing: timing, lead: lead, backwards: true)
+          to: ring.layer, key: "overview-surface", duration: spring.duration, lead: lead, backwards: true)
       }
     }
-    plainCards?.animate(opening: opening, duration: duration, timing: timing, lead: lead, spring: spring)
-    fadeDims(toward: opening ? 0 : 1, duration: duration, timing: timing, lead: lead, spring: spring)
+    plainCards?.animate(opening: opening, lead: lead, spring: spring)
+    fadeDims(toward: opening ? 0 : 1, lead: lead, spring: spring)
     for marks in tabMarks {
       marks.removeAnimation(forKey: "overview-tabs")
       marks.opacity = opening ? 1 : 0
       guard opening else { continue }
       addOverviewAnimation(overviewBasicAnimation("opacity", from: 0),
-        to: marks, key: "overview-tabs", duration: 0.15, lead: lead + duration, backwards: true)
+        to: marks, key: "overview-tabs", duration: 0.15, lead: lead + spring.duration, backwards: true)
     }
     CATransaction.commit()
   }
