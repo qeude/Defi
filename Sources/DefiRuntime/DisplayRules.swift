@@ -96,13 +96,16 @@ extension RuntimeState {
       let decision = decision(for: window, displays: displayNames)
       var memory = displayRuleMemories[windowID] ?? DisplayRuleMemory()
       guard memory.display != decision.display else { continue }
+      let general = self.decision(for: window, displays: [])
+      // Another display's rules start from where the window stood without any.
+      leaveDisplayRules(
+        windowID, memory: memory, decision: general,
+        keyboardWindowID: decision.display == nil ? keyboardWindowID : nil)
       if decision.display == nil {
-        leaveDisplayRules(windowID, memory: memory, decision: decision, keyboardWindowID: keyboardWindowID)
         memory.before = nil
       } else {
         enterDisplayRules(
-          windowID, memory: memory, decision: decision,
-          general: self.decision(for: window, displays: []), keyboardWindowID: keyboardWindowID)
+          windowID, memory: memory, decision: decision, general: general, keyboardWindowID: keyboardWindowID)
       }
       memory.display = decision.display
       memory.ruledWorkspaceID = decision.workspace
@@ -216,7 +219,7 @@ extension RuntimeState {
         $0.pin == edge && !$0.windows.contains(windowID)
       }
     } ?? true
-    monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = edgeIsFree ? pin : nil
+    if edgeIsFree { monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = pin }
     normalizeColumnPins(&monitors[monitorIndex].workspaces[workspaceIndex])
     repairWorkspaceScroll(&monitors[monitorIndex].workspaces[workspaceIndex], settings: settings)
   }

@@ -47,6 +47,8 @@ struct SettingsRuleDraft: Equatable {
   var normal: Part
   /// First connected display first.
   var displays: [Part]
+  /// Rules of the displays removed here, still in the file until saved.
+  private(set) var removed: [Rule] = []
 
   init(rules: [Rule]) {
     matcher = rules.first ?? Rule()
@@ -86,6 +88,14 @@ struct SettingsRuleDraft: Equatable {
     displays.first { part in connected.contains { sameDisplay($0, part.rule.monitor) } }?.id ?? normal.id
   }
 
+  /// The rules in the file this draft replaces.
+  var originals: [Rule] { ([normal] + displays).flatMap(\.originals) + removed }
+
+  mutating func removeDisplay(_ id: UUID) {
+    removed += displays.filter { $0.id == id }.flatMap(\.originals)
+    displays.removeAll { $0.id == id }
+  }
+
   var edits: [SettingsRuleEdit] {
     ([normal] + displays).flatMap { part -> [SettingsRuleEdit] in
       let rule = part.rule.matching(matcher)
@@ -93,7 +103,7 @@ struct SettingsRuleDraft: Equatable {
       guard let first = part.originals.first else { return kept.map { [SettingsRuleEdit(rule: $0)] } ?? [] }
       return [SettingsRuleEdit(original: first, rule: kept)]
         + part.originals.dropFirst().map { SettingsRuleEdit(original: $0) }
-    }
+    } + removed.map { SettingsRuleEdit(original: $0) }
   }
 }
 

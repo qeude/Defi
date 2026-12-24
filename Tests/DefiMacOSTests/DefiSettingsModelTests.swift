@@ -330,9 +330,14 @@ struct DefiSettingsModelTests {
 
       var emptied = SettingsRuleDraft(rules: Array(saved.rules.prefix(2)))
       emptied.normal.rule = Rule()
-      emptied.displays = []
+      emptied.removeDisplay(emptied.displays[0].id)
       model.saveRules(emptied.edits)
       #expect(model.message != nil && model.config.rules == saved.rules)
+
+      var undisplayed = SettingsRuleDraft(rules: Array(saved.rules.prefix(2)))
+      undisplayed.removeDisplay(undisplayed.displays[0].id)
+      model.saveRules(undisplayed.edits)
+      #expect(DefiSettingsModel(configURL: url).config.rules == [saved.rules[0], saved.rules[2]])
     }
   }
 

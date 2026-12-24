@@ -102,7 +102,7 @@ struct SettingsRuleEditor: View {
           HStack {
             partHeader(Text("When \(part.rule.monitor ?? "") is connected"), isActive: activeID == part.id)
             Spacer()
-            Button("Remove") { draft.displays.removeAll { $0.id == part.id } }
+            Button("Remove") { draft.removeDisplay(part.id) }
               .buttonStyle(.borderless)
           }
         }
@@ -150,7 +150,7 @@ struct SettingsRuleEditor: View {
       Text(saveError ?? "")
     }
     .onChange(of: model.config.rules) { _, rules in
-      let originals = ([draft.normal] + draft.displays).flatMap(\.originals)
+      let originals = draft.originals
       guard !originals.isEmpty, !originals.allSatisfy(rules.contains) else { return }
       // Edited outside Settings: show the app's current rules, or stop when it has none left.
       let current = settingsRuleGroups(model.ruleRows).first {

@@ -305,6 +305,13 @@ public func reduce(
         let (minimumFraction, maximumFraction) = columnWidthBounds(
           before, in: state.monitors[monitorIndex].workspaces[index].columns, stripWidth: stripWidth,
           gaps: columnHorizontalGaps(before, settings: layout), state: &state)
+        if case .adjust = change, !pinnedColumnIndices(state.monitors[monitorIndex].workspaces[index].columns).isEmpty {
+          // Adjust from the width drawn beside pinned columns, not the wider one the column keeps.
+          let drawn = columnSlots(
+            state.monitors[monitorIndex].workspaces[index], viewport: viewport, windowsByID: state.windows,
+            settings: layout)[columnIndex].width
+          state.monitors[monitorIndex].workspaces[index].columns[columnIndex].width = .pixels(drawn)
+        }
         setWidth(of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex], change,
           stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout),
           minimumFraction: minimumFraction, maximumFraction: maximumFraction)

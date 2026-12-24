@@ -124,6 +124,35 @@ struct DisplayRuleTests {
   }
 
   @Test
+  func `Changing display drops what the first display's rule set`() {
+    let studio = MonitorID(rawValue: 3)
+    let names = [laptop: "Built-in", toto: "toto", studio: "studio"]
+    var state = makeState(config([Self.general, Self.pinned, Rule(appID: "spotify", monitor: "studio")]), displays: [laptop])
+    connect([laptop, toto], &state)
+    state.retainMonitors([laptop, studio], names: names.filter { $0.key != toto }, keyboardWindowID: nil)
+    #expect(state.monitorID(containing: spotify) == studio)
+    #expect(column(spotify, state)?.pin == nil)
+    #expect(column(spotify, state)?.width == .fraction(state.layout.defaultColumnWidth))
+    connect([laptop], &state)
+    #expect(state.location(containing: spotify)?.workspaceID == others)
+  }
+
+  @Test
+  func `A rule whose edge is taken leaves the column's own pin`() {
+    var state = makeState(
+      config([Self.general, Rule(appID: "spotify", workspace: "others", monitor: "toto", pin: .left)]),
+      displays: [laptop])
+    change(spotify, &state) { $0.pin = .right }
+    removeWindowFromEveryWorkspace(editor, state: &state)
+    let location = state.workspaceLocation(for: others)!
+    state.monitors[location.monitorIndex].workspaces[location.workspaceIndex].columns
+      .insert(Column(window: editor, width: .fraction(0.2)), at: 0)
+    change(editor, &state) { $0.pin = .left }
+    connect([laptop, toto], &state)
+    #expect(column(spotify, state)?.pin == .right)
+  }
+
+  @Test
   func `A window moved off the display by hand is left alone`() throws {
     var state = makeState(config(), displays: [laptop, toto])
     let source = try #require(state.location(containing: spotify))

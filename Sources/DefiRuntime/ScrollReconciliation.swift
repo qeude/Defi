@@ -311,10 +311,13 @@ private func tiledWindowWidthLearning(
         maximumTiledWidths.count == workspace.columns[columnIndex].windows.count
         ? maximumTiledWidths.max().map { $0 + gaps }
         : nil
-      let currentSlotWidth = max(
+      // Beside pinned columns, a column is drawn narrower than the width it keeps.
+      let drawnSlotWidth = columnSlots(
+        workspace, viewport: viewport, windowsByID: state.windows, settings: settings)[columnIndex].width
+      let currentSlotWidth = min(max(
         min(configuredSlotWidth, maximumTiledWidth ?? configuredSlotWidth),
         minimumTiledWidth
-      )
+      ), drawnSlotWidth)
       let learnedWidth = max(currentSlotWidth + actualFrame.width - target.width, minimumPixelColumnWidth)
       guard abs(learnedWidth - currentSlotWidth) >= 1 else { return nil }
       return (

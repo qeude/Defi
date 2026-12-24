@@ -228,6 +228,25 @@ struct PinColumnRuntimeTests {
     #expect(abs(try frame(first, state).x - widened.x - widened.width - gap) < 0.001)
   }
 
+  @Test(arguments: [1, 2], [false, true])
+  func `Resizing a column the pins hold narrower starts from the width it shows`(id: UInt64, byMouse: Bool) throws {
+    var state = try makeState(windowCount: 3)
+    for column in 0..<3 { state.monitors[0].workspaces[0].columns[column].width = .fraction(0.5) }
+    try reduce(.pinColumn(.right), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    if id == 2 { try reduce(.focusColumn(.right), on: monitorID, state: &state, viewports: viewports) }
+    let shown = try frame(wid(id), state)
+    if byMouse {
+      #expect(learnTiledWindowWidth(wid(id),
+        actualFrame: Rect(x: shown.x, y: shown.y, width: shown.width - 40, height: shown.height),
+        state: &state, viewports: viewports))
+    } else {
+      try reduce(.setColumnWidth(.adjust(.pixels(-40))), on: monitorID, state: &state, viewports: viewports)
+    }
+    #expect(abs(try frame(wid(id), state).width - shown.width + 40) < 0.001)
+  }
+
   @Test
   func `Pinned column width limit uses the display's outer gaps`() throws {
     let config = Config(
