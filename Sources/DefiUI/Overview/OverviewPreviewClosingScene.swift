@@ -24,6 +24,8 @@ final class OverviewPreviewClosingScene {
   // Matches the overview's wallpaper dimming, then fades with the glass.
   private var dim: CALayer?
   var zoomsWallpaper: Bool { endsSquare }
+  /// Where the fingers hold the zoom, nil once it runs on its own.
+  private var held: Double?
   /// Where the windows land, in the panel's top-left coordinates.
   var landingFrames: [CGRect] { entries.map(\.target) }
   var windowIDs: Set<WindowID> { Set(entries.compactMap(\.id)) }
@@ -147,6 +149,7 @@ final class OverviewPreviewClosingScene {
 
   /// Puts the zoom `progress` of the way from the desktop to the Overview, where the fingers hold it.
   func setProgress(_ progress: Double) {
+    held = progress
     plainCards?.setProgress(progress)
     pose(at: progress) { _, card, target in
       let lerp = { (from: CGFloat, to: CGFloat) in from + (to - from) * progress }
@@ -162,6 +165,7 @@ final class OverviewPreviewClosingScene {
       guard let id = entries[index].id, let card = cards[id] else { continue }
       entries[index].card = CGRect(x: card.x, y: card.y, width: card.width, height: card.height)
     }
+    if let held { setProgress(held) }
   }
 
   /// Where the zoom shows each card now, in the panel's top-left coordinates.
@@ -205,6 +209,7 @@ final class OverviewPreviewClosingScene {
   }
 
   func animate(opening: Bool = false, lead: CFTimeInterval = 0, spring: OverviewSpring = .zoom) {
+    held = nil
     let starts = motions.map { layer, keys in
       // At rest the presentation can still be the one from before the last pose.
       let shown = layer.animation(forKey: Self.animationKey).flatMap { _ in layer.presentation() } ?? layer

@@ -352,6 +352,14 @@ struct OverviewPreviewTests {
     held.setProgress(0)
     #expect(abs(try #require(held.shownFrames[desk.floating]).width - window.width) < 0.5)
     held.setProgress(0.5)
+    let scrolled = projectOverview(snapshot: desk.snapshot([desk.shown]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height),
+      viewport: OverviewViewport(workspaceOffset: 0.2), layout: LayoutSettings(), zoom: 0.5)
+    let scrolledCard = try #require(scrolled.workspaces.first?.windows.first { $0.windowID == desk.floating }).frame
+    let before = try #require(held.shownFrames[desk.floating])
+    panel.moveScene(to: scrolled)
+    #expect(abs(try #require(held.shownFrames[desk.floating]).minY - before.minY - (scrolledCard.y - card.minY) / 2) < 0.5,
+      "A scroll still settling carries the card while the fingers rest")
     CATransaction.flush()
 
     let released = try scene()

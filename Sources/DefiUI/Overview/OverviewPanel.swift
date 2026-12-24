@@ -376,7 +376,9 @@ final class OverviewPanel {
   /// The same for an Overview that scrolled away from its opening zoom.
   func beginPreviewClosing(_ scene: OverviewPreviewClosingScene) -> Bool {
     guard !openingTransitionInProgress, surfaceScene == nil else { return false }
-    progressChase.reset(to: showPreviewScene(scene) ?? 1)
+    let shown = showPreviewScene(scene) ?? 1
+    progressChase.reset(to: shown)
+    if shown == 1 { scene.setProgress(1) }
     return true
   }
 
