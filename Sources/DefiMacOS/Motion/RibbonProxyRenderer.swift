@@ -1947,7 +1947,6 @@ final class RibbonProxyPresenter {
       card.name = "card"; badge.name = "badge"
       if sublayers["card"] == nil { layer.addSublayer(card); layer.addSublayer(badge) }
       own.dress(card, badge: badge)
-      badge.setValue(NSValue(size: own.badgeSize), forKey: ribbonProxyBadgeSizeKey)
       // The card draws its own selection, and its panel has no shadow.
       for (name, sublayer) in sublayers where name != "card" && name != "badge" { sublayer.isHidden = true }
       return (true, false)

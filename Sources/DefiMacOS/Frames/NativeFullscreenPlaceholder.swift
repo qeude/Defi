@@ -599,7 +599,7 @@ private final class NativeFullscreenPlaceholderView: NSView {
       selected: selected) else { return }
     withoutCAAnimation {
       card.dress(layer, badge: badge)
-      badge.frame = nativeFullscreenBadgeFrame(card.badgeSize, in: bounds.size)
+      badge.frame = nativeFullscreenBadgeFrame(badge.bounds.size, in: bounds.size)
     }
   }
 
@@ -666,7 +666,6 @@ struct NativeFullscreenPlaceholderCard: @unchecked Sendable {
   /// The lit background, small enough to redraw for any size: the compositor stretches it.
   let surface: CGImage
   let badge: CGImage
-  let badgeSize: CGSize
   let scale: CGFloat
   let selected: Bool
   let accentColor: UInt32
@@ -680,6 +679,7 @@ struct NativeFullscreenPlaceholderCard: @unchecked Sendable {
     card.borderColor = selected ? srgbCGColor(argb: accentColor, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14)
     if layer.contents as AnyObject? !== badge { layer.contents = badge }
     layer.contentsScale = scale
+    layer.bounds.size = CGSize(width: CGFloat(badge.width) / scale, height: CGFloat(badge.height) / scale)
   }
 }
 
@@ -700,7 +700,7 @@ final class NativeFullscreenPlaceholderCards: Sendable {
     let appID: String, title: String, width: CGFloat, scale: CGFloat
   }
   private struct Entry: @unchecked Sendable {
-    var badge: Badge
+    var badge: Badge?
     var looks: [Bool: CGImage] = [:]
     var surface: (size: CGSize, image: CGImage)?
   }
@@ -714,23 +714,19 @@ final class NativeFullscreenPlaceholderCards: Sendable {
     let size = CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
     guard size.width > 0, size.height > 0 else { return nil }
     let wanted = Badge(appID: appID, title: title, width: max(min(size.width - 48, 420), 1), scale: scale)
-    let known = entries.withLock { $0[windowID] }
-    var entry = known?.badge == wanted ? known! : Entry(badge: wanted, surface: known?.surface)
-    if entry.surface?.size != size { entry.surface = nativeFullscreenPlaceholderSurface(size).map { (size, $0) } }
-    if entry.looks[selected] == nil {
-      entry.looks[selected] = nativeFullscreenPlaceholderBadge(appID: appID, title: title, width: wanted.width,
-        scale: scale, selected: selected)
+    return entries.withLock { entries in
+      var entry = entries[windowID] ?? Entry()
+      if entry.badge != wanted { (entry.badge, entry.looks) = (wanted, [:]) }
+      if entry.surface?.size != size { entry.surface = nativeFullscreenPlaceholderSurface(size).map { (size, $0) } }
+      if entry.looks[selected] == nil {
+        entry.looks[selected] = nativeFullscreenPlaceholderBadge(appID: appID, title: title, width: wanted.width,
+          scale: scale, selected: selected)
+      }
+      entries[windowID] = entry
+      guard let surface = entry.surface?.image, let badge = entry.looks[selected] else { return nil }
+      return NativeFullscreenPlaceholderCard(surface: surface, badge: badge, scale: scale, selected: selected,
+        accentColor: accentColor)
     }
-    guard let surface = entry.surface?.image, let badge = entry.looks[selected] else { return nil }
-    entries.withLock { [entry] in
-      // The other look may have been drawn meanwhile, by the panel or by the overlay.
-      let looks = $0[windowID]?.badge == wanted ? $0[windowID]!.looks : [:]
-      $0[windowID] = entry
-      $0[windowID]!.looks.merge(looks) { _, stored in stored }
-    }
-    return NativeFullscreenPlaceholderCard(surface: surface, badge: badge,
-      badgeSize: CGSize(width: CGFloat(badge.width) / scale, height: CGFloat(badge.height) / scale),
-      scale: scale, selected: selected, accentColor: accentColor)
   }
 
   func keep(only windowIDs: Set<WindowID>) {

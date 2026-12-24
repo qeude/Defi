@@ -678,11 +678,9 @@ final class Daemon {
       now - latestCommandInputTimestamp >= 0.3
     // AX reads and WindowServer queries mid-motion cost the overlay frames: they wait
     // until it stops, except while the pointer drives a gesture or the user focused
-    // another window (a click, the Dock, Command-Tab). Defi itself in front is a fullscreen
-    // slot taking the keyboard after a command, not the user's choice.
+    // another window (a click, the Dock, Command-Tab).
     platform.snapshotsInterruptMotion = mouseGestureSyncPending || liveBorderGesture
-      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent
-        && platform.userInputTracker.activeProcessID != getpid())
+      || (nativeFocusSyncPending && nativeFocusHasNewerHumanIntent)
     if !platform.windowProxiesMoving || platform.snapshotsInterruptMotion,
       desktopSynchronizationIsReady(
       mouseGestureSyncPending: mouseGestureSyncPending,
