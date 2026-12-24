@@ -373,6 +373,24 @@ struct OverviewPreviewTests {
     #expect(starts.contains { abs($0 - middle) < 0.02 }, "\(starts) should hold \(middle)")
   }
 
+  @MainActor @Test func aCancelledClosingSwipeWithoutPreviewsGivesTheCardsBack() async throws {
+    let desk = try UnshownDesk()
+    defer { desk.close() }
+    let panel = OverviewPanel(monitorID: desk.monitorID, screen: desk.screen, usesCapturedDesktop: false,
+      offscreen: true, delegate: makeController())
+    defer { panel.close() }
+    let scene = try desk.zoomScene(showsPictures: false), brief = OverviewSpring(velocity: 0, remaining: 1, stiffness: 100_000)
+    panel.presentSurfaceScene(scene, windowIDs: [desk.tiled, desk.floating])
+    panel.finishSurfaceOpening(spring: brief)
+    await panel.surfaceTask?.value
+    #expect(panel.beginSurfaceClosing() && !panel.view.suppressedSurfaceWindowIDs.isEmpty)
+    panel.setSurfaceProgress(0.5)
+    panel.restoreSurfaceScene(spring: brief)
+    await panel.surfaceTask?.value
+    #expect(panel.view.suppressedSurfaceWindowIDs.isEmpty && scene.layer.superlayer == nil,
+      "Copies left over the cards would keep old titles")
+  }
+
   @MainActor @Test func theClosingZoomsRingLandsAsWideAsTheDesktops() throws {
     let desk = try UnshownDesk()
     defer { desk.close() }

@@ -53,7 +53,7 @@ final class OverviewPanel {
   private var barCover: CALayer?
   var hasSurfaceScene: Bool { surfaceScene != nil || previewClosingScene != nil }
   var surfacePresentedFrameCount: Int { surfaceScene?.presentedFrameCount ?? 0 }
-  private var surfaceTask: Task<Void, Never>?
+  private(set) var surfaceTask: Task<Void, Never>?
   /// A closing zoom over a transparent panel: the frosted glass stays, and hides the parked windows
   /// on their way back until the cards land on them.
   private var holdsGlass = false
@@ -367,6 +367,7 @@ final class OverviewPanel {
     closingVerified = false
     guard !openingTransitionInProgress, let surfaceScene, let screen = window.screen,
       canLand(surfaceScene, on: screen) else { return false }
+    surfaceTask?.cancel()
     liftSurfaceScene(surfaceScene)
     progressChase.reset(to: 1)
     closingVerified = true
@@ -391,15 +392,27 @@ final class OverviewPanel {
     surfaceScene?.animate(opening: true, spring: spring)
     MotionSignpost.span("overview-zoom", spring.duration)
     fadeGlass(to: 1, spring: spring)
-    guard let previewClosingScene else { return }
-    previewClosingScene.animate(opening: true, spring: spring)
+    guard previewClosingScene != nil || surfaceScene?.showsPictures == false else { return }
+    previewClosingScene?.animate(opening: true, spring: spring)
     let generation = surfaceGeneration
     surfaceTask?.cancel()
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(spring.duration)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
       dropPreviewScene()
+      giveBackPlainCards()
     }
+  }
+
+  /// Without previews a zoom moves copies of the cards, which go stale once the Overview rests.
+  private func giveBackPlainCards() {
+    guard let surfaceScene, !surfaceScene.showsPictures else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    view.suppressedSurfaceWindowIDs = []
+    view.displayIfNeeded()
+    surfaceScene.layer.removeFromSuperlayer()
+    CATransaction.commit()
   }
 
   /// Hands a held zoom's windows back to the cards, in one commit.
