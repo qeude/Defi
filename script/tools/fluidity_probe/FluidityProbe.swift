@@ -159,6 +159,12 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
 
     if only == "fullscreen" {
       // w1's slot between two windows. DEFI_PROBE_WINDOWED=1 leaves it a window: the same commands without a slot.
+      // Wide columns: with two in view, selecting the slot would move nothing.
+      for id in ["w0", "w1", "w2"] {
+        _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), id)))
+        _ = try command("set-column-width", "80%")
+        sleep(seconds: 0.8)
+      }
       if (environment["DEFI_PROBE_WINDOWED"] ?? "").isEmpty {
         _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), "w1")))
         sleep(seconds: 0.8)
