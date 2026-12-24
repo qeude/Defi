@@ -482,6 +482,43 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A width refused while a window opens is asked again even if its first question is lost`(
+    calledOff: Bool
+  ) async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let asked = try #require(desktop.frame(of: window)).width
+      daemon.state.windows[window]?.minimumTiledWidth = asked + 100
+      desktop.windows[window]?.frame.width = asked + 100
+      if !calledOff { try desktop.run("focus-workspace down") }
+      daemon.openingWidthQuestions[window] = asked + 100
+      desktop.sync()
+      if calledOff {
+        await untilAsked(in: desktop)
+        daemon.cancelWidthRetry()
+        desktop.pendingWidthAnswers.removeAll()
+        desktop.widthRequests.removeAll()
+        daemon.openingWidthTask?.cancel()
+        await daemon.openingWidthTask?.value
+      } else {
+        await Task.yield()
+        #expect(desktop.widthRequests.isEmpty)
+        try desktop.run("focus-workspace up")
+      }
+      desktop.sync()
+      await untilAsked(in: desktop)
+      desktop.answerWidthRequests()
+      #expect(daemon.state.windows[window]?.minimumTiledWidth == nil && daemon.openingWidthQuestions.isEmpty)
+    }
+  }
+
+  @NavigationActor
+  private func untilAsked(in desktop: SimulatedDesktop) async {
+    for _ in 0..<100 where desktop.widthRequests.isEmpty { await Task.yield() }
+    #expect(desktop.widthRequests.count == 1)
+  }
+
   @Test @NavigationActor
   func `A window without an owner is looked up again without polling the desktop`() async throws {
     try await withDesktop { desktop in

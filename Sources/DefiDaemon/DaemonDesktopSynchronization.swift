@@ -1167,6 +1167,7 @@ extension Daemon {
     if !snapshot.leftMouseButtonDown && mouseGestureSettlement == nil {
       mouseGestureScrollAnchor = nil
     }
+    askOpeningWidths()
   }
 
 }

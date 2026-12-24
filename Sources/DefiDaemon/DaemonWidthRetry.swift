@@ -35,19 +35,39 @@ extension Daemon {
   /// Asks once more when the window has finished opening: an app still loading may refuse a
   /// width it takes a moment later.
   func scheduleOpeningWidthRetry(for windowID: WindowID, after delay: TimeInterval) {
+    guard let refused = state.windows[windowID]?.minimumTiledWidth else { return }
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(delay))
-      for _ in 0..<10 {
-        guard let self, !askOpeningWidth(of: windowID) else { return }
-        try? await Task.sleep(for: .seconds(Self.widthRetryDelay))
-      }
+      self?.openingWidthQuestions[windowID] = refused
+      self?.askOpeningWidths()
     }
   }
 
-  /// Returns false while the desktop still moves or another question waits.
+  /// Asks the windows on screen that still wait for their question; every desktop sync tries again,
+  /// as one may be on another workspace, or a command may call its question off.
+  func askOpeningWidths() {
+    openingWidthQuestions = openingWidthQuestions.filter { state.windows[$0.key]?.minimumTiledWidth == $0.value }
+    guard openingWidthTask == nil, openingWidthsAreDue else { return }
+    openingWidthTask = Task { [weak self] in
+      for _ in 0..<10 {
+        guard let self, openingWidthsAreDue else { break }
+        for windowID in openingWidthQuestions.keys where askOpeningWidth(of: windowID) { break }
+        try? await Task.sleep(for: .seconds(Self.widthRetryDelay))
+      }
+      self?.openingWidthTask = nil
+    }
+  }
+
+  private var openingWidthsAreDue: Bool {
+    !overviewState.isOpen && openingWidthQuestions.keys.contains {
+      !platform.isWindowHidden($0) && openingWidthRetry(for: $0, state: state, viewports: viewportsByMonitor) != nil
+    }
+  }
+
+  /// Returns false when there is nothing to ask, or while the desktop still moves or another question waits.
   func askOpeningWidth(of windowID: WindowID) -> Bool {
-    guard let retry = openingWidthRetry(for: windowID, state: state, viewports: viewportsByMonitor) else { return true }
-    guard scheduledWidthRetry == nil, activeWidthRetry == nil, !overviewState.isOpen, canAskWidth(retry)
+    guard scheduledWidthRetry == nil, activeWidthRetry == nil, !overviewState.isOpen,
+      let retry = openingWidthRetry(for: windowID, state: state, viewports: viewportsByMonitor), canAskWidth(retry)
     else { return false }
     startWidthRetry(retry)
     return true
@@ -122,7 +142,10 @@ extension Daemon {
 
   private func finishWidthRetry(_ retry: WidthRetry, id: UInt64, frame: Rect?) {
     let active = activeWidthRetry?.id == id ? activeWidthRetry : nil
-    if active != nil { activeWidthRetry = nil }
+    if active != nil {
+      activeWidthRetry = nil
+      openingWidthQuestions[retry.windowID] = nil
+    }
     platform.recordPerformanceTrace(
       "width-retry-answer window=\(retry.windowID.rawValue) width=\(frame.map { Int($0.width) } ?? -1) current=\(active != nil)")
     guard !shouldShutdown, !restorationInFlight, desktopSessionActive else {
