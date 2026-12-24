@@ -804,7 +804,7 @@ public final class OverviewController: NSObject {
           skipsOpeningUntil = CACurrentMediaTime() + 0.5
           return
         }
-        close(spring: spring)
+        close(spring: swipe.interactive ? spring : .zoom)
       case (false, true):
         if let choice = swipe.choice, let windowID = choice.windowID, snapshot?.windows[windowID] != nil {
           choose(choice, on: choice.location.monitorID)
@@ -886,7 +886,8 @@ public final class OverviewController: NSObject {
     let closingPanels = Array(panels.values)
     // Selection already commits focus/layout through the daemon. Whether this
     // close commits viewport offsets must not disable a safe visual handoff.
-    let canZoomBack = self.canZoomBack
+    // A committed scroll moves the windows even before its first frame shows.
+    let canZoomBack = self.canZoomBack && scrollingMonitorIDs.isEmpty
     let landingFocus = overviewLandingFocus(chosen: commitScrollOffsets ? nil : selection, in: snapshot)
     for panel in closingPanels {
       let hadSurfaceScene = panel.hasSurfaceScene
@@ -930,7 +931,8 @@ public final class OverviewController: NSObject {
           floatingWindowIDs: Set(snapshot.windows.values.filter(\.floating).map(\.id)), borderStyle: borderStyle,
           showsPictures: showsPictures)
       {
-        panel.hidePreviewScene(scene, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID))
+        panel.hidePreviewScene(scene, fromRest: fromRest && !scrollingMonitorIDs.contains(panel.monitorID),
+          spring: zoomBackSpring)
         previewClosingCount += 1
         recordOpeningTransition("close(preview,surface:\(surfaceRefusal))", monitorID: panel.monitorID)
       } else {

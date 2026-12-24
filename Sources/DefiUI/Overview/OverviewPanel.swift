@@ -44,7 +44,7 @@ final class OverviewPanel {
   }
   private let desktopView: NSView
   private let rootView: NSView
-  private let glassView: NSView
+  let glassView: NSView
   private var surfaceScene: OverviewSurfaceScene?
   /// A scene handed back to the cards, while its pictures dissolve into them.
   private var dissolvingScene: OverviewSurfaceScene?
@@ -217,7 +217,7 @@ final class OverviewPanel {
   /// and the zoom has nothing to wait for.
   @discardableResult
   func presentSurfaceScene(_ scene: OverviewSurfaceScene, windowIDs: Set<WindowID>) -> Bool {
-    let shown = closingProgress ?? 0
+    let shown = closingProgress ?? 0, heldGlass = shown > 0 && holdsGlass
     cancelSurfaceTransition()
     restoreWallpaperFade()
     surfaceScene = scene
@@ -231,7 +231,9 @@ final class OverviewPanel {
     scene.cover(at: shown, with: view.cardCopy)
     // Not 0: the glass and its cards render once during the still first pose, so the first
     // moving frame of the zoom does not pay for them. The tint is invisible at this alpha.
-    glassView.alphaValue = max(shown, 0.002)
+    // Glass a closing zoom held still hides the windows: the cards alone fade back in.
+    holdsGlass = heldGlass
+    fadingView.alphaValue = max(shown, 0.002)
     if shown > 0 { scene.setProgress(shown) }
     rootView.layer?.addSublayer(scene.layer)
     CATransaction.commit()
@@ -430,10 +432,15 @@ final class OverviewPanel {
     // The same compositor hold as the surface zoom's, unless a swipe already moved the scene.
     let lead = fromRest && !openingTransitionInProgress ? zoomLead : 0
     // Closing an opening still under way leaves from the poses on screen, not from the open Overview.
-    let shownGlass = openingTransitionInProgress ? closingProgress : nil
+    let shownGlass = openingTransitionInProgress ? closingProgress : nil, heldGlass = holdsGlass
     if let shownGlass, let surfaceScene { scene.start(from: surfaceScene.shownFrames, openness: shownGlass) }
     cancelSurfaceTransition()
-    if let shownGlass { glassView.alphaValue = shownGlass }
+    if let shownGlass {
+      holdsGlass = heldGlass
+      fadingView.alphaValue = shownGlass
+      // Glass still coming in goes on until it hides the parked windows.
+      if !usesCapturedDesktop, !heldGlass { fadeGlass(to: 1, spring: spring) }
+    }
     holdsGlass = !usesCapturedDesktop
     view.displayIfNeeded()
     CATransaction.begin()
@@ -452,8 +459,7 @@ final class OverviewPanel {
     surfaceTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(landing + lead)) } catch { return }
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
-      if holdsGlass { dissolve() }
-      else if zoomsWallpaper { await fadeRevealingDesktop(generation: generation) }
+      if holdsGlass || zoomsWallpaper { dissolve() }
       else { await fadeInBars(clearOf: scene.landingFrames, generation: generation) }
     }
   }
@@ -486,30 +492,6 @@ final class OverviewPanel {
       guard !Task.isCancelled, let self, surfaceGeneration == generation else { return }
       hide()
     }
-  }
-
-  /// The panel covers the menu bar and Dock; cross-fade them in instead of popping.
-  /// Core Animation keeps the fade smooth while the main thread is busy.
-  private func fadeRevealingDesktop(generation: UInt64) async {
-    let fade = CABasicAnimation(keyPath: "opacity")
-    fade.fromValue = 1
-    fade.duration = Self.wallpaperFadeDuration
-    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-    fade.preferredFrameRateRange = overviewAnimationFrameRate
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    // Drop the opaque black backing so the fade reveals the real desktop instead of
-    // dipping through black.
-    window.isOpaque = false
-    window.backgroundColor = .clear
-    rootView.layer?.backgroundColor = NSColor.clear.cgColor
-    desktopView.isHidden = true
-    rootView.layer?.opacity = 0
-    rootView.layer?.add(fade, forKey: "overview-wallpaper-fade")
-    CATransaction.commit()
-    do { try await Task.sleep(for: .seconds(Self.wallpaperFadeDuration)) } catch { return }
-    guard !Task.isCancelled, surfaceGeneration == generation else { return }
-    hide()
   }
 
   /// Once the zoom landed: the windows show at once, and only the menu bar and the Dock fade in.

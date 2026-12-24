@@ -274,6 +274,12 @@ struct OverviewPreviewTests {
     let slide = try #require(picture.animation(forKey: "overview-carry") as? CABasicAnimation)
     let moved = try #require(slide.toValue as? NSValue).pointValue, distance = try card(scrolled).x - card(scene.projection).x
     #expect(slide.isAdditive && distance != 0 && moved == NSPoint(x: distance, y: 0))
+
+    let emptied = try desk.zoomScene()
+    emptied.carry(to: projectOverview(snapshot: desk.snapshot([Workspace(id: desk.shown.id)]), monitorID: desk.monitorID,
+      bounds: Rect(x: 0, y: 0, width: desk.display.width, height: desk.display.height), viewport: OverviewViewport(),
+      layout: LayoutSettings(), zoom: 0.5))
+    #expect(emptied.isCarried, "The pictures of windows closed during the zoom must leave at its end")
   }
 
   @MainActor @Test func closingDuringTheOpeningLeavesFromThePoseOnScreen() throws {
@@ -336,6 +342,8 @@ struct OverviewPreviewTests {
     let desktop = card.frame.width
     panel.presentSurfaceScene(second, windowIDs: ids)
     panel.finishSurfaceOpening(spring: stillSpring)
+    #expect(panel.glassView.alphaValue == 1 && panel.glassView.layer?.animation(forKey: "overview-glass-fade") == nil,
+      "The glass hides the windows being parked again")
     let overview = try #require(second.projection.workspaces.first?.windows.first).frame.width
     let zoom = try #require(card.animation(forKey: "overview-surface") as? CAAnimationGroup)
     let start = try #require(zoom.animations?.compactMap { $0 as? CABasicAnimation }

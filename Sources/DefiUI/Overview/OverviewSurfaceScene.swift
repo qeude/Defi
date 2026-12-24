@@ -96,15 +96,13 @@ final class OverviewSurfaceScene {
     }) {
       guard let source = overviewZoomSource(native: native, target: target,
         screen: bounds, anchor: anchor) else { continue }
-      let item: CALayer
+      let item = CALayer()
       let picture = pictures[windowID]
       if let picture, !picture.isReduced, ribbonProxyPictureMatches(captured: picture.size,
         native: Rect(x: native.minX, y: native.minY, width: native.width, height: native.height)) {
         // The shared full-resolution picture; Core Animation scales it, no copy.
-        item = CALayer()
         item.contents = picture.contents
       } else {
-        item = CALayer()
         if let picture {
           item.contents = picture.contents
           item.backgroundColor = overviewPictureBacking
@@ -114,7 +112,6 @@ final class OverviewSurfaceScene {
         }
         fallbackIDs.insert(windowID)
       }
-      item.removeFromSuperlayer(); item.removeAllAnimations()
       item.contentsGravity = .resize
       item.contentsScale = screen.backingScaleFactor
       item.transform = CATransform3DIdentity
@@ -266,6 +263,7 @@ final class OverviewSurfaceScene {
 
   /// Slides each picture by as much as the card it opens onto moved since the zoom was laid out.
   func carry(to projection: OverviewProjection) {
+    isCarried = true
     let cards = overviewCardFrames(projection)
     let moves = entries.map { id, _, _, target in
       cards[id].map { NSPoint(x: $0.x - target.minX, y: $0.y - target.minY) }
@@ -274,7 +272,6 @@ final class OverviewSurfaceScene {
     let strip = zip(entries, moves).first { $1 != nil && !floatingWindowIDs.contains($0.0) }?.1
     for ((id, item, _, _), move) in zip(entries, moves) {
       guard let move = move ?? strip else { continue }
-      isCarried = true
       for layer in [item, ring?.id == id ? ring?.layer : nil].compactMap({ $0 }) {
         // Added to the zoom's own motion, which keeps its clock.
         let slide = overviewBasicAnimation("position", from: NSValue(point: move), to: NSValue(point: move))
