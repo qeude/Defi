@@ -103,6 +103,8 @@ struct FrameSettlementVerificationTests {
       }
     }
     access.nativeFocus = { _ in nil }
+    // The mod-drag tests press the process-wide button while these run.
+    access.leftMouseButtonDown = { false }
     engine.discoveryMeasurementAccess = access
     engine.lastMonitorFrames = [Rect(x: 0, y: 0, width: 4000, height: 1200)]
     await apply(target, id: id, platform: platform)

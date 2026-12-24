@@ -105,9 +105,8 @@ public final class DefiSettingsModel {
   @ObservationIgnored private var lastWrittenData: Data? {
     didSet { unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? [] }
   }
-  @ObservationIgnored private var watcherTask: Task<Void, Never>?
   @ObservationIgnored private var textInputObserver: CFRunLoopObserver?
-  @ObservationIgnored private var directoryWatcher: DispatchSourceFileSystemObject?
+  @ObservationIgnored private var configWatcher: ConfigFileWatcher?
   @ObservationIgnored private var layoutObserver: KeyboardLayoutObserver?
   @ObservationIgnored private var systemStatusGeneration = 0
   @ObservationIgnored private var applicationsGeneration = 0
@@ -250,7 +249,7 @@ public final class DefiSettingsModel {
   }
 
   public func startWatching() {
-    guard watcherTask == nil, directoryWatcher == nil else { return }
+    guard configWatcher == nil else { return }
     textInputObserver = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
     ) { _, _ in
@@ -261,28 +260,14 @@ public final class DefiSettingsModel {
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), textInputObserver, .commonModes)
     refreshExternalChanges()
-    let directoryURL = configURL.deletingLastPathComponent()
-    let descriptor = open(directoryURL.path, O_EVTONLY)
-    if descriptor >= 0 {
-      let source = DispatchSource.makeFileSystemObjectSource(
-        fileDescriptor: descriptor,
-        eventMask: [.write, .rename, .delete],
-        queue: .main
-      )
-      source.setEventHandler { [weak self] in
-        MainActor.assumeIsolated { self?.refreshExternalChanges() }
-      }
-      source.setCancelHandler { close(descriptor) }
-      directoryWatcher = source
-      source.resume()
-    } else {
-      watcherTask = Task { [weak self] in
-        while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(500))
-          guard !Task.isCancelled else { break }
-          self?.refreshExternalChanges()
-        }
-      }
+    let watcher = ConfigFileWatcher(configURL: configURL) { [weak self] in
+      Task { @MainActor in self?.refreshExternalChanges() }
+    }
+    do {
+      try watcher.start()
+      configWatcher = watcher
+    } catch {
+      message = String(localized: "Could not open the configuration file: \(String(describing: error))")
     }
   }
 
@@ -291,10 +276,8 @@ public final class DefiSettingsModel {
     if let textInputObserver { CFRunLoopObserverInvalidate(textInputObserver) }
     textInputObserver = nil
     settingsTextInputFocused.withLock { $0 = false }
-    watcherTask?.cancel()
-    watcherTask = nil
-    directoryWatcher?.cancel()
-    directoryWatcher = nil
+    configWatcher?.stop()
+    configWatcher = nil
   }
 
   public func refreshDisplays() {

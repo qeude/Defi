@@ -143,6 +143,16 @@ extension Daemon {
     return pan.monitorID
   }
 
+  /// The focus left for another display: the content glides back to rest, and lifting the fingers does nothing.
+  func returnScrollPan() {
+    guard let pan = scrollPan, viewportsByMonitor[pan.monitorID] == pan.viewport,
+      state.monitors.first(where: { $0.id == pan.monitorID })?.activeWorkspace == pan.workspaceID
+    else { return cancelScrollPan() }
+    guard let monitorID = releaseScrollPan() else { return }
+    platform.recordPerformanceTrace("scroll-pan-return id=\(pan.id) vertical=\(pan.vertical)")
+    settleScrollPan(on: monitorID)
+  }
+
   private func closeFullscreenSwipeHUD() {
     guard platform.simulatedBackend == nil else { return }
     DispatchQueue.main.async { [self] in

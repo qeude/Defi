@@ -536,6 +536,8 @@ extension Daemon {
         focus.queueWorkspace(nil)
         preemptMouseGesture()
         activeMonitorID = targetMonitorID
+        // After the switch: a glide started before it would light the border it leaves.
+        returnScrollPan()
         let generation = commandGeneration
         // The warp takes the pointer out of the last hovered window; going back there must focus it.
         if cursorWarpInputTimestamp != nil { rearmPointerFocusTransition() }

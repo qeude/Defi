@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import DefiConfig
+
 @testable import DefiDaemon
 @testable import DefiUI
 
