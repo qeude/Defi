@@ -1197,6 +1197,7 @@ struct PlatformEventTests {
   /// up to 2 s for a managed window to confirm it, reading the desktop all along.
   @Test @MainActor
   func defiInFrontForItsOwnCardLeavesNoFocusToResolve() {
+    _ = NSApplication.shared  // Without it macOS gives this process no NSRunningApplication identity.
     var events: [PlatformEventKind] = [], ownActivations = 0
     let tracker = UserInputTracker()
     let monitor = PlatformEventMonitor(handler: { kind, _ in events.append(kind) }, userInputTracker: tracker,
