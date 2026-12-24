@@ -526,7 +526,7 @@ final class RibbonProxyPresenter {
     // From a hold the screen is at rest too: the resize waits for the app's new pixels.
     let deferResize = (!presenting || isHolding) && !held && !holds && releasedPan == nil && isLayoutTransform
       && shown.contains { window in
-        window.picture == nil && !window.appears
+        window.card == nil && !window.appears
           && ribbonProxyShows(local(window.to, area), in: layers.root.bounds)
           && (abs(window.to.width - window.from.width) >= 2 || abs(window.to.height - window.from.height) >= 2)
       }
@@ -571,7 +571,7 @@ final class RibbonProxyPresenter {
       if ribbonProxyShows(to, in: layers.root.bounds),
         abs(to.width - from.width) >= 2 || abs(to.height - from.height) >= 2 {
         hasResizedVisible = true
-        if window.picture == nil, !window.appears, !held, !holds {
+        if window.card == nil, !window.appears, !held, !holds {
           resizingWindows.append(window)
         }
       }
@@ -596,7 +596,7 @@ final class RibbonProxyPresenter {
       }
       if styled.pictured { pictured += 1 }
       if styled.badged { badged += 1; veiled.insert(window.id) } else { veiled.remove(window.id) }
-      if window.picture == nil, pictures.picture(window.id)?.isReduced == true {
+      if window.card == nil, pictures.picture(window.id)?.isReduced == true {
         standIns.insert(window.id)
       } else {
         standIns.remove(window.id)
@@ -648,7 +648,7 @@ final class RibbonProxyPresenter {
         for (sublayer, end) in sublayerFrames(layer, size: to.size) {
           let subFrom = starts[ObjectIdentifier(sublayer)] ?? end
           let subPosVel = sublayer.name == "tabs" ? CGPoint(x: 0, y: sizeVelocity.height / 2) : sublayerVelocity
-          let subSizeVel = sublayer.name == "icon" || sublayer.name == "tabs" ? .zero : sizeVelocity
+          let subSizeVel = ["icon", "tabs", "badge"].contains(sublayer.name) ? .zero : sizeVelocity
           ribbonProxyMove(sublayer, from: subFrom, to: end, velocity: subPosVel, sizeVelocity: subSizeVel,
             spring: motionSpring, at: start)
         }
@@ -749,7 +749,7 @@ final class RibbonProxyPresenter {
     expectedTargets = ribbonProxyLandingTargets(nativeTargets.filter { $0.key != draggedWindowID }, area: area)
     requestedTargets = requested.filter { expectedTargets[$0.key] != nil }
     presentedSubmission = submission
-    landedRefresh = windows.filter { $0.picture == nil }.map {
+    landedRefresh = windows.filter { $0.card == nil }.map {
       RibbonProxyRefresh(id: $0.id, appID: $0.appID, processID: $0.processID, frame: $0.to,
         distance: ribbonProxyDistance($0.to, area))
     }
@@ -760,7 +760,7 @@ final class RibbonProxyPresenter {
     standIns.formIntersection(shownIDs)
     veiledSince = CACurrentMediaTime()
     refreshing = Set(windows.filter { window in
-      window.appID != "" && window.picture == nil && !veiled.contains(window.id) && window.to.ribbonIntersects(area)
+      window.appID != "" && window.card == nil && !veiled.contains(window.id) && window.to.ribbonIntersects(area)
         && pictures.picture(window.id).map { veiledSince - $0.capturedAt > ribbonProxyPictureFreshness } == true
     }.map(\.id))
     let unpictured = shown.filter { pictures.picture($0.id) == nil }.map(\.id.rawValue)
@@ -791,7 +791,7 @@ final class RibbonProxyPresenter {
     // Windows leaving the screen must be gone too, or a slow app's outgoing window
     // pops back into view when the overlay lifts.
     let leaving = Set(windows.filter {
-      $0.id != draggedWindowID && $0.picture == nil && ribbonProxyLeaves(from: $0.from, to: $0.to, area: area)
+      $0.id != draggedWindowID && $0.card == nil && ribbonProxyLeaves(from: $0.from, to: $0.to, area: area)
     }.map(\.id)).union(unsettledLeaving.subtracting(expected.keys).subtracting([draggedWindowID].compactMap { $0 }))
     unsettledLeaving = leaving
     departingIDs = Set(windows.filter { ribbonProxyLeaves(from: $0.from, to: $0.to, area: area) }.map(\.id))
@@ -1942,18 +1942,19 @@ final class RibbonProxyPresenter {
     if let fresh = sublayers["fresh"] {
       fresh.isHidden = true; fresh.opacity = 0; fresh.contents = nil; fresh.backgroundColor = nil
     }
-    if let own = window.picture {
-      setContents(sublayers["content"], own)
-      sublayers["content"]?.contentsScale = CGFloat(own.width) / max(window.to.width, 1)
-      sublayers["content"]?.masksToBounds = false
-      sublayers["content"]?.backgroundColor = nil
-      setContents(sublayers["icon"], nil)
-      // Its own picture already draws its selection, and the panel has no shadow.
-      sublayers["border"]?.isHidden = true
-      sublayers["dim"]?.opacity = 0
-      sublayers["shadow"]?.isHidden = true
-      sublayers["tabs"]?.isHidden = true
+    if let own = window.card {
+      let card = sublayers["card"] ?? CALayer(), badge = sublayers["badge"] ?? CALayer()
+      card.name = "card"; badge.name = "badge"
+      if sublayers["card"] == nil { layer.addSublayer(card); layer.addSublayer(badge) }
+      own.dress(card, badge: badge)
+      badge.setValue(NSValue(size: own.badgeSize), forKey: ribbonProxyBadgeSizeKey)
+      // The card draws its own selection, and its panel has no shadow.
+      for (name, sublayer) in sublayers where name != "card" && name != "badge" { sublayer.isHidden = true }
       return (true, false)
+    }
+    if let card = sublayers["card"] {
+      card.removeFromSuperlayer(); sublayers["badge"]?.removeFromSuperlayer()
+      for name in ["content", "icon", "dim"] { sublayers[name]?.isHidden = false }
     }
     if let tabs = sublayers["tabs"] {
       let indicator = Self.tabIndicators[window.id]

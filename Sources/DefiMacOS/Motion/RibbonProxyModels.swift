@@ -30,7 +30,7 @@ struct RibbonProxyWindow {
   /// The size macOS gave a window just opened: it waits, unseen, for its app to draw it at another one.
   var placed: CGSize? = nil
   /// Drawn by Defi (a native fullscreen placeholder): never captured, no native window to land.
-  var picture: CGImage? = nil
+  var card: NativeFullscreenPlaceholderCard? = nil
   /// In a pinned column: drawn above the strip scrolling beneath it.
   var pinned = false
   /// A scratchpad sliding in or out: above the strip, as its native windows are.

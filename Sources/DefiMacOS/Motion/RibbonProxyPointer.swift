@@ -83,12 +83,13 @@ func ribbonProxyCommit(_ line: Int) {
 
 package let ribbonProxyRadiusKey = "defiWindowRadius"
 let ribbonProxyTabCountKey = "defiTabCount"
+let ribbonProxyBadgeSizeKey = "defiBadgeSize"
 
 func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
   borderStyle: WindowBorderStyle?) -> [(CALayer, CGRect)] {
   (layer.sublayers ?? []).compactMap { sublayer in
     switch sublayer.name {
-    case "content", "fresh": return (sublayer, CGRect(origin: .zero, size: size))
+    case "content", "fresh", "card": return (sublayer, CGRect(origin: .zero, size: size))
     case "dim":
       sublayer.cornerRadius = layer.value(forKey: ribbonProxyRadiusKey) as? Double ?? defaultWindowCornerRadius
       return (sublayer, CGRect(origin: .zero, size: size))
@@ -98,6 +99,9 @@ func ribbonProxySublayerFrames(_ layer: CALayer, size: CGSize,
       return (sublayer, CGRect(x: -pad, y: -pad - 6, width: size.width + 2 * pad, height: size.height + 2 * pad))
     case "icon":
       return (sublayer, CGRect(x: size.width / 2 - 32, y: size.height / 2 - 32, width: 64, height: 64))
+    case "badge":
+      return (sublayer, nativeFullscreenBadgeFrame(
+        (sublayer.value(forKey: ribbonProxyBadgeSizeKey) as? NSValue)?.sizeValue ?? .zero, in: size))
     case "border":
       guard let borderStyle else { return nil }
       // The native ring exactly: outside, it starts at the window edge and keeps its curve.

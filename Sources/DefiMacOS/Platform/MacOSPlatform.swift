@@ -349,18 +349,17 @@ public final class MacOSPlatform {
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])
     -> [RibbonProxyWindow] {
-    NativeFullscreenPlaceholderPictures.shared.keep(only: Set(nativeFullscreenRibbonPlaceholders.keys))
+    NativeFullscreenPlaceholderCards.shared.keep(only: nativeFullscreenWindowIDs.union(nativeFullscreenRibbonPlaceholders.keys))
     return nativeFullscreenRibbonPlaceholders.compactMap { id, window -> RibbonProxyWindow? in
       guard monitor.windowIDs.contains(id) else { return nil }
       let to = window.frame
       let scale = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.scale ?? 2
-      let image = NativeFullscreenPlaceholderPictures.shared.picture(
-        of: .init(appID: window.appID, title: window.title, size: CGSize(width: to.width, height: to.height),
-          scale: scale, accentColor: RibbonProxyPresenter.borderStyle?.activeColor ?? 0),
-        for: id, selected: id == desiredSelectedWindowID)
-      guard let image else { return nil }
+      guard let card = NativeFullscreenPlaceholderCards.shared.card(appID: window.appID, title: window.title,
+        size: CGSize(width: to.width, height: to.height), scale: scale,
+        accentColor: RibbonProxyPresenter.borderStyle?.activeColor ?? 0, for: id,
+        selected: id == desiredSelectedWindowID) else { return nil }
       return RibbonProxyWindow(id: id, appID: window.appID, processID: 0,
-        from: previous[id] ?? to, to: to, picture: image)
+        from: previous[id] ?? to, to: to, card: card)
     }
   }
   /// Ribbon moves an animated layout could not write yet; the layout that writes them animates.
