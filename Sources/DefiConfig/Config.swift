@@ -401,8 +401,9 @@ public struct Config: Equatable, Sendable {
   ) -> [String: String] {
     // `mod` focuses, the first of Command and Shift that `mod` lacks moves, and the
     // other one reaches other monitors; a layer with no free modifier stays unbound.
-    let used = Set((normalizedAccelerator("mod-a", aliases: ["mod": mod]) ?? "").split(separator: "-"))
-    var free = ["cmd", "shift"].filter { !used.contains(Substring($0)) }
+    let used = Set((normalizedAccelerator("mod-a", aliases: ["mod": mod]) ?? "").split(separator: "-").dropLast()
+      .compactMap { modifierParts(String($0))?.base })
+    var free = ["cmd", "shift"].filter { !used.contains($0) }
     let move = free.isEmpty ? nil : free.removeFirst()
     let monitor = free.first
     // An unbound layer's prefix starts with "!" and is dropped below.

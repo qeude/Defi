@@ -878,6 +878,31 @@ final class DesktopE2ETests: XCTestCase {
     XCTAssertEqual(log.all, ["focus-column left", "focus-column left"])
   }
 
+  func testAShortcutOnOneSideIgnoresTheOtherKey() throws {
+    _ = try preflight()
+    let log = CommandLog()
+    let manager = onNavigation { HotKeyManager(
+      config: Config(mod: "lalt+cmd+ctrl", keys: ["mod-left": "focus-column left"])
+    ) { log.append($0.command) } }
+    try startHotKeys(manager)
+    defer { onNavigation { manager.stop() } }
+    func press(option side: Int32) throws {
+      let key = try XCTUnwrap(CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 123, keyDown: true))
+      key.flags = [.maskAlternate, .maskCommand, .maskControl, CGEventFlags(rawValue: UInt64(side))]
+      key.post(tap: .cghidEventTap)
+      key.type = .keyUp
+      key.post(tap: .cghidEventTap)
+      releaseModifiers()
+    }
+    // Commands keep the order of the keys, so the right key would have counted before the last one.
+    try press(option: NX_DEVICELALTKEYMASK)
+    try press(option: NX_DEVICERALTKEYMASK)
+    try press(option: NX_DEVICELALTKEYMASK)
+    XCTAssertTrue(pumpRunLoop(until: { log.count >= 2 }, timeout: 2), "The left Option key must fire the shortcut")
+    pumpRunLoop(for: 0.1)
+    XCTAssertEqual(log.all, ["focus-column left", "focus-column left"], "The right Option key must stay free")
+  }
+
   func testShortcutsFollowKeyboardLayoutChanges() throws {
     _ = try preflight()
     func inputSource(_ id: String) throws -> TISInputSource {

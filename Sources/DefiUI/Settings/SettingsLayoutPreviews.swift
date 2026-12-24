@@ -309,13 +309,14 @@ private struct PresetEditor: View {
 
   var body: some View {
     let value = values.indices.contains(index) ? values[index] * 100 : 50
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
     VStack(alignment: .leading, spacing: 10) {
       Text("Preset \(index + 1)").font(.headline)
       HStack {
         Slider(value: Binding(get: { value }, set: { update($0) }), in: 5...kind.maximum, step: 5)
           .accessibilityLabel(kind == .width ? "Preset \(index + 1) width" : "Preset \(index + 1) height")
-        TextField(kind == .width ? "Width" : "Height", value: Binding(get: { value }, set: { update($0) }),
-          format: .number.precision(.fractionLength(0...2)))
+        TextField(kind == .width ? "Width" : "Height", value: fieldBinding(value, format: format, commit: update),
+          format: format)
           .labelsHidden()
           .multilineTextAlignment(.trailing)
           .frame(width: 56)

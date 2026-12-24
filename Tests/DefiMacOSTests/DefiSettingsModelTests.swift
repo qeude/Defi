@@ -2,6 +2,7 @@ import AppKit
 import DefiConfig
 import DefiModel
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import DefiMacOS
@@ -35,8 +36,22 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func numberFieldLeftAsItWasCommitsNothing() {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+    var commits: [Double] = []
+    let field = fieldBinding(100.0 / 3, format: format) { commits.append($0) }
+    field.wrappedValue = 33.33
+    #expect(commits.isEmpty, "Losing focus commits the rounded value the field shows")
+    field.wrappedValue = 33.34
+    #expect(commits == [33.34])
+  }
+
+  @Test
   func windowGapKeepsScreenEdgesWhereTheyWere() throws {
-    try withConfig("[layout]\ngaps = 6\nouter_left_gap = 10\n") { url, model in
+    let source = "[layout]\ngaps = 6\nouter_left_gap = 10\n"
+    try withConfig(source) { url, model in
+      model.setWindowGap(6)
+      try #expect(String(contentsOf: url, encoding: .utf8) == source, "Leaving the field as it was writes nothing")
       model.setWindowGap(20)
       let reloaded = DefiSettingsModel(configURL: url)
       #expect(reloaded.config.layout.gaps == 20)
@@ -168,19 +183,23 @@ struct DefiSettingsModelTests {
     }
   }
 
-  @Test
-  func workspaceIconsPersistAndFollowRenameAndDeletion() throws {
-    try withConfig("[workspaces]\nnames = [\"dev\"]\n") { url, model in
+  @Test(arguments: ["", "\n# mine\n[workspaces.icons]\nother = \"globe\" # keep\n\n[workspaces.monitors]\nother = 2\n"])
+  func workspaceIconsPersistAndFollowRenameAndDeletion(tables: String) throws {
+    try withConfig("[workspaces]\nnames = [\"dev\", \"other\"]\n" + tables) { url, model in
       #expect(model.config.menuBar.workspaceStyle == .name)
       model.setWorkspaceIcon("dev", symbol: "terminal")
       model.set(table: "menu_bar", key: "workspace_style", value: "\"icon_and_name\"")
       let reloaded = DefiSettingsModel(configURL: url)
       #expect(reloaded.config.workspaces.icons["dev"] == "terminal")
       #expect(reloaded.config.menuBar.workspaceStyle == .iconAndName)
+      model.setWorkspaceMonitorPosition("dev", position: 1)
       model.renameWorkspace("dev", to: "code")
-      #expect(model.config.workspaces.icons == ["code": "terminal"])
+      #expect(model.config.workspaces.icons["code"] == "terminal" && model.config.workspaces.icons["dev"] == nil)
+      #expect(model.config.workspaces.monitors["code"] == 1 && model.config.workspaces.monitors["dev"] == nil)
+      try #expect(tables.isEmpty || String(contentsOf: url, encoding: .utf8).contains("other = \"globe\" # keep"))
       model.removeWorkspace("code", clearingRuleAssignments: true)
-      #expect(model.config.workspaces.icons.isEmpty && model.message == nil)
+      model.removeWorkspace("other", clearingRuleAssignments: true)
+      #expect(model.config.workspaces.icons.isEmpty && model.config.workspaces.monitors.isEmpty && model.message == nil)
     }
   }
 
@@ -332,8 +351,45 @@ struct DefiSettingsModelTests {
       #expect(key.code == code && key.modifierBits == expectedBits)
     }
     #expect(recordedAccelerator(keyCode: 0, modifiers: []) == nil)
+    let rightOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40)
+    #expect(recordedAccelerator(keyCode: 0, modifiers: rightOption) == "alt-a")
+    #expect(recordedAccelerator(keyCode: 0, modifiers: rightOption, sided: ["alt"]) == "ralt-a")
+    let bothOptions = rightOption.union(NSEvent.ModifierFlags(rawValue: 0x20))
+    #expect(recordedAccelerator(keyCode: 0, modifiers: bothOptions, sided: ["alt"]) == "lalt-ralt-a")
+    #expect(shortcutKeyLabel("mod-h", aliases: ["mod": "lalt"]) == "ʟ⌥H")
+    #expect(shortcutKeyLabel("mod-h", aliases: ["mod": "lalt+ralt"]) == "ʟ⌥\u{2009}ʀ⌥H")
+    #expect(shortcutKeyLabel("mod-l", aliases: ["mod": "ctrl+ralt"]) == "⌃\u{2009}ʀ⌥L")
     #expect(recordedAccelerator(keyCode: 0, modifiers: [.shift]) == nil)
     #expect(recordedAccelerator(keyCode: 53, modifiers: [.command]) == nil)
+  }
+
+  @Test
+  func aShortcutTakesASideAndGoesBackToItsDefault() throws {
+    try withConfig("") { _, model in
+      let row = try #require(model.shortcutRows.first { $0.accelerator == "mod-o" })
+      #expect(model.modifiers(of: row).map(\.name) == ["ctrl", "alt"])
+      model.setSide(.right, of: "alt", in: row)
+      #expect(model.config.keys["ctrl-ralt-o"] == "toggle-overview" && model.config.keys["mod-o"] == nil)
+      let moved = try #require(model.shortcutRows.first { $0.accelerator == "ctrl-ralt-o" })
+      #expect(model.side(of: "alt", in: moved) == .right && model.side(of: "ctrl", in: moved) == .either)
+      model.setSide(.either, of: "alt", in: moved)
+      #expect(model.config.keys["mod-o"] == "toggle-overview" && model.config.keys["ctrl-ralt-o"] == nil)
+    }
+  }
+
+  @Test
+  func eachModModifierKeepsItsOwnSide() throws {
+    try withConfig("mod = \"ctrl+lalt\"\n") { _, model in
+      let selection = ModKeySelection(model: model)
+      selection.set("ctrl", side: .right)
+      #expect(model.config.mod == "rctrl+lalt")
+      selection.set("cmd", held: true)
+      #expect(model.config.mod == "rctrl+lalt+cmd")
+      selection.set("alt", side: .either)
+      selection.set("cmd", held: false)
+      selection.set("ctrl", side: .either)
+      #expect(model.config.mod == Config.defaultMod)
+    }
   }
 
   @Test

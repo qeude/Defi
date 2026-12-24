@@ -110,6 +110,8 @@ struct ConfigTests {
     #expect(normalizedAccelerator("ctrl-alt-unknown", aliases: [:]) == nil)
     #expect(normalizedAccelerator("ctrl-alt-fn", aliases: [:]) == nil)
     #expect(normalizedAccelerator("ctrl-alt- ", aliases: [:]) == nil)
+    #expect(normalizedAccelerator("Loption-RCommand-l", aliases: [:]) == "lalt-rcmd-l")
+    #expect(normalizedAccelerator("mod-alt-l", aliases: ["mod": "lalt"]) == "lalt-l")
   }
 
   @Test
@@ -126,6 +128,8 @@ struct ConfigTests {
   @Test(arguments: [
     ("ctrl+alt", "cmd", "shift"),
     ("ctrl+alt+cmd", "shift", nil),
+    ("lalt", "cmd", "shift"),
+    ("rcmd", "shift", nil),
     ("ctrl+alt+shift", "cmd", nil),
     ("ctrl+alt+cmd+shift", nil, nil),
   ] as [(String, String?, String?)])
@@ -142,7 +146,7 @@ struct ConfigTests {
     #expect(overridden.keys["mod-left"] == "focus-monitor left")
   }
 
-  @Test(arguments: ["", "ctrl+fn", "hyper"])
+  @Test(arguments: ["", "ctrl+fn", "hyper", "xalt", "l"])
   func invalidModIsRejected(mod: String) {
     #expect(throws: ConfigError.invalidValue("mod")) { try Config.decode(Data("mod = \"\(mod)\"".utf8)) }
   }
@@ -171,7 +175,7 @@ struct ConfigTests {
   }
 
   // Command-` and Command-Shift-` switch between an app's windows in macOS.
-  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("cmd", false), ("shift+cmd", false)])
+  @Test(arguments: [("ctrl+alt", true), ("alt", true), ("ctrl+alt+cmd", true), ("lalt", true), ("cmd", false), ("lcmd", false), ("shift+cmd", false)])
   func appSwitcherDefaultLeavesTheMacOSShortcutAlone(mod: String, bound: Bool) {
     let keys = Config(mod: mod).keys
     #expect(keys["mod-grave"] == (bound ? "recent-windows next app" : nil))

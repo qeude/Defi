@@ -9,11 +9,16 @@ import Synchronization
 
 /// Chromium's link URL bubble is one window, reported created again each time a hovered
 /// link shows it: holding the screen for it froze the page at every link.
-private let openedWindowNumbers = Mutex<[CGWindowID: pid_t]>([:])
+private let openedWindowNumbers = Mutex<[CGWindowID: (processID: pid_t, shown: Bool)]>([:])
 
-func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t) -> Bool {
+/// `shown`: WindowServer shows it now. Accessibility can announce a window first: its first showing still opens it.
+func windowOpenedBefore(_ number: CGWindowID?, processID: pid_t, shown: Bool = false) -> Bool {
   guard let number else { return false }
-  return openedWindowNumbers.withLock { $0.updateValue(processID, forKey: number) != nil }
+  return openedWindowNumbers.withLock { opened in
+    let before = opened[number]
+    opened[number] = (processID, shown || before?.shown == true)
+    return shown ? before?.shown == true : before != nil
+  }
 }
 
 @MainActor
@@ -86,7 +91,7 @@ extension MacOSPlatform {
       [weak self] kind, processID, element in
       let processID = positiveProcessID(processID)
       if kind == .applicationTerminated, let processID {
-        openedWindowNumbers.withLock { $0 = $0.filter { $0.value != processID } }
+        openedWindowNumbers.withLock { $0 = $0.filter { $0.value.processID != processID } }
       }
       // A helper or an app Defi never read quits with no window to drop.
       if kind == .applicationTerminated, let processID, let self,
@@ -141,14 +146,14 @@ extension MacOSPlatform {
         // Only the latest window's check may release the hold: an earlier one timing out
         // would cut short the hold a later window still waits on.
         let opening = ProcessInfo.processInfo.systemUptime
-        let hold: @Sendable () -> Void = { [weak self] in
+        let hold: @Sendable (CGWindowID?) -> Void = { [weak self] number in
           NavigationActor.enqueue { [weak self] in
             // Held after a slow read, a window the layout already opened would only freeze the screen.
             guard let self, opening >= latestOpening,
-              !lastSnapshotWindows.contains(where: { $0.id.rawValue == createdNumber.map(UInt64.init) })
+              !lastSnapshotWindows.contains(where: { $0.id.rawValue == number.map(UInt64.init) })
             else { return }
             latestOpening = opening
-            holdWindowProxiesForOpening(processID)
+            holdWindowProxiesForOpening(processID, windowNumber: number)
           }
         }
         // An input method's candidate list and mode marker open in the app typed into, and
@@ -158,13 +163,15 @@ extension MacOSPlatform {
         let typesWithInputMethod = eventInput.map { opening - $0.latestTyping < 0.5 } == true
           && inputMethodEnabled()
         let created = UncheckedSendable(value: element), checksOwnWindow = (previousWindowCount ?? 0) > 0
-        if !typesWithInputMethod, !checksOwnWindow { hold() }
+        // Without a number yet, nothing tells whether the window already shows: the hold waits for one.
+        let holdsAtOnce = !typesWithInputMethod && !checksOwnWindow && createdNumber != nil
+        if holdsAtOnce { hold(createdNumber) }
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
           if typesWithInputMethod, isTextInputAccessory(created.value) { return }
-          var verdict = "new-window-timeout"
+          var verdict = "new-window-timeout", number = createdNumber
           defer {
             // The summary costs an Accessibility and a WindowServer read: only an odd verdict needs it.
-            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: createdNumber)
+            let summary = verdict == "new-window" ? "" : createdWindowSummary(created.value, number: number)
             ribbonProxyLogger.notice("open-created pid=\(processID) windows=\(previousWindowCount ?? 0) verdict=\(verdict, privacy: .public) \(summary, privacy: .public)")
           }
           // Native fullscreen creates an AX window during the zoom. Holding the ribbon
@@ -179,16 +186,36 @@ extension MacOSPlatform {
             verdict = "unidentified"
             return
           }
-          if typesWithInputMethod || checksOwnWindow { hold() }
+          // A busy app answers too late to name its link bubble or tooltip: WindowServer's size
+          // tells them apart, and a real window read before its final size holds once it grows.
+          if checksOwnWindow, ownFrame == nil, let createdNumber,
+            !outgrowsBubble(until: opening + 0.8, bounds: {
+              ribbonProxyWindowDescriptions([createdNumber]).first?.cgWindowBounds
+            }) {
+            verdict = "small"
+            return
+          }
+          let shown = number == nil ? applicationShownWindowIDs(processID) : []
+          if !holdsAtOnce {
+            // The app answered, so its window is about to show or just did. A hold that crosses it
+            // hides it again for a few frames: given two frames to show first, it stays in view.
+            let shows = ProcessInfo.processInfo.systemUptime + 0.032
+            while true {
+              number = number ?? self?.windowIDProvider.probedWindowID(for: created.value)
+              if number.map(windowShownOnRibbon) == true || ProcessInfo.processInfo.systemUptime >= shows { break }
+              usleep(4_000)
+            }
+            // Never numbered: WindowServer's list tells whether it shows.
+            if number != nil || applicationShownWindowIDs(processID).isSubset(of: shown) { hold(number) }
+          }
           // Picture in picture floats above the overlay and never opens a column: holding
           // the screen for its layout froze every window behind it.
-          if let createdNumber, windowFloatsAboveRibbon(createdNumber) {
+          if let number, windowFloatsAboveRibbon(number) {
             verdict = "floats"
             return NavigationActor.enqueue { [weak self] in
               if self?.latestOpening == opening { RibbonProxyPresenter.releaseHolds() }
             }
           }
-          let shown = createdNumber == nil ? applicationShownWindowIDs(processID) : []
           if let frame = ownFrame {
             verdict = "own-window"
             NavigationActor.enqueue { [weak self] in
@@ -205,7 +232,7 @@ extension MacOSPlatform {
           }
           let deadline = ProcessInfo.processInfo.systemUptime + 0.8
           while ProcessInfo.processInfo.systemUptime < deadline {
-            let appeared = createdNumber.map(windowShownOnRibbon)
+            let appeared = number.map(windowShownOnRibbon)
               ?? !applicationShownWindowIDs(processID).isSubset(of: shown)
             if appeared {
               verdict = "new-window"
@@ -1042,12 +1069,31 @@ func windowFloatsAboveRibbon(_ number: CGWindowID) -> Bool {
   (ribbonProxyWindowDescriptions([number]).first?.cgWindowLayer).map { $0 > 0 } ?? false
 }
 
+/// Unknown or empty bounds prove nothing: a new window can be read before it has a size.
+func isTooSmallForRibbon(_ bounds: CGRect?) -> Bool {
+  guard let bounds, !bounds.isEmpty else { return false }
+  return bounds.width <= 100 || bounds.height <= 100
+}
+
+/// False when the window stays the size of a link bubble or a tooltip until `deadline`.
+func outgrowsBubble(
+  until deadline: TimeInterval, bounds: () -> CGRect?,
+  now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+  pause: () -> Void = { usleep(20_000) }
+) -> Bool {
+  while isTooSmallForRibbon(bounds()) {
+    guard now() < deadline else { return false }
+    pause()
+  }
+  return true
+}
+
 private func windowShownOnRibbon(_ number: CGWindowID) -> Bool {
   guard let info = ribbonProxyWindowDescriptions([number]).first,
     info.cgWindowIsOnscreen, info.cgWindowLayer == 0,
-    let rect = info.cgWindowBounds
+    let rect = info.cgWindowBounds, !rect.isEmpty
   else { return false }
-  return rect.width > 100 && rect.height > 100
+  return !isTooSmallForRibbon(rect)
 }
 
 /// The standard-level windows WindowServer shows for an app, from its public list.

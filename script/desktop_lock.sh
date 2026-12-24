@@ -141,7 +141,8 @@ trap forward INT TERM
 reserve() { # reserve COMMAND...: run it under the lock and return its status
   local code
   set -m
-  lockf "${options[@]}" "$LOCK" "$SELF" "${owned[@]}" "$@" &
+  # Killed by a hangup, lockf would release the lock while the command still runs.
+  (trap '' HUP; exec lockf "${options[@]}" "$LOCK" "$SELF" "${owned[@]}" "$@") &
   holder=$!
   set +m
   while :; do

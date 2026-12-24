@@ -289,12 +289,16 @@ then save the config to try again.
 
 Defi reserves shortcuts with Carbon global hotkeys and observes input through a
 passive event tap, so commands stay responsive while the main event loop is
-busy, and Defi's tap never discards normal shortcut events. Reservations pause
-while you record a shortcut or edit text in Defi. If no shortcut registers at
-all, shortcuts are disabled and the failure appears in Settings and in an app
-alert; input observation stays active. Defi also retries a held shortcut when the
-keyboard layout changes. Shortcuts stay silent while another app captures the
-keyboard. A separate filtering tap handles Overview
+busy, and Defi's tap never discards normal shortcut events. A chord that names a
+side, such as `lalt-h`, is the exception: Carbon cannot tell left from right and
+would take the key on both, so the filtering tap consumes it instead. Secure Event
+Input hides keys from taps, so these chords pause there; so does `alt-h` while
+`lalt-h` is also bound, since Carbon would run it for either key. Reservations pause
+while you record a shortcut or edit text in Defi. If no shortcut registers at all
+and no chord names a side, shortcuts are disabled and the failure appears in
+Settings and in an app alert; input observation stays active. Defi also retries a
+held shortcut when the keyboard layout changes. Shortcuts stay silent while another app captures the
+keyboard. A separate filtering tap handles one-sided chords, Overview
 navigation, shortcut recording, help dismissal, and pointer routing. A second one
 takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
 is held or a press it took is still down, so other clicks never wait on Defi.

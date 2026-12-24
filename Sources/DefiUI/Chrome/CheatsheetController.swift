@@ -504,13 +504,39 @@ private func modifierLabel(_ modifiers: Set<String>, displayMod: Bool, aliases: 
   let compact = displayMod && !mod.isEmpty && mod.isSubset(of: modifiers)
   if compact { modifiers.subtract(mod) }
   return (compact ? "✧" : "")
-    + ["ctrl", "alt", "shift", "cmd"].filter(modifiers.contains).map(keySymbol).joined()
+    + modifierSymbols(modifiers)
+}
+
+/// Modifiers in macOS display order; `lalt` reads ʟ⌥. The side is a small capital, so it never reads as
+/// the L or R key, and a thin space sets it apart from the modifier before it.
+func modifierSymbols(_ names: Set<String>) -> String {
+  modifierOrder.flatMap { modifier in
+    [("", ""), ("l", "\u{2009}ʟ"), ("r", "\u{2009}ʀ")].filter { names.contains($0.0 + modifier.name) }
+      .map { $0.1 + modifier.symbol }
+  }.joined().trimmingCharacters(in: .whitespaces)
+}
+
+/// Draws a shortcut label with its sides as small gray letters.
+func keyLabelText(_ label: String, size: CGFloat, weight: Font.Weight, design: Font.Design = .default) -> Text {
+  var text = AttributedString()
+  for character in label {
+    let side = ["ʟ": "L", "ʀ": "R"][character]
+    var run = AttributedString(side ?? String(character))
+    run.font = .system(size: side == nil ? size : size * 0.72, weight: weight, design: side == nil && character != "\u{2009}" ? design : .default)
+    if side != nil { run.foregroundColor = .secondary }
+    text += run
+  }
+  return Text(text)
+}
+
+func spokenKeyLabel(_ label: String) -> String {
+  label.replacingOccurrences(of: "ʟ", with: String(localized: "Left") + " ")
+    .replacingOccurrences(of: "ʀ", with: String(localized: "Right") + " ")
 }
 
 private func keySymbol(_ key: String) -> String {
   if mouseButtonNumber(key) != nil { return mouseButtonLabel(key, aliases: [:]) }
-  let symbols = ["cmd": "⌘", "alt": "⌥", "ctrl": "⌃", "shift": "⇧",
-    "left": "←", "right": "→", "up": "↑", "down": "↓",
+  let symbols = ["left": "←", "right": "→", "up": "↑", "down": "↓",
     "tab": "⇥", "space": "␣", "return": "↩", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
     "leftbracket": "[", "rightbracket": "]", "backslash": "\\", "slash": "/",
     "semicolon": ";", "quote": "'", "minus": "−", "equal": "=",

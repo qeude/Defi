@@ -19,14 +19,17 @@ struct OnboardingTests {
     let (defaults, suite) = isolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
 
-    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
-    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: false, isE2E: false))
-    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: true))
-
     defaults.set("0.14.0", forKey: SupportPrompt.lastVersionKey)
     #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
 
     defaults.removeObject(forKey: SupportPrompt.lastVersionKey)
+    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: false, isE2E: false))
+    #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: true))
+    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
+
+    // The same launch records its version; macOS then restarts Defi before the last step.
+    defaults.set("0.14.0", forKey: SupportPrompt.lastVersionKey)
+    #expect(OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
     defaults.set(true, forKey: OnboardingState.completedKey)
     #expect(!OnboardingState.shouldShowOnFirstLaunch(defaults: defaults, isAppBundle: true, isE2E: false))
   }
@@ -174,6 +177,10 @@ struct OnboardingTests {
     let customCaps = OnboardingState.modKeyCaps(for: customConfig)
     #expect(customCaps.map(\.symbol) == ["⇧", "⌘"])
     #expect(OnboardingState.requiredModFlags(for: customConfig) == [.shift, .command])
+
+    let leftOption = OnboardingState.modKeyCaps(for: Config(mod: "lalt"))
+    #expect(leftOption.map { String(localized: $0.label) } == ["left option"])
+    #expect(OnboardingState.requiredModFlags(for: Config(mod: "lalt")).rawValue == NSEvent.ModifierFlags.option.rawValue | 0x20)
   }
 
   @Test

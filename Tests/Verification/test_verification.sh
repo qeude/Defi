@@ -253,7 +253,8 @@ test_interruption_stops_the_step_and_still_restores_the_session() {
   fake "$dir/script" build_and_run.sh "if [ \"\$1\" = --stage ]; then
   mkdir -p \"\$DEFI_STAGING_ROOT/Defi.app/Contents/MacOS\" && cp \"$dir/bin/defi\" \"\$DEFI_STAGING_ROOT/Defi.app/Contents/MacOS/\"
 else rm -rf \"$dir/Applications/Defi.app\" && mkdir -p \"$dir/Applications\" && cp -R \"\$2\" \"$dir/Applications/Defi.app\"; fi"
-  fake "$dir/script" test_desktop.sh "[ \"\$1\" = --build-tests ] && exit 0; touch \"$dir/tests-started\"; sleep 30 && touch \"$dir/tests-finished\""
+  # macOS once hung up the reserved group, which must still restore the session.
+  fake "$dir/script" test_desktop.sh "[ \"\$1\" = --build-tests ] && exit 0; kill -HUP 0; touch \"$dir/tests-started\"; sleep 30 && touch \"$dir/tests-finished\""
   fake "$dir/script" desktop_session.sh "case \"\$1\" in
   checkpoint) mkdir -p \"\$2\" && touch \"\$2/ready\" ;;
   restore) echo restored > \"$dir/session\"

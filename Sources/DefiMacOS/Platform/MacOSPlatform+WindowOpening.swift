@@ -23,7 +23,7 @@ extension MacOSPlatform {
     let opening = ProcessInfo.processInfo.systemUptime
     // An input method's candidate list opens in the app typed into: only Accessibility tells it apart.
     if opening - userInputTracker.snapshot.latestTyping < 0.5, inputMethodEnabled() { return nil }
-    guard !windowOpenedBefore(number, processID: processID) else { return nil }
+    guard !windowOpenedBefore(number, processID: processID, shown: true) else { return nil }
     let provider = windowIDProvider
     NavigationActor.enqueue { [weak self] in
       guard let self, opening >= latestOpening, !lastSnapshotWindows.contains(where: { window in
@@ -32,7 +32,8 @@ extension MacOSPlatform {
           && frameDistance(latestObservedFrames[window.id] ?? window.frame, frame) <= 2
       }) else { return }
       latestOpening = opening
-      holdWindowProxiesForOpening(processID)
+      // Without its number: shown a frame ago, it is not too late to hide.
+      holdWindowProxiesForOpening(processID, windowNumber: nil)
       // The window opens a column: an app busy launching can take longer than a hold lasts to say so.
       RibbonProxyPresenter.extendHolds(to: 0.8)
       DispatchQueue.global(qos: .userInteractive).async { [weak self] in

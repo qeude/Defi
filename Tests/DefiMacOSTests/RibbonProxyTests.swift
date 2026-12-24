@@ -307,6 +307,15 @@ struct RibbonProxyTests {
     #expect(!shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: nil))
   }
 
+   func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
+    let announcedFirst: CGWindowID = 4_000_001, shownFirst: CGWindowID = 4_000_002
+    #expect(!windowOpenedBefore(announcedFirst, processID: 1))
+    #expect(!windowOpenedBefore(announcedFirst, processID: 1, shown: true))
+    #expect(windowOpenedBefore(announcedFirst, processID: 1, shown: true))
+    #expect(!windowOpenedBefore(shownFirst, processID: 1, shown: true))
+    #expect(windowOpenedBefore(shownFirst, processID: 1))
+  }
+
   @Test func openedWindowLandsAtItsSlotHeightNotItsSpawnHeight() {
     let previous = WindowID(rawValue: 1), opened = WindowID(rawValue: 2)
     func column(_ x: Double) -> Rect { Rect(x: x, y: 37, width: 744, height: 895) }
@@ -643,6 +652,22 @@ struct RibbonProxyTests {
     #expect(ribbonColumnSwap(selected: top, windows: windows, area: area)?.direction == 1)
   }
 
+  @Test func onlyAWindowLargerThanALinkBubbleHoldsTheScreen() {
+    func holds(_ sizes: [CGSize?]) -> Bool {
+      var time = 0.0, reads = sizes[...]
+      return outgrowsBubble(until: 3, bounds: {
+        let size = reads.count > 1 ? reads.removeFirst() : reads.first!
+        return size.map { CGRect(origin: .zero, size: $0) }
+      }, now: { time }, pause: { time += 1 })
+    }
+    let bubble = CGSize(width: 1142, height: 43), window = CGSize(width: 800, height: 600)
+    #expect(!holds([bubble]))
+    #expect(holds([window]))
+    #expect(holds([CGSize(width: 1, height: 1), window]))
+    #expect(holds([.zero]))
+    #expect(holds([nil]))
+  }
+
   @Test func landingFadeDurationReflectsResizedAndVeiledWindows() {
     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: false) == 0.06)
     #expect(ribbonProxyLandingFadeDuration(veiled: false, resized: true) == 0.11)
@@ -952,12 +977,12 @@ struct RibbonProxyTests {
   }
 
   /// The card at rest over a red desktop, then its new picture: any red in a frame is the desktop showing through.
-  @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil), arguments: [
+  @Test(.serialized, .enabled(if: MTLCreateSystemDefaultDevice() != nil), arguments: [
     OpeningCard(name: "smaller", old: 40), OpeningCard(name: "larger", old: 160), OpeningCard(name: "same size", old: 100),
     OpeningCard(name: "no picture yet", old: nil), OpeningCard(name: "other pixel scale", old: 80, oldScale: 2),
     OpeningCard(name: "see-through", old: 40, alpha: 0.4),
   ])
-  @NavigationActor func aCardDissolvesIntoItsNewPictureWithoutShowingTheDesktop(_ card: OpeningCard) throws {
+  func aCardDissolvesIntoItsNewPictureWithoutShowingTheDesktop(_ card: OpeningCard) async throws {
     let side = 100, bounds = CGRect(x: 0, y: 0, width: side, height: side)
     let device = try #require(MTLCreateSystemDefaultDevice()), queue = try #require(device.makeCommandQueue())
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
@@ -999,20 +1024,28 @@ struct RibbonProxyTests {
     }
     let start = CACurrentMediaTime()
     var previous = frame(at: start)
-    RibbonProxyPresenter(display: 0).show(new, in: content, dissolve: 0.2)
-    CATransaction.flush()
-    let started = CACurrentMediaTime(), opaque = card.alpha == 1
-    for step in 0...24 {
-      let shown = frame(at: started + Double(step) * 0.01)
+    // Only this runs on the navigation actor: rendering there held it for seconds on CI's virtual GPU.
+    let started = await dissolve(UncheckedSendable(value: content), into: UncheckedSendable(value: new))
+    let opaque = card.alpha == 1
+    for step in 0...12 {
+      let shown = frame(at: started + Double(step) * 0.02)
       for (before, now) in zip(previous, shown) {
-        if opaque { #expect(now.red < 4, "\(card.name): the desktop shows at \(step * 10) ms") }
+        if opaque { #expect(now.red < 4, "\(card.name): the desktop shows at \(step * 20) ms") }
         // One dissolve from the old look to the new one: no cut, no step back.
-        #expect(now.green >= before.green - 2 && now.green - before.green < 25 && now.red <= before.red + 2,
-          "\(card.name): \(before) then \(now) at \(step * 10) ms")
+        #expect(now.green >= before.green - 2 && now.green - before.green < 50 && now.red <= before.red + 2,
+          "\(card.name): \(before) then \(now) at \(step * 20) ms")
       }
       previous = shown
     }
     #expect(previous.allSatisfy { abs($0.green - Int(204 * card.alpha)) <= 3 }, "\(card.name): \(previous)")
+  }
+
+  @NavigationActor private func dissolve(
+    _ content: UncheckedSendable<CALayer>, into picture: UncheckedSendable<WindowPicture>
+  ) -> CFTimeInterval {
+    RibbonProxyPresenter(display: 0).show(picture.value, in: content.value, dissolve: 0.2)
+    CATransaction.flush()
+    return CACurrentMediaTime()
   }
 
   struct OpeningCard: Sendable, CustomTestStringConvertible {

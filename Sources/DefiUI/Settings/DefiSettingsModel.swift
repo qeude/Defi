@@ -39,6 +39,7 @@ public struct SettingsRuleRow: Identifiable, Equatable, Sendable {
 
 private enum SettingsTOMLOperation {
   case set(table: String, key: String, value: String?, occurrence: Int = 0)
+  case setMap(table: String, key: String, values: [String: String])
   case appendRule(Rule)
   case removeRule(Int)
   case moveRule(from: Int, to: Int)
@@ -395,6 +396,7 @@ public final class DefiSettingsModel {
   /// Edges that still inherit `gaps` are pinned first, so this changes only the space between windows.
   public func setWindowGap(_ value: Double) {
     let layout = config.layout
+    guard value != layout.gaps else { return }
     let pinnedEdges = ScreenEdge.allCases.filter { $0.override(in: layout) == nil }
     save(
       pinnedEdges.map { .set(table: "layout", key: $0.key, value: String(layout.gaps)) }
@@ -536,7 +538,7 @@ public final class DefiSettingsModel {
     }
     var icons = config.workspaces.icons
     icons[name] = symbol
-    set(table: "workspaces", key: "icons", value: icons.isEmpty ? nil : tomlStringMap(icons))
+    save([.setMap(table: "workspaces", key: "icons", values: icons.mapValues(tomlString))])
   }
 
   private func validatedNewWorkspaceName(_ rawName: String, unchangedFrom oldName: String? = nil) -> String? {
@@ -582,12 +584,8 @@ public final class DefiSettingsModel {
     identifiers.append(identifier)
     monitorIDs[name] = identifiers
     save([
-      .set(
-        table: "workspaces", key: "monitor_ids",
-        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
-      .set(
-        table: "workspaces", key: "monitors",
-        value: positions.isEmpty ? nil : tomlIntMap(positions)),
+      .setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs)),
+      .setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init)),
     ])
   }
 
@@ -603,9 +601,7 @@ public final class DefiSettingsModel {
       monitorIDs[name] = identifiers
     }
     save([
-      .set(
-        table: "workspaces", key: "monitor_ids",
-        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
+      .setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs))
     ])
   }
 
@@ -619,9 +615,7 @@ public final class DefiSettingsModel {
     guard identifiers != current else { return }
     monitorIDs[name] = identifiers
     save([
-      .set(
-        table: "workspaces", key: "monitor_ids",
-        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs))
+      .setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs))
     ])
   }
 
@@ -635,10 +629,8 @@ public final class DefiSettingsModel {
       positions.removeValue(forKey: name)
     }
     save([
-      .set(table: "workspaces", key: "monitors", value: positions.isEmpty ? nil : tomlIntMap(positions)),
-      .set(
-        table: "workspaces", key: "monitor_ids",
-        value: monitorIDs.isEmpty ? nil : tomlMonitorIDMap(monitorIDs)),
+      .setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init)),
+      .setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs)),
     ])
   }
 
@@ -879,6 +871,8 @@ public final class DefiSettingsModel {
     switch operation {
     case .set(let table, let key, let value, let occurrence):
       document.set(table: table, key: key, value: value, occurrence: occurrence)
+    case .setMap(let table, let key, let values):
+      document.setMap(table: table, key: key, values: values)
     case .appendRule(let rule):
       document.appendArrayTable("rules", values: ruleValues(rule))
     case .removeRule(let index):

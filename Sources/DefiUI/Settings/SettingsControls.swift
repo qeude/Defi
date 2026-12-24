@@ -4,6 +4,14 @@ import DefiModel
 import SwiftUI
 import DefiMacOS
 
+/// A field also commits as it loses focus, with the rounded value it shows.
+/// One left as it was must not write that back over an inherited or more precise value.
+func fieldBinding(
+  _ value: Double, format: FloatingPointFormatStyle<Double>, commit: @escaping (Double) -> Void
+) -> Binding<Double> {
+  Binding(get: { value }, set: { if $0.formatted(format) != value.formatted(format) { commit($0) } })
+}
+
 struct SettingsNumberRow: View {
   let title: LocalizedStringResource
   let value: Double
@@ -13,15 +21,13 @@ struct SettingsNumberRow: View {
   var info: LocalizedStringResource?
   let onChange: (Double) -> Void
 
-  private var valueBinding: Binding<Double> {
-    Binding(get: { value }, set: { onChange($0) })
-  }
-
   var body: some View {
+    let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+    let valueBinding = fieldBinding(value, format: format, commit: onChange)
     HStack(spacing: 8) {
       if let info { SettingsInfoLabel(title, info) } else { Text(title) }
       Spacer()
-      TextField(title, value: valueBinding, format: .number.precision(.fractionLength(0...2)))
+      TextField(title, value: valueBinding, format: format)
         .labelsHidden()
         .multilineTextAlignment(.trailing)
         .frame(width: 88)

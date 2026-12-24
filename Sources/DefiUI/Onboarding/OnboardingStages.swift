@@ -413,8 +413,7 @@ private struct MiniKeyCap: View {
   let label: String
 
   var body: some View {
-    Text(label)
-      .font(.system(size: 11.5, weight: .semibold))
+    keyLabelText(label, size: 11.5, weight: .semibold)
       .foregroundStyle(.white)
       .padding(.horizontal, 6)
       .frame(minWidth: 22, minHeight: 21)

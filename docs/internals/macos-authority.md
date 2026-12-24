@@ -108,7 +108,8 @@ new window later, and never reports the first window of an app just launched, wh
 observer does not exist yet: macOS's own placement showed for 60 to 115 ms before the
 window slid into its column (macOS 27.3). Defi holds the screen from the event, and
 reads the window's tags and parent to leave popovers, panels and child windows alone.
-Without the symbols, the hold starts at the Accessibility notification.
+Without the symbols, the hold starts at the Accessibility notification, unless the window
+already shows: hiding it then would blink it, so it grows into its slot from where it is.
 
 Prototypes may try any other private API within the last two limits. One ships
 only with a gain measured beyond noise and a complete public fallback, and this

@@ -208,8 +208,8 @@ struct IncrementalDiscoveryRegressionTests {
 
   enum Departure: CaseIterable { case minimized, minimizedAndUnlisted, applicationHidden }
 
-  @MainActor @Test(arguments: Departure.allCases)
-  func minimizedAndHiddenApplicationWindowsAreReportedUntilTheyReturnOrClose(departure: Departure) {
+  @MainActor @Test(arguments: Departure.allCases, [false, true])
+  func minimizedAndHiddenApplicationWindowsAreReportedUntilTheyReturnOrClose(departure: Departure, besideFullscreen: Bool) {
     let (platform, reads, window, _) = fixture()
     let engine = platform.snapshotEngine
     defer { withExtendedLifetime(platform) {} }
@@ -234,6 +234,7 @@ struct IncrementalDiscoveryRegressionTests {
         bundleIdentifier: "measurement", localizedName: "Measurement")
     }
     func snapshot(away isAway: Bool) -> DesktopSnapshot {
+      if besideFullscreen { engine.nativeFullscreenExitDeadlines = [WindowID(rawValue: 4199): .infinity] }
       away = isAway
       minimizes.withLock { $0 = isAway && departure != .applicationHidden }
       engine.recordObservation(.applicationVisibility, processID: 41)
@@ -245,6 +246,7 @@ struct IncrementalDiscoveryRegressionTests {
     for _ in 1...2 {
       let hidden = snapshot(away: true)
       #expect(hidden.windows.isEmpty && hidden.hiddenWindowIDs == [window.id])
+      #expect(hidden.nativeFullscreenWindowIDs.isEmpty != besideFullscreen && !hidden.pendingWindowIDs.contains(window.id))
     }
     let returned = snapshot(away: false)
     #expect(returned.windows.map(\.id) == [window.id] && returned.hiddenWindowIDs.isEmpty)

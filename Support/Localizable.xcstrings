@@ -225,45 +225,6 @@
         }
       }
     },
-    "Add Mouse Button Binding…" : {
-
-    },
-    "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior." : {
-
-    },
-    "Button %lld" : {
-
-    },
-    "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
-
-    },
-    "Mouse Back" : {
-
-    },
-    "Mouse Button Binding" : {
-
-    },
-    "Mouse Buttons" : {
-
-    },
-    "Mouse Forward" : {
-
-    },
-    "Mouse Middle" : {
-
-    },
-    "Press mouse button…" : {
-
-    },
-    "Record Mouse Button…" : {
-
-    },
-    "Record a middle or additional mouse button." : {
-
-    },
-    "Remove mouse binding for %@" : {
-
-    },
     "↩  Open" : {
       "localizations" : {
         "zh-Hans" : {
@@ -513,6 +474,9 @@
           }
         }
       }
+    },
+    "Add Mouse Button Binding…" : {
+
     },
     "Add preset" : {
       "localizations" : {
@@ -764,6 +728,9 @@
         }
       }
     },
+    "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior." : {
+
+    },
     "Automatic" : {
       "localizations" : {
         "zh-Hans" : {
@@ -834,6 +801,9 @@
         }
       }
     },
+    "Both %@" : {
+
+    },
     "Bottom" : {
       "localizations" : {
         "zh-Hans" : {
@@ -883,6 +853,9 @@
           }
         }
       }
+    },
+    "Button %lld" : {
+
     },
     "Cancel" : {
       "localizations" : {
@@ -1073,6 +1046,12 @@
           }
         }
       }
+    },
+    "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it." : {
+
+    },
+    "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
+
     },
     "Click to record a shortcut. Escape cancels." : {
       "localizations" : {
@@ -3187,6 +3166,12 @@
         }
       }
     },
+    "left %@" : {
+
+    },
+    "Left %@" : {
+
+    },
     "Left edge" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3196,6 +3181,9 @@
           }
         }
       }
+    },
+    "Left or right %@" : {
+
     },
     "left or right for columns" : {
       "localizations" : {
@@ -3606,6 +3594,21 @@
           }
         }
       }
+    },
+    "Mouse Back" : {
+
+    },
+    "Mouse Button Binding" : {
+
+    },
+    "Mouse Buttons" : {
+
+    },
+    "Mouse Forward" : {
+
+    },
+    "Mouse Middle" : {
+
     },
     "Move column left" : {
       "localizations" : {
@@ -4886,6 +4889,9 @@
         }
       }
     },
+    "Press mouse button…" : {
+
+    },
     "Press O while holding %@ to see all workspaces." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5076,6 +5082,12 @@
         }
       }
     },
+    "Record a middle or additional mouse button." : {
+
+    },
+    "Record Mouse Button…" : {
+
+    },
     "Record shortcut for %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5145,6 +5157,9 @@
           }
         }
       }
+    },
+    "Remove mouse binding for %@" : {
+
     },
     "Remove Preset" : {
       "localizations" : {
@@ -5345,6 +5360,12 @@
           }
         }
       }
+    },
+    "right %@" : {
+
+    },
+    "Right %@" : {
+
     },
     "Right edge" : {
       "localizations" : {
@@ -5835,6 +5856,9 @@
           }
         }
       }
+    },
+    "Side of the keyboard" : {
+
     },
     "Size" : {
       "localizations" : {
@@ -7087,6 +7111,9 @@
           }
         }
       }
+    },
+    "With one side, the same key on the other side stays free for typing and for your apps. Shortcuts then pause while a password field has the keyboard." : {
+
     },
     "Workspace" : {
       "localizations" : {

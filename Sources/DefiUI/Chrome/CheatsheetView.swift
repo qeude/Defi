@@ -146,13 +146,12 @@ private struct KeyCap: View {
   let label: String
 
   var body: some View {
-    Text(label)
-      .font(.system(size: 14, weight: .semibold))
+    keyLabelText(label, size: 14, weight: .semibold)
       .padding(.horizontal, 7)
       .frame(minWidth: 26, minHeight: 26)
       .background(.quaternary, in: .rect(cornerRadius: 6))
       .fixedSize()
-      .accessibilityLabel(label.replacingOccurrences(of: "✧", with: String(localized: "Hyper") + " "))
+      .accessibilityLabel(spokenKeyLabel(label).replacingOccurrences(of: "✧", with: String(localized: "Hyper") + " "))
   }
 }
 

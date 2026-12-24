@@ -7,7 +7,7 @@ struct MouseButtonKey: Hashable, Sendable {
 
   init(buttonNumber: Int, flags: UInt64) {
     self.buttonNumber = buttonNumber
-    modifierBits = hotKeyModifierBits(CGEventFlags(rawValue: flags))
+    modifierBits = sidedModifierBits(CGEventFlags(rawValue: flags))
   }
 
   init?(accelerator: String, aliases: [String: String]) {

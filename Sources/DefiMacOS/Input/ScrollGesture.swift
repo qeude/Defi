@@ -175,7 +175,7 @@ extension ScrollGestureInput {
     dy = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
     lineX = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
     lineY = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
-    let held = hotKeyModifierBits(event.flags) | announcedModifierBits
+    let held = sidedModifierBits(event.flags) | announcedModifierBits
     modifierHeld = held & modifierBits == modifierBits
     shiftHeld = event.flags.contains(.maskShift)
     location = event.location
@@ -447,7 +447,7 @@ extension ScrollGestureInput {
     dx = step.dx * sign
     // Positions are shares of the trackpad's width and height: the same finger travel counts the same on both axes.
     dy = step.dy * aspect * sign
-    let held = hotKeyModifierBits(event.flags) | announcedModifierBits
+    let held = sidedModifierBits(event.flags) | announcedModifierBits
     modifierHeld = held & modifierBits == modifierBits
     location = event.location
     timestamp = Double(event.timestamp) / 1_000_000_000

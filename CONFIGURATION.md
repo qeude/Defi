@@ -406,7 +406,7 @@ mod = "ctrl+alt"
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
-| `mod` | `"ctrl+alt"` | modifier names joined by `+` | The keys `mod` stands for in every shortcut. |
+| `mod` | `"ctrl+alt"` | modifier names joined by `+`, such as `"lalt"` | The keys `mod` stands for in every shortcut. |
 
 | Modifier | Accepted names |
 | --- | --- |
@@ -414,6 +414,24 @@ mod = "ctrl+alt"
 | Option | `alt`, `option` |
 | Control | `ctrl`, `control` |
 | Shift | `shift` |
+
+A name stands for the keys on both sides of the keyboard. Put `l` or `r` in front
+for one side: with `mod = "lalt"`, the left Option key drives Defi, and the right
+one still types `@`, `€`, and accents. Each modifier has its own side, as in
+`"lctrl+ralt"`. In Settings, use **Side of the keyboard** under the mod key, or
+right-click a shortcut to choose its own.
+
+<details>
+<summary>Shortcuts on one side</summary>
+
+- The names work in `[keys]` too, such as `"rcmd-j"`. When `lalt-h` and `alt-h` are
+  both bound, the left key runs `lalt-h`, and both pause in password fields.
+- macOS cannot reserve a shortcut for one side, so Defi takes these keys itself.
+  They pause while an app protects the keyboard, as password fields do, and they
+  never show "Held by another app".
+- A keyboard remapper must send the left or right key you chose.
+
+</details>
 
 The built-in shortcuts come in three groups:
 
