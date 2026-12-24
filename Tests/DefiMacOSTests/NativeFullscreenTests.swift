@@ -202,6 +202,8 @@ struct NativeFullscreenTests {
     }
     let selected = try card(selected: true), plain = try card(selected: false)
     #expect(selected.badge !== plain.badge && selected.surface === plain.surface)
+    // Both looks are one size, so the icon and the title stay in place when the slot gains or loses the focus.
+    #expect(selected.badge.height == plain.badge.height && selected.badge.width == plain.badge.width)
     // Its workspace leaves the screen and comes back.
     platform.nativeFullscreenRibbonPlaceholders = [:]
     #expect(platform.nativeFullscreenProxies(monitor, from: [:]).isEmpty)

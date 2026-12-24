@@ -820,7 +820,8 @@ func nativeFullscreenPlaceholderBadge(appID: String, title: String, width textWi
   let keyWidth = selected ? keyText.size().width + 22 : 0
   let titleHeight = ceil(titleSize.height)
   let statusHeight = ceil(max(statusSize.height, symbolSize.height))
-  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + (selected ? 14 + keycapHeight : 0)
+  // With the keycap's room even without one: the content stays in place when the slot gains or loses the focus.
+  let totalHeight = iconSide + 12 + titleHeight + 6 + statusHeight + 14 + keycapHeight
   let pillRect = CGRect(x: placeholderBadgePadding, y: placeholderBadgePadding, width: textWidth, height: totalHeight)
   guard let context = placeholderContext(pillRect.insetBy(dx: -placeholderBadgePadding, dy: -placeholderBadgePadding).size,
     scale: scale) else { return nil }
