@@ -190,6 +190,25 @@ struct OverviewTests {
   }
 
   @Test
+  func `Captures take the cards on screen, and those beyond it only while they have no picture`() {
+    let workspaces = (1...3).map { number in
+      Workspace(id: WorkspaceID(rawValue: String(number)),
+        columns: [Column(window: WindowID(rawValue: UInt64(number)), width: .fraction(1))], focusedColumn: 0)
+    }
+    let windows = Dictionary(uniqueKeysWithValues: (1...3).map { (number: UInt64) in
+      let id = WindowID(rawValue: number)
+      return (id, Window(id: id, appID: "app", title: "", frame: monitorFrame))
+    })
+    // At half size the screen shows a neighbour's near half; the workspace two away is off screen.
+    let projection = project(makeSnapshot(workspaces: workspaces, windows: windows))
+    #expect(projection.workspaces.count == 3)
+    let pictured = projection.windowIDsToCapture(in: monitorFrame, hasPicture: { _ in true })
+    #expect(pictured.map(\.rawValue) == [1, 2])
+    let missing = projection.windowIDsToCapture(in: monitorFrame, hasPicture: { $0.rawValue != 3 })
+    #expect(missing.map(\.rawValue) == [1, 2, 3])
+  }
+
+  @Test
   func `Adjacent active workspace projections retain entering and leaving ribbons`() {
     let workspaceIDs = (1...9).map { WorkspaceID(rawValue: String($0)) }
     let workspaces = workspaceIDs.map { Workspace(id: $0) }

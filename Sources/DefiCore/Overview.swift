@@ -217,6 +217,11 @@ public struct OverviewProjection: Equatable, Sendable {
     self.overlayWindowID = overlayWindowID
   }
 
+  /// The cards to capture: those in `bounds`, and those a scroll would bring in that have no picture yet.
+  public func windowIDsToCapture(in bounds: Rect, hasPicture: (WindowID) -> Bool) -> [WindowID] {
+    workspaces.flatMap(\.windows).filter { $0.frame.intersects(bounds) || !hasPicture($0.windowID) }.map(\.windowID)
+  }
+
   public func hitTest(_ point: OverviewPoint) -> OverviewHit? {
     if let overlayWindowID,
       let workspace = workspaces.first(where: { workspace in

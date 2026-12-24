@@ -1565,7 +1565,14 @@ public final class OverviewController: NSObject {
   /// projections every window is warmed, unshown, for the next opening.
   private func overviewCaptureRequests(snapshot: OverviewSnapshot,
     shown projections: [MonitorID: OverviewProjection]?) -> [RibbonProxyRefresh] {
-    let shown = projections.map { Set($0.values.flatMap { $0.workspaces.flatMap(\.windows).map(\.windowID) }) }
+    let shown = projections.map { projections in
+      Set(projections.flatMap { monitorID, projection -> [WindowID] in
+        guard let bounds = panels[monitorID]?.view.bounds else { return [] }
+        return projection.windowIDsToCapture(
+          in: Rect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height),
+          hasPicture: { WindowCaptureStore.shared.picture($0) != nil })
+      })
+    }
     return snapshot.windows.values.compactMap { window in
       guard let processID = window.processID, shown?.contains(window.id) ?? true else { return nil }
       return RibbonProxyRefresh(id: window.id, appID: window.appID, processID: processID,
