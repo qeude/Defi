@@ -56,7 +56,10 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: swift build
-      - run: swift test --skip DesktopE2ETests
+      # As in unit_tests.sh: the Settings window tests share a main thread with every other AppKit test,
+      # and on a hosted runner they fail without a process of their own.
+      - run: swift test --skip DesktopE2ETests --skip SettingsSearchViewTests
+      - run: swift test --skip-build --filter SettingsSearchViewTests
 
   release:
     needs: validate
