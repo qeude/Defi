@@ -297,6 +297,7 @@ extension Daemon {
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       commandGeneration &+= 1
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
+      noteResizedParkedWindows(around: windowID, from: location.workspaceID)
       let forced = Set(floatingUpdates.keys)
       if !dispatchManagedLayoutAnimation(monitorIDs: [location.monitorID], forcingFloatingFrameWritesFor: forced) {
         snapScrollOffsetsToTargets()
@@ -413,6 +414,7 @@ extension Daemon {
       preemptMouseGesture()
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
       snapScrollOffsetsToTargets()
+      noteResizedParkedWindows(around: windowID, from: source.workspaceID)
       applyCurrentLayout(
         monitorIDs: [source.monitorID, result.monitorID], asynchronousPositions: true, updateVisibility: true,
         positionTimeoutSeconds: 0.05, stagesVisibleBeforeParking: true,

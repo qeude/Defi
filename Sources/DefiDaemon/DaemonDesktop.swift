@@ -84,7 +84,8 @@ extension Daemon {
         parkedFrame(assignment.frame, display: monitorSnapshot.physicalFrame,
           visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
       }
-      let park = { [windows = state.windows] (assignment: FrameAssignment) -> Rect in
+      let park = { [windows = state.windows, resizedParkedWindowIDs] (assignment: FrameAssignment) -> Rect in
+        if resizedParkedWindowIDs.contains(assignment.windowID) { return parkAtLayoutSize(assignment) }
         var frame = assignment.frame
         if let size = windows[assignment.windowID]?.frame {
           frame.width = size.width
@@ -304,8 +305,10 @@ extension Daemon {
       focusCompletionAfterCommit: postCommitFocus.completion,
       cursorWarpIsCurrentAfterCommit: postCommitFocus.isCursorWarpCurrent,
       focusRequestIDAfterCommit: postCommitFocus.requestID,
-      acceptedFrameHandler: { [weak self] acceptedFrames, positionOnlyWindowIDs in
+      acceptedFrameHandler: { [weak self, resizedParkedWindowIDs] acceptedFrames, positionOnlyWindowIDs in
         guard let self else { return }
+        self.resizedParkedWindowIDs.subtract(
+          resizedParkedWindowIDs.intersection(acceptedFrames.keys).subtracting(positionOnlyWindowIDs))
         for (windowID, frame) in acceptedFrames {
           if !positionOnlyWindowIDs.contains(windowID),
             let requested = platformAssignments.first(where: { $0.windowID == windowID })?.frame

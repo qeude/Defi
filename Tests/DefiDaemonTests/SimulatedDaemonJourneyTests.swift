@@ -1177,6 +1177,32 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [true, false]) @NavigationActor
+  func `A column resized out of sight has its new width before its workspace shows`(inOverview: Bool) async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.4\n[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
+      try desktop.run("workspace a")
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let monitorID = try #require(daemon.activeMonitorID), before = try #require(desktop.frame(of: window))
+      try desktop.run("workspace b")
+      if inOverview {
+        try desktop.run("toggle-overview")
+        #expect(daemon.editLayoutFromOverview(try parseCommand("set-column-width 80%"), intent: OverviewWindowIntent(
+          windowID: window, expectedAppID: try #require(daemon.state.windows[window]).appID,
+          sourceMonitorID: monitorID, sourceWorkspaceID: WorkspaceID(rawValue: "a"))).ok)
+        try desktop.run("toggle-overview")
+      } else {
+        try desktop.run("on-window \(window.rawValue) set-column-width 80%")
+      }
+      desktop.sync()
+      let parked = try #require(desktop.frame(of: window))
+      #expect(parked.width > before.width * 1.9 && desktop.isParked(window))
+      let shown = desktop.writes.count
+      try desktop.run("workspace a")
+      desktop.sync()
+      #expect(desktop.writes.dropFirst(shown).filter { $0.windowID == window }.allSatisfy { $0.requested.width == parked.width })
+    }
+  }
+
   @Test @NavigationActor
   func `Daemon JSON reports scratchpad membership and visibility`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\"]\n") { desktop in

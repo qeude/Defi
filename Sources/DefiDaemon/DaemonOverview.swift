@@ -354,6 +354,7 @@ extension Daemon {
         state.lastFloatingFrames[intent.windowID] = previousFloatingFrame
       }
       overviewEditedMonitorIDs.insert(intent.sourceMonitorID)
+      noteResizedParkedWindows(around: intent.windowID, from: intent.sourceWorkspaceID)
       floatingWindowFrames.merge(floatingUpdates) { _, new in new }
       overviewFloatingFrameWriteIDs.formUnion(floatingUpdates.keys)
       platform.recordPerformanceTrace("overview-layout window=\(intent.windowID.rawValue) command=\(command)")
@@ -367,6 +368,26 @@ extension Daemon {
       platform.recordPerformanceTrace("overview-layout-rejected error=\(error)")
       updateOverviewIfOpen()
       return .failure(String(describing: error))
+    }
+  }
+
+  /// After an edit of a window, wherever it is: its old and new workspace may both be out of sight.
+  func noteResizedParkedWindows(around windowID: WindowID, from sourceWorkspaceID: WorkspaceID) {
+    let workspaceIDs = [sourceWorkspaceID, state.location(containing: windowID)?.workspaceID]
+    resizedParkedWindowIDs.formIntersection(state.windows.keys)
+    for monitor in state.monitors {
+      guard let viewport = viewportsByMonitor[monitor.id] else { continue }
+      for workspace in monitor.workspaces where workspaceIDs.contains(workspace.id) {
+        let windows = workspace.columns.flatMap(\.windows).compactMap { state.windows[$0] }
+        for target in computeLayout(workspace: workspace, viewport: viewport, windows: windows, settings: state.layout(on: monitor.id)) {
+          guard let frame = state.windows[target.windowID]?.frame else { continue }
+          if abs(frame.width - target.frame.width) >= 1 || abs(frame.height - target.frame.height) >= 1 {
+            resizedParkedWindowIDs.insert(target.windowID)
+          } else {
+            resizedParkedWindowIDs.remove(target.windowID)
+          }
+        }
+      }
     }
   }
 
@@ -641,6 +662,7 @@ extension Daemon {
       preemptMouseGesture()
       synchronizeScrollOffsets(state: &state, viewports: viewportsByMonitor)
       snapScrollOffsetsToTargets()
+      noteResizedParkedWindows(around: windowID, from: sourceWorkspaceID)
       let affectedMonitorIDs: Set<MonitorID> = [sourceMonitorID, result.monitorID]
       applyCurrentLayout(
         monitorIDs: affectedMonitorIDs,
