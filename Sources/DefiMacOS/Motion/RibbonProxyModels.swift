@@ -33,6 +33,8 @@ struct RibbonProxyWindow {
   var card: NativeFullscreenPlaceholderCard? = nil
   /// In a pinned column: drawn above the strip scrolling beneath it.
   var pinned = false
+  /// Just pinned or unpinned: it presses into place, and leans this many points.
+  var dockingLean: CGFloat? = nil
   /// A scratchpad sliding in or out: above the strip, as its native windows are.
   var floats = false
   /// A tab sent behind the shown one: under every other window until the overlay lifts.

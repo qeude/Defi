@@ -173,6 +173,17 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
         _ = try command("focus-column", "left")
         sleep(seconds: 2)
       }
+    }
+
+    if only == "pin" {
+      // Two apps in turn: the columns beside the focused one pass under the pinned ones.
+      for n in 0..<4 {
+        _ = try command("focus-window-id", String(expected[n].number))
+        sleep(seconds: 0.8)
+        let report = try other.ask("create", [("id", .string("o\(n)"))])
+        expected.append((1, "o\(n)", windowNumber(report, "o\(n)")))
+        try waitOwned([fixture, other], expected, emptyID, &discovered)
+      }
       _ = try command("focus-column", "first")
       sleep(seconds: 1.5)
     }
@@ -273,6 +284,21 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
         for _ in 0..<4 {
           try act("drag", or(1.5)) { try drag("w0", 1) }
           try act("drag", or(1.5)) { try drag("w0", -1) }
+        }
+        continue
+      case "pin":
+        for edge in ["left", "right"] {
+          try go("pin", "pin-column", edge)
+          // Off the pinned column, so the next one is not it.
+          try go("pinned-column", "focus-column", edge == "left" ? "last" : "first")
+        }
+        for direction in Array(repeating: "right", count: 4) + Array(repeating: "left", count: 4) {
+          try go("pinned-column", "focus-column", direction)
+        }
+        for (end, edge) in [("last", "right"), ("first", "left")] {
+          _ = try command("focus-column", end)
+          sleep(seconds: 1.2)
+          try go("unpin", "pin-column", edge)
         }
         continue
       case "resize":
@@ -463,7 +489,7 @@ func trial(_ out: String, _ label: String, _ rounds: Int, _ only: String?, profi
 
 let usageText = """
   usage: fluidity_probe [-h] [--bundle BUNDLE] [--trials TRIALS] [--rounds ROUNDS]
-                        [--only {column,overview,cheatsheet,workspace,window,scratchpad,resize,drag,fullscreen}]
+                        [--only {column,overview,cheatsheet,workspace,window,scratchpad,resize,drag,fullscreen,pin}]
                         [--native | --profile | --cost-only]
                         output
   """
@@ -480,7 +506,7 @@ func probe(_ arguments: [String]) throws {
   var output: String?, bundles: [String] = [], trials = 2, rounds = 1, only: String?
   var native = false, profile = false, costOnly = false
   var args = arguments
-  let choices = ["column", "overview", "cheatsheet", "workspace", "window", "scratchpad", "resize", "drag", "fullscreen"]
+  let choices = ["column", "overview", "cheatsheet", "workspace", "window", "scratchpad", "resize", "drag", "fullscreen", "pin"]
   while !args.isEmpty {
     var arg = args.removeFirst()
     var inline: String?

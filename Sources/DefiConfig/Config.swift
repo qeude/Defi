@@ -330,61 +330,66 @@ public struct Config: Equatable, Sendable {
       }
       if let monitor = rule.monitor {
         guard !monitor.isEmpty else { throw ConfigError.invalidValue("rules.monitor") }
-        // A named workspace already decides its monitor.
-        guard rule.workspace == nil else {
-          throw ConfigError.invalidValue("rules.monitor cannot be combined with rules.workspace")
-        }
       }
     }
   }
 
-  public func decision(for window: Window) -> RuleDecision {
-    decision(appID: window.appID, title: window.title, role: window.role, subrole: window.subrole)
+  public func decision(for window: Window, displays: [String] = []) -> RuleDecision {
+    decision(
+      appID: window.appID, title: window.title, role: window.role, subrole: window.subrole, displays: displays)
   }
 
   public func decision(
     appID: String,
     title: String,
     role: String?,
-    subrole: String? = nil
+    subrole: String? = nil,
+    displays: [String] = []
   ) -> RuleDecision {
-    Self.decision(appID: appID, title: title, role: role, subrole: subrole, rules: rules)
+    Self.decision(appID: appID, title: title, role: role, subrole: subrole, rules: rules, displays: displays)
   }
 
+  /// Rules naming a display apply only while it is among the connected `displays`, after the
+  /// others whatever their place in the list. The first one connected is the only one in effect.
   public static func decision(
-    appID: String, title: String, role: String?, subrole: String? = nil, rules: [Rule]
+    appID: String, title: String, role: String?, subrole: String? = nil, rules: [Rule], displays: [String] = []
   ) -> RuleDecision {
+    let matching = rules.filter { $0.matches(appID: appID, title: title, role: role, subrole: subrole) }
+    let display = matching.lazy.compactMap(\.monitor).first { name in
+      displays.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
     var result = RuleDecision()
-    for rule in rules where rule.matches(appID: appID, title: title, role: role, subrole: subrole) {
-      if let workspace = rule.workspace {
-        result.workspace = WorkspaceID(rawValue: workspace)
-        result.monitor = nil
-      }
-      if let monitor = rule.monitor {
-        result.monitor = monitor
-        result.workspace = nil
-      }
-      if let openFocused = rule.openFocused {
-        result.openFocused = openFocused
-      }
-      if let width = rule.initialColumnWidth {
-        result.initialColumnWidth = width
-      }
-      if let pin = rule.pin {
-        result.pin = pin
-      }
-      result.followFocus = result.followFocus || rule.followFocus
-      if let window = rule.window {
-        result.floating = window == .forceFloating
-        result.forceTiling = window == .forceTiled
-      }
-      result.intrinsicSize = result.intrinsicSize || rule.intrinsicSize
-      result.includeInitialWidthInCycle =
-        result.includeInitialWidthInCycle || rule.includeInitialWidthInCycle
+    for rule in matching where rule.monitor == nil { result.apply(rule) }
+    if let display {
+      result.workspace = nil
+      result.monitor = display
+      result.display = display
+      for rule in matching where rule.monitor?.caseInsensitiveCompare(display) == .orderedSame { result.apply(rule) }
     }
     return result
   }
+}
 
+extension RuleDecision {
+  fileprivate mutating func apply(_ rule: Rule) {
+    if let workspace = rule.workspace {
+      self.workspace = WorkspaceID(rawValue: workspace)
+      monitor = nil
+    }
+    if let openFocused = rule.openFocused { self.openFocused = openFocused }
+    if let width = rule.initialColumnWidth { initialColumnWidth = width }
+    if let pin = rule.pin { self.pin = pin }
+    followFocus = followFocus || rule.followFocus
+    if let window = rule.window {
+      floating = window == .forceFloating
+      forceTiling = window == .forceTiled
+    }
+    intrinsicSize = intrinsicSize || rule.intrinsicSize
+    includeInitialWidthInCycle = includeInitialWidthInCycle || rule.includeInitialWidthInCycle
+  }
+}
+
+extension Config {
   private func validateCommandWorkspace(_ rawCommand: String) throws {
     let name = rawCommand.split(whereSeparator: \.isWhitespace).first
       .flatMap { commandSpec(named: String($0)) }?

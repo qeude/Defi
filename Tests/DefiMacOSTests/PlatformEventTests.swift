@@ -1581,6 +1581,11 @@ struct PlatformEventTests {
       dimmed: Set([1, 2, 3, 6].map(WindowID.init(rawValue:))),
       entries: entries, ownProcessID: 99, knownWindowIDs: [], hiddenWindowIDs: [WindowID(rawValue: 8)])
     #expect(elevated == [WindowID(rawValue: 1), WindowID(rawValue: 2)])
+    // A pinned window keeps its raised dim over a column passing under it, not under a window over it.
+    let pinned: Set = [WindowID(rawValue: 3), WindowID(rawValue: 4)]
+    #expect(windowDimElevations(dimmed: pinned, pinned: pinned, entries: entries, ownProcessID: 99, knownWindowIDs: [],
+      hiddenWindowIDs: [WindowID(rawValue: 8)])
+      == [WindowID(rawValue: 3)])
   }
 
   @Test func departedWindowsShowAgainOnceThePlanDropsOrMovesThem() {

@@ -558,8 +558,8 @@ func windowProxyRibbonHistory(_ ribbonFrames: [FrameAssignment], previous: [Wind
 func windowProxyDisplayMoves(_ monitor: WindowProxyMonitor, displayCount: Int,
   ribbonTargets: [WindowID: Rect], previousRibbonFrames: [WindowID: Rect],
   opened: Set<WindowID>, dropped: WindowID?, skipped: Set<WindowID> = [],
-  movedFloats: Set<WindowID> = []) -> Bool {
-  let reflows = !monitor.windowIDs.isDisjoint(with: movedFloats)
+  movedFloats: Set<WindowID> = [], docked: Set<WindowID> = []) -> Bool {
+  let reflows = !monitor.windowIDs.isDisjoint(with: movedFloats.union(docked))
     || ribbonTargets.contains { id, to in previousRibbonFrames[id].map { !approximatelyEqual($0, to) } ?? true }
     || previousRibbonFrames.keys.contains {
       monitor.windowIDs.contains($0) && ribbonTargets[$0] == nil && !skipped.contains($0)
@@ -588,6 +588,14 @@ func windowProxyMovedFloats(_ targets: [WindowID: Rect], floating: Set<WindowID>
 func windowProxyOpening(_ slot: Rect, placed: Rect?, covered: Bool) -> (from: Rect, appears: Bool) {
   guard let placed, !covered else { return (slot, true) }
   return (placed, false)
+}
+
+/// How far a column leans while it presses into place: towards its edge when pinned, back from it
+/// when unpinned. One that travels there only presses.
+func windowProxyDockingLean(pinned: Bool, from: Rect, to: Rect, viewport: Rect) -> Double {
+  guard abs(to.x - from.x) < 1 else { return 0 }
+  let towardsEdge = to.x + to.width / 2 < viewport.x + viewport.width / 2 ? -10.0 : 10
+  return pinned ? towardsEdge : -towardsEdge
 }
 
 /// A scratchpad drops in from above the screen to where it shows, and parks back up there.
@@ -689,6 +697,8 @@ extension MacOSPlatform {
       : Dictionary(uniqueKeysWithValues: scratchpadWindowIDs.compactMap { id in
         hiddenWindowIDs.contains(id) == lastHiddenWindowIDs.contains(id) ? nil : (id, !hiddenWindowIDs.contains(id))
       })
+    let docked = source != "command-layout-animation" ? []
+      : pinnedWindowIDs.symmetricDifference(previousPinnedWindowIDs).subtracting(hiddenWindowIDs)
     // Each display moves on its own overlay, exactly as a single display does.
     for monitor in windowProxyMonitors {
       guard let display = RibbonProxyStore.shared.screen(containing: monitor.viewport)?.displayID else {
@@ -722,7 +732,7 @@ extension MacOSPlatform {
         assignments: written, ribbonFrames: ribbon,
         previousRibbonFrames: previousRibbonFrames, previousPlaceholderFrames: previousPlaceholderFrames,
         skippedWindowIDs: skippedWindowIDs, hiddenWindowIDs: hiddenWindowIDs, allWindows: allWindows,
-        toggledScratchpad: toggled, movedFloats: movedFloats, isLifecycle: source == "window-lifecycle-animation",
+        toggledScratchpad: toggled, movedFloats: movedFloats, docked: docked, isLifecycle: source == "window-lifecycle-animation",
         isLayoutTransform: source == "command-layout-animation" || source == "mouse-drop-animation",
         motion: windowProxyMotionDuration(source: source, animated: animated,
           hasRibbon: !ribbon.isEmpty || !movedFloats.isEmpty || !toggled.isEmpty || presenter.releasesPan
@@ -739,7 +749,7 @@ extension MacOSPlatform {
     assignments: [FrameAssignment], ribbonFrames: [FrameAssignment],
     previousRibbonFrames: [WindowID: Rect], previousPlaceholderFrames: [WindowID: Rect],
     skippedWindowIDs: Set<WindowID>, hiddenWindowIDs: Set<WindowID>, allWindows: [WindowID: Window],
-    toggledScratchpad: [WindowID: Bool], movedFloats: Set<WindowID>, isLifecycle: Bool, isLayoutTransform: Bool = false,
+    toggledScratchpad: [WindowID: Bool], movedFloats: Set<WindowID>, docked: Set<WindowID>, isLifecycle: Bool, isLayoutTransform: Bool = false,
     motion duration: TimeInterval?) -> Bool {
     let viewport = monitor.viewport, workspaceShift = monitor.workspaceShift
     // A fullscreen Space hides this desktop: the layout lands at once, ready when it slides back.
@@ -779,7 +789,7 @@ extension MacOSPlatform {
     let moves = !returningBlocked && (returningMoves || presenter.releasesPan || !toggledScratchpad.isEmpty
       || windowProxyDisplayMoves(monitor, displayCount: windowProxyMonitors.count,
       ribbonTargets: ribbonTargets, previousRibbonFrames: previousRibbonFrames, opened: opened,
-      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats))
+      dropped: windowProxyDroppedWindowID, skipped: skippedWindowIDs, movedFloats: movedFloats, docked: docked))
     // A plain layout landing mid-motion (scroll to keep focus visible, a drop settling)
     // continues the running motion toward its targets instead of cutting it.
     let duration = moves ? duration ?? (!ribbonFrames.isEmpty
@@ -852,9 +862,12 @@ extension MacOSPlatform {
       let start = opened.contains(plan.id)
         ? windowProxyOpening(plan.from, placed: spawnedFrames[plan.id], covered: covered)
         : (from: plan.id == dropped?.0 ? dropped?.1 ?? plan.from : spawnedFrames[plan.id] ?? plan.from, appears: false)
+      let pinned = pinnedWindowIDs.contains(plan.id)
       return RibbonProxyWindow(id: plan.id, appID: window.appID, processID: processID,
         from: start.from, to: plan.to, appears: start.appears,
-        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil, pinned: pinnedWindowIDs.contains(plan.id),
+        placed: start.appears ? spawnedFrames[plan.id]?.cgSize : nil, pinned: pinned,
+        dockingLean: docked.contains(plan.id)
+          ? windowProxyDockingLean(pinned: pinned, from: start.from, to: plan.to, viewport: viewport) : nil,
         tucked: tucked[plan.id] != nil)
     }
     proxies += nativeFullscreenProxies(monitor, from: previousPlaceholderFrames)

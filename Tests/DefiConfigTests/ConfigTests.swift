@@ -309,8 +309,6 @@ struct ConfigTests {
     ("[[rules]]\napp_id = \"a\"\nmonitor = 2", .invalidValue("rules.monitor takes a display name")),
     ("[[rules]]\napp_id = \"a\"\nmonitor = \"\"", .invalidValue("rules.monitor")),
     ("[[rules]]\napp_id = \"a\"\npin = \"up\"", .invalidValue("rules.pin takes \"left\" or \"right\"")),
-    ("[workspaces]\nnames = [\"dev\"]\n[[rules]]\napp_id = \"a\"\nworkspace = \"dev\"\nmonitor = \"DELL\"",
-      .invalidValue("rules.monitor cannot be combined with rules.workspace")),
   ] as [(String, ConfigError)])
   func invalidValuesAreRejectedWithTheirKey(toml: String, error: ConfigError) {
     #expect(throws: error) { try Config.decode(Data(toml.utf8)) }
@@ -583,15 +581,45 @@ struct ConfigTests {
       """.utf8))
     #expect(config.rules.map(\.monitor) == ["Built-in Retina Display", "DELL U2720Q", nil])
     #expect(config.rules.map(\.openFocused) == [false, true, nil])
-    #expect(config.decision(appID: "slack", title: "General", role: nil)
-      == RuleDecision(monitor: "Built-in Retina Display", openFocused: false))
-    #expect(config.decision(appID: "notes", title: "Settings", role: nil)
-      == RuleDecision(monitor: "DELL U2720Q", openFocused: true))
+    func decision(_ appID: String, _ title: String, _ displays: [String]) -> RuleDecision {
+      config.decision(appID: appID, title: title, role: nil, displays: displays)
+    }
+    let builtIn = "built-in retina display"
+    #expect(decision("slack", "General", [builtIn])
+      == RuleDecision(monitor: "Built-in Retina Display", display: "Built-in Retina Display", openFocused: false))
+    // A disconnected display's rule is skipped whole.
+    #expect(decision("slack", "General", ["DELL U2720Q"]) == RuleDecision())
+    #expect(decision("notes", "Settings", ["DELL U2720Q"])
+      == RuleDecision(monitor: "DELL U2720Q", display: "DELL U2720Q", openFocused: true))
     // The regex searches case-insensitively and must match the whole title only when anchored.
-    #expect(config.decision(appID: "notes", title: "App Settings", role: nil) == RuleDecision())
-    // A later workspace replaces an earlier monitor.
-    #expect(config.decision(appID: "slack", title: "Huddle", role: nil)
-      == RuleDecision(workspace: WorkspaceID(rawValue: "chat"), openFocused: false))
+    #expect(decision("notes", "App Settings", ["DELL U2720Q"]) == RuleDecision())
+    // The display's rule wins over a later one without a display.
+    #expect(decision("slack", "Huddle", [builtIn]).monitor == "Built-in Retina Display")
+    #expect(decision("slack", "Huddle", []) == RuleDecision(workspace: WorkspaceID(rawValue: "chat")))
+  }
+
+  @Test
+  func `A display's rule can name a workspace, and the first connected display wins`() throws {
+    let config = try Config.decode(Data("""
+      [workspaces]
+      names = ["others", "music"]
+      [[rules]]
+      app_id = "spotify"
+      monitor = "toto"
+      workspace = "music"
+      [[rules]]
+      app_id = "spotify"
+      monitor = "tata"
+      pin = "left"
+      [[rules]]
+      app_id = "spotify"
+      workspace = "others"
+      initial_column_width = 0.4
+      """.utf8))
+    let toto = config.decision(appID: "spotify", title: "", role: nil, displays: ["tata", "toto"])
+    #expect(toto == RuleDecision(workspace: WorkspaceID(rawValue: "music"), display: "toto", initialColumnWidth: 0.4))
+    let tata = config.decision(appID: "spotify", title: "", role: nil, displays: ["tata"])
+    #expect(tata == RuleDecision(monitor: "tata", display: "tata", initialColumnWidth: 0.4, pin: .left))
   }
 
   @Test

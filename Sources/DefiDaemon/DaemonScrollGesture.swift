@@ -214,7 +214,7 @@ extension Daemon {
     let stripWidth = scrollingStripWidth(
       workspace.columns, viewport: viewport, windowsByID: state.windows, settings: settings)
     let tiled = workspace.columns.flatMap(\.windows)
-    // The pinned column holds its edge while the strip scrolls and stays for every workspace.
+    // Pinned columns hold their edge while the strip scrolls and stay for every workspace.
     var moving = Set(tiled).subtracting(pinnedWindowIDs(workspace.columns))
       .subtracting(inactiveTabWindowIDs(workspace.columns))
     var neighbors: [WindowID: Rect] = [:]
@@ -268,21 +268,19 @@ extension Daemon {
       dimension = 0.05 * height
       stiffness = 0.5
       moving.formUnion(workspace.floatingWindows)
-      let pinned = pinnedColumnIndices(workspace.columns).values.first.map { workspace.columns[$0] }
+      let pinned = ColumnPin.allCases.compactMap { pinnedColumnIndices(workspace.columns)[$0] }.map { workspace.columns[$0] }
+      let pinnedWindows = pinnedWindowIDs(workspace.columns)
       for neighbor in [lowest, highest] where neighbor != index {
         var other = monitor.workspaces[neighbor]
-        // Laid out as it will show, beside the pinned column that stays put.
-        if let pinned {
-          insertPinnedColumn(
-            pinned, into: &other, settings: settings)
-        }
+        // Laid out as it will show, beside the pinned columns that stay put.
+        for column in pinned { insertPinnedColumn(column, into: &other, settings: settings) }
         let shift = Double(neighbor - index) * height
         let frames = computeLayout(workspace: other, viewport: viewport,
           windows: other.columns.flatMap(\.windows).compactMap { state.windows[$0] },
           settings: settings)
           + floatingAssignments(in: other)
         let inactiveTabs = inactiveTabWindowIDs(other.columns)
-        for assignment in frames where !(pinned?.windows.contains(assignment.windowID) ?? false)
+        for assignment in frames where !pinnedWindows.contains(assignment.windowID)
           && !inactiveTabs.contains(assignment.windowID) {
           var frame = assignment.frame
           frame.y += shift

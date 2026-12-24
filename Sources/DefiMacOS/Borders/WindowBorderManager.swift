@@ -125,6 +125,10 @@ final class WindowBorderManager {
     return liveGeometryWindowIDs
   }
 
+  func orderDimsAgain(over windowIDs: Set<WindowID>) {
+    for windowID in windowIDs { overlays[windowID]?.orderDimAgain() }
+  }
+
   func setDimElevations(_ elevated: Set<WindowID>) {
     for (windowID, overlay) in overlays { overlay.setDimElevated(elevated.contains(windowID)) }
   }

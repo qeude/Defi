@@ -80,9 +80,12 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
   A private frame backend was evaluated, could not move third-party windows, and
   was removed.
 - Stacking order between two applications changes only by activating one.
-  `AXRaise` on a window of a background application reports success and leaves
-  it behind the active application's windows (measured on macOS 27.3). A parked
-  window in front of a visible one therefore cannot be pushed behind it: the
+  `AXRaise` on a window of a background application puts it just behind the
+  active application's key window, above that application's other windows
+  (measured on macOS 27.3). Pinned columns rely on it. Dragging the edge of a
+  background window does not activate its app, so Defi focuses that window on
+  release. Nothing lowers a window,
+  so a parked one in front of a visible one cannot be pushed behind it: the
   1 pt black line Defi keeps along both side edges of every display
   (`layout.hide_parked_edges`) covers such a sliver whatever the order, and
   never blinks. Re-parking such windows by

@@ -65,6 +65,9 @@ struct MonitorLayoutPlan {
   /// Every placeholder of the active workspace at its ribbon place, on screen or not.
   let nativeFullscreenRibbonFrames: [FrameAssignment]
   let hiddenWindowIDs: Set<WindowID>
+
+  /// The pinned windows a strip window reaches under, and those windows.
+  let pinnedOverStrip: (pinned: Set<WindowID>, beneath: Set<WindowID>)
 }
 
 struct AwaitedReturn {
@@ -251,6 +254,10 @@ final class Daemon {
   var displayMovedFloatingWindowIDs: Set<WindowID> = []
   /// The shown scratchpad while it has the focus, so it is raised once each time it comes forward.
   var shownScratchpadWindowIDs: Set<WindowID> = []
+  /// The strip windows under a pinned one when the pinned ones were last raised, and the selection then.
+  /// The focus of a resized window that a newer layout replaced before it was written.
+  var supersededResizeFocus: (windowID: WindowID, inputTimestamp: TimeInterval)?
+  var raisedPins: (beneath: Set<WindowID>, selected: WindowID?) = ([], nil)
   var scrollPan: ScrollPan?
   var lastCommandDurationMS = 0.0
   var latestCommandInputTimestamp: TimeInterval = 0

@@ -79,9 +79,9 @@ public func discoverWindow(
       settings: settings,
       focusInsertedWindow: followsFocus
     )
-    // One pinned column per monitor: a rule pins only while the monitor has none.
+    // One pinned column per edge: a rule pins only while its edge is free.
     if let pin = decision.pin,
-      state.monitors[monitorIndex].workspaces.allSatisfy({ pinnedColumnIndices($0.columns).isEmpty }),
+      state.monitors[monitorIndex].workspaces.allSatisfy({ pinnedColumnIndices($0.columns)[pin] == nil }),
       let columnIndex = state.monitors[monitorIndex].workspaces[workspaceIndex].columns.firstIndex(
         where: { $0.windows.contains(window.id) })
     {
@@ -98,6 +98,7 @@ public func discoverWindow(
   }
   state.windows[window.id] = window
   state.maintainWorkspaceLifecycle()
+  state.recordDisplayRules(of: window.id, decision: decision)
 }
 
 /// Resolves a rule's display name, ignoring case; equal names resolve to the first in `NSScreen` order.
@@ -213,6 +214,7 @@ public func reconcileWindows(
   for closed in state.hiddenWindows.map(\.window.id)
   where !hiddenWindowIDs.contains(closed) && !returningIDs.contains(closed) {
     state.hiddenWindows.removeAll { $0.window.id == closed }
+    state.displayRuleMemories[closed] = nil
     state.suspendedTiledPlacements[closed] = nil
     state.lastFloatingFrames[closed] = nil
   }
@@ -233,6 +235,7 @@ public func reconcileWindows(
     state.nativeFullscreenTiledPlacements[existingID] = nil
     state.pendingNativeFullscreenWidthResetWindowIDs.remove(existingID)
     if !hides {
+      state.displayRuleMemories[existingID] = nil
       state.suspendedTiledPlacements[existingID] = nil
       state.lastFloatingFrames[existingID] = nil
     }
@@ -245,7 +248,7 @@ public func reconcileWindows(
 
   for window in discovered {
     if state.windows[window.id] == nil {
-      var decision = config.decision(for: window)
+      var decision = config.decision(for: window, displays: displays.compactMap(\.name))
       // Windows already open when Defi starts carry their final titles.
       if appliesOpenFocus {
         openedWindowIDs.append(window.id)
@@ -361,6 +364,7 @@ public func reconcileWindows(
     if relocatedInPass == false { break }
   }
   reconcileNativeFullscreenWindows(fullscreenWindowIDs, state: &state)
+  state.applyPendingDisplayRules(keyboardWindowID: nativeFocusedWindowID)
   state.pendingNativeFullscreenWidthResetWindowIDs.subtract(explicitlyRemovedWindowIDs)
   state.maintainWorkspaceLifecycle()
   for windowID in openedWindowIDs {
@@ -369,7 +373,7 @@ public func reconcileWindows(
     else { continue }
     state.lateTitleRuleCandidates[windowID] = LateTitleRuleCandidate(
       title: window.title,
-      decision: config.decision(for: window),
+      decision: config.decision(for: window, displays: displays.compactMap(\.name)),
       placement: placement,
       expiresAt: now + lateTitleRuleGrace
     )
@@ -446,7 +450,7 @@ private func applyLateTitleRules(
     !window.title.isEmpty, window.title != candidate.title
   else { return false }
   state.lateTitleRuleCandidates[window.id] = nil
-  var decision = config.decision(for: window)
+  var decision = config.decision(for: window, displays: displays.compactMap(\.name))
   func placementRules(_ decision: RuleDecision) -> RuleDecision {
     var rules = decision
     rules.openFocused = nil
@@ -547,6 +551,10 @@ private func applyWindowIDReplacements(
       }
     }
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
+    if let memory = state.displayRuleMemories.removeValue(forKey: previousID) {
+      state.displayRuleMemories[replacementID] = memory
+    }
+    replace(previousID, with: replacementID, in: &state.pendingDisplayRuleWindowIDs)
     if let frame = state.lastFloatingFrames.removeValue(forKey: previousID) {
       state.lastFloatingFrames[replacementID] = frame
     }

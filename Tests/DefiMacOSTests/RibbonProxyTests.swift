@@ -257,6 +257,37 @@ struct RibbonProxyTests {
       opened: [], dropped: nil, movedFloats: moved))
   }
 
+  @Test func `Pinning a column already at its edge still shows, leaning towards the edge`() {
+    let a = WindowID(rawValue: 1)
+    let viewport = Rect(x: 0, y: 25, width: 1_440, height: 875)
+    let left = Rect(x: 0, y: 40, width: 400, height: 800), right = Rect(x: 1_040, y: 40, width: 400, height: 800)
+    let monitor = WindowProxyMonitor(viewport: viewport, windowIDs: [a])
+    #expect(windowProxyDisplayMoves(monitor, displayCount: 2, ribbonTargets: [a: left], previousRibbonFrames: [a: left],
+      opened: [], dropped: nil, docked: [a]))
+    #expect(windowProxyDockingLean(pinned: true, from: left, to: left, viewport: viewport) == -10)
+    #expect(windowProxyDockingLean(pinned: true, from: right, to: right, viewport: viewport) == 10)
+    #expect(windowProxyDockingLean(pinned: false, from: left, to: left, viewport: viewport) == 10)
+    #expect(windowProxyDockingLean(pinned: true, from: right, to: left, viewport: viewport) == 0)
+  }
+
+  @Test func `The strip stays out of the gaps around a still pinned column`() {
+    let area = Rect(x: 100, y: 25, width: 1_440, height: 875)
+    func window(_ id: UInt64, x: Double, from: Double? = nil, pinned: Bool = true) -> RibbonProxyWindow {
+      RibbonProxyWindow(id: WindowID(rawValue: id), appID: "", processID: 1,
+        from: Rect(x: from ?? x, y: 33, width: 400, height: 800), to: Rect(x: x, y: 33, width: 400, height: 800),
+        pinned: pinned)
+    }
+    let radii = [WindowID(rawValue: 1): 10.0, WindowID(rawValue: 2): 10]
+    let left = window(1, x: 108), right = window(2, x: 1_132), strip = window(3, x: 516, pinned: false)
+    #expect(ribbonProxyPinCovers([left, strip, right], area: area, cornerRadii: radii) == [0...398, 1_042...1_440])
+    #expect(ribbonProxyPinCovers([strip], area: area, cornerRadii: radii).isEmpty)
+    let narrowed = RibbonProxyWindow(id: right.id, appID: "", processID: 1, from: right.to,
+      to: Rect(x: 1_232, y: 33, width: 300, height: 800), pinned: true)
+    #expect(ribbonProxyPinCovers([narrowed], area: area, cornerRadii: radii) == [1_142...1_440])
+    // On its way to its edge, it covers nothing it has not reached.
+    #expect(ribbonProxyPinCovers([window(1, x: 108, from: 516)], area: area, cornerRadii: radii).isEmpty)
+  }
+
   @Test func enteringWindowTravelsWithTheSharedNavigationMotion() {
     let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
     let plan = windowProxyMotion(
@@ -705,6 +736,13 @@ struct RibbonProxyTests {
     #expect(ribbonStretchWindowRect(sibling, held: held, originalBase: base) == Rect(x: 500, y: 500, width: 750, height: 450))
     #expect(ribbonStretchWindowRect(right, held: held, originalBase: base) == Rect(x: 1260, y: 40, width: 600, height: 910))
     #expect(ribbonStretchWindowRect(left, held: held, originalBase: base) == left)
+  }
+
+  @Test func theWholeStripFollowsThePinnedColumnBeingResized() {
+    let base = Rect(x: 0, y: 40, width: 400, height: 900), held = Rect(x: 0, y: 40, width: 500, height: 900)
+    let pin = PinnedColumnReach(edge: .left, maximumWidth: 700, before: 300, after: 200)
+    let beneath = Rect(x: 100, y: 40, width: 500, height: 900)
+    #expect(ribbonStretchWindowRect(beneath, held: held, originalBase: base, pin: pin).x == 200)
   }
 
   @Test func layoutTransformSpringIsCriticallyDampedAndRespectsSlowerUserConfig() {

@@ -6,10 +6,12 @@ description: Choose where an app's windows open, how wide they are, and whether 
 
 A rule says which app, and what to do with its windows. To open Slack on a workspace of its own:
 
-1. Right-click Defi in the menu bar and choose **Settings…**. In Workspaces, add a workspace named `chat`.
-2. In App Rules, click **Add App Rule** and choose Slack.
-3. Next to **Move to workspace**, choose `chat`, and save.
-4. Close Slack's window and open it again. Rules only apply to new windows.
+1. Right-click Defi in the menu bar and choose **Settings…**, then **App Rules**.
+2. Click **Add App Rule** and choose Slack.
+3. Next to **Open in**, choose **New Workspace…**, name it `chat`, and save.
+4. Close Slack's window and open it again. These settings only apply to new windows.
+
+To treat Slack differently on one display, click **Add settings for a display…**. Those settings also apply to its open windows when you connect the display.
 
 The Slack rule in the config file:
 

@@ -161,9 +161,11 @@ func windowBorderStacking(
 let elevatedWindowDimLevel = NSWindow.Level.normal.rawValue + 1
 
 /// The dimmed windows no other window overlaps, parked ones aside, whose dim can sit at `elevatedWindowDimLevel`.
-/// An overlapped one keeps its dim just above its own window.
+/// An overlapped one keeps its dim just above its own window. A `pinned` window stays above the
+/// strip windows passing under it, so only what covers it counts.
 func windowDimElevations(
   dimmed: Set<WindowID>,
+  pinned: Set<WindowID> = [],
   entries: [WindowStackEntry],
   ownProcessID: pid_t,
   knownWindowIDs: Set<WindowID>,
@@ -175,10 +177,10 @@ func windowDimElevations(
       && (dimmed.contains($0.windowID) || !hiddenWindowIDs.contains($0.windowID))
   }
   return dimmed.filter { windowID in
-    guard let target = windows.first(where: { $0.windowID == windowID }),
-      target.layer == NSWindow.Level.normal.rawValue
+    guard let index = windows.firstIndex(where: { $0.windowID == windowID }),
+      case let target = windows[index], target.layer == NSWindow.Level.normal.rawValue
     else { return false }
-    return !windows.contains {
+    return !(pinned.contains(windowID) ? windows[..<index] : windows[...]).contains {
       $0.windowID != windowID
         && $0.frame.width * $0.frame.height >= minimumBorderOccludingWindowArea
         && targetIntersects($0.frame, monitor: target.frame)

@@ -747,3 +747,13 @@ struct ScratchpadRaiseTests {
     #expect(layout(notes) == [list, notes])
   }
 }
+
+struct PinnedColumnRaiseTests {
+  @Test func `Pinned columns are raised only when a column may have come above them`() {
+    let a = WindowID(rawValue: 1), b = WindowID(rawValue: 2)
+    #expect(!pinnedWindowsNeedRaise(beneath: [], selected: a, raised: ([], b)))
+    #expect(!pinnedWindowsNeedRaise(beneath: [b], selected: a, raised: ([a, b], a)))
+    #expect(pinnedWindowsNeedRaise(beneath: [b], selected: a, raised: ([b], b)))
+    #expect(pinnedWindowsNeedRaise(beneath: [a, b], selected: a, raised: ([a], a)))
+  }
+}

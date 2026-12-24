@@ -55,11 +55,7 @@ public func focusedColumnScrollTarget(
   let pinnedColumns = Set(pinnedColumnIndices(workspace.columns).values)
   // A pinned column is always in view, so selecting it leaves the strip where it is heading.
   if pinnedColumns.contains(workspace.focusedColumn) {
-    return (
-      clearingPinnedEdge(
-        min(max(workspace.targetScrollOffset, 0), maxContentScroll), columns: workspace.columns,
-        widths: widths),
-      recordedFocus)
+    return (min(max(workspace.targetScrollOffset, 0), maxContentScroll), recordedFocus)
   }
   let focusedLeft = left(workspace.focusedColumn)
   let focusedWidth =
@@ -133,8 +129,7 @@ public func focusedColumnScrollTarget(
   } else {
     offset = revealed
   }
-  offset = clearingPinnedEdge(
-    offset, columns: workspace.columns, widths: widths, keeping: workspace.focusedColumn)
+
   return (
     offset,
     selectedWindowID.map {
@@ -211,9 +206,7 @@ public func visibleColumnsCenteredOffset(
   let left = lefts[first]
   let right = lefts[last] + widths[last]
   guard right - left < 1 - 1e-9 else { return nil }
-  let centered = clearingPinnedEdge(
-    (left + right) / 2 - 0.5, columns: workspace.columns, widths: widths,
-    keeping: workspace.focusedColumn)
+  let centered = (left + right) / 2 - 0.5
   return abs(centered - offset) > 1e-9 ? centered : nil
 }
 
@@ -445,9 +438,7 @@ public struct ScrollGestureFreeRests: Sendable {
     let extent = extents[column]
     let rows = workspace.columns[column]
     let windowID = rows.windows.indices.contains(rows.focusedWindow) ? rows.windows[rows.focusedWindow] : nil
-    let offset = clearingPinnedEdge(
-      min(max(wanted, extent.lowerBound), extent.upperBound), columns: workspace.columns,
-      widths: widths, keeping: column)
+    let offset = min(max(wanted, extent.lowerBound), extent.upperBound)
     return (column, offset, windowID.map { ScrollFocus(windowID: $0, centered: false, free: true) })
   }
 }

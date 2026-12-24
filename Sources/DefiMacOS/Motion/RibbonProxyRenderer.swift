@@ -302,6 +302,32 @@ final class RibbonProxyPresenter {
   private var stills: [RibbonProxyRefresh] = []
   /// Pictures of windows just closed, fading out behind the reflow.
   private var closingCards: [CALayer] = []
+  /// Wallpaper around the pinned columns, over the strip passing beneath them.
+  private var pinCovers: [CALayer] = []
+
+  /// The strip stops at a pinned column as at a screen edge: nothing of it, nor its ring, shows
+  /// in the gaps around the column.
+  private func coverPins(_ windows: [RibbonProxyWindow], in layers: RibbonProxyLayers) {
+    let covers = ribbonProxyPinCovers(windows, area: layers.area, cornerRadii: cornerRadii)
+    while pinCovers.count > covers.count { pinCovers.removeLast().removeFromSuperlayer() }
+    while pinCovers.count < covers.count {
+      let cover = CALayer()
+      cover.contentsGravity = .resize
+      cover.isOpaque = true; cover.backgroundColor = .black
+      // Over the strip and its selected column, under the scratchpad.
+      cover.zPosition = 110_000
+      pinCovers.append(cover)
+    }
+    let bounds = layers.root.bounds, wallpaper = layers.backdrop.contentsRect
+    for (layer, span) in zip(pinCovers, covers) {
+      if layer.superlayer !== layers.root { layers.root.addSublayer(layer) }
+      layer.frame = CGRect(x: span.lowerBound, y: 0, width: span.upperBound - span.lowerBound, height: bounds.height)
+      setContents(layer, layers.backdrop.contents as AnyObject?)
+      layer.contentsRect = CGRect(
+        x: wallpaper.minX + wallpaper.width * layer.frame.minX / bounds.width, y: wallpaper.minY,
+        width: wallpaper.width * layer.frame.width / bounds.width, height: wallpaper.height)
+    }
+  }
 
   private func removeClosingCard(_ card: CALayer) {
     guard let index = closingCards.firstIndex(where: { $0 === card }) else { return }
@@ -658,12 +684,21 @@ final class RibbonProxyPresenter {
         }
       }
     }
+    coverPins(shown.filter { $0.id != carriedWindowID && $0.id != draggedWindowID }, in: layers)
     // Otherwise nothing on screen would say the column moved: it dips and leans its way and back.
+    var nudges: [WindowID: (lean: CGFloat, scale: CGFloat)] = [:]
     if let swap {
       let nudgedIDs = selectedColumnIDs.isEmpty ? Set([selectedWindowID].compactMap { $0 }) : selectedColumnIDs
-      for id in nudgedIDs {
+      for id in nudgedIDs { nudges[id] = (40 * swap.direction, 0.96) }
+    }
+    // Pinning a column that already sits at its edge moves nothing either.
+    if !held, !holds, panRelease == nil {
+      for window in shown { window.dockingLean.map { nudges[window.id] = ($0, 0.98) } }
+    }
+    if !nudges.isEmpty {
+      for (id, dip) in nudges {
         guard let layer = windowLayers[id] else { continue }
-        let leaned = CATransform3DScale(CATransform3DMakeTranslation(40 * swap.direction, 0, 0), 0.96, 0.96, 1)
+        let leaned = CATransform3DScale(CATransform3DMakeTranslation(dip.lean, 0, 0), dip.scale, dip.scale, 1)
         let nudge = CAKeyframeAnimation(keyPath: "transform")
         nudge.values = [CATransform3DIdentity, leaned, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
         nudge.keyTimes = [0, 0.4, 1]
@@ -1452,6 +1487,8 @@ final class RibbonProxyPresenter {
     windowLayers = [:]
     closingCards.forEach { $0.removeFromSuperlayer() }
     closingCards = []
+    pinCovers.forEach { $0.removeFromSuperlayer() }
+    pinCovers = []
     ribbonProxyCommit(#line)
     // Rapid navigation keeps borders hidden instead of toggling them per step.
     // A click ended the motion: its window's ring shows at once.
@@ -1475,7 +1512,8 @@ final class RibbonProxyPresenter {
 
   /// A tiled window started moving under the pointer: from here its proxy follows the
   /// pointer on the overlay, lifted, while the native window moves unseen below.
-  func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity, haptics: Bool = false,
+  func carry(_ id: WindowID, stretches: Bool, widths: ClosedRange<Double> = 240...Double.infinity,
+    pin: PinnedColumnReach? = nil, haptics: Bool = false,
     windows: [RibbonProxyWindow], viewport: Rect, slot: Rect?, grab: (x: Double, y: Double)? = nil,
     generation submission: UInt64) {
     guard case .idle = drag, begin(windows: windows, viewport: viewport, generation: submission,
@@ -1497,7 +1535,7 @@ final class RibbonProxyPresenter {
         var ribbon: [(CALayer, Rect)] = []
         for window in windows where window.id != id {
           guard let neighborLayer = windowLayers[window.id] else { continue }
-          if !window.floats && !window.pinned
+          if !window.floats && window.pinned == held.pinned
             && abs(window.to.x - base.x) < 1 && abs(window.to.width - base.width) < 1 {
             neighborLayer.sublayers?.first { $0.name == "content" }?.masksToBounds = true
             let siblingPicture = WindowCaptureStore.shared.picture(window.id)
@@ -1505,7 +1543,7 @@ final class RibbonProxyPresenter {
               layer: neighborLayer, base: window.to,
               pictureSize: siblingPicture?.size ?? .zero,
               edgeColor: siblingPicture?.edge ?? CGColor(gray: 0.16, alpha: 1)))
-          } else {
+          } else if !window.pinned {
             ribbon.append((neighborLayer, window.to))
           }
         }
@@ -1513,7 +1551,7 @@ final class RibbonProxyPresenter {
         RibbonProxyPointerTrack.shared.set(.stretch(RibbonProxyStretch(
           // Its ribbon place: a fast drag has resized the native window before the overlay starts.
           id: id, layer: layer, area: layers.area, base: base, widths: widths,
-          siblings: siblings, ribbon: ribbon,
+          siblings: siblings, ribbon: ribbon, pin: pin,
           borderStyle: borderStyle, pictureSize: picture?.size ?? .zero,
           edgeColor: picture?.edge ?? CGColor(gray: 0.16, alpha: 1), haptics: haptics)), display: display)
       }
@@ -2441,6 +2479,24 @@ func ribbonColumnSwap(selected: WindowID?, windows: [RibbonProxyWindow], area: R
     if fromRight && toLeft { return (window.id, 1) }
   }
   return nil
+}
+
+/// The horizontal spans of `area` from each edge of the screen to the inner corners of the column
+/// pinned there, while that column stays at its edge: a resized one covers its narrowest width.
+func ribbonProxyPinCovers(
+  _ windows: [RibbonProxyWindow], area: Rect, cornerRadii: [WindowID: Double]
+) -> [ClosedRange<Double>] {
+  let still = windows.filter {
+    $0.pinned && !$0.tucked && abs($0.from.y - $0.to.y) < 1 && $0.to.ribbonIntersects(area)
+  }
+  func radius(_ window: RibbonProxyWindow) -> Double { cornerRadii[window.id] ?? defaultWindowCornerRadius }
+  func isLeft(_ window: RibbonProxyWindow) -> Bool { window.to.x + window.to.width / 2 < area.x + area.width / 2 }
+  let left = still.filter { isLeft($0) && abs($0.from.x - $0.to.x) < 1 }
+  let right = still.filter { !isLeft($0) && abs($0.from.x + $0.from.width - $0.to.x - $0.to.width) < 1 }
+  let leftEnd = left.map { $0.to.x + min($0.from.width, $0.to.width) - radius($0) - area.x }.min()
+  let rightStart = right.map { max($0.from.x, $0.to.x) + radius($0) - area.x }.max()
+  return [leftEnd.flatMap { $0 > 0 ? 0...$0 : nil }, rightStart.flatMap { $0 < area.width ? $0...area.width : nil }]
+    .compactMap { $0 }
 }
 
 /// How long the overlay dissolves into the live desktop once the spring settles.

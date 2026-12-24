@@ -44,8 +44,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 - `show_name_on_switch` shows the name in the middle of the display that switched,
   and not while the Overview is open.
 - `rules.monitor` matches the name in System Settings, ignoring case; the first
-  display wins when names repeat. While that display is disconnected, windows open
-  where they would without the rule.
+  display wins when names repeat. While that display is disconnected, the whole
+  rule is skipped.
 - `open_focused = false` opens a window without focus or scrolling, and gives focus
   back to the previous window if the app takes it within a second. `true` focuses
   the window and shows its workspace even when it opens in the background. Unset, a
@@ -105,17 +105,22 @@ every display. This works like Niri's per-output `layout` and `struts`.
 
 ## Pinned columns
 
-- Pinning another column, at either edge, returns the pinned one to the strip in
-  the place the newly pinned column leaves. Pinning the pinned column to the
-  other edge moves it there.
+- Each edge holds one pinned column. Pinning at a taken edge sends the column
+  there to the place the newly pinned one leaves, in the strip or at the other
+  edge. The other edge keeps its column.
+- A pinned column takes half the usable width at most, or a third when both
+  edges have one, so the strip always keeps room to scroll.
 - It cannot move to another workspace. `move-workspace-to-monitor` leaves it on
   its display, and `move-column-to-monitor` pins it on the other display unless
-  that display already has a pinned column.
+  that edge already has a pinned column there.
 - It cannot be maximized. The widths of the other columns stay fractions of the
   whole usable width, so pinning and unpinning resize nothing. A column wider
   than the room left, such as a maximized one, fills that room.
-- A column never rests across the pinned column's edge: the strip moves just
-  enough to leave it out, because macOS cannot clip a window.
+- The other columns pass under a pinned column as they pass the edge of the
+  screen, and stay partly visible beside it.
+- Resizing a pinned column moves the strip as moving that edge of the screen
+  would: the columns against its inner edge stay against it, and no gap opens
+  past the last column. The mouse stops at the same limit as the keyboard.
 - `focus-column` reaches the pinned column from the end of the strip beside it,
   and leaves it for the column showing next to it.
 - `move-column` refuses the pinned column. Dragging it into the strip with the
@@ -215,8 +220,9 @@ some apps set them just after opening a window. To match one of several titles, 
 a pattern with `title_regex`, such as
 `title_regex = "^(Settings|Preferences)$"`.
 
-Matching rules combine in file order: the last `workspace` or `monitor` wins,
-replacing an earlier one of the other kind; the last `window`,
+Matching rules combine in file order, those that set `monitor` after the others:
+only those of the first connected display apply, and they send the window to that
+display unless they name a `workspace`. The last `workspace`, `window`,
 `initial_column_width`, `pin`, and set `open_focused` win; and booleans combine
 with OR, so a later `false` cannot clear an earlier `true`. `subrole` only narrows
 the other matchers.
@@ -228,6 +234,16 @@ as if it had opened with that title: `workspace`, `monitor`, `window`,
 focus it already has, so `open_focused` and `follow_focus` do not. It skips this
 if you moved, resized, or floated the window first. A title that changes later,
 such as a browser tab's, never moves a window.
+
+When the connected displays change, Defi applies the rules of a display to the open
+windows they match, and undoes them when it leaves: the window goes back to the
+workspace, pin, and width it had before, or to those of the rules without a
+display if it opened under these. For each window and display, Defi remembers for
+the session what you changed by hand: a pin or a width replaces that of the rule,
+and a window you moved elsewhere is left alone. The view follows only the window
+that holds the keyboard. Windows whose app is hidden, minimized windows, and native
+fullscreen windows wait until they are back; dialogs follow their window; the
+scratchpad is left alone. Saving a rule moves nothing before the next connection.
 
 Defi floats sheets, dialogs, modal windows, native floating panels, and standard
 windows that are fixed-size, height-locked, auxiliary, or offer neither an enabled full-screen

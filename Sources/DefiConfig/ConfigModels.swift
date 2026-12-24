@@ -572,6 +572,7 @@ public struct Rule: Codable, Equatable, Sendable {
   public var role: String?
   public var subrole: String?
   public var workspace: String?
+  /// The rule applies only while this display is connected, and opens windows there unless `workspace` is set.
   public var monitor: String?
   public var followFocus: Bool
   public var openFocused: Bool?
@@ -701,6 +702,8 @@ public struct Rule: Codable, Equatable, Sendable {
 public struct RuleDecision: Equatable, Sendable {
   public var workspace: WorkspaceID?
   public var monitor: String?
+  /// The connected display whose rules are in effect.
+  public var display: String?
   public var followFocus: Bool
   /// Unset keeps the default; `false` opens without focus, `true` forces focus.
   public var openFocused: Bool?
@@ -715,6 +718,7 @@ public struct RuleDecision: Equatable, Sendable {
   public init(
     workspace: WorkspaceID? = nil,
     monitor: String? = nil,
+    display: String? = nil,
     followFocus: Bool = false,
     openFocused: Bool? = nil,
     floating: Bool = false,
@@ -726,6 +730,7 @@ public struct RuleDecision: Equatable, Sendable {
   ) {
     self.workspace = workspace
     self.monitor = monitor
+    self.display = display
     self.followFocus = followFocus
     self.openFocused = openFocused
     self.floating = floating

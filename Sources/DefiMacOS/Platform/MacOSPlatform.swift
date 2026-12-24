@@ -207,9 +207,10 @@ public final class MacOSPlatform {
     }
     let presenter = RibbonProxyPresenter.on(display)
     let window = lastSnapshotWindows.first { $0.id == windowID }
-    let maximumWidth = window?.maximumTiledWidth ?? .infinity
+    let pin = pinnedColumnReaches[windowID]
+    let maximumWidth = min(window?.maximumTiledWidth ?? .infinity, pin?.maximumWidth ?? .infinity)
     let minimumWidth = min(max(window?.minimumTiledWidth ?? 0, 240), maximumWidth)
-    presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth,
+    presenter.carry(windowID, stretches: stretches, widths: minimumWidth...maximumWidth, pin: pin,
       haptics: windowProxyHaptics && leftDragFromTrackpad.load(ordering: .relaxed),
       windows: windowProxyCarryWindows(monitor), viewport: monitor.viewport,
       slot: previousLogicalRibbonFrames[windowID], grab: grab, generation: frameSubmissionGeneration)
@@ -344,7 +345,16 @@ public final class MacOSPlatform {
   public var nativeFullscreenRibbonPlaceholders: [WindowID: NativeFullscreenPlaceholder] = [:]
   var previousNativeFullscreenRibbonFrames: [WindowID: Rect] = [:]
   /// Windows of pinned columns, set before each layout: strip windows slide beneath them.
-  public var pinnedWindowIDs: Set<WindowID> = []
+  public var pinnedWindowIDs: Set<WindowID> = [] {
+    didSet { previousPinnedWindowIDs = oldValue }
+  }
+  var previousPinnedWindowIDs: Set<WindowID> = []
+  /// Set with `pinnedWindowIDs`; `maximumWidth` is the window's own, without its column's gaps.
+  public var pinnedColumnReaches: [WindowID: PinnedColumnReach] = [:]
+  /// A window macOS made its app's focused one without bringing it forward: focusing it raises it too.
+  public var windowIDRaisedByNextFocus: WindowID?
+  /// The pinned windows a strip window passes under: raised after each focus change.
+  public var pinnedWindowIDsOverStrip: Set<WindowID> = []
 
   /// The placeholders of `monitor` as overlay windows, so they travel with the ribbon.
   func nativeFullscreenProxies(_ monitor: WindowProxyMonitor, from previous: [WindowID: Rect])
@@ -596,6 +606,7 @@ public final class MacOSPlatform {
   @MainActor var borderFrames: [FrameAssignment] = []
   @MainActor var borderSelectedWindowID: WindowID?
   @MainActor public var borderFloatingWindowIDs: Set<WindowID> = []
+  @MainActor public var borderPinnedWindowIDs: Set<WindowID> = []
   /// The selection of each monitor without focus, which the dim leaves lit.
   @MainActor public var borderOtherMonitorSelections: Set<WindowID> = []
   /// Accessibility was revoked: focus no longer reaches Defi, so no border or dim shows.

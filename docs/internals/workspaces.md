@@ -79,17 +79,25 @@ for the lifecycle. Since it is the same window in the same frame before and
 after a switch, the vertical motion leaves it still with no special case.
 Moving the active workspace to another monitor must take it out first.
 
-One pin per monitor keeps a single inner edge: `clearingPinnedEdge` moves every
-scroll target so no column rests across it, because a window there would cover
-the pinned column (macOS cannot clip windows) or, parked, leave a hole. With two
-pins both edges would need clearing at once, which generally leaves gaps.
+A strip column passes under a pinned one, really overlapping it: macOS cannot
+clip windows, so the pinned window has to stay above. Each focus change brings
+the activated app's windows forward, so the focus writer then raises the pinned
+windows a column passes under (`pinnedWindowIDsOverStrip`). Such a raise lands
+behind the active app's key window but above its other windows (see
+[macOS authority](macos-authority.md)), and the key window is always scrolled
+clear of the pins, so columns of the active app pass under too. Command-Tab and
+the Dock bring all of an app's windows forward, so they raise the pins again even
+when the selection stays the same.
+
 Layout and scrolling give the pinned column no width in the strip and narrow
 the viewport by its width, so scroll offsets count in the scrolling strip beside
 it. Every fraction still counts in the whole strip, the pinned column's capped at
 `maximumPinnedColumnFraction` and the others' at the room it leaves: pinning,
 unpinning, or carrying the pin to another workspace then moves windows without
 resizing them, so no width write lands on a window whose picture the overlay is
-sliding in. During motion the overlay
+sliding in. Resizing the pinned column changes what a scroll offset means, so
+`followPinnedColumnResize` converts it; the overlay moves the strip by the same
+`PinnedColumnReach` while the mouse holds the edge. During motion the overlay
 draws it above the strip, so columns slide beneath it as in a compositor.
 `ScrollFocus.pinned` is unrelated: it records `center-column`.
 

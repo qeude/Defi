@@ -240,6 +240,54 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Dragging the edge of a background window gives it the keyboard once released`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
+      let a = desktop.openWindow(), b = desktop.openWindow()
+      try desktop.run("focus-column first")
+      // macOS leaves the keyboard with the app that had it.
+      desktop.focusedWindowID = b
+      desktop.focusRequests.removeAll()
+      desktop.daemon.beginMouseGesture()
+      let start = try #require(desktop.frame(of: a))
+      let wider = Rect(x: start.x, y: start.y, width: start.width + 80, height: start.height)
+      desktop.sync(leftMouseButtonDown: true, mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      desktop.windows[a]?.frame = wider
+      desktop.sync(externallyChangedFrames: [a: wider], leftMouseButtonDown: true,
+        mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      #expect(desktop.focusRequests.isEmpty)
+      desktop.windows[a]?.frame = wider
+      desktop.sync(externallyChangedFrames: [a: wider], mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      #expect(desktop.focusRequests.map(\.windowID) == [a])
+      #expect(desktop.selectedWindowID() == a)
+      #expect(desktop.frame(of: a)?.width == wider.width)
+    }
+  }
+
+  @Test @NavigationActor
+  func `A resized window asks for the keyboard again when a newer layout replaced its focus`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
+      let a = desktop.openWindow(), b = desktop.openWindow()
+      try desktop.run("focus-column first")
+      desktop.focusedWindowID = b
+      desktop.focusRequests.removeAll()
+      desktop.defersFocus = true
+      desktop.daemon.beginMouseGesture()
+      let start = try #require(desktop.frame(of: a))
+      let wider = Rect(x: start.x, y: start.y, width: start.width + 80, height: start.height)
+      desktop.sync(leftMouseButtonDown: true, mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      desktop.windows[a]?.frame = wider
+      desktop.sync(externallyChangedFrames: [a: wider], mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      #expect(desktop.focusRequests.map(\.windowID) == [a])
+      desktop.resolvePendingFocus(result: .frameSuperseded)
+      desktop.sync()
+      #expect(desktop.focusRequests.map(\.windowID) == [a, a])
+      desktop.resolvePendingFocus()
+      desktop.sync()
+      #expect(desktop.focusRequests.count == 2 && desktop.selectedWindowID() == a)
+    }
+  }
+
+  @Test @NavigationActor
   func `Escape, a command, a closed window, a lost display, and the Overview end a modifier drag`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
@@ -1115,6 +1163,85 @@ struct SimulatedDaemonJourneyTests {
 
       try desktop.run("workspace a")
       #expect(desktop.frame(of: pinned) == pinnedFrame && Set(desktop.members(of: "a")) == Set([pinned] + strip))
+    }
+  }
+
+  @Test(arguments: [false, true]) @NavigationActor
+  func `Columns pinned at both edges stay in place while the strip moves between them`(oneApp: Bool) async throws {
+    let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n[input]\nscroll_gestures = true\nscroll_gesture_modifier = \"ctrl+alt\"\n"
+    try await withDesktop(config: config) { desktop in
+      try desktop.run("workspace a")
+      let left = desktop.openWindow()
+      let strip = (0..<4).map { _ in
+        oneApp ? desktop.openWindow(appID: "strip", processID: 777) : desktop.openWindow()
+      }
+      let right = desktop.openWindow()
+      try desktop.run("pin-column right")
+      try desktop.run("focus-window-id \(left.rawValue)")
+      try desktop.run("pin-column left")
+      let leftFrame = try #require(desktop.frame(of: left)), rightFrame = try #require(desktop.frame(of: right))
+      #expect(leftFrame.maxX < rightFrame.x)
+
+      @NavigationActor func verify(_ label: String) throws {
+        #expect(desktop.frame(of: left) == leftFrame && desktop.frame(of: right) == rightFrame, "a pin moved after \(label)")
+        let selected = try #require(desktop.selectedWindowID())
+        let shown = strip.filter { !desktop.isParked($0) }.compactMap { desktop.frame(of: $0) }
+        let from = try #require(shown.map(\.x).min()), to = try #require(shown.map(\.maxX).max())
+        #expect(from <= leftFrame.maxX + 17 && to >= rightFrame.x - 17, "a hole beside a pin after \(label): \(shown)")
+        if strip.contains(selected) {
+          let frame = try #require(desktop.frame(of: selected))
+          #expect(frame.x >= leftFrame.maxX - 1 && frame.maxX <= rightFrame.x + 1, "the selected window reaches a pin after \(label)")
+        }
+        #expect(!desktop.isParked(selected), "the selected window is hidden after \(label)")
+      }
+
+      for direction in Array(repeating: "right", count: 5) + Array(repeating: "left", count: 5) {
+        try desktop.run("focus-column \(direction)")
+        try verify("focus-column \(direction)")
+      }
+      for (steps, delta) in [(12, 40.0), (25, 40.0), (8, -60.0), (30, -40.0)] {
+        desktop.swipe(vertical: false, steps: steps, deltaPerStep: delta)
+        try verify("swipe \(steps)x\(delta)")
+      }
+      try desktop.run("workspace b")
+      #expect(Set(desktop.members(of: "b")) == [left, right])
+      #expect(desktop.frame(of: left) == leftFrame && desktop.frame(of: right) == rightFrame)
+      try desktop.run("workspace a")
+      try verify("coming back")
+    }
+  }
+
+  @Test @NavigationActor
+  func `A display's rules pin an open window when it connects and give it back when it leaves`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    let config = """
+      [workspaces]
+      names = ["a", "others"]
+      [[rules]]
+      app_id = "music"
+      workspace = "others"
+      [[rules]]
+      app_id = "music"
+      monitor = "Right"
+      pin = "left"
+      initial_column_width = 0.25
+      """
+    try await withDesktop(config: config, monitors: [left]) { desktop in
+      try desktop.run("workspace a")
+      let editor = desktop.openWindow(), music = desktop.openWindow(appID: "music")
+      try desktop.run("focus-window-id \(editor.rawValue)")
+      try desktop.run("workspace a")
+      #expect(desktop.members(of: "others") == [music] && desktop.isParked(music))
+      for _ in 0..<2 {
+        desktop.monitors = [left, right]; desktop.sync()
+        let frame = try #require(desktop.frame(of: music))
+        #expect(!desktop.isParked(music) && frame.x >= 1_440 && frame.maxX < 1_440 + 1_440 / 2)
+        #expect(desktop.selectedWindowID() == editor)
+        desktop.monitors = [left]; desktop.sync()
+        #expect(desktop.members(of: "others") == [music] && desktop.isParked(music))
+        #expect(desktop.selectedWindowID() == editor && !desktop.isParked(editor))
+        expectNoLeak(desktop, "disconnected")
+      }
     }
   }
 

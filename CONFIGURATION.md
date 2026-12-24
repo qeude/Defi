@@ -166,16 +166,18 @@ Press `mod-p` to pin the focused column on the left, or
 `mod-shift-p` on the right. Press the same shortcut again to return the column
 to the strip of the workspace you are on.
 
-Each display has one pinned column at most. It takes up to half the width, and
-the other columns keep their widths.
+Each edge of a display holds one pinned column. Alone, it takes up to half the
+width; with both edges pinned, each takes up to a third. The other columns keep
+their widths and scroll in the space left.
 
 <details>
 <summary>What a pinned column does with other commands</summary>
 
-- Pinning another column swaps the two: the old one takes its place on the strip.
+- Pinning at an edge already taken swaps the two columns: the old one takes the
+  place the new one leaves. The other edge does not change.
 - A pinned column cannot be maximized, or moved to another workspace.
 - `move-column-to-monitor` pins it on the other display, unless a column is
-  already pinned there.
+  already pinned to that edge there.
 - `focus-column` reaches it from the end of the strip on its side.
 - To unpin it with the mouse, drag it into the strip.
 
@@ -288,7 +290,9 @@ monitor_ids = { chat = ["desk-a-small-uuid", "desk-b-small-uuid", "built-in-uuid
 ## `[[rules]]`
 
 An app rule decides where an app's windows open, how wide they are, and whether
-they [float](#scratchpad). It applies to windows that open after you save it.
+they [float](#scratchpad). It applies to windows that open after you save it. A rule
+that names a display with `monitor` also follows that display as you connect and
+disconnect it.
 
 ```toml
 [workspaces]
@@ -309,14 +313,14 @@ intrinsic_size = true
 | `role` | unset | text | Advanced: the exact Accessibility role macOS gives the window, such as `AXWindow`. |
 | `subrole` | unset | text | Advanced: the exact Accessibility subrole, such as `AXStandardWindow`. It only narrows another condition. |
 | `workspace` | unset | a name from `[workspaces].names` | Opens matching windows on this workspace. |
-| `monitor` | unset | display name | Opens matching windows on this display's active workspace. Use its name in System Settings. Ignored while the display is disconnected. One rule cannot set both `workspace` and `monitor`. |
+| `monitor` | unset | display name | The whole rule applies only while this display is connected. Matching windows open on it, or on `workspace` when the rule sets one. Connecting it also gives windows already open the rule's workspace, pin and width; other settings wait for the next window. Use its name in System Settings. |
 | `follow_focus` | `false` | boolean | Switches to that workspace when the new window has focus. |
 | `open_focused` | unset | boolean | `false` opens the window without going to it. `true` always goes to it. Unset, Defi goes to it when its app is in front. |
 | `window` | unset | `"force-floating"`, `"force-tiled"` | `"force-tiled"` always puts the window in a column, and `"force-floating"` always leaves it free. Only needed when Defi gets a window wrong. |
 | `initial_column_width` | `layout.default_column_width` | `0.05` to `1.0` | Starting width of the window's column. You can still resize it. |
 | `include_initial_width_in_cycle` | `false` | boolean | Adds `initial_column_width` to the widths `mod-r` goes through for this app. |
 | `intrinsic_size` | `false` | boolean | Leaves the window at its own size instead of stretching it to fill its column. |
-| `pin` | unset | `"left"`, `"right"` | [Pins](#pinned-columns) the window's new column to that edge, unless a column is already pinned there. |
+| `pin` | unset | `"left"`, `"right"` | [Pins](#pinned-columns) the window's new column to that edge, unless a column is already pinned to it. |
 
 A rule needs at least one of `app_id`, `title`, `title_regex`, or `role`. When it
 sets several, all of them must match.
@@ -351,6 +355,24 @@ monitor = "Built-in Retina Display"
 open_focused = false
 ```
 
+Open Spotify on the `others` workspace, but keep it pinned to the left of one display
+whenever that display is connected:
+
+```toml
+[workspaces]
+names = ["others"]
+
+[[rules]]
+app_id = "com.spotify.client"
+workspace = "others"
+
+[[rules]]
+app_id = "com.spotify.client"
+monitor = "DELL U2720Q"
+pin = "left"
+initial_column_width = 0.25
+```
+
 Open Messages at 44% and add that width to its `cycle-width` steps:
 
 ```toml
@@ -370,7 +392,12 @@ some apps set them late. To match several titles, use a pattern:
 <summary>Several matching rules, and late titles</summary>
 
 - When several rules match, the last one in the file wins for each setting.
-  `workspace` and `monitor` replace each other.
+- A rule with `monitor` wins over those without it, wherever it is in the file. When
+  several of these displays are connected, the first one in the file wins.
+- Connecting a display applies its rules to windows that are already open.
+  Disconnecting it puts them back where they were, or where your other rules send
+  them. What you changed by hand stays: Defi does not pin again a column you
+  unpinned there, and keeps the width you gave it.
 - For `follow_focus`, `intrinsic_size`, and `include_initial_width_in_cycle`, one
   `true` is enough: a later `false` does not undo it.
 - If the title changes within a second of opening, Defi checks the rules once
@@ -1394,7 +1421,7 @@ Each column, in `columns`, from left to right:
 | `widthFraction` or `widthPoints` | Its width, as a share of the usable width, or in points of window width, without the gaps. |
 | `focusedRow` | The row of its selected window, or of the tab it shows. |
 | `tabbed` | Whether its windows are tabs. |
-| `pinned` | `"left"` or `"right"` for the pinned column. |
+| `pinned` | `"left"` or `"right"` for a pinned column. |
 
 Each window, in `windows`:
 
@@ -1406,8 +1433,8 @@ Each window, in `windows`:
 | `selected` | `true` only for the window in `selectedWindowID`. |
 | `floating` | Whether it floats. |
 | `scratchpad` | Whether it is in the scratchpad. A hidden one is listed on the workspace that holds it. |
-| `pinned` | Whether it is in the pinned column, which is listed under the active workspace. |
-| `pinEdge` | In the pinned column, `"left"` or `"right"`, as `pin-column` takes it. |
+| `pinned` | Whether it is in a pinned column, which is listed under the active workspace. |
+| `pinEdge` | In a pinned column, `"left"` or `"right"`, as `pin-column` takes it. |
 | `columnWidth` | The width of its column, `"60%"` or `"960"`, as `set-column-width` takes it. Absent for a floating window. |
 | `windowHeight` | The share of a stacked column it asks for, `"40%"`, as `set-window-height` takes it. Its real height can differ when an app limits its size. Absent when it is alone in its column, a tab, or in macOS full screen. |
 | `nativeFullscreen` | Whether it is in macOS full screen. Its card takes the last column. |
