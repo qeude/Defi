@@ -247,7 +247,10 @@ struct NativeFullscreenTests {
 
   @MainActor @Test
   func `Placeholder manager tracks only current fullscreen slots`() {
-    let manager = NativeFullscreenPlaceholderManager()
+    var reads = 0
+    let manager = NativeFullscreenPlaceholderManager(readWindows: { reads += 1; return [] })
+    // One command lays out, focuses and activates: one WindowServer read serves them all.
+    #expect(manager.onScreenWindows().isEmpty && manager.onScreenWindows().isEmpty && reads == 1)
     let windowID = WindowID(rawValue: 1), siblingID = WindowID(rawValue: 2), otherID = WindowID(rawValue: 3)
     func slot(_ id: WindowID, monitor: UInt64, _ title: String, x: Double) -> NativeFullscreenPlaceholder {
       NativeFullscreenPlaceholder(windowID: id, monitorID: MonitorID(rawValue: monitor),

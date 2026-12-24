@@ -39,6 +39,22 @@ final class NativeFullscreenPlaceholderManager {
   private var selectedPlaceholderID: WindowID?
   private var pendingKey: (windowID: WindowID, requestedAt: TimeInterval)?
   private var keyObservers: [NSObjectProtocol] = []
+  private let readWindows: () -> [NSDictionary]
+  private var windowsRead: (at: TimeInterval, infos: [NSDictionary])?
+
+  init(readWindows: @escaping () -> [NSDictionary] = { cgWindowInfoList() ?? [] }) {
+    self.readWindows = readWindows
+  }
+
+  /// The windows on screen, read once for a command's layout, its focus and Defi's activation: each read
+  /// waits for WindowServer, busy with the motion that command started.
+  func onScreenWindows() -> [NSDictionary] {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let windowsRead, now - windowsRead.at < 0.1 { return windowsRead.infos }
+    let infos = readWindows()
+    windowsRead = (ProcessInfo.processInfo.systemUptime, infos)
+    return infos
+  }
 
   /// The selected placeholder takes the keyboard, so Return reaches it instead of the window left behind.
   /// `leavingFullscreenSpace` is an explicit request to go back from the window's own Space.
@@ -46,7 +62,8 @@ final class NativeFullscreenPlaceholderManager {
     // Without a handler Return opens nothing.
     guard activationHandler != nil else { return }
     // On its own Space, a refocus must not pull the user out, nor let an older request do it.
-    guard leavingFullscreenSpace || monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false).isEmpty else {
+    guard leavingFullscreenSpace || monitorsShowingFullscreenSpace([windowID: 0], matchingProcess: false,
+      cgWindowInfos: onScreenWindows()).isEmpty else {
       pendingKey = nil
       return
     }
@@ -60,7 +77,12 @@ final class NativeFullscreenPlaceholderManager {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.keyPendingPanel() } },
         NSWorkspace.shared.notificationCenter.addObserver(
           forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.keyPendingPanel() } },
+        ) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.windowsRead = nil
+            self?.keyPendingPanel()
+          }
+        },
       ]
     }
     keyPendingPanel()
@@ -80,7 +102,7 @@ final class NativeFullscreenPlaceholderManager {
     }
     // Only a fullscreen window really on screen sends Defi back through the anchor; a mismatch
     // alone is a switch in progress, or an anchor left on a fullscreen Space.
-    let showing = knownShowing ?? monitorsShowingFullscreenSpace(fullscreenWindows)
+    let showing = knownShowing ?? monitorsShowingFullscreenSpace(fullscreenWindows, cgWindowInfos: onScreenWindows())
     let away = monitorsAwayFromDesktop(Set(anchors.keys).union(panels.values.map(\.monitorID)), showing: showing)
     let panel = panels[pending.windowID]
     if let panel, !away.contains(panel.monitorID) {
@@ -261,8 +283,7 @@ final class NativeFullscreenPlaceholderManager {
     let screenIDs = Set(NSScreen.screens.compactMap {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { MonitorID(rawValue: $0.uint64Value) }
     })
-    // One WindowServer list per sync: the keyboard hand-off below reads the same one.
-    let onScreen = placeholders.isEmpty && fullscreenWindows.isEmpty ? [] : cgWindowInfoList() ?? []
+    let onScreen = placeholders.isEmpty && fullscreenWindows.isEmpty ? [] : onScreenWindows()
     let showing = monitorsShowingFullscreenSpace(fullscreenWindows, cgWindowInfos: onScreen)
     let away = monitorsAwayFromDesktop(monitorIDs.union(screenIDs), showing: showing)
     let anchorless = suppressedMonitorIDs.filter { anchors[$0] == nil }
