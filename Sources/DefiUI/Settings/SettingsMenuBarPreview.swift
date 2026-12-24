@@ -66,8 +66,10 @@ struct SettingsMenuBarPreview: View {
   }
 
   /// The configured named workspaces, then numbered ones, the first active and the last empty.
+  /// Without any, a named example keeps the label styles distinguishable.
   static func sampleMonitors(_ config: Config, displays: Int) -> [MenuMonitor] {
-    let named = config.workspaces.names.prefix(3).map { ($0, config.workspaces.icons[$0]) }
+    let configured = config.workspaces.names.prefix(3).map { ($0, config.workspaces.icons[$0]) }
+    let named = configured.isEmpty ? [("Code", "terminal")] : configured
     let labels = named + (named.count + 1...max(named.count + 1, 3)).map { (String($0), nil as String?) }
     let workspaces = labels.enumerated().map { index, entry in
       MenuWorkspace(id: entry.0, label: entry.0, icon: entry.1, position: index + 1, isEmpty: index == labels.count - 1)

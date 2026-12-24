@@ -110,6 +110,25 @@ struct MenuBarTests {
     #expect(blank.marks.allSatisfy { $0.label == nil && $0.icon == nil })
   }
 
+  @Test(arguments: [
+    (WorkspaceLabelStyle.name, "Code" as String?, nil as String?),
+    (.icon, nil, "terminal"),
+    (.iconAndName, "Code", "terminal"),
+    (.number, "1", nil),
+    (.none, nil, nil),
+  ])
+  func defaultSettingsPreviewDemonstratesWorkspaceLabels(
+    style: WorkspaceLabelStyle, label: String?, icon: String?
+  ) throws {
+    var config = Config()
+    config.menuBar.workspaceStyle = style
+    let monitors = SettingsMenuBarPreview.sampleMonitors(config, displays: 1)
+    let marks = menuBarLayout(monitors, config: config.menuBar).marks
+    let active = try #require(marks.first)
+    #expect(active.label == label && active.icon == icon && active.contentAlpha > 0)
+    #expect(marks.dropFirst().map(\.label) == (style == .none ? [nil, nil] : ["2", "3"]))
+  }
+
   @Test
   func increaseContrastDarkensFaintMarksBelowTheActiveOne() {
     let left = MenuMonitor(id: 1, isFocused: false, activeWorkspace: "1", workspaces: [MenuWorkspace(id: "1", label: "1")])
