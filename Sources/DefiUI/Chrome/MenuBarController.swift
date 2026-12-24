@@ -228,7 +228,9 @@ extension NSStatusBarButton {
     }
     solid.isTemplate = true
     cell.image = solid
-    let place = backingAlignedRect(cell.imageRect(forBounds: bounds), options: .alignAllEdgesNearest)
+    var place = backingAlignedRect(cell.imageRect(forBounds: bounds), options: .alignAllEdgesNearest)
+    // The cell rounds the size on its own: rounding both edges squeezes the labels by a pixel at 1x.
+    place.size = backingAlignedRect(NSRect(origin: .zero, size: size), options: .alignAllEdgesNearest).size
     guard let sample = menuBarBitmap({ cell.draw(withFrame: bounds, in: self) }),
       let tint = sample.colorAt(x: sample.pixelsWide / 2, y: sample.pixelsHigh / 2), tint.alphaComponent > 0
     else { return [] }
