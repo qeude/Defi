@@ -58,7 +58,7 @@ struct WindowCaptureService: Sendable {
   var canCapture: Bool { direct != nil || composite != nil }
   var canCaptureDirect: Bool { direct != nil }
 
-  /// `taken` is a direct capture the caller just made, used instead of making another.
+  /// `taken` is a direct capture the caller just made of the window at `fallbackFrame`, used instead of making another.
   func capture(
     number: CGWindowID,
     id: WindowID,
@@ -67,7 +67,7 @@ struct WindowCaptureService: Sendable {
     taken: CGImage? = nil
   ) -> WindowCaptureResult {
     let taken = taken.map {
-      WindowCaptureImage(image: $0, frame: nativeFrame(id) ?? fallbackFrame, mode: .windowServer,
+      WindowCaptureImage(image: $0, frame: fallbackFrame, mode: .windowServer,
         backdropRequired: nil)
     }
     let previous = store.picture(id).flatMap { $0.processID == processID ? $0 : nil }

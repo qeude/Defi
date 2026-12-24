@@ -771,7 +771,10 @@ struct RibbonProxyTests {
     #expect(ribbonProxyResizeCommitReady(shrunk, from: from, to: CGSize(width: 120, height: 200), scale: 1))
     // macOS zooms a window it opens: 900x632 first reads as 892x627.
     #expect(!ribbonProxyResizeCommitReady(makeImage(width: 892, height: 627, paintRightStrip: true),
-      from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1))
+      from: CGSize(width: 900, height: 632), to: CGSize(width: 1260, height: 1328), scale: 1, opening: true))
+    #expect(!ribbonProxyResized(CGSize(width: 900, height: 632), to: CGSize(width: 892, height: 627), opening: true))
+    #expect(ribbonProxyResized(CGSize(width: 2560, height: 1400), to: CGSize(width: 2552, height: 1400), opening: false),
+      "A small resize is one, however wide the window")
   }
 
   @Test @NavigationActor func transparentUnmanagedStillDrawsNoShadowDimBorderOrEdgeFill() throws {

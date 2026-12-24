@@ -252,6 +252,8 @@ final class RibbonProxyPresenter {
   private var hasResizedVisible = false
   /// New windows kept off the overlay until their app draws them at their slot's size, and the size each had.
   private var openings: [WindowID: CGSize] = [:]
+  /// New windows whose opening another motion cut short before they had a picture: off the overlay until one arrives.
+  private var unopened: Set<WindowID> = []
   /// Resized windows awaiting a mid-motion capture to cross-dissolve over the old content.
   private var resizingIDs: Set<WindowID> = []
   /// The spring active for the running motion (critically damped layout spring vs navigation spring).
@@ -537,7 +539,9 @@ final class RibbonProxyPresenter {
       if let old = openings[window.id] { return (window, old) }
       return window.placed.flatMap { ribbonProxyPictureMatches(captured: $0, native: window.to) ? nil : (window, $0) }
     }
+    let awaiting = unopened.union(openings.keys)
     openings = Dictionary(opening.map { ($0.window.id, $0.old) }) { first, _ in first }
+    unopened = awaiting.subtracting(openings.keys).intersection(shownIDs).filter { pictures.picture($0) == nil }
     var resizingWindows: [RibbonProxyWindow] = []
     var deferredMoves: [(id: WindowID, from: CGRect, to: CGRect)] = []
     for window in shown {
@@ -608,7 +612,7 @@ final class RibbonProxyPresenter {
       let start = current == nil && carried == nil ? motionStart : now
       if deferResize {
         layer.frame = from
-        layer.opacity = 1
+        layer.opacity = unopened.contains(window.id) ? 0 : 1
         for (sublayer, subFrom) in sublayerFrames(layer, size: from.size) {
           sublayer.frame = subFrom
         }
@@ -638,7 +642,7 @@ final class RibbonProxyPresenter {
           settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
           ribbonProxyStartNow(settle, on: shadow, key: "opacity", at: start)
         }
-        if openings[window.id] != nil {
+        if openings[window.id] != nil || unopened.contains(window.id) {
           layer.opacity = 0
         } else if window.appears {
           stop = max(stop, start - now + ribbonWindowOpenDuration)
@@ -776,6 +780,9 @@ final class RibbonProxyPresenter {
     let token = generation, expected = expectedTargets, requested = requestedTargets
     let display = display, presenter = self
     store.setCurrentMotion(token, display)
+    // One on its way out has nothing to show; a gesture would keep the others hidden until it ends.
+    shown.filter { unopened.contains($0.id) && ribbonProxyShows(local($0.to, area), in: layers.root.bounds) }
+      .forEach(ribbonProxyCaptureNow)
     resizingIDs = Set(resizingWindows.map(\.id))
     if !resizingWindows.isEmpty, !deferResize {
       let toRecapture = resizingWindows
@@ -824,7 +831,7 @@ final class RibbonProxyPresenter {
         let painted = await ribbonProxyWait(atMost: 0.15) {
           await ribbonProxyCaptureRedrawn(
             deferredResizing.map { ($0, CGSize(width: $0.from.width, height: $0.from.height)) },
-            until: waitStart + 0.13, every: 10) { RibbonProxyStore.shared.currentMotion(display) == token }
+            until: waitStart + 0.13, every: 10, opening: false) { RibbonProxyStore.shared.currentMotion(display) == token }
         } ?? []
         guard RibbonProxyStore.shared.currentMotion(display) == token else { return }
         let waitedMS = Int((CACurrentMediaTime() - waitStart) * 1_000)
@@ -838,7 +845,7 @@ final class RibbonProxyPresenter {
       if !opening.isEmpty {
         let waitStart = CACurrentMediaTime()
         let undrawn = await ribbonProxyWait(atMost: ribbonWindowOpenWait + 0.03) {
-          let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 16) {
+          let drawn = await ribbonProxyCaptureRedrawn(opening, until: waitStart + ribbonWindowOpenWait, every: 16, opening: true) {
             RibbonProxyStore.shared.currentMotion(display) == token
           }
           let undrawn = opening.map(\.window).filter { !drawn.contains($0.id) }
@@ -1027,8 +1034,13 @@ final class RibbonProxyPresenter {
   /// The new windows are drawn at their slot's size, or their apps took too long: they open now.
   private func revealOpenings(_ token: UInt64) {
     guard generation == token, presenting else { return }
-    let start = CACurrentMediaTime(), opened = Set(openings.keys)
+    let opened = Set(openings.keys)
     openings = [:]
+    open(opened)
+  }
+
+  private func open(_ opened: Set<WindowID>) {
+    let start = CACurrentMediaTime()
     CATransaction.begin(); CATransaction.setDisableActions(true)
     for id in opened {
       guard let layer = windowLayers[id] else { continue }
@@ -1036,6 +1048,7 @@ final class RibbonProxyPresenter {
         for sublayer in layer.sublayers ?? [] {
           if sublayer.name == "content" { show(picture, in: sublayer) }
           if sublayer.name == "icon" { sublayer.opacity = 0 }
+          if sublayer.name == "shadow" { sublayer.isHidden = !picture.hasOpaqueInterior }
         }
         veiled.remove(id)
         // A slow app's window shows as it is, then dissolves into the slot-sized one.
@@ -1290,6 +1303,11 @@ final class RibbonProxyPresenter {
   /// Late pictures fade in over the cards of a running motion.
   func picturesArrived() {
     guard presenting else { return }
+    let pictured = unopened.filter { WindowCaptureStore.shared.picture($0) != nil }
+    if !pictured.isEmpty {
+      unopened.subtract(pictured)
+      open(pictured)
+    }
     // Restored stand-ins sharpen in place, without a dissolve.
     CATransaction.begin(); CATransaction.setDisableActions(true)
     for id in standIns {
@@ -1416,7 +1434,7 @@ final class RibbonProxyPresenter {
     holdUntil = 0
     expectedTargets = [:]; requestedTargets = [:]
     releasePointerTrack()
-    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; standIns = []
+    drag = .idle; panRelease = nil; ownSlot = nil; previewSlot = nil; previewHint = nil; hasResizedVisible = false; resizingIDs = []; veiled = []; refreshing = []; openings = [:]; unopened = []; standIns = []
     removeRejection()
     guard presenting, let layers else { return }
     removePlaceholder()
@@ -2083,9 +2101,10 @@ func ribbonProxyDrawnSize(_ content: CALayer) -> CGSize? {
 }
 
 /// Whether an app gave its window another size. macOS zooms a window it opens by about 1 %, in the frame
-/// it reports and in its picture alike: both sides then change by the same ratio.
-func ribbonProxyResized(_ old: CGSize, to new: CGSize) -> Bool {
+/// it reports and in its picture alike: both sides of an `opening` one then change by the same ratio.
+func ribbonProxyResized(_ old: CGSize, to new: CGSize, opening: Bool) -> Bool {
   guard abs(new.width - old.width) >= 2 || abs(new.height - old.height) >= 2 else { return false }
+  guard opening else { return true }
   let horizontal = new.width / max(old.width, 1), vertical = new.height / max(old.height, 1)
   return abs(horizontal - 1) > 0.05 || abs(horizontal - vertical) > 0.004
 }
@@ -2095,9 +2114,9 @@ func ribbonProxyResized(_ old: CGSize, to new: CGSize) -> Bool {
 /// paints the newly exposed strip, leaving that strip a flat solid colour.
 /// Flat for twice that long is content: an empty margin must not hold the motion, then be recaptured during it.
 func ribbonProxyResizeCommitReady(_ image: CGImage, from: CGSize, to: CGSize, scale: Double,
-  resizedFor: CFTimeInterval = 0) -> Bool {
+  resizedFor: CFTimeInterval = 0, opening: Bool = false) -> Bool {
   let width = Double(image.width) / scale, height = Double(image.height) / scale
-  guard ribbonProxyResized(from, to: CGSize(width: width, height: height)) else { return false }
+  guard ribbonProxyResized(from, to: CGSize(width: width, height: height), opening: opening) else { return false }
   if resizedFor >= 0.06 { return true }
   func stripHasContent(_ rect: CGRect) -> Bool {
     let clamped = rect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
@@ -2161,7 +2180,7 @@ func ribbonProxyWait<T: Sendable>(atMost seconds: CFTimeInterval, _ work: @escap
 /// Captures each window as soon as its app has drawn it at another size than `old`, and stores
 /// the picture; returns the windows drawn before `deadline`.
 private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, old: CGSize)],
-  until deadline: CFTimeInterval, every interval: Int, while isCurrent: () -> Bool) async -> Set<WindowID> {
+  until deadline: CFTimeInterval, every interval: Int, opening: Bool, while isCurrent: () -> Bool) async -> Set<WindowID> {
   let ids = Set(windows.map(\.window.id))
   var painted = Set<WindowID>()
   var sizes: [WindowID: (size: CGSize, since: CFTimeInterval)] = [:]
@@ -2170,7 +2189,7 @@ private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, o
     let frames = await MainActor.run { ribbonProxyNativeFrames(ids) }
     var waiting = false
     for (window, old) in windows where !painted.contains(window.id) {
-      guard let frame = frames[window.id], ribbonProxyResized(old, to: frame.cgSize) else { waiting = true; continue }
+      guard let frame = frames[window.id], ribbonProxyResized(old, to: frame.cgSize, opening: opening) else { waiting = true; continue }
       // Without the direct capture, the resize alone ends the wait.
       guard let capture, let number = CGWindowID(exactly: window.id.rawValue),
         let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale, let image = capture([number])?.first else { continue }
@@ -2178,16 +2197,12 @@ private func ribbonProxyCaptureRedrawn(_ windows: [(window: RibbonProxyWindow, o
       if sizes[window.id]?.size != size { sizes[window.id] = (size, now) }
       let since = sizes[window.id]?.since ?? now
       guard ribbonProxyResizeCommitReady(image, from: old,
-        to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since)
+        to: CGSize(width: window.to.width, height: window.to.height), scale: scale, resizedFor: now - since, opening: opening)
       else { waiting = true; continue }
       switch windowCaptureService.capture(number: number, id: window.id,
         processID: window.processID, fallbackFrame: frame, taken: image) {
       case .image(let captured):
-        let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
-        WindowCaptureStore.shared.setPicture(
-          windowPicture(captured, scale: capturedScale),
-          for: RibbonProxyRefresh(id: window.id, appID: window.appID,
-            processID: window.processID, frame: captured.frame, distance: 0))
+        ribbonProxyStore(captured, of: window, scale: scale)
         painted.insert(window.id)
       case .preserved: painted.insert(window.id)
       case .failed: waiting = true
@@ -2215,9 +2230,13 @@ private func ribbonProxyCapture(_ window: RibbonProxyWindow) async {
     let scale = RibbonProxyStore.shared.screen(containing: frame)?.scale,
     case .image(let captured) = windowCaptureService.capture(number: number, id: id, processID: window.processID,
       fallbackFrame: frame) else { return }
-  let capturedScale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
-  WindowCaptureStore.shared.setPicture(windowPicture(captured, scale: capturedScale),
-    for: RibbonProxyRefresh(id: id, appID: window.appID, processID: window.processID,
+  ribbonProxyStore(captured, of: window, scale: scale)
+}
+
+private func ribbonProxyStore(_ captured: WindowCaptureImage, of window: RibbonProxyWindow, scale: Double) {
+  let scale = RibbonProxyStore.shared.screen(containing: captured.frame)?.scale ?? scale
+  WindowCaptureStore.shared.setPicture(windowPicture(captured, scale: scale),
+    for: RibbonProxyRefresh(id: window.id, appID: window.appID, processID: window.processID,
       frame: captured.frame, distance: 0))
 }
 
