@@ -428,7 +428,9 @@ extension MacOSPlatform {
           self?.verifiedNativeFocusedWindowID = windowID
           // Native full-screen detection falls back on this before AX reports the new frame.
           self?.snapshotEngine.withLockedStorage { $0.lastFocusedWindowByProcess[processID] = windowID }
+          let raisedPins = self?.pinnedWindowIDsOverStrip ?? []
           self?.enqueuePresentation {
+            $0.borderManager.orderDimsAgain(over: raisedPins)
             $0.presentScheduleWindowBorderStackingRefresh()
             $0.presentRevealWindowBordersIfReady()
           }
@@ -735,12 +737,14 @@ extension MacOSPlatform {
   private func raise(_ elements: [AXUIElement]) {
     guard !elements.isEmpty else { return }
     let windows = AssumedThreadSafe(elements)
-    DispatchQueue.global(qos: .userInitiated).async {
+    let raisedPins = pinnedWindowIDsOverStrip
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       for element in windows.value {
         _ = AXMessagingTimeoutAccess.shared.withTimeout(frameRefreshInterval, elements: [element]) { () -> AXError in
           performAccessibilityWrite(on: element) { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
         }
       }
+      if !raisedPins.isEmpty { self?.enqueuePresentation { $0.borderManager.orderDimsAgain(over: raisedPins) } }
     }
   }
 
