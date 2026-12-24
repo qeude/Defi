@@ -952,14 +952,15 @@ struct ModDragTapTests {
   @Test
   func `A mod on one side leaves clicks with the other side to the app`() throws {
     let monitor = makeInputMonitor(modDragModifierBits: try Key(accelerator: "lalt-a", aliases: [:]).modifierBits, registered: true)
-    func takes(_ side: UInt64) throws -> Bool {
-      let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+    func takes(_ side: UInt64, _ type: CGEventType = .leftMouseDown) throws -> Bool {
+      let event = try #require(CGEvent(mouseEventSource: nil, mouseType: type,
         mouseCursorPosition: CGPoint(x: 100, y: 7), mouseButton: .left))
       event.flags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | side)
-      return monitor.interceptModDrag(type: .leftMouseDown, event: event) == nil
+      return monitor.interceptModDrag(type: type, event: event) == nil
     }
     #expect(try !takes(0x40))
     #expect(try takes(0x20))
+    #expect(try takes(0x20, .leftMouseUp))
   }
 
   @Test
