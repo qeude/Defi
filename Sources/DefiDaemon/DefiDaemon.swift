@@ -616,14 +616,14 @@ final class Daemon {
         || platform.hasPendingFocusWrite
         || platform.hasPendingFrameWrites
         || platform.hasPendingFrameDebt
-        || platform.hasPendingTransientOwnerResolution
+        || platform.hasDueTransientOwnerResolution
       // A single stuck slow-app write must not pin the timer at 60 Hz:
       // decay while the pending set is unchanged, reset on any movement.
       if followUpPending {
         let focusPending = focus.pendingAnimatedFocus != nil || focus.pendingWorkspaceFocus != nil
           || focus.pendingPointerFocus != nil || platform.hasPendingFocusWrite
         let signature =
-          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasPendingTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
+          "\(needsDesktopSync)|\(mouseGestureSettlement != nil)|\(pendingDisplaySyncDeadlines.count)|\(focus.pendingAnimatedFocus != nil)|\(focus.pendingWorkspaceFocus != nil)|\(focus.pendingPointerFocus != nil)|\(platform.hasPendingFocusWrite)|\(platform.hasPendingFrameWrites)|\(platform.hasPendingFrameDebt)|\(platform.hasDueTransientOwnerResolution)|\(observedPlatformEventCount)|\(platform.successfulPositionWriteCount)"
         if signature == followUpTickSignature {
           followUpBackoffSteps = min(followUpBackoffSteps + 1, 2)
         } else {
@@ -664,7 +664,8 @@ final class Daemon {
       now: now, globalDeadline: nextWindowListRefreshAt, interval: windowListRefreshInterval,
       retryDeadline: platform.nextWindowDiscoveryRetryAt,
       latestInputAt: latestInputAt,
-      dueProcessIDs: platform.dueWindowDiscoveryRetryProcessIDs(now: now)
+      // The read under way serves them, or leaves them due for the next tick.
+      dueProcessIDs: desktopSnapshotInFlight ? [] : platform.dueWindowDiscoveryRetryProcessIDs(now: now)
     )
     let windowListRefreshDue = windowListRequest.due
     let targetedWindowRetryRefresh = windowListRequest.targeted

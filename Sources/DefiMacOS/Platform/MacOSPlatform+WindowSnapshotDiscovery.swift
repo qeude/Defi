@@ -39,13 +39,6 @@ func transientOwnerResolutionIsDue(
   return (retryAfter ?? 0) <= now
 }
 
-func transientOwnerResolutionRefreshInterval(
-  retryAfter: [TimeInterval],
-  now: TimeInterval
-) -> TimeInterval? {
-  retryAfter.min().map { max($0 - now, 0) }
-}
-
 func transientOwnerWindowIDsToRevalidate(
   candidateIDs: Set<WindowID>,
   processIDs: [WindowID: pid_t],

@@ -483,6 +483,21 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A window without an owner is looked up again without polling the desktop`() async throws {
+    try await withDesktop { desktop in
+      let window = desktop.openWindow(), daemon = desktop.daemon
+      let deadline = ProcessInfo.processInfo.systemUptime + 5
+      let interval = daemon.platform.recommendedGlobalWindowListRefreshInterval
+      daemon.needsDesktopSync = false
+      daemon.platform.transientOwnerResolutionRetryAfter[window] = deadline
+      daemon.tick()
+      #expect(daemon.timerFrequencyHz == 0, "Waiting for a deadline needs one timer, not a poll")
+      #expect(daemon.platform.nextWindowDiscoveryRetryAt == deadline)
+      #expect(daemon.platform.recommendedGlobalWindowListRefreshInterval == interval, "No app but its own is read again")
+    }
+  }
+
+  @Test @NavigationActor
   func `A held width key asks the window once`() async throws {
     try await withDesktop { desktop in
       _ = try openRefusingWindow(in: desktop)

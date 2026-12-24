@@ -389,9 +389,6 @@ struct PlatformEventTests {
     #expect([due(known: false, now: 11), due(known: false, now: 12), due(known: true, now: 11),
       due(known: true, now: 12), due(known: false, attempts: 8, retryAfter: nil, now: 10)]
       == [false, true, false, true, false])
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [14, 12], now: 10) == 2)
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [9], now: 10) == 0)
-    #expect(transientOwnerResolutionRefreshInterval(retryAfter: [], now: 10) == nil)
   }
 
 
