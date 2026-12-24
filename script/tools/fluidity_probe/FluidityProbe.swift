@@ -170,9 +170,9 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
         sleep(seconds: 0.8)
         try fixture.ask("fullscreen", [("id", "w1")])
         sleep(seconds: 3)
-        _ = try command("focus-column", "left")
-        sleep(seconds: 2)
       }
+      _ = try command("focus-window-id", String(windowNumber(try fixture.ask(), "w0")))
+      sleep(seconds: 2)
     }
 
     if only == "pin" {
@@ -236,9 +236,13 @@ func scenario(_ out: String, _ label: String, _ rounds: Int, _ onReady: () throw
             }
           }
         }
+        _ = try command("focus-column", "right")  // the slot, which each switch leaves and comes back to
+        sleep(seconds: 1.2)
         for direction in Array(repeating: ["down", "up"], count: 4).flatMap({ $0 }) {
           try go("slot-workspace", "focus-workspace", direction)
         }
+        _ = try command("focus-column", "left")
+        sleep(seconds: 1.2)
         continue
       case "window":
         try openAndClose(4)
