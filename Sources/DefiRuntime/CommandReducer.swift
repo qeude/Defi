@@ -259,13 +259,15 @@ public func reduce(
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let stripWidth = viewports[monitorID].map { stripViewport($0, settings: layout).width }
         let (minimumFraction, maximumFraction) = columnWidthBounds(
-          before, stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout), state: &state)
+          before, in: state.monitors[monitorIndex].workspaces[index].columns, stripWidth: stripWidth,
+          gaps: columnHorizontalGaps(before, settings: layout), state: &state)
         var presets = layout.presetColumnWidths
         if before.windows.indices.contains(before.focusedWindow),
           let window = state.windows[before.windows[before.focusedWindow]]
         {
           let decision = Config.decision(
-            appID: window.appID, title: window.title, role: window.role, subrole: window.subrole, rules: state.windowRules
+            appID: window.appID, title: window.title, role: window.role, subrole: window.subrole, rules: state.windowRules,
+            displays: state.displayNames
           )
           if decision.includeInitialWidthInCycle, let width = decision.initialColumnWidth, !presets.contains(width) {
             presets.insert(width, at: presets.firstIndex(where: { $0 > width }) ?? presets.endIndex)
@@ -301,7 +303,17 @@ public func reduce(
         state.monitors[monitorIndex].workspaces[index].focusedLayer = .tiled
         let stripWidth = stripViewport(viewport, settings: layout).width
         let (minimumFraction, maximumFraction) = columnWidthBounds(
-          before, stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout), state: &state)
+          before, in: state.monitors[monitorIndex].workspaces[index].columns, stripWidth: stripWidth,
+          gaps: columnHorizontalGaps(before, settings: layout), state: &state)
+        // Adjust from the width drawn beside pinned columns, not the wider one the column keeps.
+        if case .adjust = change,
+          let limit = columnWidthLimit(
+            columnIndex, in: state.monitors[monitorIndex].workspaces[index].columns, viewport: viewport,
+            windowsByID: state.windows, settings: layout),
+          points(before.width, of: stripWidth) > limit
+        {
+          state.monitors[monitorIndex].workspaces[index].columns[columnIndex].width = .pixels(limit)
+        }
         setWidth(of: &state.monitors[monitorIndex].workspaces[index].columns[columnIndex], change,
           stripWidth: stripWidth, gaps: columnHorizontalGaps(before, settings: layout),
           minimumFraction: minimumFraction, maximumFraction: maximumFraction)
@@ -317,9 +329,10 @@ public func reduce(
         let column = state.monitors[monitorIndex].workspaces[index].columns[columnIndex]
         let stripWidth = stripViewport(viewport, settings: layout).width
         let (_, maximumFraction) = columnWidthBounds(
-          column, stripWidth: stripWidth, gaps: columnHorizontalGaps(column, settings: layout), state: &state)
+          column, in: state.monitors[monitorIndex].workspaces[index].columns, stripWidth: stripWidth,
+          gaps: columnHorizontalGaps(column, settings: layout), state: &state)
         let workspace = state.monitors[monitorIndex].workspaces[index]
-        // The available width counts in the room a pinned column leaves; fractions count
+        // The available width counts in the room pinned columns leave; fractions count
         // in the whole strip.
         let room = scrollingStripWidth(
           workspace.columns, viewport: viewport, windowsByID: state.windows, settings: layout) / stripWidth
@@ -557,6 +570,12 @@ func scrollToResizedColumn(
   windows: [WindowID: Window], settings: LayoutSettings
 ) {
   guard workspace.columns[workspace.focusedColumn] != before else { return }
+  if before.pin != nil, let viewport {
+    var previous = workspace
+    previous.columns[workspace.focusedColumn] = before
+    followPinnedColumnResize(from: previous, in: &workspace, viewport: viewport,
+      windowsByID: windows, settings: settings)
+  }
   workspace.targetScrollOffset = focusedColumnLeftScrollOffset(
     workspace: workspace, viewport: viewport ?? Rect(x: 0, y: 0, width: 1_000, height: 1),
     windows: workspace.columns.flatMap(\.windows).compactMap { windows[$0] }, settings: settings)
@@ -569,7 +588,7 @@ private func floatingWidthColumn(
 ) -> (column: Column, minimum: Double?, maximum: Double?)? {
   guard let window = state.windows[windowID], areaWidth > 0 else { return nil }
   var column = Column(window: windowID, width: .pixels(window.frame.width))
-  var (minimum, maximum) = columnWidthBounds(column, stripWidth: areaWidth, gaps: 0, state: &state)
+  var (minimum, maximum) = columnWidthBounds(column, in: [], stripWidth: areaWidth, gaps: 0, state: &state)
   if let request = window.floatingWidthRequest, let accepted = request.accepted,
     abs(accepted - window.frame.width) < 1
   {
@@ -642,6 +661,7 @@ public enum ResizeRefusal: String, Equatable, Sendable {
   case minimumWidth = "already at its narrowest"
   case windowWidth = "window keeps its width"
   case pinnedWidth = "a pinned column takes half the screen at most"
+  case sharedPinnedWidth = "two pinned columns take a third of the screen each at most"
 }
 
 /// The limit a width command that changed nothing ran into; nil when it asked for no
@@ -673,7 +693,8 @@ public func resizeRefusal(
     column = workspace.columns[workspace.focusedColumn]
     stripWidth = stripViewport(viewport, settings: layout).width
     gaps = columnHorizontalGaps(column, settings: layout)
-    (minimum, maximum) = columnWidthBounds(column, stripWidth: stripWidth, gaps: gaps, state: &scratch)
+    (minimum, maximum) = columnWidthBounds(
+      column, in: workspace.columns, stripWidth: stripWidth, gaps: gaps, state: &scratch)
   }
   switch command {
   case .setColumnWidth(let change):
@@ -682,7 +703,9 @@ public func resizeRefusal(
       minimumFraction: minimum, maximumFraction: maximum)
     {
     case .upper:
-      if column.pin != nil, maximum == maximumPinnedColumnFraction { return .pinnedWidth }
+      if column.pin != nil, maximum == maximumPinnedColumnFraction(in: workspace.columns) {
+        return pinnedColumnIndices(workspace.columns).count > 1 ? .sharedPinnedWidth : .pinnedWidth
+      }
       return (maximum ?? 1) < 1 ? .windowWidth : .fullWidth
     case .lower: return (minimum ?? 0) > 0.05 ? .windowWidth : .minimumWidth
     case nil:
@@ -700,10 +723,11 @@ public func resizeRefusal(
   }
 }
 
-/// The column's verified width bounds in strip widths, gaps included. Bounds a native
+/// The verified width bounds of a column of `columns` in strip widths, gaps included. Bounds a native
 /// fullscreen exit left pending are dropped first, as the next explicit resize retries them.
 private func columnWidthBounds(
   _ column: Column,
+  in columns: [Column],
   stripWidth: Double?,
   gaps: Double,
   state: inout RuntimeState
@@ -721,7 +745,7 @@ private func columnWidthBounds(
   let fraction = maximum.map { ($0 + gaps) / stripWidth }
   return (
     minimum.map { ($0 + gaps) / stripWidth },
-    column.pin == nil ? fraction : min(fraction ?? 1, maximumPinnedColumnFraction))
+    column.pin == nil ? fraction : min(fraction ?? 1, maximumPinnedColumnFraction(in: columns)))
 }
 
 /// Height commands act on the focused tiled window of a stack; a single window keeps

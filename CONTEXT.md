@@ -75,7 +75,7 @@ _Avoid_: Tile, pane
 **Pinned column**:
 A column held at the left or right edge of its monitor, on every workspace of
 that monitor, while the rest of the scrolling strip scrolls beside it. A monitor
-has one at most.
+has one at most at each edge.
 _Avoid_: Sticky window, center pin (`center-column`)
 
 **Tabbed column**:

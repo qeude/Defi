@@ -375,6 +375,8 @@ extension MacOSPlatform {
     )
     let recoveryIntentGeneration = focusRecoveryIntentGeneration
     let frameAcceptedAt = frameCoordinator.lastAcceptedWriteAt(for: windowID)
+    let raisesTarget = windowIDRaisedByNextFocus == windowID
+    windowIDRaisedByNextFocus = nil
     return focusWriter.submit(
       AsyncFocusRequest(
         element: element,
@@ -383,7 +385,7 @@ extension MacOSPlatform {
         selectsSpecificWindow: selectsSpecificWindow,
         validatesSpecificWindowFocus: !selectsSpecificWindow,
         activatesApplication: activatesApplication,
-        foregroundWindowElements: foregroundFloatingWindowElements(
+        foregroundWindowElements: (raisesTarget ? [element] : []) + foregroundWindowElements(
           above: windowID
         ),
         inputGuard: maximumUserInputTimestamp.map {
@@ -426,7 +428,9 @@ extension MacOSPlatform {
           self?.verifiedNativeFocusedWindowID = windowID
           // Native full-screen detection falls back on this before AX reports the new frame.
           self?.snapshotEngine.withLockedStorage { $0.lastFocusedWindowByProcess[processID] = windowID }
+          let raisedPins = self?.pinnedWindowIDsOverStrip ?? []
           self?.enqueuePresentation {
+            $0.borderManager.orderDimsAgain(over: raisedPins)
             $0.presentScheduleWindowBorderStackingRefresh()
             $0.presentRevealWindowBordersIfReady()
           }
@@ -615,13 +619,19 @@ extension MacOSPlatform {
     focusFrame(windowID).flatMap { frame in lastMonitorFrames.first { targetIntersects(frame, monitor: $0) } }
   }
 
-  private func foregroundFloatingWindowElements(
+  /// What stays above the strip once `targetWindowID` has the focus: the pinned windows it passes
+  /// under, on every display since an app comes forward on all of them, then the floating ones.
+  private func foregroundWindowElements(
     above targetWindowID: WindowID
   ) -> [AXUIElement] {
+    let pinned = pinnedWindowIDsOverStrip.subtracting([targetWindowID])
+      .sorted { $0.rawValue < $1.rawValue }.compactMap { elements[$0] }
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
-    guard !floatingWindowIDs.contains(targetWindowID),
-      let targetMonitor = focusDisplay(for: targetWindowID)
-    else { return [] }
+    // The pinned windows come forward, then the floating target over them.
+    if floatingWindowIDs.contains(targetWindowID) {
+      return pinned.isEmpty ? [] : pinned + [elements[targetWindowID]].compactMap { $0 }
+    }
+    guard let targetMonitor = focusDisplay(for: targetWindowID) else { return pinned }
 
     var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
       windowID in
@@ -635,7 +645,7 @@ extension MacOSPlatform {
         return remaining.remove(windowID) == nil ? nil : windowID
       }
     ordered.append(contentsOf: remaining.sorted { $0.rawValue < $1.rawValue })
-    return ordered.compactMap { elements[$0] }
+    return pinned + ordered.compactMap { elements[$0] }
   }
 
   private func submitFocusRecoveryFallback(
@@ -715,19 +725,26 @@ extension MacOSPlatform {
   /// Brings the windows forward in order, the last on top, off the input path and without
   /// activating their applications.
   public func raiseWindows(_ windowIDs: [WindowID]) {
-    let windows = windowIDs.compactMap { windowID in
-      elements[windowID].map {
-        PreparedAXWindowElement(
-          windowID: windowID, processID: processIDs[windowID] ?? 0, element: $0, usesBatchedAttributeReads: false)
-      }
-    }
-    guard !windows.isEmpty else { return }
-    DispatchQueue.global(qos: .userInitiated).async {
-      for element in windows.map(\.element) {
+    raise(windowIDs.compactMap { elements[$0] })
+  }
+
+  /// Brings the pinned windows back over the strip, and the floating ones back over them.
+  public func raisePinnedWindows(selected windowID: WindowID?) {
+    guard !pinnedWindowIDsOverStrip.isEmpty else { return }
+    raise(windowID.map(foregroundWindowElements) ?? pinnedWindowIDsOverStrip.compactMap { elements[$0] })
+  }
+
+  private func raise(_ elements: [AXUIElement]) {
+    guard !elements.isEmpty else { return }
+    let windows = AssumedThreadSafe(elements)
+    let raisedPins = pinnedWindowIDsOverStrip
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      for element in windows.value {
         _ = AXMessagingTimeoutAccess.shared.withTimeout(frameRefreshInterval, elements: [element]) { () -> AXError in
           performAccessibilityWrite(on: element) { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
         }
       }
+      if !raisedPins.isEmpty { self?.enqueuePresentation { $0.borderManager.orderDimsAgain(over: raisedPins) } }
     }
   }
 

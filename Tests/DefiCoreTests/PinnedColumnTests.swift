@@ -40,48 +40,6 @@ struct PinnedColumnTests {
     #expect(abs(scrolled[3]!.x - still[2]!.x) < 0.001)
   }
 
-  @Test(arguments: [ColumnPin.left, .right])
-  func `No strip column ever rests across the pinned column's edge`(edge: ColumnPin) throws {
-    for center in [CenterFocusedColumn.never, .onOverflow, .always] {
-      var s = settings; s.centerFocusedColumn = center
-      var ws = makeWorkspace([col(2, 0.4), col(3, 0.7), col(4, 0.4), col(5, 0.6), col(6, 0.3)])
-      insertPinnedColumn(col(1, 0.3, pin: edge), into: &ws, settings: s)
-      for dir in [Direction.right, .right, .right, .right, .left, .left, .left, .first, .last] {
-        try focusColumn(dir, in: &ws, settings: s)
-        repairWorkspaceScroll(&ws, settings: s)
-        ws.scrollOffset = ws.targetScrollOffset
-        let all = frames(ws), pinned = all[1]!
-        let inner = edge == .left ? pinned.x + pinned.width : pinned.x
-        for (id, f) in all where id != 1 {
-          #expect(!(f.x < inner - 1 && f.x + f.width > inner + 1), "column \(id) straddles the pinned edge (\(center), \(dir))")
-        }
-        let focused = all[ws.columns[ws.focusedColumn].windows[0].rawValue]!
-        #expect(focused.x >= 0 && focused.x + focused.width <= 1_000)
-      }
-    }
-  }
-
-  @Test(arguments: [ColumnPin.left, .right])
-  func `A swipe never rests with a strip column across the pinned column's edge`(edge: ColumnPin) {
-    var ws = makeWorkspace([col(2, 0.4), col(3, 0.7), col(4, 0.4), col(5, 0.6), col(6, 0.3)], focused: 2)
-    insertPinnedColumn(col(1, 0.3, pin: edge), into: &ws, settings: settings)
-    let rest = ws.targetScrollOffset
-    for projected in stride(from: -0.6, through: 2.4, by: 0.05) {
-      let landings = [
-        scrollGestureSnap(workspace: ws, viewport: viewport, settings: settings, rest: rest, current: rest, projected: projected),
-        scrollGestureFreeRest(workspace: ws, viewport: viewport, settings: settings, current: rest, projected: projected),
-      ].compactMap { $0 }
-      for landing in landings {
-        var landed = ws; landed.focusedColumn = landing.column; landed.scrollOffset = landing.offset
-        let all = frames(landed), pinned = all[1]!
-        let inner = edge == .left ? pinned.x + pinned.width : pinned.x
-        for (id, f) in all where id != 1 {
-          #expect(!(f.x < inner - 1 && f.x + f.width > inner + 1), "column \(id) straddles the pinned edge after a swipe to \(projected)")
-        }
-      }
-    }
-  }
-
   @Test
   func `Widening, selecting, and leaving a pinned column`() throws {
     var wide = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.4)])
@@ -116,12 +74,49 @@ struct PinnedColumnTests {
     #expect(ws.focusedColumn == 2 && frames(ws)[3]?.x == 8)
   }
 
-  @Test(arguments: [ColumnPin.left, .right])
-  func `Pinning another column returns the pinned one to the strip`(edge: ColumnPin) throws {
-    var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5), col(3, 0.5)], focused: 2)
-    try togglePinnedColumn(edge, in: &ws, settings: settings)
-    #expect(ws.columns.filter { $0.pin != nil }.map(\.windows[0].rawValue) == [3])
-    #expect(ws.columns.map(\.windows[0].rawValue).contains(1))
+  @Test
+  func `Pinning at an edge replaces only the column pinned there`() throws {
+    var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5), col(3, 0.5), col(4, 0.5)], focused: 3)
+    let ids = { (ws: Workspace) in ws.columns.map(\.windows[0].rawValue) }
+    try togglePinnedColumn(.right, in: &ws, settings: settings)
+    #expect(ids(ws) == [1, 2, 3, 4] && ws.columns.map(\.pin) == [.left, nil, nil, .right])
+    ws.focusedColumn = 1
+    try togglePinnedColumn(.left, in: &ws, settings: settings)
+    #expect(ids(ws) == [2, 1, 3, 4] && ws.columns.map(\.pin) == [.left, nil, nil, .right])
+    // Sent to the other edge, it trades places with the column there.
+    try togglePinnedColumn(.right, in: &ws, settings: settings)
+    #expect(ids(ws) == [4, 1, 3, 2] && ws.columns.map(\.pin) == [.left, nil, nil, .right] && ws.focusedColumn == 3)
+  }
+
+  @Test
+  func `The other columns pass under the pinned ones, which leaves no hole beside them`() throws {
+    var ws = makeWorkspace(
+      [col(1, 0.23, pin: .left)] + (2...5).map { col($0, 0.23) } + [col(6, 0.23, pin: .right)], focused: 1)
+    let windows = (1...6).map { coreWindow($0, appID: "app\($0)", frame: viewport) }
+    let pinned = pinnedWindowIDs(ws.columns)
+    for dir in [Direction.right, .right, .right, .left, .left, .left] {
+      try focusColumn(dir, in: &ws, viewport: viewport, windows: windows, settings: settings)
+      ws.scrollOffset = ws.targetScrollOffset
+      let layout = computeLayout(workspace: ws, viewport: viewport, windows: windows, settings: settings)
+      let room = scrollingViewport(ws.columns, viewport: viewport, settings: settings)
+      let plan = continuousStripFramesForActiveWorkspace(layout, viewport: room, pinned: pinned) { _ in
+        Rect(x: -999, y: 0, width: 1, height: 1)
+      }
+      let shown = plan.frames.filter { plan.visibilityByWindowID[$0.windowID] == .visible && !pinned.contains($0.windowID) }
+        .map(\.frame).sorted { $0.x < $1.x }
+      #expect(shown.count == 3 && shown[0].x <= room.x + 8 && shown[2].x + shown[2].width >= room.x + room.width - 8)
+      #expect(zip(shown, shown.dropFirst()).allSatisfy { abs($1.x - $0.x - $0.width - 8) < 0.001 })
+      // Raised above the columns passing under them, at whichever edge that is.
+      let over = pinnedWindowsOverStrip(plan, pinned: pinned)
+      #expect(over.pinned.count == 1 && over.beneath.count == 1)
+    }
+  }
+
+  @Test
+  func `Two pinned columns leave the strip a third of the screen`() {
+    let ws = makeWorkspace([col(1, 0.5, pin: .left), col(2, 1), col(3, 0.5, pin: .right)], focused: 1)
+    let all = frames(ws)
+    for id: UInt64 in [1, 2, 3] { #expect(abs(all[id]!.width - (992.0 / 3 - 8)) < 0.001) }
   }
 
   @Test
@@ -163,7 +158,7 @@ struct PinnedColumnTests {
 
     var norm = makeWorkspace([col(1, 0.5), col(2, 0.25, pin: .right), col(3, 0.5, pin: .left), col(4, 0.5, pin: .left)], focused: 1)
     normalizeColumnPins(&norm)
-    #expect(norm.columns.map(\.windows[0].rawValue) == [1, 3, 4, 2] && norm.columns.map(\.pin) == [nil, nil, nil, .right] && norm.focusedColumn == 3)
+    #expect(norm.columns.map(\.windows[0].rawValue) == [3, 1, 4, 2] && norm.columns.map(\.pin) == [.left, nil, nil, .right] && norm.focusedColumn == 3)
 
     var ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5), col(3, 0.5), col(4, 0.5)], focused: 3, scroll: 0.8)
     let before = frames(ws)
@@ -174,16 +169,46 @@ struct PinnedColumnTests {
     #expect(ws.scrollOffset == 0.8)
   }
 
-  @Test(arguments: [0.5, 0.25])
-  func `A strip column reaching under a pinned column parks and the pinned one stays`(offset: Double) {
-    let ws = makeWorkspace([col(1, 0.25, pin: .left), col(2, 0.5), col(3, 0.5), col(4, 0.5)], scroll: offset)
-    let layout = computeLayout(workspace: ws, viewport: viewport, settings: settings)
-    let svp = scrollingViewport(ws.columns, viewport: viewport, settings: settings)
-    let pinned = pinnedWindowIDs(ws.columns)
-    let plan = continuousStripFramesForActiveWorkspace(layout, viewport: svp, pinned: pinned, park: { _ in Rect(x: -999, y: 0, width: 1, height: 1) })
-    #expect(plan.parkedWindowIDs.contains(wid(2)) && plan.parkedWindowIDs.isDisjoint(with: [wid(1), wid(3)]))
-    let focusedPlan = continuousStripFramesForActiveWorkspace(
-      layout, viewport: svp, pinned: pinned, focused: [wid(2)], park: { _ in Rect(x: -999, y: 0, width: 1, height: 1) })
-    #expect(!focusedPlan.parkedWindowIDs.contains(wid(2)))
+  @Test(arguments: [ColumnPin.left, .right], [0, 0.3, 1])
+  func `Resizing a pinned column moves the strip as the overlay draws it, with no gap beside it`(
+    edge: ColumnPin, scrolled: Double
+  ) throws {
+    let columns = (2...6).map { col(UInt64($0), 0.3) }
+    for width in [0.15, 0.35] {
+      var ws = makeWorkspace(columns)
+      insertPinnedColumn(col(1, 0.25, pin: edge), into: &ws, settings: settings)
+      ws.focusedColumn = pinnedColumnIndices(ws.columns)[edge]!
+      let end = 5 * 0.3 * 992 / scrollingStripWidth(ws.columns, viewport: viewport, settings: settings) - 1
+      ws.scrollOffset = scrolled * end
+      ws.targetScrollOffset = ws.scrollOffset
+      let before = frames(ws), previous = ws
+      ws.columns[ws.focusedColumn].width = .fraction(width)
+      followPinnedColumnResize(
+        from: previous, in: &ws, viewport: viewport, windowsByID: [:], settings: settings)
+      #expect(ws.scrollOffset == ws.targetScrollOffset)
+      let after = frames(ws)
+      let innerEdge = { (frame: Rect) in edge == .left ? frame.x + frame.width : frame.x }
+      let reach = try #require(pinnedColumnReaches(
+        previous, viewport: viewport, windowsByID: [:], settings: settings)[edge])
+      let shift = reach.stripShift(innerEdge: innerEdge(after[1]!) - innerEdge(before[1]!))
+      for id in UInt64(2)...6 { #expect(abs(after[id]!.x - before[id]!.x - shift) < 0.001) }
+      let last = after[6]!.x + after[6]!.width
+      #expect(after[2]!.x <= (edge == .left ? innerEdge(after[1]!) + 8 : 8) + 0.001)
+      #expect(last >= (edge == .left ? 992 : innerEdge(after[1]!) - 8) - 0.001)
+    }
+  }
+
+  @Test(arguments: [ColumnPin.left, .right], [0.2, 0.4])
+  func `A strip of full-width columns at its end stays there when its pin is resized`(
+    edge: ColumnPin, width: Double
+  ) {
+    var ws = makeWorkspace((2...4).map { col(UInt64($0), 1) })
+    insertPinnedColumn(col(1, 0.3, pin: edge), into: &ws, settings: settings)
+    ws.scrollOffset = 2
+    ws.targetScrollOffset = 2
+    let previous = ws
+    ws.columns[pinnedColumnIndices(ws.columns)[edge]!].width = .fraction(width)
+    followPinnedColumnResize(from: previous, in: &ws, viewport: viewport, windowsByID: [:], settings: settings)
+    #expect(abs(ws.targetScrollOffset - 2) < 0.001 && abs(ws.scrollOffset - 2) < 0.001)
   }
 }

@@ -328,6 +328,11 @@ final class BorderOverlay {
     for segment in surfaces { segment.stackingMayHaveChanged = true }
   }
 
+  /// The window was just raised, over its dim too.
+  func orderDimAgain() {
+    if visible { dimSurface?.orderAgain() }
+  }
+
   func applyCompositorFallback() {
     guard visible else { return }
     for segment in surfaces where segment.frame != nil {
@@ -662,6 +667,10 @@ private final class BorderSegment {
     if orderedIn {
       orderForCurrentStacking()
     }
+  }
+
+  func orderAgain() {
+    if orderedIn { orderForCurrentStacking() }
   }
 
   func applyCompositorFallback() {

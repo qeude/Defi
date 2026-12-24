@@ -513,7 +513,7 @@ extension MacOSPlatform {
     let candidates = borderManager.dimCandidateWindowIDs
     guard !candidates.isEmpty else { return borderManager.setDimElevations([]) }
     borderManager.setDimElevations(windowDimElevations(
-      dimmed: candidates, entries: entries, ownProcessID: ProcessInfo.processInfo.processIdentifier,
+      dimmed: candidates, pinned: borderPinnedWindowIDs, entries: entries, ownProcessID: ProcessInfo.processInfo.processIdentifier,
       knownWindowIDs: Set(elements.keys)))
   }
 

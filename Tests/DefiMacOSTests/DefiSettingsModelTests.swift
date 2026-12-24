@@ -279,14 +279,69 @@ struct DefiSettingsModelTests {
       let original = model.config.rules[0]
       var edited = original
       edited.workspace = nil; edited.monitor = "DELL U2720Q"; edited.openFocused = false; edited.titleRegex = "^General$"; edited.subrole = "AXStandardWindow"
-      model.updateRule(edited, original: original, originalIndex: 0)
+      model.saveRules([SettingsRuleEdit(original: original, rule: edited)])
       #expect(model.message == nil)
       #expect(DefiSettingsModel(configURL: url).config.rules == [edited])
 
       var cleared = edited
       cleared.monitor = nil; cleared.openFocused = nil; cleared.titleRegex = nil; cleared.subrole = nil; cleared.followFocus = true
-      model.updateRule(cleared, original: edited, originalIndex: 0)
+      model.saveRules([SettingsRuleEdit(original: edited, rule: cleared)])
       #expect(DefiSettingsModel(configURL: url).config.rules == [cleared])
+    }
+  }
+
+  /// Settings shows an app's rules as one card and writes only what changed.
+  @Test
+  func editingAnAppGroupsItsRulesAndKeepsTheOthers() throws {
+    let toml = """
+      [workspaces]
+      names = ["others"]
+      [[rules]]
+      app_id = "Spotify" # mine
+      monitor = "toto"
+      pin = "left"
+      [[rules]]
+      app_id = "firefox"
+      title = "Picture-in-Picture"
+      window = "force-floating"
+      [[rules]]
+      app_id = "spotify"
+      monitor = "TOTO"
+      initial_column_width = 0.25
+      """
+    try withConfig(toml) { url, model in
+      let groups = settingsRuleGroups(model.ruleRows)
+      #expect(groups.map { $0.rules.count } == [2, 1])
+      var draft = SettingsRuleDraft(rules: groups[0].rules)
+      #expect(draft.displays.map(\.rule.pin) == [.left] && draft.displays.map(\.rule.initialColumnWidth) == [0.25])
+      #expect(draft.activePartID(connected: ["Toto"]) == draft.displays[0].id)
+      #expect(draft.activePartID(connected: ["Other"]) == draft.normal.id)
+      draft.normal.rule.workspace = "music"
+      model.saveRules(draft.edits, addingWorkspaces: ["music"])
+      #expect(model.message == nil)
+      let saved = DefiSettingsModel(configURL: url).config
+      #expect(saved.workspaces.names == ["others", "music"])
+      #expect(saved.rules == [
+        Rule(appID: "Spotify", workspace: "music"),
+        Rule(appID: "Spotify", monitor: "toto", initialColumnWidth: 0.25, pin: .left),
+        Rule(appID: "firefox", title: "Picture-in-Picture", window: .forceFloating),
+      ])
+      try #expect(String(contentsOf: url, encoding: .utf8).contains("# mine"))
+
+      var emptied = SettingsRuleDraft(rules: Array(saved.rules.prefix(2)))
+      emptied.normal.rule = Rule()
+      emptied.removeDisplay(emptied.displays[0].id)
+      model.saveRules(emptied.edits)
+      #expect(model.message != nil && model.config.rules == saved.rules)
+
+      var added = SettingsRuleDraft(rules: [Rule(appID: "com.apple.Notes")])
+      added.normal.rule.workspace = "others"
+      #expect(added.edits == [SettingsRuleEdit(rule: Rule(appID: "com.apple.Notes", workspace: "others"))])
+
+      var undisplayed = SettingsRuleDraft(rules: Array(saved.rules.prefix(2)))
+      undisplayed.removeDisplay(undisplayed.displays[0].id)
+      model.saveRules(undisplayed.edits)
+      #expect(DefiSettingsModel(configURL: url).config.rules == [saved.rules[0], saved.rules[2]])
     }
   }
 

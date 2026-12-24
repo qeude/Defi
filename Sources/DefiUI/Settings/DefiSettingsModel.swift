@@ -431,10 +431,22 @@ public final class DefiSettingsModel {
   }
 
   public func ruleName(_ rule: Rule, index: Int) -> String {
-    if let appID = rule.appID, !appID.isEmpty { return appID }
+    if let appID = rule.appID, !appID.isEmpty { return application(appID)?.name ?? appID }
     if let title = rule.title, !title.isEmpty { return String(localized: "Title: \(title)") }
     if let role = rule.role, !role.isEmpty { return String(localized: "Role: \(role)") }
     return String(localized: "Rule \(index + 1)")
+  }
+
+  /// The installed app a rule names by its exact bundle identifier.
+  func application(_ appID: String?) -> SettingsApplicationOption? {
+    guard let appID, !appID.isEmpty else { return nil }
+    return applications.first { $0.bundleIdentifier.caseInsensitiveCompare(appID) == .orderedSame }
+      // Apps outside the scanned folders, such as one inside Xcode, still have a name and an icon.
+      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID).map {
+        SettingsApplicationOption(
+          id: appID, bundleIdentifier: appID, name: $0.deletingPathExtension().lastPathComponent, path: $0.path,
+          openWindowCount: 0)
+      }
   }
 
   public func rulesReferencingWorkspace(_ name: String) -> [String] {
@@ -443,42 +455,54 @@ public final class DefiSettingsModel {
     }
   }
 
-  public func addRule(_ rule: Rule) {
-    guard validateRule(rule) else { return }
-    save([.appendRule(rule)])
-  }
-
-  public func updateRule(_ rule: Rule, original: Rule, originalIndex: Int) {
-    guard validateRule(rule) else { return }
-    let index: Int
-    if config.rules.indices.contains(originalIndex), config.rules[originalIndex] == original {
-      index = originalIndex
-    } else if let current = config.rules.firstIndex(of: original) {
-      index = current
-    } else {
-      message = String(localized: "This application rule changed or was removed in the configuration file.")
+  /// Writes an app's rules at once, with the named workspaces its editor created. A new rule
+  /// without a display goes first among those of its app, so narrower rules after it still win.
+  public func saveRules(_ edits: [SettingsRuleEdit], addingWorkspaces names: [String] = []) {
+    guard edits.compactMap(\.rule).allSatisfy(validateRule) else { return }
+    guard edits.contains(where: { $0.rule != nil }) else {
+      message = String(localized: "Choose at least one setting for this app.")
       return
     }
-    save(ruleOperations(rule, at: index))
+    var used = Set<Int>()
+    var changed: [(index: Int, rule: Rule?)] = []
+    for edit in edits {
+      guard let original = edit.original else { continue }
+      guard let index = config.rules.indices.first(where: { config.rules[$0] == original && !used.contains($0) }) else {
+        message = String(localized: "This application rule changed or was removed in the configuration file.")
+        return
+      }
+      used.insert(index)
+      changed.append((index, edit.rule))
+    }
+    var operations: [SettingsTOMLOperation] = []
+    let newNames = names.filter { !config.workspaces.names.contains($0) }
+    if !newNames.isEmpty {
+      operations.append(
+        .set(table: "workspaces", key: "names", value: tomlStrings(config.workspaces.names + newNames)))
+    }
+    for (index, rule) in changed { if let rule { operations += ruleOperations(rule, at: index) } }
+    let removed = changed.filter { $0.rule == nil }.map(\.index).sorted(by: >)
+    operations += removed.map { .removeRule($0) }
+    var count = config.rules.count - removed.count
+    for edit in edits where edit.original == nil {
+      guard let rule = edit.rule else { continue }
+      operations.append(.appendRule(rule))
+      if rule.monitor == nil, let first = used.min(), first < count {
+        operations.append(.moveRule(from: count, to: first))
+      }
+      count += 1
+    }
+    if operations.isEmpty { message = nil } else { save(operations) }
   }
 
-  public func removeRule(at index: Int) {
-    guard config.rules.indices.contains(index) else { return }
-    save([.removeRule(index)])
-  }
+  /// The trimmed name when it can name a new workspace; else explains why in `message`.
+  func newWorkspaceName(_ rawName: String) -> String? { validatedNewWorkspaceName(rawName) }
 
   public func removeRules(at indices: [Int]) {
     let valid = Set(indices.filter(config.rules.indices.contains))
     guard !valid.isEmpty else { return }
     // Last first, so each removal leaves the earlier indices in place.
     save(valid.sorted(by: >).map { .removeRule($0) })
-  }
-
-  public func moveRule(from source: Int, to destination: Int) {
-    guard config.rules.indices.contains(source), config.rules.indices.contains(destination),
-      source != destination
-    else { return }
-    save([.moveRule(from: source, to: destination)])
   }
 
   private func refreshRuleRows() {

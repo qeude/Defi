@@ -38,6 +38,9 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var scratchpadWindowIDs: [WindowID]?
   // A new key: stores written before hidden windows kept their place start with none.
   public var hiddenWindows: [HiddenWindow]?
+  // New keys: stores written before display rules start with none.
+  public var displayRuleMemories: [WindowID: DisplayRuleMemory]?
+  public var pendingDisplayRuleWindowIDs: Set<WindowID>?
   /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
   public var keyedNativeFullscreenWindowID: WindowID?
 
@@ -61,6 +64,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     case floatingWindowFrames
     case scratchpadWindowIDs
     case hiddenWindows
+    case displayRuleMemories
+    case pendingDisplayRuleWindowIDs
     case keyedNativeFullscreenWindowID
   }
 
@@ -101,6 +106,10 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
       [WindowID].self, forKey: .scratchpadWindowIDs)
     hiddenWindows = try values.decodeIfPresent(
       [HiddenWindow].self, forKey: .hiddenWindows)
+    displayRuleMemories = try values.decodeIfPresent(
+      [WindowID: DisplayRuleMemory].self, forKey: .displayRuleMemories)
+    pendingDisplayRuleWindowIDs = try values.decodeIfPresent(
+      Set<WindowID>.self, forKey: .pendingDisplayRuleWindowIDs)
     keyedNativeFullscreenWindowID = try values.decodeIfPresent(
       WindowID.self, forKey: .keyedNativeFullscreenWindowID)
   }
@@ -125,6 +134,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     latestWindowID = state.latestWindowID
     scratchpadWindowIDs = state.scratchpadWindowIDs
     hiddenWindows = state.hiddenWindows
+    displayRuleMemories = state.displayRuleMemories
+    pendingDisplayRuleWindowIDs = state.pendingDisplayRuleWindowIDs
   }
 }
 
@@ -178,6 +189,9 @@ public struct RuntimeState: Equatable, Sendable {
   public var scratchpadWindowIDs: [WindowID] = []
   /// Minimized windows and those of hidden apps, oldest first, with the place each returns to.
   public var hiddenWindows: [HiddenWindow] = []
+  var displayRuleMemories: [WindowID: DisplayRuleMemory] = [:]
+  /// Windows whose display rules changed and are not applied yet.
+  var pendingDisplayRuleWindowIDs: Set<WindowID> = []
 
   public init(config: Config) {
     self.monitors = []
@@ -232,6 +246,8 @@ public struct RuntimeState: Equatable, Sendable {
     latestWindowID = topology.latestWindowID
     scratchpadWindowIDs = topology.scratchpadWindowIDs ?? []
     hiddenWindows = topology.hiddenWindows ?? []
+    displayRuleMemories = topology.displayRuleMemories ?? [:]
+    pendingDisplayRuleWindowIDs = topology.pendingDisplayRuleWindowIDs ?? []
     clearChangedWorkspaceAffinities(
       previousIDs: topology.workspaceMonitorIDs ?? workspaceMonitorIDs,
       nextIDs: workspaceMonitorIDs,
@@ -367,9 +383,11 @@ public struct RuntimeState: Equatable, Sendable {
     previousViewports: [MonitorID: Rect] = [:],
     nextViewports: [MonitorID: Rect] = [:],
     stableIDs: [MonitorID: String] = [:],
-    names: [MonitorID: String] = [:]
+    names: [MonitorID: String] = [:],
+    keyboardWindowID: WindowID? = nil
   ) {
     guard !monitorIDs.isEmpty else { return }
+    noteDisplayRuleChanges(connecting: monitorIDs.compactMap { names[$0] ?? monitorNames[$0] })
     monitorStableIDs.merge(stableIDs) { _, next in next }
     monitorNames.merge(names) { _, next in next }
     let initialPrimaryTransfer = monitors.count == 1 && monitorIDs.count > 1
@@ -483,6 +501,7 @@ public struct RuntimeState: Equatable, Sendable {
     {
       monitors[0].activeWorkspace = previousActiveWorkspace
     }
+    applyPendingDisplayRules(keyboardWindowID: keyboardWindowID)
     maintainWorkspaceLifecycle()
   }
 
@@ -490,7 +509,7 @@ public struct RuntimeState: Equatable, Sendable {
     // A window tiled again, by `toggle-floating` or a rule, leaves the scratchpad.
     scratchpadWindowIDs.removeAll { windows[$0]?.floating != true }
     for monitorIndex in monitors.indices {
-      carryPinnedColumn(on: monitorIndex)
+      carryPinnedColumns(on: monitorIndex)
       carryScratchpadWindows(on: monitorIndex)
       for workspaceIndex in monitors[monitorIndex].workspaces.indices {
         normalizeColumnPins(&monitors[monitorIndex].workspaces[workspaceIndex])
@@ -536,24 +555,24 @@ public struct RuntimeState: Equatable, Sendable {
     }
   }
 
-  /// The pinned column belongs to its monitor, so it rides the active workspace. Any other
+  /// Pinned columns belong to their monitor, so they ride the active workspace. Any other
   /// workspace's pin, such as one migrated after display loss, joins the strip when the
-  /// active workspace already has one.
-  private mutating func carryPinnedColumn(on monitorIndex: Int) {
+  /// active workspace already has one at that edge.
+  private mutating func carryPinnedColumns(on monitorIndex: Int) {
     guard let activeIndex = monitors[monitorIndex].workspaces.firstIndex(where: {
       $0.id == monitors[monitorIndex].activeWorkspace
     }) else { return }
     let settings = layout(on: monitors[monitorIndex].id)
     for workspaceIndex in monitors[monitorIndex].workspaces.indices where workspaceIndex != activeIndex {
-      guard let columnIndex = pinnedColumnIndices(
-        monitors[monitorIndex].workspaces[workspaceIndex].columns).values.first
-      else { continue }
-      if pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns).isEmpty {
-        let column = removePinnedColumn(from: &monitors[monitorIndex].workspaces[workspaceIndex])!
-        insertPinnedColumn(
-          column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: settings)
-      } else {
-        monitors[monitorIndex].workspaces[workspaceIndex].columns[columnIndex].pin = nil
+      for edge in ColumnPin.allCases {
+        if let kept = pinnedColumnIndices(monitors[monitorIndex].workspaces[workspaceIndex].columns)[edge],
+          pinnedColumnIndices(monitors[monitorIndex].workspaces[activeIndex].columns)[edge] != nil
+        {
+          monitors[monitorIndex].workspaces[workspaceIndex].columns[kept].pin = nil
+        } else if let column = removePinnedColumn(edge, from: &monitors[monitorIndex].workspaces[workspaceIndex]) {
+          insertPinnedColumn(
+            column, into: &monitors[monitorIndex].workspaces[activeIndex], settings: settings)
+        }
       }
     }
   }
@@ -587,7 +606,7 @@ public struct RuntimeState: Equatable, Sendable {
   }
 
   /// True when the workspace holds nothing but what rides the active workspace: its monitor's
-  /// pinned column and scratchpad windows. The lifecycle counts such a workspace as empty.
+  /// pinned columns and scratchpad windows. The lifecycle counts such a workspace as empty.
   public func holdsOnlyCarriedWindows(_ workspace: Workspace) -> Bool {
     workspace.columns.allSatisfy { $0.pin != nil }
       && workspace.floatingWindows.allSatisfy(scratchpadWindowIDs.contains)

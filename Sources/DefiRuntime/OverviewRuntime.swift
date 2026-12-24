@@ -101,13 +101,15 @@ public func applyOverviewLayoutCommand(
   let original = state.monitors[source.monitorIndex].workspaces[source.workspaceIndex]
   var edited = next.monitors[destination.monitorIndex].workspaces[destination.workspaceIndex]
   // Selecting a window on an inactive workspace activates it in `next`, which carries the
-  // monitor's pinned column and shown scratchpad there; they stay where they were.
+  // monitor's pinned columns and shown scratchpad there; they stay where they were.
   let originalWindows = Set(
     original.columns.flatMap(\.windows) + original.floatingWindows + (original.scratchpadWindows ?? []))
-  if let pinned = pinnedColumnIndices(edited.columns).values.first,
-    !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
-  {
-    _ = removePinnedColumn(from: &edited)
+  for edge in ColumnPin.allCases {
+    if let pinned = pinnedColumnIndices(edited.columns)[edge],
+      !edited.columns[pinned].windows.contains(where: { originalWindows.contains($0) || $0 == intent.windowID })
+    {
+      _ = removePinnedColumn(edge, from: &edited)
+    }
   }
   // Pinning the edited column put the carried one back in this strip.
   for windowID in edited.columns.flatMap(\.windows) where !originalWindows.contains(windowID) {
@@ -118,13 +120,17 @@ public func applyOverviewLayoutCommand(
   edited.focusedFloatingWindow = selectedFloating.flatMap(edited.floatingWindows.firstIndex(of:)) ?? 0
   let parked = edited.scratchpadWindows?.filter(originalWindows.contains) ?? []
   edited.scratchpadWindows = parked.isEmpty ? nil : parked
-  // The monitor has one pinned column: the edited one takes over from the active workspace's.
-  if original.id != state.monitors[source.monitorIndex].activeWorkspace, !pinnedColumnIndices(edited.columns).isEmpty,
-    let active = state.workspaceLocation(for: state.monitors[source.monitorIndex].activeWorkspace),
-    let pinned = pinnedColumnIndices(
-      state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns).values.first
+  // An edge has one pinned column: the edited one takes over from the active workspace's.
+  if original.id != state.monitors[source.monitorIndex].activeWorkspace,
+    let active = state.workspaceLocation(for: state.monitors[source.monitorIndex].activeWorkspace)
   {
-    state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns[pinned].pin = nil
+    for edge in pinnedColumnIndices(edited.columns).keys {
+      if let pinned = pinnedColumnIndices(
+        state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns)[edge]
+      {
+        state.monitors[active.monitorIndex].workspaces[active.workspaceIndex].columns[pinned].pin = nil
+      }
+    }
   }
   state.monitors[source.monitorIndex].workspaces[source.workspaceIndex] = edited
   state.windows = next.windows

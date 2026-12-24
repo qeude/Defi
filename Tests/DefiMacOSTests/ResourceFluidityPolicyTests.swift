@@ -50,6 +50,17 @@ struct ResourceFluidityPolicyTests {
     #expect(panels.allSatisfy { $0.isVisible && $0.alphaValue == 1 })
   }
 
+  @MainActor @Test func raisingAWindowPutsItsDimBackOverIt() {
+    let overlay = BorderOverlay(windowID: WindowID(rawValue: 1), now: { 0 })
+    defer { overlay.hide() }
+    overlay.sync(frame: Rect(x: 100, y: 100, width: 800, height: 600), width: 4,
+      color: 0xffff_ffff, windowRadius: 12, captureEnabled: false, placement: .inside)
+    overlay.setDim(0.4, animated: false)
+    let count = overlay.orderingCount
+    overlay.orderDimAgain()
+    #expect(overlay.orderingCount == count + 1)
+  }
+
   @Test func fallbackEventsAndGlobalRecoveryBypassPerProcessDeadlines() {
     var deadlines: [pid_t: TimeInterval] = [:]
     func due(_ now: Double, uncovered: Set<pid_t> = [41, 42], events: Set<pid_t> = [], force: Bool = false) -> Set<pid_t> {
