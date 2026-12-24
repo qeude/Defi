@@ -65,7 +65,8 @@ struct SettingsMenuBarPreview: View {
     .accessibilityLabel("Preview of the menu bar")
   }
 
-  /// A named example makes each label style visible even before any workspaces are configured.
+  /// The configured named workspaces, then numbered ones, the first active and the last empty.
+  /// Without any, a named example keeps the label styles distinguishable.
   static func sampleMonitors(_ config: Config, displays: Int) -> [MenuMonitor] {
     let configured = config.workspaces.names.prefix(3).map { ($0, config.workspaces.icons[$0]) }
     let named = configured.isEmpty ? [("Code", "terminal")] : configured
