@@ -85,8 +85,12 @@ extension Daemon {
           visibleFrame: monitorSnapshot.frame, otherDisplays: otherDisplays)
       }
       let park = { [windows = state.windows, resizedParkedWindowIDs] (assignment: FrameAssignment) -> Rect in
-        if resizedParkedWindowIDs.contains(assignment.windowID) { return parkAtLayoutSize(assignment) }
         var frame = assignment.frame
+        if resizedParkedWindowIDs.contains(assignment.windowID) {
+          // macOS keeps 24 points of a window on screen when it resizes at the left edge, none at the right one.
+          frame.x = monitorSnapshot.physicalFrame.x + monitorSnapshot.physicalFrame.width
+          return parkAtLayoutSize(FrameAssignment(windowID: assignment.windowID, frame: frame))
+        }
         if let size = windows[assignment.windowID]?.frame {
           frame.width = size.width
           frame.height = size.height

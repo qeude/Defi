@@ -392,7 +392,10 @@ extension AXFrameCoordinator {
         // Growth that macOS would clamp to the display at the window's current
         // position resizes after the move instead.
         let currentPoint = completedPosition(for: item.key) ?? item.value.fromPoint
-        let resizesAfterMove = requiresAsynchronousSizeWrite && positionWriteRequired
+        // A window resized out of sight does so once at the right edge, where macOS takes any size.
+        let resizesParkedAtRight = requiresAsynchronousSizeWrite && positionWriteRequired
+          && item.value.isParked && point.x > currentPoint.x
+        let resizesAfterMove = resizesParkedAtRight || requiresAsynchronousSizeWrite && positionWriteRequired
           && (size.width > item.value.fromSize.width + 0.5 || size.height > item.value.fromSize.height + 0.5)
           && !requiresVerifiedOffscreenWrite(
             frame: Rect(x: point.x, y: point.y, width: size.width, height: size.height),

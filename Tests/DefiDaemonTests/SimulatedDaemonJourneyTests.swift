@@ -1196,6 +1196,9 @@ struct SimulatedDaemonJourneyTests {
       desktop.sync()
       let parked = try #require(desktop.frame(of: window))
       #expect(parked.width > before.width * 1.9 && desktop.isParked(window))
+      // At the left edge macOS would refuse a size that leaves less than 24 points on screen.
+      let resize = try #require(desktop.writes.first { $0.windowID == window && $0.requested.width == parked.width })
+      #expect(resize.hidden && resize.requested.x > before.x)
       let shown = desktop.writes.count
       try desktop.run("workspace a")
       desktop.sync()

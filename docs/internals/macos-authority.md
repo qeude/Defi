@@ -88,6 +88,10 @@ window can have that same frame, so Defi also asks for a fullscreen Space or the
   never blinks. Re-parking such windows by
   stacking order was tried: the order changes with every write, and the layout
   never settled.
+- A resize that would leave less than 24 points of a window on screen at the left
+  edge of a display is refused or widened; at the right edge any size is taken
+  (measured on macOS 27.3). A window resized while parked therefore takes its new
+  size at the right edge, then returns to the edge nearest its column.
 - Defi works with System Integrity Protection enabled.
 - Defi injects no code into another process.
 
