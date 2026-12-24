@@ -339,24 +339,28 @@ public func followPinnedColumnResize(
     previous.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   let new = scrollingStripWidth(
     columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
-  let back = reach.scrollsBack(room: new - old)
   // Columns held to the room between the pins change width with it: the strip keeps its place in them.
   let oldWidths = scrollingColumnWidths(
     previous.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   let newWidths = scrollingColumnWidths(
     columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   func followed(_ offset: Double) -> Double {
-    var left = offset * old - back, place = 0.0
+    var left = offset * old, place = 0.0
     for (width, changed) in zip(oldWidths, newWidths) where left > 0 && width > 0 {
       let part = min(left / width, 1)
       place += part * changed
       left -= part * width
     }
-    return (place + left) / new
+    return place + left
   }
-  workspace.scrollOffset = followed(workspace.scrollOffset)
-  workspace.targetScrollOffset = followed(workspace.targetScrollOffset)
-  if let held = workspace.scrollFocus?.heldOffset { workspace.scrollFocus?.heldOffset = followed(held) }
+  // Counted in the new widths, which the end of the strip follows too.
+  let target = followed(workspace.targetScrollOffset)
+  let after = newWidths.reduce(0, +) - new - target
+  let staysAtEnd = reach.scrollsBack(room: new - old) < 0
+  let back = new > old ? min(max(-after, 0), max(target, 0)) : staysAtEnd ? -after : 0
+  workspace.scrollOffset = (followed(workspace.scrollOffset) - back) / new
+  workspace.targetScrollOffset = (target - back) / new
+  if let held = workspace.scrollFocus?.heldOffset { workspace.scrollFocus?.heldOffset = (followed(held) - back) / new }
 }
 
 /// The first and last scrolling columns in view at the target offset: fully in view when

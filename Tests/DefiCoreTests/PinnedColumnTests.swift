@@ -197,4 +197,18 @@ struct PinnedColumnTests {
       #expect(last >= (edge == .left ? 992 : innerEdge(after[1]!) - 8) - 0.001)
     }
   }
+
+  @Test(arguments: [ColumnPin.left, .right], [0.2, 0.4])
+  func `A strip of full-width columns at its end stays there when its pin is resized`(
+    edge: ColumnPin, width: Double
+  ) {
+    var ws = makeWorkspace((2...4).map { col(UInt64($0), 1) })
+    insertPinnedColumn(col(1, 0.3, pin: edge), into: &ws, settings: settings)
+    ws.scrollOffset = 2
+    ws.targetScrollOffset = 2
+    let previous = ws
+    ws.columns[pinnedColumnIndices(ws.columns)[edge]!].width = .fraction(width)
+    followPinnedColumnResize(from: previous, in: &ws, viewport: viewport, windowsByID: [:], settings: settings)
+    #expect(abs(ws.targetScrollOffset - 2) < 0.001 && abs(ws.scrollOffset - 2) < 0.001)
+  }
 }
