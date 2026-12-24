@@ -1,3 +1,4 @@
+import DefiConfig
 import DefiRuntime
 import AppKit
 import ApplicationServices
@@ -35,6 +36,14 @@ struct PlatformEventTests {
     let nextWarpGeneration = platform.cursorWarpGeneration.withLock { $0 }
     platform.invalidateFocusRecovery()
     #expect(platform.cursorWarpGeneration.withLock { $0 } != nextWarpGeneration)
+  }
+
+  @Test @NavigationActor
+  func `A snapshot under way keeps its platform`() async {
+    await withCheckedContinuation { continuation in
+      MacOSPlatform().beginSnapshot(config: Config(), forceFullWindowRefresh: false, forceWindowListRefresh: false,
+        forceApplicationInventoryRefresh: false) { _ in continuation.resume() }
+    }
   }
 
   @Test @NavigationActor

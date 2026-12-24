@@ -75,9 +75,12 @@ final class SnapshotEngine: @unchecked Sendable {
     forceApplicationInventoryRefresh: Bool,
     completion: @escaping @NavigationActor @Sendable (DesktopSnapshot) -> Void
   ) {
-    precondition(host != nil, "host must be assigned")
+    guard let host else { preconditionFailure("host must be assigned") }
+    // The platform outlives a pass under way: a test can let go of it before that.
+    let platform = AssumedThreadSafe(host)
     snapshotQueue.async { [weak self] in
       guard let self else { return }
+      defer { withExtendedLifetime(platform) {} }
       let result = self.snapshot(
         config: config,
         forceFullWindowRefresh: forceFullWindowRefresh,
