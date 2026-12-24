@@ -437,9 +437,7 @@ extension Daemon {
     platform.pinnedWindowIDsOverStrip = pinned
     let raises = !focusFollows && pinnedWindowsNeedRaise(beneath: beneath, selected: selected, raised: raisedPins)
     raisedPins = (beneath, selected)
-    if raises {
-      platform.raiseWindows(pinned.filter { $0 != selected }.sorted { $0.rawValue < $1.rawValue })
-    }
+    if raises { platform.raisePinnedWindows(selected: selected) }
   }
 }
 

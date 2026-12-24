@@ -152,8 +152,9 @@ struct AppRulesSettingsView: View {
   private func move(_ group: SettingsRuleGroup, by offset: Int) {
     let groups = groups
     guard let index = groups.firstIndex(where: { $0.id == group.id }), groups.indices.contains(index + offset) else { return }
-    let next = index + offset + (offset > 0 ? 1 : 0)
-    model.reorderRules(group.rows.map(\.id), before: groups.indices.contains(next) ? groups[next].id : nil)
+    // A group's rules may lie apart: the later group moves whole before the earlier one.
+    let earlier = groups[min(index, index + offset)], later = groups[max(index, index + offset)]
+    model.reorderRules(later.rows.map(\.id), before: earlier.id)
   }
 
   private func summaries(of group: SettingsRuleGroup) -> [String] {

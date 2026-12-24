@@ -310,7 +310,7 @@ intrinsic_size = true
 | `role` | unset | text | Advanced: the exact Accessibility role macOS gives the window, such as `AXWindow`. |
 | `subrole` | unset | text | Advanced: the exact Accessibility subrole, such as `AXStandardWindow`. It only narrows another condition. |
 | `workspace` | unset | a name from `[workspaces].names` | Opens matching windows on this workspace. |
-| `monitor` | unset | display name | The whole rule applies only while this display is connected. Matching windows open on it, or on `workspace` when the rule sets one. Use its name in System Settings. |
+| `monitor` | unset | display name | The whole rule applies only while this display is connected. Matching windows open on it, or on `workspace` when the rule sets one. Connecting it also gives windows already open the rule's workspace, pin and width; other settings wait for the next window. Use its name in System Settings. |
 | `follow_focus` | `false` | boolean | Switches to that workspace when the new window has focus. |
 | `open_focused` | unset | boolean | `false` opens the window without going to it. `true` always goes to it. Unset, Defi goes to it when its app is in front. |
 | `window` | unset | `"force-floating"`, `"force-tiled"` | `"force-tiled"` always puts the window in a column, and `"force-floating"` always leaves it free. Only needed when Defi gets a window wrong. |

@@ -334,6 +334,10 @@ struct DefiSettingsModelTests {
       model.saveRules(emptied.edits)
       #expect(model.message != nil && model.config.rules == saved.rules)
 
+      var added = SettingsRuleDraft(rules: [Rule(appID: "com.apple.Notes")])
+      added.normal.rule.workspace = "others"
+      #expect(added.edits == [SettingsRuleEdit(rule: Rule(appID: "com.apple.Notes", workspace: "others"))])
+
       var undisplayed = SettingsRuleDraft(rules: Array(saved.rules.prefix(2)))
       undisplayed.removeDisplay(undisplayed.displays[0].id)
       model.saveRules(undisplayed.edits)

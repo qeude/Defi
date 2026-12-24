@@ -264,6 +264,30 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `A resized window asks for the keyboard again when a newer layout replaced its focus`() async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
+      let a = desktop.openWindow(), b = desktop.openWindow()
+      try desktop.run("focus-column first")
+      desktop.focusedWindowID = b
+      desktop.focusRequests.removeAll()
+      desktop.defersFocus = true
+      desktop.daemon.beginMouseGesture()
+      let start = try #require(desktop.frame(of: a))
+      let wider = Rect(x: start.x, y: start.y, width: start.width + 80, height: start.height)
+      desktop.sync(leftMouseButtonDown: true, mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      desktop.windows[a]?.frame = wider
+      desktop.sync(externallyChangedFrames: [a: wider], mouseResizeGestureObserved: true, mouseFocusIntentWindowID: a)
+      #expect(desktop.focusRequests.map(\.windowID) == [a])
+      desktop.resolvePendingFocus(result: .frameSuperseded)
+      desktop.sync()
+      #expect(desktop.focusRequests.map(\.windowID) == [a, a])
+      desktop.resolvePendingFocus()
+      desktop.sync()
+      #expect(desktop.focusRequests.count == 2 && desktop.selectedWindowID() == a)
+    }
+  }
+
+  @Test @NavigationActor
   func `Escape, a command, a closed window, a lost display, and the Overview end a modifier drag`() async throws {
     let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
     let config = "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"

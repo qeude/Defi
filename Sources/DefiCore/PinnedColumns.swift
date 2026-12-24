@@ -69,6 +69,23 @@ func pinnedColumnWidths(
   }
 }
 
+/// The widest slot a column gets beside pinned ones, gaps included: its own limit when it is
+/// pinned, else the room they leave. Nil without a pinned column.
+public func columnWidthLimit(
+  _ index: Int,
+  in columns: [Column],
+  viewport: Rect,
+  windowsByID: [WindowID: Window],
+  settings: LayoutSettings
+) -> Double? {
+  let pins = pinnedColumnIndices(columns)
+  guard !pins.isEmpty else { return nil }
+  let limit = pins.values.contains(index)
+    ? stripViewport(viewport, settings: settings).width * maximumPinnedColumnFraction(in: columns)
+    : scrollingStripWidth(columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  return max(limit, minimumSlotWidth(columns[index], windowsByID: windowsByID, settings: settings))
+}
+
 /// The part of `viewport` the scrolling columns keep beside the pinned ones. Their
 /// fractions and the scroll offset count in its strip.
 public func scrollingViewport(
@@ -323,7 +340,20 @@ public func followPinnedColumnResize(
   let new = scrollingStripWidth(
     columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
   let back = reach.scrollsBack(room: new - old)
-  func followed(_ offset: Double) -> Double { (offset * old - back) / new }
+  // Columns held to the room between the pins change width with it: the strip keeps its place in them.
+  let oldWidths = scrollingColumnWidths(
+    previous.columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  let newWidths = scrollingColumnWidths(
+    columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
+  func followed(_ offset: Double) -> Double {
+    var left = offset * old - back, place = 0.0
+    for (width, changed) in zip(oldWidths, newWidths) where left > 0 && width > 0 {
+      let part = min(left / width, 1)
+      place += part * changed
+      left -= part * width
+    }
+    return (place + left) / new
+  }
   workspace.scrollOffset = followed(workspace.scrollOffset)
   workspace.targetScrollOffset = followed(workspace.targetScrollOffset)
   if let held = workspace.scrollFocus?.heldOffset { workspace.scrollFocus?.heldOffset = followed(held) }

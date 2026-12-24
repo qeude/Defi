@@ -746,8 +746,7 @@ extension Daemon {
         ignoredRedundantNativeFocusCount += 1
         // Command-Tab brings every window of the app forward, over the pinned ones too.
         if snapshot.nativeFocusIsApplicationActivation {
-          platform.raiseWindows(platform.pinnedWindowIDsOverStrip.subtracting([focusedWindowID])
-            .sorted { $0.rawValue < $1.rawValue })
+          platform.raisePinnedWindows(selected: focusedWindowID)
         }
       }
       if nativeFocusAccepted && deferredMouseFocusReady {
@@ -1113,15 +1112,27 @@ extension Daemon {
     }
     // macOS leaves the keyboard with the previous app, and its window in front, when a background
     // window's edge is dragged, though the press selected that window.
-    let resizedFocusWindowID = releasedResizeFrame == nil ? nil : activeMonitorID.flatMap {
+    let resizeFocus = releasedResizeWindowID.map { (windowID: $0, inputTimestamp: snapshot.latestUserInputTimestamp) }
+      ?? supersededResizeFocus
+    supersededResizeFocus = nil
+    let resizedFocusWindowID = resizeFocus == nil ? nil : activeMonitorID.flatMap {
       state.selectedWindowID(on: $0)
     }.flatMap { windowID in
       let processID = state.windows[windowID]?.processID
       let hasKeyboard = snapshot.focusedWindowID == windowID
         && (snapshot.frontmostProcessID.map { $0 == processID } ?? true)
-      return windowID == releasedResizeWindowID && !hasKeyboard ? windowID : nil
+      return windowID == resizeFocus?.windowID && !hasKeyboard ? windowID : nil
     }
     platform.windowIDRaisedByNextFocus = resizedFocusWindowID
+    var resizeFocusCompletion: (@NavigationActor @Sendable (NativeFocusResult) -> Void)?
+    if resizedFocusWindowID != nil {
+      // A newer layout may take this one's place before its focus: the next snapshot asks again.
+      resizeFocusCompletion = { [weak self] result in
+        guard let self, result == .frameSuperseded else { return }
+        self.supersededResizeFocus = resizeFocus
+        self.needsDesktopSync = true
+      }
+    }
     applyCurrentLayout(
       monitorIDs: animatesNativeFocus ? nativeAnimationMonitorID.map { [$0] } : nil,
       asynchronousPositions: true,
@@ -1133,10 +1144,11 @@ extension Daemon {
       stagesVisibleBeforeParking: nativelyActivatedWorkspace && nativeWorkspaceTransition == nil,
       postCommitFocus: PostCommitFocus(
         windowID: resizedFocusWindowID,
-        inputTimestamp: resizedFocusWindowID == nil ? nil : snapshot.latestUserInputTimestamp,
+        inputTimestamp: resizedFocusWindowID == nil ? nil : resizeFocus?.inputTimestamp,
         cursorWarpWindowID: nativeCursorWarpWindowID,
         cursorWarpInputTimestamp: nativeCursorWarpInputTimestamp,
-        isCursorWarpCurrent: nativeCursorWarpIsCurrentAfterCommit
+        isCursorWarpCurrent: nativeCursorWarpIsCurrentAfterCommit,
+        completion: resizeFocusCompletion
       ),
       forceFloatingFrameWrites: displayGeometryChanged,
       forcingFloatingFrameWritesFor: relocatedFloatingWindowIDs.union(

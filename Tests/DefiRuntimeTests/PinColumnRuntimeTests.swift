@@ -248,6 +248,25 @@ struct PinColumnRuntimeTests {
   }
 
   @Test
+  func `Widening a pin keeps the columns it narrows against it`() throws {
+    var state = try makeState(windowCount: 5)
+    for column in 0..<5 { state.monitors[0].workspaces[0].columns[column].width = .fraction(0.9) }
+    state.monitors[0].workspaces[0].columns[0].width = .fraction(0.2)
+    try reduce(.focusColumn(.first), on: monitorID, state: &state, viewports: viewports)
+    try reduce(.pinColumn(.left), on: monitorID, state: &state, viewports: viewports)
+    state.monitors[0].workspaces[0].scrollOffset = 1
+    state.monitors[0].workspaces[0].targetScrollOffset = 1
+    let third = state.monitors[0].workspaces[0].columns[2].windows[0]
+    let pin = try frame(wid(1), state), gap = try frame(third, state).x - pin.x - pin.width
+    #expect(learnTiledWindowWidth(wid(1),
+      actualFrame: Rect(x: pin.x, y: pin.y, width: pin.width + 100, height: pin.height),
+      state: &state, viewports: viewports))
+    state.monitors[0].workspaces[0].scrollOffset = state.monitors[0].workspaces[0].targetScrollOffset
+    let widened = try frame(wid(1), state)
+    #expect(abs(try frame(third, state).x - widened.x - widened.width - gap) < 0.001)
+  }
+
+  @Test
   func `Pinned column width limit uses the display's outer gaps`() throws {
     let config = Config(
       layout: LayoutConfig(

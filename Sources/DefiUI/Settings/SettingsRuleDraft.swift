@@ -50,11 +50,12 @@ struct SettingsRuleDraft: Equatable {
   /// Rules of the displays removed here, still in the file until saved.
   private(set) var removed: [Rule] = []
 
+  /// `rules` holds an app's rules, or one that only names an app Settings has no rule for yet.
   init(rules: [Rule]) {
     matcher = rules.first ?? Rule()
     normal = Part(rule: Rule())
     displays = []
-    for rule in rules {
+    for rule in rules where rule.hasActions {
       if let monitor = rule.monitor {
         if let index = displays.firstIndex(where: { sameDisplay($0.rule.monitor, monitor) }) {
           displays[index].add(rule)
@@ -128,7 +129,7 @@ extension SettingsRuleDraft.Part {
 }
 
 extension Rule {
-  fileprivate func matchesSameWindows(as other: Rule) -> Bool {
+  func matchesSameWindows(as other: Rule) -> Bool {
     appID?.lowercased() == other.appID?.lowercased() && title == other.title && titleRegex == other.titleRegex
       && role == other.role && subrole == other.subrole
   }

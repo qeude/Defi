@@ -625,9 +625,11 @@ extension MacOSPlatform {
     let pinned = pinnedWindowIDsOverStrip.subtracting([targetWindowID])
       .sorted { $0.rawValue < $1.rawValue }.compactMap { elements[$0] }
     let floatingWindowIDs = floatingWindowIDs.union(layoutFloatingWindowIDs)
-    guard !floatingWindowIDs.contains(targetWindowID),
-      let targetMonitor = focusDisplay(for: targetWindowID)
-    else { return pinned }
+    // The pinned windows come forward, then the floating target over them.
+    if floatingWindowIDs.contains(targetWindowID) {
+      return pinned.isEmpty ? [] : pinned + [elements[targetWindowID]].compactMap { $0 }
+    }
+    guard let targetMonitor = focusDisplay(for: targetWindowID) else { return pinned }
 
     var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
       windowID in
@@ -721,15 +723,20 @@ extension MacOSPlatform {
   /// Brings the windows forward in order, the last on top, off the input path and without
   /// activating their applications.
   public func raiseWindows(_ windowIDs: [WindowID]) {
-    let windows = windowIDs.compactMap { windowID in
-      elements[windowID].map {
-        PreparedAXWindowElement(
-          windowID: windowID, processID: processIDs[windowID] ?? 0, element: $0, usesBatchedAttributeReads: false)
-      }
-    }
-    guard !windows.isEmpty else { return }
+    raise(windowIDs.compactMap { elements[$0] })
+  }
+
+  /// Brings the pinned windows back over the strip, and the floating ones back over them.
+  public func raisePinnedWindows(selected windowID: WindowID?) {
+    guard !pinnedWindowIDsOverStrip.isEmpty else { return }
+    raise(windowID.map(foregroundWindowElements) ?? pinnedWindowIDsOverStrip.compactMap { elements[$0] })
+  }
+
+  private func raise(_ elements: [AXUIElement]) {
+    guard !elements.isEmpty else { return }
+    let windows = AssumedThreadSafe(elements)
     DispatchQueue.global(qos: .userInitiated).async {
-      for element in windows.map(\.element) {
+      for element in windows.value {
         _ = AXMessagingTimeoutAccess.shared.withTimeout(frameRefreshInterval, elements: [element]) { () -> AXError in
           performAccessibilityWrite(on: element) { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
         }

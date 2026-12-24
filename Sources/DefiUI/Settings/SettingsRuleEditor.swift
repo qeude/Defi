@@ -154,9 +154,7 @@ struct SettingsRuleEditor: View {
       guard !originals.isEmpty, !originals.allSatisfy(rules.contains) else { return }
       // Edited outside Settings: show the app's current rules, or stop when it has none left.
       let current = settingsRuleGroups(model.ruleRows).first {
-        $0.rules[0].appID == originals[0].appID && $0.rules[0].title == originals[0].title
-          && $0.rules[0].titleRegex == originals[0].titleRegex && $0.rules[0].role == originals[0].role
-          && $0.rules[0].subrole == originals[0].subrole
+        $0.rules[0].matchesSameWindows(as: originals[0])
       }
       if let current {
         draft = SettingsRuleDraft(rules: current.rules)

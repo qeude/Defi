@@ -153,6 +153,45 @@ struct DisplayRuleTests {
   }
 
   @Test
+  func `A window with the keyboard stays in view when its workspace returns with the display gone`() {
+    var state = makeState(config([Self.pinned]), displays: [laptop, toto])
+    connect([laptop], &state, keyboard: spotify)
+    #expect(state.monitors[0].activeWorkspace == state.location(containing: spotify)?.workspaceID)
+    #expect(state.selectedWindowID(on: laptop) == spotify)
+  }
+
+  @Test
+  func `A pinned window that followed its display's workspace was not moved by hand`() {
+    var state = makeState(
+      config([Self.general, Rule(appID: "spotify", workspace: "dev", monitor: "toto", pin: .left)]),
+      displays: [laptop, toto])
+    let index = state.monitors.firstIndex { $0.id == state.monitorID(containing: spotify) }!
+    state.monitors[index].activeWorkspace = others
+    state.maintainWorkspaceLifecycle()
+    #expect(state.location(containing: spotify)?.workspaceID == others)
+    state.monitors[index].activeWorkspace = state.monitors[index].workspaces.last!.id
+    state.maintainWorkspaceLifecycle()
+    connect([laptop], &state)
+    #expect(state.location(containing: spotify)?.workspaceID == others)
+    #expect(column(spotify, state)?.pin == nil)
+  }
+
+  @Test
+  func `A window in native fullscreen as the display connects still returns to its place`() {
+    var state = makeState(config([Self.pinned]), displays: [laptop])
+    change(spotify, &state) { $0.width = .fraction(0.45) }
+    let home = state.location(containing: spotify)?.workspaceID
+    state.nativeFullscreenWindowIDs = [spotify]
+    connect([laptop, toto], &state)
+    state.nativeFullscreenWindowIDs = []
+    state.applyPendingDisplayRules()
+    #expect(state.monitorID(containing: spotify) == toto)
+    connect([laptop], &state)
+    #expect(state.location(containing: spotify)?.workspaceID == home)
+    #expect(column(spotify, state)?.width == .fraction(0.45))
+  }
+
+  @Test
   func `A window moved off the display by hand is left alone`() throws {
     var state = makeState(config(), displays: [laptop, toto])
     let source = try #require(state.location(containing: spotify))

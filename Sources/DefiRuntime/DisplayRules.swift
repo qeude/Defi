@@ -74,8 +74,13 @@ extension RuntimeState {
       pendingDisplayRuleWindowIDs.insert(window.id)
       guard let current = displayRulePlacement(of: window.id) else { continue }
       if let display = memory.display {
-        memory.noteManualChanges(
-          current.placement, on: monitorNames[current.monitorID], leaving: display)
+        // A pinned column follows the active workspace of its display on its own.
+        let moved = memory.ruledWorkspaceID.map { ruled in
+          current.placement.pin == nil
+            ? ruled != current.placement.workspaceID
+            : workspaceLocation(for: ruled).map { monitors[$0.monitorIndex].id } != current.monitorID
+        } ?? (monitorNames[current.monitorID]?.caseInsensitiveCompare(display) != .orderedSame)
+        memory.noteManualChanges(current.placement, moved: moved, leaving: display)
       } else {
         memory.before = current.placement
       }
@@ -96,6 +101,10 @@ extension RuntimeState {
       let decision = decision(for: window, displays: displayNames)
       var memory = displayRuleMemories[windowID] ?? DisplayRuleMemory()
       guard memory.display != decision.display else { continue }
+      // A window that was in native fullscreen shows its own place only now.
+      if memory.display == nil, memory.before == nil {
+        memory.before = displayRulePlacement(of: windowID)?.placement
+      }
       let general = self.decision(for: window, displays: [])
       // Another display's rules start from where the window stood without any.
       leaveDisplayRules(
@@ -202,10 +211,10 @@ extension RuntimeState {
         monitors[monitorIndex].workspaces[workspaceIndex].floatingWindows.append(windowID)
       }
       windows[windowID]?.monitorID = monitorID
-      if takesFocus {
-        restoreSelection(windowID, in: &monitors[monitorIndex].workspaces[workspaceIndex])
-        monitors[monitorIndex].activeWorkspace = workspaceID
-      }
+    }
+    if takesFocus {
+      restoreSelection(windowID, in: &monitors[monitorIndex].workspaces[workspaceIndex])
+      monitors[monitorIndex].activeWorkspace = workspaceID
     }
     guard let columnIndex = monitors[monitorIndex].workspaces[workspaceIndex].columns.firstIndex(where: {
       $0.windows.contains(windowID)
@@ -227,11 +236,10 @@ extension RuntimeState {
 
 extension DisplayRuleMemory {
   fileprivate mutating func noteManualChanges(
-    _ current: Placement, on currentDisplay: String?, leaving display: String
+    _ current: Placement, moved: Bool, leaving display: String
   ) {
     var changes = manual[display.lowercased()] ?? ManualChanges()
-    changes.moved = ruledWorkspaceID.map { $0 != current.workspaceID }
-      ?? (currentDisplay?.caseInsensitiveCompare(display) != .orderedSame)
+    changes.moved = moved
     if current.pin != ruled?.pin {
       changes.changedPin = true
       changes.pin = current.pin
