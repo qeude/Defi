@@ -49,6 +49,7 @@ Open Settings › Keyboard and find it. The label beside it says why. To choose 
 - **Held by another app.** Quit that app, or pick other keys.
 - **Held by ⌃⌥R**, or another shortcut. Two shortcuts want the same key; change one.
 - **Not on this layout.** Your keyboard layout does not have that key.
+- **A lock.** macOS pauses it while [a password field](/docs/keyboard/#shortcuts-in-password-fields) has the keyboard. Add Control or Command, without choosing a side of the keyboard.
 
 ## Windows
 

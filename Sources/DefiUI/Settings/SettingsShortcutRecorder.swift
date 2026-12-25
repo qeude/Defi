@@ -49,6 +49,8 @@ struct SettingsShortcutField: View {
   var live = false
   /// The action has no shortcut yet; a quiet outline invites one instead of a full pill.
   var unset = false
+  /// Shown as a lock beside the pill, with the reason in its tooltip.
+  var pause: PasswordFieldPause?
   let onRecord: (String) -> Void
   @State private var recording = false
   /// Keys were pressed and saved; the capsule stays lit until the new label arrives, then folds onto it.
@@ -67,6 +69,20 @@ struct SettingsShortcutField: View {
   private var lit: Bool { recording || saving }
 
   var body: some View {
+    HStack(spacing: 6) {
+      if let pause {
+        Image(systemName: "lock.fill")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .help(Text(pause.explanation))
+          .accessibilityLabel(Text(pause.explanation))
+      }
+      field
+    }
+    .frame(maxWidth: .infinity, alignment: .trailing)
+  }
+
+  private var field: some View {
     Button { withAnimation(Self.morph) { recording = true } } label: { pill }
       .buttonStyle(.plain)
       .overlay {
@@ -86,7 +102,6 @@ struct SettingsShortcutField: View {
             onStop: { Task { @MainActor in withAnimation(Self.morph) { recording = false } } })
         }
       }
-      .frame(maxWidth: .infinity, alignment: .trailing)
       .onChange(of: label) {
         if saving {
           Task { @MainActor in

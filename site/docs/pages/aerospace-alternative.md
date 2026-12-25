@@ -62,7 +62,7 @@ disabled_keys = ["mod-left", "mod-right"]
 
 The second line leaves {alt-left} and {alt-right} to your apps, where they move the cursor by one word.
 
-Option with H, J, K or L then moves the focus, and Option with a digit goes to a workspace, as before. Moving takes {alt-cmd} instead of {alt-shift}, which goes to another display. As in AeroSpace, the Option shortcuts no longer type their special characters.
+Option with H, J, K or L then moves the focus, and Option with a digit goes to a workspace, as before. Moving takes {alt-cmd} instead of {alt-shift}, which goes to another display. As in AeroSpace, the Option shortcuts no longer type their special characters. Those with a letter or digit, and without Control or Command, also pause [in password fields](/docs/keyboard/#shortcuts-in-password-fields).
 
 ### Keep your workspaces and app rules
 
