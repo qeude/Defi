@@ -1267,7 +1267,7 @@ final class InputMonitor: @unchecked Sendable {
       let landing = event.copy() {
       landing.timestamp = began.stamp
       fingerSwipe.restart()
-      overviewSwipe?.restart()
+      overviewSwipe?.restart(at: eventSeconds(began.stamp))
       follow(landing, swiping: began.touches, aspect: aspect, modifierBits: modifierBits,
         announcedModifierBits: announcedModifierBits)
     }

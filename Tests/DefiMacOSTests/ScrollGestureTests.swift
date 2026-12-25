@@ -412,11 +412,18 @@ struct ScrollGestureTests {
     #expect(progress(three.update(at(0.62, 0.5, 3), time: 0.05, overviewOpen: false)).map { abs($0 - along(140)) < 1e-9 } == true)
     // Told apart from a resting thumb after a slow start, it opens from rest, and that start is no flick.
     var beside = OverviewSwipe(fingers: 3)
-    beside.restart()
+    beside.restart(at: 0)
     _ = beside.update(at(0.5, 0.5, 3), time: 0, overviewOpen: false)
     #expect(beside.update(at(0.55, 0.5, 3), time: 0.25, overviewOpen: false) == .began(opening: true))
     #expect(progress(beside.update(at(0.552, 0.5, 3), time: 0.26, overviewOpen: false)).map { abs($0 - along(86)) < 1e-9 } == true)
     #expect(ended(beside.update([], time: 0.27, overviewOpen: false)).map { $0.velocity < 1 } == true)
+    // That start was another count's: the next swipe follows from its first step.
+    beside.restart(at: 0.3)
+    #expect(beside.update(at(0.5, 0.5, 4), time: 0.3, overviewOpen: false) == nil)
+    _ = beside.update([], time: 0.4, overviewOpen: false)
+    _ = beside.update(at(0.5, 0.5, 3), time: 0.5, overviewOpen: false)
+    #expect(beside.update(at(0.55, 0.5, 3), time: 0.55, overviewOpen: false) == .began(opening: true))
+    #expect(progress(beside.update(at(0.56, 0.5, 3), time: 0.56, overviewOpen: false)).map { abs($0 - along(180)) < 1e-9 } == true)
   }
 
   /// What a three-finger swipe to the left asks for, one step per `milliseconds`, at 6 points a millisecond.

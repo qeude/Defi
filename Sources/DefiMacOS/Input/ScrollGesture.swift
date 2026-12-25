@@ -479,8 +479,8 @@ struct OverviewSwipe {
   private var stage = Stage.ignored
   /// The fingers first went another way.
   private var turned = false
-  /// The swipe began over, without a contact that only rests.
-  private var restarted = false
+  /// The landing of a swipe that began over, without a contact that only rests, until its first step.
+  private var restartedAt: TimeInterval?
   /// Where each finger touched down.
   private var origins: [Int: CGPoint] = [:]
 
@@ -509,9 +509,9 @@ struct OverviewSwipe {
   /// Whether the Overview follows the fingers.
   var isActive: Bool { stage == .opening || stage == .closing }
 
-  mutating func restart() {
+  mutating func restart(at time: TimeInterval) {
     swipe.restart()
-    restarted = true
+    restartedAt = time
   }
 
   /// Leaves the rest of this swipe alone.
@@ -521,6 +521,7 @@ struct OverviewSwipe {
     overviewOpen: Bool) -> OverviewSwipeEvent? {
     guard let step = swipe.update(touches, time: time) else { return nil }
     guard step.phase == 2 else {
+      if step.phase != 1 || time != restartedAt { restartedAt = nil }
       origins = Dictionary(touches.map { ($0.id, $0.position) }) { $1 }
       defer { (x, y, history, turned, stage) = (0, 0, [], false, step.phase == 1 ? .waiting : .ignored) }
       guard isActive else { return nil }
@@ -534,8 +535,8 @@ struct OverviewSwipe {
     x += step.dx
     y += step.dy
     // All the travel until the resting contact was told apart: it has no speed, and nothing followed it yet.
-    let isReplay = restarted
-    restarted = false
+    let isReplay = restartedAt != nil
+    restartedAt = nil
     ScrollGestureRecognizer.push(isReplay ? 0 : step.dy, at: time, to: &history)
     switch stage {
     case .waiting:
