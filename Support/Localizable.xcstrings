@@ -1068,7 +1068,7 @@
         }
       }
     },
-    "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it." : {
+    "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it. A lock marks a shortcut that pauses in password fields." : {
 
     },
     "Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels." : {
@@ -4713,6 +4713,12 @@
           }
         }
       }
+    },
+    "Pauses in password fields: macOS blocks shortcuts that could type text. Add Control or Command to keep it working." : {
+
+    },
+    "Pauses in password fields: there, macOS does not let Defi tell left keys from right keys." : {
+
     },
     "Per-display layout" : {
       "localizations" : {

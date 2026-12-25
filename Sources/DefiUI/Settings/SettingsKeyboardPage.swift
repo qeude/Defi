@@ -169,6 +169,7 @@ struct SettingsShortcutSlots: Equatable {
   struct Slot: Equatable {
     let row: SettingsShortcutRow?
     let label: String
+    var pause: PasswordFieldPause?
   }
 
   private let byCommand: [String: [Slot]]
@@ -178,7 +179,7 @@ struct SettingsShortcutSlots: Equatable {
     let resolution = model.shortcutResolution
     byCommand = Dictionary(grouping: model.shortcutRows, by: \.command).mapValues { rows in
       rows.map { Slot(row: $0, label: shortcutKeyLabel($0.accelerator, aliases: aliases, displayMod: displayMod,
-        resolved: resolution)) }
+        resolved: resolution), pause: passwordFieldPause($0.accelerator, aliases: aliases, resolved: resolution)) }
     }
   }
 
@@ -223,7 +224,7 @@ struct SettingsShortcutListForm: View, Equatable {
         .settingsSearchTarget(.cheatsheet)
       }
       Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo,
-        info: "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it.") {
+        info: "Click a shortcut to change it. Right-click it to choose the left or right key, or to reset it. A lock marks a shortcut that pauses in password fields.") {
         Button(action: onAdd) {
           SettingsAddLabel(title: SettingsOption.customShortcut.title)
         }
@@ -321,7 +322,7 @@ struct SettingsShortcutActionRow: View, Equatable {
 
   private func recorder(_ slot: SettingsShortcutSlots.Slot) -> some View {
     SettingsShortcutField(
-      label: slot.label, command: command, live: live, unset: slot.row == nil,
+      label: slot.label, command: command, live: live, unset: slot.row == nil, pause: slot.pause,
       onRecord: { model.saveShortcut(slot.row, accelerator: $0, command: command) }
     )
     .frame(width: 170, height: 28)
@@ -388,6 +389,11 @@ struct SettingsShortcutEditor: View {
           )
           Text("Use Control, Option, or Command with a supported key.")
             .settingsNote()
+          if !accelerator.isEmpty, let pause = passwordFieldPause(
+            accelerator, aliases: model.config.modifierAliases, resolved: model.shortcutResolution) {
+            Text(pause.explanation)
+              .settingsNote()
+          }
         }
       }
       Section("Action") {

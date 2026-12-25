@@ -322,6 +322,11 @@ package struct Key: Hashable, Sendable {
   /// Carbon cannot reserve such a chord.
   var namesSide: Bool { modifierBits & modifierSideMask != 0 }
 
+  /// This chord names a side of the same keys as `other`, which Carbon cannot tell apart.
+  func namesSide(of other: Key) -> Bool {
+    namesSide && code == other.code && hotKeyModifierBits(CGEventFlags(rawValue: modifierBits)) == other.modifierBits
+  }
+
   package init(
     accelerator: String,
     aliases: [String: String]
@@ -390,6 +395,14 @@ package enum HotKeyInactivity: Equatable, Sendable {
   /// Registered elsewhere, so Carbon refused the chord.
   case heldByAnotherApp
 }
+
+package enum PasswordFieldPause: Equatable, Sendable {
+  /// Only an event tap tells left from right.
+  case namesSide
+  case typesText
+}
+
+private let textCharacters = CharacterSet.alphanumerics.union(.punctuationCharacters).union(.symbols)
 
 package struct HotKeyResolution {
   package var keys: [Key: (accelerator: String, command: String)] = [:]
@@ -624,6 +637,20 @@ package struct ShortcutResolution {
 
   package func key(for normalizedAccelerator: String) -> Key? { chords[normalizedAccelerator] }
   package func inactivity(for normalizedAccelerator: String) -> HotKeyInactivity? { reasons[normalizedAccelerator] }
+
+  /// Why the chord does nothing while Secure Event Input is on, as in a password field; nil when it still runs.
+  /// Event taps are blind then, and macOS holds back a Carbon hot key that types text without Control or Command.
+  package func passwordFieldPause(for normalizedAccelerator: String) -> PasswordFieldPause? {
+    guard let key = chords[normalizedAccelerator] else { return nil }
+    if key.namesSide || resolution.keys.keys.contains(where: { $0.namesSide(of: key) }) { return .namesSide }
+    let flags = CGEventFlags(rawValue: key.modifierBits)
+    guard flags.isDisjoint(with: [.maskControl, .maskCommand]) else { return nil }
+    let typesText = layout.map { layout in
+      layout.characters[flags.contains(.maskShift) ? .shift : []]?[key.code]?.unicodeScalars
+        .allSatisfy(textCharacters.contains) ?? false
+    } ?? layoutScannedKeyCodes.contains(key.code)
+    return typesText ? .typesText : nil
+  }
 
   /// Digits and navigation keys keep their name; any other key is named for the keycap at its resolved code.
   package func keyName(for key: Key, named name: String) -> String {

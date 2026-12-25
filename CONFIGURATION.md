@@ -454,8 +454,8 @@ right-click a shortcut to choose its own.
 - The names work in `[keys]` too, such as `"rcmd-j"`. When `lalt-h` and `alt-h` are
   both bound, the left key runs `lalt-h`, and both pause in password fields.
 - macOS cannot reserve a shortcut for one side, so Defi takes these keys itself.
-  They pause while an app protects the keyboard, as password fields do, and they
-  never show "Held by another app".
+  They pause in [password fields](#shortcuts-in-password-fields), and they never
+  show "Held by another app".
 - A keyboard remapper must send the left or right key you chose.
 
 </details>
@@ -482,6 +482,23 @@ The old settings `default_key_modifier` and `[modifier_combinations]` are now
 `mod`. A file that still has them fails to load.
 
 </details>
+
+### Shortcuts in password fields
+
+While a password field has the keyboard, macOS blocks shortcuts that could type
+text. Some apps protect the keyboard for longer, such as Terminal with **Secure
+Keyboard Entry** on.
+
+| Shortcut | In a password field |
+| --- | --- |
+| With Control or Command, such as `ctrl-alt-l` | Works |
+| Option, or Option and Shift, with a letter, digit, or symbol, such as `alt-l` | Paused |
+| Option with an arrow, such as `alt-left` | Works |
+| On one side of the keyboard, such as `lalt-l` | Paused |
+
+No setting lifts this. Settings › Keyboard shows a lock beside each paused
+shortcut. To keep your shortcuts working everywhere, include Control or Command in
+`mod`, as the default does, without choosing a side.
 
 ## `show_cheatsheet_on_modifier_hold`
 

@@ -402,6 +402,22 @@ struct KeyboardLayoutLabelTests {
   }
 
   @Test
+  func shortcutsMacOSHoldsBackInPasswordFieldsSayWhy() throws {
+    let bound = ["alt-l", "alt-shift-1", "alt-left", "alt-space", "alt-cmd-l", "ctrl-l", "lctrl-j", "ctrl-j"]
+    let resolved = ShortcutResolution(
+      bindings: Dictionary(uniqueKeysWithValues: bound.map { ($0, "") }), aliases: [:], layout: try installed("US"))
+    func paused(_ reason: PasswordFieldPause) -> Set<String> {
+      Set(bound.filter { passwordFieldPause($0, aliases: [:], resolved: resolved) == reason })
+    }
+    #expect(paused(.typesText) == ["alt-l", "alt-shift-1"])
+    // Carbon would run `ctrl-j` for the left key too, so it waits with `lctrl-j`.
+    #expect(paused(.namesSide) == ["lctrl-j", "ctrl-j"])
+    // Not saved yet, as in the New Shortcut editor.
+    #expect(passwordFieldPause("alt-k", aliases: [:], resolved: resolved) == .typesText)
+    #expect(passwordFieldPause("mod-k", aliases: ["mod": "ctrl+alt"], resolved: resolved) == nil)
+  }
+
+  @Test
   func anUnsavedAcceleratorIsLabelledFromItsOwnResolution() throws {
     #expect(label("ctrl-alt-ù", try installed("French")) == "⌃⌥Ù")
   }

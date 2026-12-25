@@ -495,6 +495,27 @@ func shortcutKeyLabel(
   }
 }
 
+/// Why a shortcut pauses in password fields, resolved alone when it is not saved yet, as its label is.
+func passwordFieldPause(
+  _ accelerator: String, aliases: [String: String], resolved: ShortcutResolution
+) -> PasswordFieldPause? {
+  guard let normalized = normalizedAccelerator(accelerator, aliases: aliases) else { return nil }
+  if resolved.key(for: normalized) == nil, resolved.inactivity(for: normalized) == nil {
+    return ShortcutResolution(bindings: [accelerator: ""], aliases: aliases, layout: resolved.layout)
+      .passwordFieldPause(for: normalized)
+  }
+  return resolved.passwordFieldPause(for: normalized)
+}
+
+extension PasswordFieldPause {
+  var explanation: LocalizedStringResource {
+    switch self {
+    case .namesSide: "Pauses in password fields: there, macOS does not let Defi tell left keys from right keys."
+    case .typesText: "Pauses in password fields: macOS blocks shortcuts that could type text. Add Control or Command to keep it working."
+    }
+  }
+}
+
 /// Whether shortcut labels show the `mod` combination as ✧; a display preference only.
 let displayModDefaultsKey = "displayModSymbol"
 
