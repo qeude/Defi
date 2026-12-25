@@ -584,6 +584,79 @@ struct RibbonProxyTests {
     #expect(abs(split[0] - split[2]) < 0.1)
   }
 
+  /// The colour is read before the first frame of a resize: the pixels converted to sRGB must
+  /// not follow the picture's size.
+  @Test func theEdgeColourConvertsABoundedNumberOfPixels() throws {
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    let context = try #require(CGContext(data: nil, width: 2_560, height: 2_788, bitsPerComponent: 8,
+      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    let samples = try #require(ribbonProxyEdgeSamples(image))
+    // Whole borders are 51 by 2 628 and 2 400 by 51 pixels.
+    #expect(samples.right.width == 51 && samples.right.height == 251)
+    #expect(samples.bottom.width == 251 && samples.bottom.height == 51)
+    #expect(samples.right.colorSpace == space && samples.bottom.colorSpace == space)
+  }
+
+  @Test(arguments: [CGColorSpace.sRGB, CGColorSpace.displayP3, CGColorSpace.itur_2020].map { $0 as String },
+    [(2_400, 300), (300, 2_400), (90, 70), (9, 7)])
+  func theEdgeColourIsTheMeanOfBothBorders(space: String, size: (width: Int, height: Int)) throws {
+    let own = try #require(CGColorSpace(name: space as CFString))
+    let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let (width, height) = size
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    func context(_ width: Int, _ height: Int, _ space: CGColorSpace) throws -> CGContext {
+      try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    }
+    /// Every pixel of a border, converted to sRGB.
+    func mean(_ image: CGImage, _ rect: CGRect) throws -> SIMD4<Double> {
+      let crop = try #require(image.cropping(to: rect)), copy = try context(crop.width, crop.height, srgb)
+      copy.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+      let data = try #require(copy.data)
+      var sum = SIMD4<Double>.zero
+      for y in 0..<crop.height {
+        for x in 0..<crop.width {
+          let pixel = (data + y * copy.bytesPerRow + x * 4).assumingMemoryBound(to: UInt8.self)
+          sum += SIMD4(Double(pixel[0]), Double(pixel[1]), Double(pixel[2]), Double(pixel[3]))
+        }
+      }
+      return sum / Double(crop.width * crop.height)
+    }
+    for alpha in [1, 0.6] {
+      for picture in ["gradient", "frame line", "rows"] {
+        let canvas = try context(width, height, own)
+        canvas.setFillColor(CGColor(srgbRed: 0.95, green: 0.97, blue: 1, alpha: alpha))
+        canvas.fill(bounds)
+        canvas.setFillColor(CGColor(srgbRed: 0.1, green: 0.2, blue: 0.4, alpha: alpha))
+        canvas.setBlendMode(.copy)
+        switch picture {
+        case "gradient":
+          let colors = [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha),
+            CGColor(srgbRed: 0.9, green: 0.3, blue: 0.1, alpha: alpha),
+            CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: alpha)] as CFArray
+          canvas.drawLinearGradient(try #require(CGGradient(colorsSpace: srgb, colors: colors, locations: nil)),
+            start: .zero, end: CGPoint(x: width, y: height), options: [])
+        case "frame line":
+          canvas.fill(CGRect(x: width - 1, y: 0, width: 1, height: height))
+          canvas.fill(CGRect(x: 0, y: 0, width: width, height: 1))
+        default:
+          for y in stride(from: 0, to: height, by: 34) { canvas.fill(CGRect(x: 0, y: y, width: width, height: 12)) }
+        }
+        let image = try #require(canvas.makeImage())
+        let strip = max(width / 50, 2), corner = min(80, width / 4, height / 4)
+        let right = try mean(image, CGRect(x: width - strip, y: corner, width: strip, height: height - 2 * corner))
+        let bottom = try mean(image, CGRect(x: corner, y: height - strip, width: width - 2 * corner, height: strip))
+        let both = bottom * 0.5 + right * (1 - 0.5 * bottom.w / 255)
+        let color = try #require(ribbonProxyEdgeColor(image)?.components)
+        for channel in 0..<3 {
+          #expect(abs(color[channel] * 255 - both[channel] / both.w * 255) <= 2, "\(picture), alpha \(alpha)")
+        }
+        #expect(abs(color[3] * 255 - both.w) <= 2, "\(picture), alpha \(alpha)")
+      }
+    }
+  }
+
   @Test func roundedCornersLeaveAnOpaqueWindowsFillOpaque() throws {
     let context = try #require(CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8,
       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
