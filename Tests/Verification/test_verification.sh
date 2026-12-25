@@ -328,7 +328,8 @@ session_fakes() {
     grep -q '\"new\"' \"$dir/state/workspace-topology.json\" 2>/dev/null && [ -n \"\${NEW_STORE_FAILS:-}\" ] && exit 1
     touch \"$dir/running\" ;;
   'status '*) [ -f \"$dir/running\" ] && echo 'running focused=42 drift=0[] focusPending=false axPending=false monitors=1[1] snapshots=3/3' ;;
-  'list-workspaces '*) echo '{\"monitors\": []}' ;;
+  'list-workspaces '*) cat \"$dir/live.json\" 2>/dev/null || echo '{\"monitors\": []}' ;;
+  '--monitor '*) echo \"\$*\" >> \"$dir/commands\"; cp \"$dir/switched.json\" \"$dir/state/workspace-topology.json\" ;;
 esac"
 }
 
@@ -365,6 +366,36 @@ test_session_restore_reinstates_store_and_checks_monitors() {
     exit "$FAILURES"
   )
   FAILURES=$((FAILURES + $?))
+}
+
+test_session_restore_follows_a_renumbered_display() {
+  local dir
+  case_dir session-renumbered
+  session_fakes "$dir"
+  mkdir -p "$dir/saved"
+  # store ID ACTIVE EMPTY WIDTH: one monitor with a workspace in use and an empty one.
+  store() {
+    jq -cn --argjson id "$1" --arg active "$2" --arg empty "$3" --argjson width "$4" '{sessionID: "same", topology: {monitors: [
+      {id: $id, activeWorkspace: $active, workspaces: [{id: "dev", affinity: 1, width: $width}, {id: $empty, affinity: $id}]}]}}'
+  }
+  # The display 120 comes back as 124, on a new empty workspace.
+  store 120 dev dynamic_55 0.8 > "$dir/saved/workspace-topology.json"
+  store 124 dynamic_57 dynamic_57 0.8 > "$dir/state/workspace-topology.json"
+  live() { jq -c '{monitors: [.topology.monitors[] | . + {display: 1, focused: true}]}'; }
+  live < "$dir/saved/workspace-topology.json" > "$dir/saved/workspaces.json"
+  live < "$dir/state/workspace-topology.json" > "$dir/live.json"
+  store 124 dev dynamic_57 0.8 > "$dir/switched.json"
+  touch "$dir/saved/ready" "$dir/running"
+  echo 'focused=42' > "$dir/saved/status.txt"
+  in_session "$dir" "$ROOT/script/desktop_session.sh" restore "$dir/saved" > "$dir/run.out" 2>&1
+  check "restore succeeds" equal "$?" 0
+  check "the workspace in use is shown again" equal "$(cat "$dir/commands" 2>/dev/null)" "--monitor 1 workspace dev"
+  store 124 dev dynamic_57 0.5 > "$dir/switched.json"
+  in_session "$dir" "$ROOT/script/desktop_session.sh" restore "$dir/saved" > "$dir/run.out" 2>&1
+  check "a lost width still fails" equal "$?" 1
+  echo '{"monitors": [{"id": 124, "display": 1, "focused": true, "workspaces": [{"id": "other"}]}]}' > "$dir/live.json"
+  in_session "$dir" "$ROOT/script/desktop_session.sh" restore "$dir/saved" > "$dir/run.out" 2>&1
+  check "an unknown display is refused" contains "$(cat "$dir/run.out")" "Monitor topology changed"
 }
 
 test_session_restore_recovers_store_on_failure() {
