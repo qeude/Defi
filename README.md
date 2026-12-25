@@ -124,16 +124,16 @@ macOS, turn on **Launch Defi at login** in Settings › General.
 
 ### Updates
 
-Defi checks GitHub for a new release once a day and installs it when you accept,
-only if it is signed by the same release certificate. Your workspaces are kept.
+Defi checks GitHub for a new release once a day. An arrow in the menu bar item
+tells you when there is one, and **Update to Defi** in its menu installs it. Defi
+only accepts a release signed by the same release certificate. Your workspaces are kept.
 Defi contacts only GitHub, only for updates and their release notes. GitHub
 receives what any web request carries, such as your IP address, language, and the
 versions of Defi and macOS. Defi adds no identifier and no usage data.
 
 Turn the check off in Settings › General. Homebrew users can keep using
-`brew upgrade --cask defi`. After a feature release, such as 0.16 to 0.17, a
-panel shows what is new and invites you to support Defi; you can turn it off
-there too.
+`brew upgrade --cask defi`. After each update, a panel shows what is
+new and invites you to support Defi; you can turn it off there too.
 
 ## Keyboard shortcuts
 
