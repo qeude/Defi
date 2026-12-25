@@ -109,7 +109,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .screenRecording: (.general, "permissions screen recording capture animations previews")
     case .launchAtLogin: (.general, "startup launch login")
     case .automaticUpdates: (.general, "updates automatic check")
-    case .supportPrompt: (.general, "support prompt reminder")
+    case .supportPrompt: (.general, "support prompt reminder changelog")
     case .menuBar: (.menuBar, "menu_bar.enabled")
     case .workspaceDisplay: (.menuBar, "menu_bar.workspace_style icon only icon and name name only number none")
     case .menuBarIndicator: (.menuBar, "menu_bar.indicator dots pills boxes circles rectangles spaces")
@@ -194,7 +194,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .screenRecording: "Screen Recording"
     case .launchAtLogin: "Launch Defi at login"
     case .automaticUpdates: "Automatically check for updates"
-    case .supportPrompt: "Ask for support after major updates"
+    case .supportPrompt: "Show what's new after updates"
     case .menuBar: "Show Defi in the menu bar"
     case .workspaceDisplay: "Workspace labels"
     case .menuBarIndicator: "Workspace indicator"

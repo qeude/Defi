@@ -47,6 +47,7 @@ public struct MenuBarContent: View {
           AppUpdater.shared.install()
         }
         .disabled(AppUpdater.shared.status == .installing)
+        Button(String(localized: "What's New…")) { AppUpdater.shared.openReleasePage() }
       } else if AppUpdater.shared.isEligible {
         Divider()
         Button(String(localized: "Check for Updates…")) {

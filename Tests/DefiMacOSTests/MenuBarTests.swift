@@ -93,6 +93,12 @@ struct MenuBarTests {
     #expect(menuBarSymbol("not.a.real.defi.symbol") != nil)
     #expect(menuBarImage(pills).isTemplate)
 
+    // The update arrow belongs to no workspace, so a click on it opens the menu.
+    let update = menuBarLayout(state.displayedMonitors, config: state.config, updateAvailable: true)
+    let arrow = try #require(update.marks.last)
+    #expect(update.marks.count == pills.marks.count + 1 && arrow.rect.maxX < update.size.width)
+    #expect(update.workspace(atX: arrow.rect.midX) == nil)
+
     let circles = menuBarLayout(state.displayedMonitors, config: MenuBarConfig(indicator: .circle, show: .current))
     #expect(circles.marks.map(\.label) == ["1", "2", "3"])
     #expect(circles.marks.allSatisfy { $0.rect.width == $0.rect.height && $0.icon == nil })

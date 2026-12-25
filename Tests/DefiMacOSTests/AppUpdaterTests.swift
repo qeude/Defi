@@ -29,17 +29,12 @@ struct AppUpdaterTests {
   }
 
   @Test
-  func asksForSupportOnlyAfterAMajorUpdate() {
-    #expect(SupportPrompt.isMajorUpdate(from: "0.13.0", to: "0.14.0"))
-    #expect(SupportPrompt.isMajorUpdate(from: "0.9.0", to: "0.10.0"))
-    #expect(SupportPrompt.isMajorUpdate(from: "0.12.3", to: "1.0.0"))
-    #expect(SupportPrompt.isMajorUpdate(from: "9.4.0", to: "10.0.0"))
-    #expect(!SupportPrompt.isMajorUpdate(from: nil, to: "1.0.0"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "0.13.0", to: "0.13.1"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "0.14.0", to: "0.13.0"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "1.0.0", to: "1.1.0"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "1.0.0", to: "1.0.1"))
-    #expect(!SupportPrompt.isMajorUpdate(from: "2.0.0", to: "1.9.0"))
+  func showsWhatsNewOnlyAfterAnUpdate() {
+    #expect(SupportPrompt.isUpdate(from: "0.13.0", to: "0.14.0"))
+    #expect(SupportPrompt.isUpdate(from: "0.13.0", to: "0.13.1"))
+    #expect(!SupportPrompt.isUpdate(from: nil, to: "1.0.0"))
+    #expect(!SupportPrompt.isUpdate(from: "0.13.0", to: "0.13.0"))
+    #expect(!SupportPrompt.isUpdate(from: "0.14.0", to: "0.13.0"))
   }
 
   @Test
@@ -49,6 +44,7 @@ struct AppUpdaterTests {
 
       - **Display priority.** Workspaces follow a list of `monitor_ids`. <!-- #497 -->
       - **Swipe to focus.** Swipe down in the Overview.
+      - A bullet without a short name.
 
       ### Plus 2 more bug fixes.
 
@@ -59,9 +55,7 @@ struct AppUpdaterTests {
       <details>
       """
     let highlights = try #require(ReleaseHighlights(version: "0.17.0", body: body))
-    #expect(highlights.bullets.map { String($0.characters) } == [
-      "Display priority. Workspaces follow a list of monitor_ids.", "Swipe to focus. Swipe down in the Overview.",
-    ])
+    #expect(highlights.titles == ["Display priority", "Swipe to focus", "A bullet without a short name."])
     #expect(highlights.more == "Plus 2 more bug fixes.")
     // GitHub stores a page edited in the browser with CRLF line endings.
     let edited = body.replacing("\n", with: "\r\n")

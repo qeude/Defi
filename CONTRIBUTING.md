@@ -351,8 +351,8 @@ The release page opens with a summary written by hand, as T3 Code does.
 `script/release_notes.sh <version>` prints the page: a change count, the bullets
 from `release-notes/v<version>.md`, a line such as "Plus 3 more bug fixes", and
 GitHub's generated list folded under **Full changelog**. Run it to preview the page
-before tagging. After a major update, Defi shows the same bullets and the fix count
-in its post-update panel.
+before tagging. After each update, Defi shows the short names of these
+bullets and the fix count in a panel.
 
 Write at most seven bullets, often fewer:
 
