@@ -2,6 +2,7 @@ import AppKit
 import DefiConfig
 import DefiCore
 import DefiModel
+import DefiRuntime
 import OSLog
 import QuartzCore
 import DefiMacOS
@@ -63,7 +64,7 @@ public final class OverviewController: NSObject {
   private var drag: OverviewDrag?
   /// A dropped card waits where it was let go until the daemon answers the drop.
   private var releasedDrag: OverviewDrag?
-  private var edgeScroll: (monitorID: MonitorID, direction: Double, lastTime: CFTimeInterval)?
+  private var edgeScroll: OverviewEdgeScroll?
   public private(set) var sessionGeneration: UInt64 = 0
   private var windowPreviewsEnabled = false
   private var surfaceWindowIDs = Set<WindowID>()
@@ -1869,7 +1870,7 @@ public final class OverviewController: NSObject {
     let started = CACurrentMediaTime()
     let view = panels[monitorID]?.view
     let rendersBefore = view?.renderCount ?? 0
-    let edgeScrolled = advanceEdgeScroll(on: monitorID, now: started)
+    let edgeScrolled = advanceEdgeScroll(on: monitorID, now: frameTime)
     let pinched = advancePinch(on: monitorID, interval: interval)
     let geometryChanged = pendingViewportFrames.remove(monitorID) != nil
       || edgeScrolled
@@ -2283,7 +2284,7 @@ extension OverviewController: OverviewViewDelegate {
     if let (panel, point) = panelAndPoint(at: screenPoint), let projection = projections[panel.monitorID] {
       drag.target = overviewDropTarget(at: point, sourceWindowID: drag.windowID, projection: projection, snapshot: snapshot)
       drag.targetMonitorID = panel.monitorID
-      activateEdgeScroll(for: panel, localY: point.y)
+      activateEdgeScroll(for: panel, at: point)
     } else {
       drag.target = nil
       drag.targetMonitorID = nil
@@ -2306,35 +2307,68 @@ extension OverviewController: OverviewViewDelegate {
     dropHandler(windowID, appID, sourceMonitorID, sourceWorkspaceID, target)
   }
 
-  private func activateEdgeScroll(for panel: OverviewPanel, localY: Double) {
-    let margin = 56.0
+  private func activateEdgeScroll(for panel: OverviewPanel, at point: OverviewPoint) {
     // The band above the cards scrolls up too.
-    let direction: Double =
-      if localY < max(margin, panel.view.projectionBounds.minY) { -1 }
-      else if localY > panel.view.bounds.height - margin { 1 }
+    let vertical: Double =
+      if point.y < max(overviewEdgeScrollMargin, panel.view.projectionBounds.minY) { -1 }
+      else if point.y > panel.view.bounds.height - overviewEdgeScrollMargin { 1 }
       else { 0 }
-    guard direction != 0 else { edgeScroll = nil; return }
-    if edgeScroll?.monitorID == panel.monitorID, edgeScroll?.direction == direction { return }
-    edgeScroll = (panel.monitorID, direction, CACurrentMediaTime())
-    requestViewportFrame(on: panel.monitorID)
+    let horizontal = overviewSideScrollSpeed(x: point.x, width: panel.view.bounds.width)
+    guard vertical != 0 || horizontal != 0 else { edgeScroll = nil; return }
+    let previous = edgeScroll.flatMap { $0.monitorID == panel.monitorID ? $0 : nil }
+    var scroll = previous ?? OverviewEdgeScroll(monitorID: panel.monitorID, lastTime: now)
+    if horizontal.sign != scroll.horizontal.sign || scroll.horizontal == 0 { scroll.sideSince = now }
+    scroll.vertical = vertical
+    scroll.horizontal = horizontal
+    edgeScroll = scroll
+    if previous == nil { requestViewportFrame(on: panel.monitorID) }
   }
 
-  private func advanceEdgeScroll(on monitorID: MonitorID, now: CFTimeInterval) -> Bool {
+  private func advanceEdgeScroll(on monitorID: MonitorID, now: TimeInterval) -> Bool {
     guard let scroll = edgeScroll, scroll.monitorID == monitorID else { return false }
     edgeScroll?.lastTime = now
-    guard var viewport = viewports[monitorID],
+    guard var viewport = viewports[monitorID], let view = panels[monitorID]?.view,
       let monitor = snapshot?.monitors.first(where: { $0.id == monitorID })
     else { return false }
     viewportAnimations[monitorID] = nil
     projectionAnimations[monitorID] = nil
     let activeIndex = activeWorkspaceIndex(on: monitor)
     // The cap keeps a late refresh from jumping.
-    let step = scroll.direction * overviewEdgeScrollSpeed * min(now - scroll.lastTime, 0.05)
+    let elapsed = min(max(now - scroll.lastTime, 0), 0.05)
     viewport.workspaceOffset = min(
-      max(viewport.workspaceOffset + step, Double(-activeIndex)),
+      max(viewport.workspaceOffset + scroll.vertical * overviewEdgeScrollSpeed * elapsed, Double(-activeIndex)),
       Double(monitor.workspaces.count - activeIndex - 1)
     )
+    // The pointer rests a moment first: a card on its way to another display crosses this edge.
+    if scroll.horizontal != 0, now - scroll.sideSince >= DragEdgeScroll.dwell, let drag {
+      let size = view.projectionBounds.size
+      let travel = scroll.horizontal * elapsed * size.width
+        / max(overviewProjectedWidth(viewSize: size, zoom: overviewZoom), 1)
+      let pointer = view.convert(view.window?.convertPoint(fromScreen: drag.screenPoint) ?? .zero, from: nil)
+      if freeScroll {
+        let range = overviewPanRange(strips: panStrips(on: monitor, viewport: viewport),
+          workspaceOffset: viewport.workspaceOffset, activeWorkspaceIndex: activeIndex, viewSize: size, zoom: overviewZoom)
+        viewport.pan = min(max(viewport.pan + travel, min(range.lowerBound, viewport.pan)),
+          max(range.upperBound, viewport.pan))
+      } else if let strip = projections[monitorID]?.workspaces.last(where: {
+        pointer.y >= $0.frame.y && pointer.y <= $0.frame.y + $0.frame.height
+      }), let maximum = maximumHorizontalOffset(for: strip.workspaceID, on: monitor) {
+        let start = viewport.horizontalOffsets[strip.workspaceID, default: 0]
+        viewport.horizontalOffsets[strip.workspaceID] = overviewHorizontalOffset(
+          start + travel, from: start, maximum: maximum)
+      }
+    }
     viewports[monitorID] = viewport
     return true
   }
+}
+
+/// A dragged card held near an edge of the screen.
+private struct OverviewEdgeScroll {
+  let monitorID: MonitorID
+  /// Up or down, and sideways in screen widths per second.
+  var vertical = 0.0
+  var horizontal = 0.0
+  var sideSince = 0.0
+  var lastTime: TimeInterval
 }

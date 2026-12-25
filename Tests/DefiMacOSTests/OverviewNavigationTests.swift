@@ -498,8 +498,10 @@ struct OverviewNavigationTests {
     private let screen: NSScreen
     private let monitorID: MonitorID
     private let windows: [Window]
+    private let columnsPerWorkspace: Int
 
-    init(windowCount: Int, on screen: NSScreen) throws {
+    init(windowCount: Int, columnsPerWorkspace: Int = 1, on screen: NSScreen) throws {
+      self.columnsPerWorkspace = columnsPerWorkspace
       self.screen = screen
       let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
       monitorID = MonitorID(rawValue: number.uint64Value)
@@ -562,9 +564,10 @@ struct OverviewNavigationTests {
     }
 
     private func snapshot(_ active: Int) -> OverviewSnapshot {
-      let workspaces = windows.enumerated().map { index, window in
+      let workspaces = stride(from: 0, to: windows.count, by: columnsPerWorkspace).enumerated().map { index, first in
         Workspace(id: WorkspaceID(rawValue: "offscreen-\(index)"),
-          columns: [Column(window: window.id, width: .fraction(0.5))])
+          columns: windows[first..<min(first + columnsPerWorkspace, windows.count)]
+            .map { Column(window: $0.id, width: .fraction(0.5)) })
       }
       return OverviewSnapshot(
         monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: workspaces[active].id)],
@@ -604,6 +607,30 @@ struct OverviewNavigationTests {
     overview.play(0.1)
     controller.overviewView(view, endedDraggingAt: pointer)
     #expect(overview.drops.map(\.location.workspaceID) == [WorkspaceID(rawValue: "offscreen-1")])
+  }
+
+  @Test func aCardHeldAtASideEdgeScrollsToTheColumnsOutOfView() throws {
+    let overview = try OffscreenOverview(windowCount: 12, columnsPerWorkspace: 12, on: try #require(NSScreen.main))
+    let controller = overview.controller!
+    overview.open(active: 0)
+    defer { controller.close(); controller.close() }
+    let view = try overview.view(), screen = try #require(view.window).frame
+    let workspaceID = WorkspaceID(rawValue: "offscreen-0")
+    func offset() -> Double { controller.scrollOffsets.values.first?[workspaceID] ?? 0 }
+    let start = offset()
+    controller.overviewView(view, beganDragging: WindowID(rawValue: 1), at: NSPoint(x: screen.midX, y: screen.midY))
+    let edge = NSPoint(x: screen.maxX - 1, y: screen.midY)
+    controller.overviewView(view, draggedTo: edge)
+    overview.play(0.2)
+    #expect(offset() == start, "A card crossing the edge toward another display must not scroll")
+    overview.play(10)
+    controller.overviewView(view, endedDraggingAt: edge)
+    #expect(overview.drops == [.newColumn(monitorID: try #require(controller.scrollOffsets.keys.first),
+      workspaceID: workspaceID, columnIndex: 12)], "The strip must stop at its last column")
+    let end = offset()
+    #expect(end > start)
+    overview.play(1)
+    #expect(offset() == end, "Letting go must stop the scroll")
   }
 
   @Test func navigationResumesFromTheDisplayedPosition() throws {
