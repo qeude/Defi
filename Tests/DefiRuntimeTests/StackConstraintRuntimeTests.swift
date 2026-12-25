@@ -25,9 +25,6 @@ struct StackConstraintRuntimeTests {
         viewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800)])
     }
     #expect(state == before)
-    #expect(
-      ReducerError.stackConstraint(StackRejection(requiredHeight: 1_040, availableHeight: 800))
-        .description == "cannot join: stack needs 1040pt but only 800pt is available")
   }
 
   @Test

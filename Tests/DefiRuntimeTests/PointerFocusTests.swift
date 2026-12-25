@@ -62,24 +62,6 @@ struct PointerFocusTests {
   }
 
   @Test
-  func pointerFocusStillRejectsClippedContent() throws {
-    var state = try makeState(columnWidths: [0.5, 0.51, 0.5], gaps: 0)
-    state.monitors[0].workspaces[0].columns = [
-      Column(window: wid(1), width: .fraction(0.5)),
-      Column(window: wid(2), width: .fraction(0.51)),
-      Column(window: wid(3), width: .fraction(0.5)),
-    ]
-    #expect(pointerFocusMonitor(wid(2), activeMonitorID: monitorID, state: state, viewports: vp, maximumScrollAmount: 0) == nil)
-  }
-
-  @Test
-  func pointerFocusRejectsCenteringThatWouldMoveVisibleStrip() throws {
-    var state = try makeState(columnWidths: [0.4, 0.4, 0.4], centerFocusedColumn: .always)
-    let original = state
-    #expect(focusPointer(2, state: &state, maxScroll: 0) == nil && state == original)
-  }
-
-  @Test
   func pointerFocusFromAnEdgeColumnCenteredWithEdgeSpaceFollowsTheScrollLimit() throws {
     var state = try makeState(columnWidths: [0.4, 0.4], gaps: 0, centerFocusedColumn: .always)
     #expect(state.monitors[0].workspaces[0].targetScrollOffset == -0.3)

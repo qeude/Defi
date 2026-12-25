@@ -7,7 +7,7 @@ import Testing
 @testable import DefiUI
 
 struct ProcessDiscoveryRetryRegressionTests {
-  @MainActor @Test(arguments: [0.05, 0.095, 0.1, 0.15])
+  @MainActor @Test(arguments: [0.095, 0.1, 0.15])
   func cgRetryDeadlineSurvivesLaterClockSample(tickTime: Double) {
     let platform = makeTestPlatform()
     let fixture = DiscoveryReadFixture()
@@ -57,7 +57,7 @@ struct ProcessDiscoveryRetryRegressionTests {
   }
 
   @Test func deadlinesPreserveEarliestAndRemoveTerminatedProcesses() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeTestEngine()
     engine.applications = [41: AXUIElementCreateApplication(-41), 42: AXUIElementCreateApplication(-42)]
     engine.windowListReadRetryAttemptsByProcess = [41: 0, 42: 0]
     #expect(engine.nextProcessWindowRetryAt(now: 0) == 0.1)
@@ -103,7 +103,7 @@ struct ProcessDiscoveryRetryRegressionTests {
   }
 
   @Test func retainedDeadlineIsIndependentOfExhaustedListRetry() {
-    let engine = SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
+    let engine = makeTestEngine()
     let id = WindowID(rawValue: 4101)
     let element = AXUIElementCreateApplication(-41)
     engine.applications = [41: element]

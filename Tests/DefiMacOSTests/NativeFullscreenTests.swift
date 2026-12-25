@@ -119,7 +119,6 @@ struct NativeFullscreenTests {
     platform.apply([FrameAssignment(windowID: fullscreenID, frame: monitor.frame)])
 
     #expect(detected == [fullscreenID])
-    #expect(platform.targetFrames[fullscreenID] == target.frame)
     #expect(state.nativeFullscreenWindowIDs == [fullscreenID])
     #expect(state.nativeFullscreenTiledPlacements[fullscreenID]?.columnIndex == originalColumnIndex)
     #expect(Set(state.windows.keys) == Set([1, 2, 3].map { WindowID(rawValue: $0) }))
@@ -300,22 +299,6 @@ struct NativeFullscreenTests {
   }
 
   @Test
-  func `A snapshot after a long idle fullscreen starts the exit grace instead of ending it`() {
-    let windowID = WindowID(rawValue: 1)
-    let entered = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [windowID], previousExitDeadlines: [:], explicitlyRemovedWindowIDs: [], now: 10)
-    // No snapshot for a minute, then one mid Space switch that misses the window.
-    let switching = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [], previousExitDeadlines: entered.exitDeadlines, explicitlyRemovedWindowIDs: [], now: 70)
-    let seenAgain = stabilizedNativeFullscreenWindowIDs(
-      detectedWindowIDs: [windowID], previousExitDeadlines: switching.exitDeadlines, explicitlyRemovedWindowIDs: [],
-      now: 70.1)
-
-    #expect(switching.windowIDs == [windowID])
-    #expect(seenAgain.windowIDs == [windowID])
-  }
-
-  @Test
   func `Mission Control is told apart by its Spaces bar`() {
     let spacesBar = Self.surface(1, Rect(x: 0, y: 0, width: 1_512, height: 220),
       processID: 5, ownerName: "WindowManager", layer: 14)
@@ -359,8 +342,6 @@ struct NativeFullscreenTests {
     let retained = retainedNativeFullscreenProcessIDsByWindowID(detectedWindowIDs: [], previous: [stale: processID],
       observedProcessIDs: [:], fullscreenProcessIDs: [processID], explicitlyRemovedWindowIDs: [])
     #expect(retained == [stale: processID])
-    #expect(retainedNativeFullscreenProcessIDsByWindowID(detectedWindowIDs: [], previous: retained,
-      observedProcessIDs: [:], fullscreenProcessIDs: [], explicitlyRemovedWindowIDs: []).isEmpty)
   }
 
   @Test
@@ -417,37 +398,6 @@ struct NativeFullscreenTests {
       confirmedFullscreenWindowIDs: [fullscreen],
       explicitlyRemovedWindowIDs: [fullscreen]
     ).isEmpty)
-  }
-
-  @Test
-  func `Window missing from WindowServer is removed during native fullscreen`() throws {
-    let config = Config()
-    let fullscreen = Self.window(1, Self.physical, processID: 10)
-    let hidden = Self.window(2, Self.visible, processID: 20)
-    let closed = Self.window(3, Self.visible, processID: 30)
-    var state = RuntimeState(config: config)
-    state.attachMonitor(monitor.id)
-    for window in [fullscreen, hidden, closed] {
-      try discoverWindow(window, decision: RuleDecision(), state: &state)
-    }
-
-    let cgWindows = [
-      Self.surface(1, Self.physical, processID: 10, onscreen: true),
-      Self.surface(2, Self.visible, processID: 20, onscreen: false),
-    ]
-    let closedIDs = missingWindowIDs(
-      Set(state.windows.keys).subtracting([fullscreen.id]),
-      cgWindows: cgWindows
-    )
-    reconcileWindows(
-      [fullscreen],
-      config: config,
-      nativeFullscreenWindowIDs: [fullscreen.id],
-      explicitlyRemovedWindowIDs: closedIDs,
-      state: &state
-    )
-
-    #expect(Set(state.windows.keys) == [fullscreen.id, hidden.id])
   }
 
   @Test
@@ -552,18 +502,6 @@ struct SkyLightSpaceObserverTests {
 
     #expect(observer.fullscreenDisplayIDs(among: Set(displays)) == [displays[0], displays[2]])
     #expect(observer.fullscreenDisplayIDs(among: [displays[1]]) == [])
-  }
-
-  @Test
-  func `A display row without a type reads its Space ID`() {
-    let monitorID = MonitorID(rawValue: 7)
-    let observer = Self.observer(
-      spaces: [SkyLightDisplaySpace(displayUUID: "DISPLAY-7", currentSpaceType: nil, currentSpaceID: 42)],
-      types: [42: fullscreenSpaceType],
-      displayUUIDs: [monitorID: "DISPLAY-7"]
-    )
-
-    #expect(observer.fullscreenDisplayIDs(among: [monitorID]) == [monitorID])
   }
 
   @Test

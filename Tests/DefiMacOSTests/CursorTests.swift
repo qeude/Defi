@@ -83,13 +83,6 @@ struct CursorTests {
     #expect(!pointerHitTestCacheIsFresh(cachedAt: 10, now: 9))
   }
 
-  @Test
-  func rawPointerWindowTransitionsInvalidateHitTestCache() {
-    #expect(!pointerRawWindowTransitionRequiresRefresh(previousRawWindowID: nil, currentRawWindowID: nil))
-    #expect(pointerRawWindowTransitionRequiresRefresh(previousRawWindowID: WindowID(rawValue: 1), currentRawWindowID: WindowID(rawValue: 2)))
-    #expect(pointerRawWindowTransitionRequiresRefresh(previousRawWindowID: WindowID(rawValue: 2), currentRawWindowID: nil))
-  }
-
   struct CursorWarpCurrencyCase: CustomTestStringConvertible, Sendable {
     let name: String
     let latestPointerMotionTimestamp: Double

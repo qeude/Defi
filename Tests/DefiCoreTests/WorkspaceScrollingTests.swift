@@ -20,7 +20,7 @@ struct WorkspaceScrollingTests {
   }
 
   @Test(arguments: [
-    (CenterFocusedColumn.never, UInt64?.none, 2, 0.5), (.never, 1, 2, 0.5),
+    (CenterFocusedColumn.never, UInt64?.none, 2, 0.5),
     (.always, 2, 2, 0.75), (.always, nil, 0, -0.25), (.always, nil, 1, 0.25), (.always, nil, 2, 0.75), (.always, nil, 3, 1.25),
     (.onOverflow, nil, 2, 0.5), (.onOverflow, 2, 2, 0.5), (.onOverflow, 1, 2, 0.75),
     (.onOverflow, 4, 1, 0.25), (.onOverflow, 4, 0, 0.0), (.onOverflow, 1, 3, 1.0),

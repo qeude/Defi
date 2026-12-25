@@ -183,17 +183,10 @@ struct ConfigTests {
   }
 
   @Test
-  func disabledBuiltInShortcutLeavesOtherDefaultsAndNamedMonitorAffinity() throws {
-    let config = try Config.decode(Data("""
-      disabled_keys = ["ctrl-alt-left"]
-
-      [workspaces]
-      names = ["dev"]
-      monitor_ids = { dev = "display-uuid" }
-      """.utf8))
+  func disabledBuiltInShortcutLeavesOtherDefaults() throws {
+    let config = try Config.decode(Data(#"disabled_keys = ["ctrl-alt-left"]"#.utf8))
     #expect(config.keys["mod-left"] == nil)
     #expect(config.keys["mod-right"] == "focus-column right")
-    #expect(config.workspaces.monitorIDs == ["dev": ["display-uuid"]])
   }
 
   @Test

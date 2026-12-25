@@ -20,6 +20,12 @@ func makeTestPlatform(frameCoordinator: AXFrameCoordinator? = nil) -> MacOSPlatf
   }
 }
 
+func makeTestEngine(frameCoordinator: AXFrameCoordinator = AXFrameCoordinator()) -> SnapshotEngine {
+  let engine = SnapshotEngine(frameCoordinator: frameCoordinator, userInputTracker: UserInputTracker())
+  engine.overlayMoving = { false }
+  return engine
+}
+
 func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

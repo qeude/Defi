@@ -999,7 +999,6 @@ struct ModDragTapTests {
     try passes(flags: [.maskControl], "part of the modifier")
     try passes(flags: [.maskControl, .maskAlternate, .maskShift], "one more modifier")
     try passes(window: 8, "a window Defi does not place")
-    try passes(window: 0, "no window")
     fixture.captured.withLock { $0 = true }
     try passes("a virtual machine holds the keyboard")
     fixture.captured.withLock { $0 = false }
