@@ -510,6 +510,19 @@ test_invalid_build_mode_fails_before_build_or_install() {
   check "prints usage" contains "$out" "usage:"
 }
 
+test_workflow_tests_rerun_only_for_their_own_files() {
+  local dir run
+  case_dir rerun
+  fixture_root "$dir"
+  run() { DEFI_TEST_CEILING=30 "$dir/script/unit_tests.sh" 2>/dev/null; }
+  check "a first run includes them" contains "$(run)" "fixture workflow check"
+  mkdir -p "$dir/script/tools/.build"
+  echo product > "$dir/script/tools/.build/product"
+  check "build products do not run them again" equal "$(run | grep -c "fixture workflow check")" 0
+  echo "# changed" >> "$dir/script/verify.sh"
+  check "a changed script does" contains "$(run)" "fixture workflow check"
+}
+
 test_test_waits_need_a_reason() {
   case_dir test-waits
   printf "func a() async throws {\n  try await Task.sleep(for: .seconds(1))\n}\n" > "$dir/A.swift"
