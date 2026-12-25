@@ -37,13 +37,15 @@ jobs:
             && format('repos/{0}/compare/{1}...{2}', github.repository, github.event.before, github.sha)
             || '' }}
         run: |
-          # AGENTS.md and Python files are checked by the macOS job. A list that cannot be read runs it too.
+          # AGENTS.md and Python files are checked by the macOS job. A list that
+          # cannot be read runs it too, and so does one of 300 entries, where the API may cut it short.
           documentation='^(site|docs|release-notes|perf/releases)/|^[^/]*\.md$'
           checked='^AGENTS\.md$|\.py$'
           swift=true
           if [[ -n "$FILES" ]] && files="$(gh api --paginate "$FILES" \
             --jq '(if type == "array" then . else .files end)[] | .filename, (.previous_filename // empty)')" &&
-            [[ -n "$files" ]] && ! grep -qE "$checked" <<< "$files" && ! grep -qvE "$documentation" <<< "$files"; then
+            [[ -n "$files" && "$(wc -l <<< "$files")" -lt 300 ]] &&
+            ! grep -qE "$checked" <<< "$files" && ! grep -qvE "$documentation" <<< "$files"; then
             swift=false
           fi
           echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
