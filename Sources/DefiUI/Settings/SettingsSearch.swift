@@ -69,6 +69,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case pointerFocusScroll
   case pointerFocusDelay
   case mouseButtons
+  case swipeCommands
   case scrollGestures
   case scrollGestureFingers
   case scrollGestureModifier
@@ -149,6 +150,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .pointerFocusScroll: (.input, "input.focus_follows_mouse_max_scroll_amount mouse")
     case .pointerFocusDelay: (.input, "input.focus_follows_mouse_delay_ms mouse")
     case .mouseButtons: (.input, "keys mousemiddle mouseback mouseforward mouse button side back forward middle bindings shortcuts")
+    case .swipeCommands: (.input, "keys swipe3left swipe3right swipe3up swipe3down swipe4left swipe4right swipe4up swipe4down trackpad gesture three four fingers bindings shortcuts")
     case .scrollGestures: (.input, "input.scroll_gestures trackpad swipe gesture wheel")
     case .scrollGestureFingers: (.input, "input.scroll_gesture_fingers trackpad three four fingers swipe gesture")
     case .scrollGestureModifier: (.input, "input.scroll_gesture_modifier trackpad swipe gesture wheel modifier")
@@ -228,6 +230,7 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .pointerFocusScroll: "Maximum pointer-focus scroll"
     case .pointerFocusDelay: "Pointer-focus delay"
     case .mouseButtons: "Add Mouse Button Binding…"
+    case .swipeCommands: "Add Swipe Command…"
     case .scrollGestures: "Move the strip with swipes"
     case .scrollGestureFingers: "Fingers"
     case .scrollGestureModifier: "Only while holding the modifier"

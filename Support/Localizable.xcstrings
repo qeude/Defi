@@ -275,6 +275,12 @@
         }
       }
     },
+    "3 Fingers %@" : {
+
+    },
+    "4 Fingers %@" : {
+
+    },
     "120fps Strip" : {
       "localizations" : {
         "zh-Hans" : {
@@ -507,6 +513,9 @@
           }
         }
       }
+    },
+    "Add Swipe Command…" : {
+
     },
     "Add to or take out of scratchpad" : {
       "localizations" : {
@@ -751,6 +760,9 @@
     "Assign commands to mouse buttons, with optional modifiers. Unassigned buttons keep their normal behavior." : {
 
     },
+    "Assign commands to swipes with three or four fingers. They come before the strip's and the Overview's own swipes." : {
+
+    },
     "Automatic" : {
       "localizations" : {
         "zh-Hans" : {
@@ -986,6 +998,9 @@
           }
         }
       }
+    },
+    "Choose a mouse button or a trackpad swipe." : {
+
     },
     "Choose a valid SF Symbol available on this Mac." : {
       "localizations" : {
@@ -1809,6 +1824,9 @@
           }
         }
       }
+    },
+    "Direction" : {
+
     },
     "Disabled" : {
       "localizations" : {
@@ -3306,6 +3324,9 @@
         }
       }
     },
+    "macOS already uses %@. Change it in More Gestures to use it here." : {
+
+    },
     "macOS already uses four-finger swipes left or right." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3575,6 +3596,9 @@
           }
         }
       }
+    },
+    "Modifier" : {
+
     },
     "Modifier key" : {
       "localizations" : {
@@ -5133,9 +5157,6 @@
         }
       }
     },
-    "Record a middle or additional mouse button." : {
-
-    },
     "Record Mouse Button…" : {
 
     },
@@ -5199,6 +5220,9 @@
         }
       }
     },
+    "Remove binding for %@" : {
+
+    },
     "Remove display" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5208,9 +5232,6 @@
           }
         }
       }
-    },
-    "Remove mouse binding for %@" : {
-
     },
     "Remove Preset" : {
       "localizations" : {
@@ -6121,6 +6142,12 @@
         }
       }
     },
+    "Swipe Command" : {
+
+    },
+    "Swipe Commands" : {
+
+    },
     "Swipe down focuses the window under the pointer" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6290,6 +6317,9 @@
           }
         }
       }
+    },
+    "The direction is the one your fingers move in." : {
+
     },
     "The downloaded app has version %@." : {
       "localizations" : {
@@ -6707,22 +6737,22 @@
         }
       }
     },
-    "Unknown keys, ignored: %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未知键，已忽略：%@"
-          }
-        }
-      }
-    },
     "unknown" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知"
+          }
+        }
+      }
+    },
+    "Unknown keys, ignored: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知键，已忽略：%@"
           }
         }
       }

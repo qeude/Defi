@@ -224,7 +224,7 @@ public final class DefiSettingsModel {
 
   private func makeShortcutRows() -> [SettingsShortcutRow] {
     let inherited = inheritedBindings
-    var rows = config.keys.filter { normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == nil }
+    var rows = config.keys.filter { normalizedPointerAccelerator($0.key, aliases: config.modifierAliases) == nil }
       .sorted { $0.key < $1.key }.map { accelerator, command in
       // A command can have two defaults, such as `mod-h` and `mod-left`: a moved one came from the disabled one.
       let defaults = inherited.keys.sorted().filter { inherited[$0] == command }
@@ -683,14 +683,14 @@ public final class DefiSettingsModel {
     save([.removeWorkspace(name)])
   }
 
-  public func saveMouseBinding(_ original: String?, accelerator: String, command: String) {
+  public func savePointerBinding(_ original: String?, accelerator: String, command: String) {
     let written = accelerator.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let normalized = normalizedMouseAccelerator(written, aliases: config.modifierAliases) else {
-      message = String(localized: "Record a middle or additional mouse button.")
+    guard let normalized = normalizedPointerAccelerator(written, aliases: config.modifierAliases) else {
+      message = String(localized: "Choose a mouse button or a trackpad swipe.")
       return
     }
-    if let conflict = config.mouseBindings.first(where: {
-      $0.key != original && normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == normalized
+    if let conflict = config.keys.first(where: {
+      $0.key != original && normalizedPointerAccelerator($0.key, aliases: config.modifierAliases) == normalized
     })?.value {
       message = String(localized: "This shortcut is already used by ‘\(conflict)’. Choose another combination.")
       return
@@ -702,7 +702,7 @@ public final class DefiSettingsModel {
     save(operations)
   }
 
-  public func removeMouseBinding(_ accelerator: String) {
+  public func removePointerBinding(_ accelerator: String) {
     set(table: "keys", key: accelerator, value: nil)
   }
 

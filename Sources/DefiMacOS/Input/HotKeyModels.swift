@@ -453,7 +453,7 @@ package func resolveHotKeys(
     var userFirst = false
     var order: (Int, Int, String) { (userFirst ? 0 : 1, rank, accelerator) }
   }
-  let keyboardBindings = bindings.filter { normalizedMouseAccelerator($0.key, aliases: aliases) == nil }
+  let keyboardBindings = bindings.filter { normalizedPointerAccelerator($0.key, aliases: aliases) == nil }
   var parsed: [(accelerator: String, command: String, modifiers: CGEventFlags, name: String)] = []
   for (accelerator, command) in keyboardBindings {
     let (modifiers, name) = try parseAccelerator(accelerator, aliases: aliases)

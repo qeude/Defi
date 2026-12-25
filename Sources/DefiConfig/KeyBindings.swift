@@ -41,14 +41,14 @@ public func modifierParts(_ name: String) -> (base: String, side: Character?)? {
 }
 
 /// Shared by default merging and native hotkey parsing so aliases collide consistently.
-/// The key is a mouse button, a table name or one other character, which the keyboard layout may or may not have.
+/// The key is a mouse button, a trackpad swipe, a table name or one other character, which the keyboard layout may or may not have.
 public func normalizedAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
   var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
   guard !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
   key = canonicalKeyName(key.precomposedStringWithCanonicalMapping)
-  let mouse = mouseButtonNumber(key) != nil
-  guard !parts.isEmpty || mouse else { return nil }
-  guard mouse || acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
+  let pointer = isPointerKey(key)
+  guard !parts.isEmpty || pointer else { return nil }
+  guard pointer || acceleratorKeyCodes[key] != nil || (key.count == 1 && !key.allSatisfy(\.isWhitespace)) else {
     return nil
   }
   let modifiers = parts.flatMap { part in
@@ -63,11 +63,20 @@ public func normalizedAccelerator(_ accelerator: String, aliases: [String: Strin
   return (Set(names).sorted() + [key]).joined(separator: "-")
 }
 
+/// Whether the key is a mouse button or a trackpad swipe, which need no modifier and no keyboard layout.
+public func isPointerKey(_ key: String) -> Bool { mouseButtonNumber(key) != nil || TrackpadSwipe(name: key) != nil }
+
 public func normalizedMouseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
-  guard let normalized = normalizedAccelerator(accelerator, aliases: aliases),
-    let key = normalized.split(separator: "-").last, mouseButtonNumber(String(key)) != nil
-  else { return nil }
-  return normalized
+  normalizedPointerAccelerator(accelerator, aliases: aliases).flatMap { mouseButtonNumber(acceleratorKey($0)) == nil ? nil : $0 }
+}
+
+public func normalizedPointerAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
+  normalizedAccelerator(accelerator, aliases: aliases).flatMap { isPointerKey(acceleratorKey($0)) ? $0 : nil }
+}
+
+/// The key of a normalized accelerator, without its modifiers.
+public func acceleratorKey(_ normalized: String) -> String {
+  normalized.split(separator: "-").last.map(String.init) ?? normalized
 }
 
 public func mouseButtonName(_ number: Int) -> String? {

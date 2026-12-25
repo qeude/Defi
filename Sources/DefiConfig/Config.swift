@@ -104,6 +104,10 @@ public struct Config: Equatable, Sendable {
     keys.filter { normalizedMouseAccelerator($0.key, aliases: modifierAliases) != nil }
   }
 
+  public var swipeBindings: [String: String] {
+    keys.filter { normalizedAccelerator($0.key, aliases: modifierAliases).flatMap { TrackpadSwipe(name: acceleratorKey($0)) } != nil }
+  }
+
   /// The modifier held for scroll gestures.
   public var scrollGestureModifier: String { input.scrollGestureModifier ?? mod }
 

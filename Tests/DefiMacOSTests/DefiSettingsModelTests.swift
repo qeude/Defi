@@ -563,20 +563,23 @@ struct DefiSettingsModelTests {
   func mouseBindingsSaveEditRejectConflictsAndRemoveWithoutChangingKeyboard() throws {
     try withConfig("# keep\n[layout]\ngaps = 8\n") { url, model in
       let keyboardRows = model.shortcutRows
-      model.saveMouseBinding(nil, accelerator: "mouseback", command: "focus-column left")
-      model.saveMouseBinding(nil, accelerator: "mod-mouseforward", command: "focus-column right")
+      model.savePointerBinding(nil, accelerator: "mouseback", command: "focus-column left")
+      model.savePointerBinding(nil, accelerator: "mod-mouseforward", command: "focus-column right")
       #expect(model.message == nil)
       #expect(model.config.keyOverrides["mouseback"] == "focus-column left")
       #expect(model.config.keyOverrides["mod-mouseforward"] == "focus-column right")
       let saved = try Data(contentsOf: url)
-      model.saveMouseBinding(nil, accelerator: "ctrl-alt-mouseforward", command: "toggle-overview")
+      model.savePointerBinding(nil, accelerator: "ctrl-alt-mouseforward", command: "toggle-overview")
       #expect(model.message != nil)
       try #expect(Data(contentsOf: url) == saved)
-      model.saveMouseBinding("mouseback", accelerator: "shift-mouseback", command: "toggle-overview")
+      model.savePointerBinding("mouseback", accelerator: "shift-mouseback", command: "toggle-overview")
       #expect(model.message == nil && model.config.mouseBindings["mouseback"] == nil)
-      model.removeMouseBinding("shift-mouseback")
+      model.removePointerBinding("shift-mouseback")
       #expect(model.config.mouseBindings.count == 1)
-      model.saveMouseBinding(nil, accelerator: "mouse6", command: "not-a-command")
+      model.savePointerBinding(nil, accelerator: "swipe4up", command: "focus-window up")
+      #expect(model.config.swipeBindings == ["swipe4up": "focus-window up"])
+      model.removePointerBinding("swipe4up")
+      model.savePointerBinding(nil, accelerator: "mouse6", command: "not-a-command")
       #expect(model.message != nil && model.config.mouseBindings.count == 1)
       #expect(model.shortcutRows == keyboardRows && model.config.layout.gaps == 8)
       try #expect(String(contentsOf: url, encoding: .utf8).hasPrefix("# keep\n"))
@@ -614,7 +617,7 @@ struct DefiSettingsModelTests {
       \(accelerator) = "toggle-overview"
       """
     try withConfig(source) { url, model in
-      model.saveMouseBinding(accelerator, accelerator: accelerator, command: "focus-column left")
+      model.savePointerBinding(accelerator, accelerator: accelerator, command: "focus-column left")
       #expect(model.message == nil)
       #expect(model.config.keyOverrides == [accelerator: "focus-column left"])
       model.set(table: "", key: "mod", value: "\"cmd\"")

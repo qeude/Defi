@@ -346,12 +346,15 @@ struct ShortcutSheet: Identifiable {
   let id = UUID()
 }
 
+enum ShortcutTrigger { case keyboard, mouse, swipe }
+
 @MainActor
 struct SettingsShortcutEditor: View {
   @AppStorage(displayModDefaultsKey) private var displayMod = false
   let model: DefiSettingsModel
-  var recordsMouse = false
-  var mouseBinding: String? = nil
+  var trigger = ShortcutTrigger.keyboard
+  /// The mouse button or swipe binding to edit.
+  var pointerBinding: String? = nil
   @Environment(\.closeSettingsSubpage) private var dismiss
   @State private var accelerator = ""
   @State private var action = "focus-column"
@@ -371,11 +374,14 @@ struct SettingsShortcutEditor: View {
   var body: some View {
     Form {
       Section("Shortcut") {
-        if recordsMouse {
+        switch trigger {
+        case .mouse:
           SettingsMouseButtonRecorder(accelerator: $accelerator, aliases: model.config.modifierAliases)
           Text("Click Record, then press a middle or additional mouse button. Modifiers are optional. Escape cancels.")
             .settingsNote()
-        } else {
+        case .swipe:
+          SettingsSwipePicker(accelerator: $accelerator, aliases: model.config.modifierAliases)
+        case .keyboard:
           SettingsShortcutField(
             label: accelerator.isEmpty
               ? String(localized: "Record Shortcut…")
@@ -440,10 +446,10 @@ struct SettingsShortcutEditor: View {
           let command = usesCustomCommand
             ? customCommand
             : argumentKind == .none ? action : "\(action) \(argument)"
-          if recordsMouse {
-            model.saveMouseBinding(mouseBinding, accelerator: accelerator, command: command)
-          } else {
+          if trigger == .keyboard {
             model.saveShortcut(nil, accelerator: accelerator, command: command)
+          } else {
+            model.savePointerBinding(pointerBinding, accelerator: accelerator, command: command)
           }
           if model.message == nil { dismiss() }
         }
@@ -471,8 +477,9 @@ struct SettingsShortcutEditor: View {
       }
     }
     .onAppear {
-      if let mouseBinding, let command = model.config.mouseBindings[mouseBinding] {
-        accelerator = mouseBinding
+      if trigger == .swipe { accelerator = "swipe3left" }
+      if let pointerBinding, let command = model.config.keys[pointerBinding] {
+        accelerator = pointerBinding
         customCommand = command
         if let picked = SettingsShortcutActions.picked(command, workspaces: model.config.workspaces.names) {
           (action, argument) = picked

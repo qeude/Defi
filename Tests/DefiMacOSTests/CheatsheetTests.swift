@@ -13,12 +13,14 @@ struct CheatsheetHotKeyTests {
     let config = Config(keys: [
       "mouseback": "focus-column left", "mouseforward": "focus-column right",
       "mod-mousemiddle": "toggle-overview", "mod-mouse6": "toggle-overview", "mouse32": "center-column",
+      "swipe3left": "focus-column left", "mod-swipe4up": "toggle-overview",
     ])
     let rows = shortcutGroups(config: config, displayMod: displayMod).flatMap(\.rows)
     let modifiers = displayMod ? "✧" : "⌃⌥"
     #expect(rows.contains(ShortcutRow(modifiers: "", key: "Mouse Back", action: "Column left", shifted: nil)))
+    #expect(rows.contains(ShortcutRow(modifiers: "", key: "3 Fingers ←", action: "Column left", shifted: nil)))
     #expect(rows.contains(ShortcutRow(modifiers: "", key: "Mouse Forward", action: "Column right", shifted: nil)))
-    for key in ["O", "Mouse Middle", "Button 6"] {
+    for key in ["O", "Mouse Middle", "Button 6", "4 Fingers ↑"] {
       #expect(rows.contains(ShortcutRow(modifiers: modifiers, key: key, action: "Overview", shifted: nil)))
     }
     #expect(rows.contains(ShortcutRow(modifiers: "", key: "Button 32", action: "Center column", shifted: nil)))

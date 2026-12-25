@@ -537,7 +537,7 @@ alert.
 Write a shortcut as `<modifier>-<modifier>-<key>`, such as `alt-left`,
 `cmd-shift-p`, or `mod-backslash`. Modifiers are the names in the [`mod`](#mod)
 table, or `mod` itself. Order and capitals do not matter.
-Only mouse buttons can be bound without a modifier.
+Only mouse buttons and trackpad swipes can be bound without a modifier.
 
 The key is one of these names, or any other single character, such as `é`:
 
@@ -550,6 +550,7 @@ The key is one of these names, or any other single character, such as `é`:
 | Punctuation | `minus`, `equal`, `leftbracket`, `rightbracket`, `semicolon`, `quote`, `backslash`, `comma`, `period`, `slash` |
 | Key left of `1` on a US keyboard | `grave` |
 | Mouse buttons | `mousemiddle`, `mouseback`, `mouseforward`, `mouse6` to `mouse32` |
+| [Trackpad swipes](#swipe-bindings) | `swipe3` or `swipe4`, then `left`, `right`, `up`, or `down`: `swipe3left` |
 
 macOS uses `cmd-space` for Spotlight and, with several input sources,
 `ctrl-space` and `ctrl-alt-space` to switch between them. Turn the macOS shortcut
@@ -623,6 +624,40 @@ Escape, switching away from Settings, or closing its window cancels recording.
 Changes reload live.
 Mouse bindings do not introduce new commands: scrolling the strip without
 changing focus is not provided by `focus-column`.
+
+### Swipe bindings
+
+Bind a command to a swipe with three or four fingers in Settings > Mouse &
+Trackpad > Swipe Commands, or in `[keys]`. No swipes are bound by default.
+
+```toml
+[keys]
+swipe4left = "focus-window-previous"
+mod-swipe3up = "focus-window up"
+mod-swipe3down = "focus-window down"
+mod-swipe4right = "spawn-sh ~/.config/defi/swap.sh"
+```
+
+The direction is the one your fingers move in, whatever the scrolling direction in
+System Settings. A swipe runs its command once, as soon as the fingers have moved
+far enough, on the active monitor. The strip does not follow the fingers: for that,
+see [Scroll gestures](#scroll-gestures). Modifiers must match exactly.
+
+macOS keeps the swipes it uses for Spaces and Mission Control. Free them first, in
+System Settings › Trackpad › More Gestures.
+
+<details>
+<summary>With the strip's and the Overview's own swipes</summary>
+
+- A bound swipe comes first. The strip then leaves that axis alone for the same
+  fingers and modifiers: with `swipe3up` bound, three fingers still move the strip
+  sideways, but no longer switch workspaces.
+- `swipe4up` replaces a four-finger [Overview gesture](#overview-gesture).
+- While the Overview is open, the fingers that scroll or close it keep doing so.
+- `recent-windows next` on a swipe without modifiers leaves the list open until
+  `recent-windows confirm` or `cancel`. With modifiers, releasing them confirms.
+
+</details>
 
 ### Commands
 

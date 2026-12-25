@@ -38,6 +38,7 @@ public final class HotKeyManager {
 
   private let bindings: [Key: (accelerator: String, command: String)]
   private let mouseBindings: [MouseButtonKey: String]
+  private let swipeBindings: TrackpadSwipeBindings
   private let handler: Handler
   public let tracksPointerMotion: Bool
   private let mouseFollowsFocus: Bool
@@ -148,6 +149,9 @@ public final class HotKeyManager {
     mouseBindings = Dictionary(uniqueKeysWithValues: config.mouseBindings.compactMap { accelerator, command in
       MouseButtonKey(accelerator: accelerator, aliases: config.modifierAliases).map { ($0, command) }
     })
+    swipeBindings = TrackpadSwipeBindings(Dictionary(uniqueKeysWithValues: config.swipeBindings.compactMap { accelerator, command in
+      TrackpadSwipeKey(accelerator: accelerator, aliases: config.modifierAliases).map { ($0, command) }
+    }))
     var bindingError: HotKeyError?
     do {
       bindings = try configuredHotKeys(config)
@@ -180,7 +184,8 @@ public final class HotKeyManager {
     mask |= CGEventMask(1 << CGEventType.flagsChanged.rawValue)
     // Swipes with three or four fingers arrive only as gesture events, with their touches;
     // the passive tap reads them, so no touch on the trackpad waits for Defi.
-    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil || overviewPinch {
+    if scrollGestureHandler != nil && scrollGestureFingers >= 3 || overviewGestureFingers != nil || overviewPinch
+      || !swipeBindings.isEmpty {
       mask |= CGEventMask(1 << gestureEventType)
     }
     let pointerMask = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
@@ -207,6 +212,7 @@ public final class HotKeyManager {
     let context = InputMonitor(
       bindings: bindings.mapValues(\.command),
       mouseBindings: mouseBindings,
+      swipeBindings: swipeBindings,
       userInputTracker: userInputTracker,
       pointerMotionTracker: pointerMotionTracker,
       displayPointerRouter: displayPointerRouter,
@@ -256,7 +262,7 @@ public final class HotKeyManager {
     context.setMouseButtonsEnabled(!shortcutsSuspended)
     // Ordinary shortcuts always pass through the filtering callback unchanged.
     // Scrolling crosses the active tap only when gestures may consume it.
-    let scrollIntercepted = scrollGestureHandler != nil || overviewGestureFingers != nil
+    let scrollIntercepted = scrollGestureHandler != nil || overviewGestureFingers != nil || !swipeBindings.isEmpty
     let passive: CGEventMask = (1 << CGEventMask(CGEventType.flagsChanged.rawValue))
       | (1 << CGEventMask(CGEventType.leftMouseDown.rawValue))
       | (1 << CGEventMask(CGEventType.rightMouseDown.rawValue))
@@ -389,6 +395,11 @@ final class InputMonitor: @unchecked Sendable {
   private var keySides: ModifierSides
   private let mouseBindings: [MouseButtonKey: String]
   private let mouseSides: ModifierSides
+  private let swipeBindings: TrackpadSwipeBindings
+  /// One per bound number of fingers; tap thread only.
+  private var boundSwipes: [Int: BoundSwipe]
+  private let systemSwipes: (Int) -> (horizontal: Bool, vertical: Bool)
+  /// Off while shortcuts are suspended; bound swipes follow it too.
   private var mouseButtonsEnabled = true
   private var capturedMouseButtons = Set<Int>()
   private var closeWindowKeyCodes = CloseWindowKeyCodes()
@@ -474,6 +485,8 @@ final class InputMonitor: @unchecked Sendable {
   init(
     bindings: [Key: String],
     mouseBindings: [MouseButtonKey: String] = [:],
+    swipeBindings: TrackpadSwipeBindings = TrackpadSwipeBindings([:]),
+    systemSwipes: @escaping (Int) -> (horizontal: Bool, vertical: Bool) = { SystemTrackpadSettings.shared.swipes(fingers: $0) },
     userInputTracker: UserInputTracker,
     pointerMotionTracker: PointerMotionTracker,
     displayPointerRouter: DisplayPointerRouter? = nil,
@@ -508,6 +521,9 @@ final class InputMonitor: @unchecked Sendable {
     self.uptime = uptime
     self.textInputFocused = textInputFocused
     self.mouseBindings = mouseBindings
+    self.swipeBindings = swipeBindings
+    boundSwipes = Self.newBoundSwipes(swipeBindings)
+    self.systemSwipes = systemSwipes
     self.overviewTextInputFocused = overviewTextInputFocused
     self.keyboardCaptured = keyboardCaptured
     self.cheatsheetModifierBits = cheatsheetModifierBits
@@ -534,6 +550,10 @@ final class InputMonitor: @unchecked Sendable {
     self.deliverPointerMotion = deliverPointerMotion
     self.tapReenabled = tapReenabled
     self.closeIntent = closeIntent
+  }
+
+  private static func newBoundSwipes(_ bindings: TrackpadSwipeBindings) -> [Int: BoundSwipe] {
+    Dictionary(uniqueKeysWithValues: bindings.fingers.map { ($0, BoundSwipe(fingers: $0)) })
   }
 
   @discardableResult
@@ -648,14 +668,15 @@ final class InputMonitor: @unchecked Sendable {
     event: CGEvent
   ) -> Unmanaged<CGEvent>? {
     let swipeBits = scrollGestureFingers >= 3 ? scrollGestureModifierBits : nil
-    let swipes = swipeBits != nil || overviewSwipe != nil
+    let swipes = swipeBits != nil || overviewSwipe != nil || !boundSwipes.isEmpty
     // Only an open Overview takes a pinch: a closed one wakes the main thread for no touch.
     if type.rawValue == gestureEventType,
       case let pinches = overviewPinch && lock.withLock({ self.overviewModeEnabled }), swipes || pinches {
       let announced = lock.withLock { announcedModifierBits }
       let minFingers = min(
         swipeBits != nil ? scrollGestureFingers : Int.max,
-        overviewSwipe?.fingers ?? Int.max
+        overviewSwipe?.fingers ?? Int.max,
+        boundSwipes.keys.min() ?? Int.max
       )
       // Touches are read on the main thread, the only one AppKit gives them on; the swipe stays on this one.
       if let event = event.copy() {
@@ -672,11 +693,12 @@ final class InputMonitor: @unchecked Sendable {
             cachedAspect: &self.cachedTrackpadAspect
           ) else { return }
           CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+            self.runBoundSwipes(event, touches: touches, aspect: aspect, announcedModifierBits: announced)
             if let swipeBits {
               self.swipe(event, touches: touches, aspect: aspect, modifierBits: swipeBits,
                 announcedModifierBits: announced)
             }
-            self.swipeOverview(event, touches: touches)
+            self.swipeOverview(event, touches: touches, announcedModifierBits: announced)
           }
           CFRunLoopWakeUp(runLoop)
         }
@@ -717,6 +739,7 @@ final class InputMonitor: @unchecked Sendable {
         lock.withLock { recentWindowsMouseButton = nil }
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
       }
+      boundSwipes = Self.newBoundSwipes(swipeBindings)
       overviewSlipWatchdog?.cancel()
       overviewSlipWatchdog = nil
       if let ended = overviewSwipe?.cancelIfActive(
@@ -917,7 +940,7 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func dispatch(_ command: String, modifierBits: UInt64, timestamp: TimeInterval,
-    sourceProcessID: Int32?, mouseButton: Int? = nil) {
+    sourceProcessID: Int32?, pointer: Bool = false, mouseButton: Int? = nil) {
     lock.withLock { captured += 1 }
     capturedModifierReleaseState.capture(modifierBits: modifierBits)
     if case .recentWindows(let action) = try? parseCommand(command) {
@@ -930,7 +953,7 @@ final class InputMonitor: @unchecked Sendable {
       }
     }
     userInputTracker.recordCapturedCommand(at: timestamp)
-    if mouseButton != nil { userInputTracker.record(timestamp: timestamp, press: true) }
+    if pointer { userInputTracker.record(timestamp: timestamp, press: true) }
     deliver(HotKeyInvocation(command: command, timestamp: timestamp, sourceProcessID: sourceProcessID))
   }
 
@@ -1103,6 +1126,12 @@ final class InputMonitor: @unchecked Sendable {
       let command = mouseBindings[MouseButtonKey(buttonNumber: button, flags: modifierBits)]
     else { return Unmanaged.passUnretained(event) }
     _ = lock.withLock { capturedMouseButtons.insert(button) }
+    runPointerBinding(command, modifierBits: modifierBits, event: event, mouseButton: button)
+    return nil
+  }
+
+  /// Runs what a mouse button or a swipe is bound to.
+  private func runPointerBinding(_ command: String, modifierBits: UInt64, event: CGEvent, mouseButton: Int? = nil) {
     let timestamp = Double(event.timestamp) / 1_000_000_000
     wakeKeepWarmOnInput()
     if modifierBits != 0 || lock.withLock({ cheatsheetVisible }) {
@@ -1119,9 +1148,31 @@ final class InputMonitor: @unchecked Sendable {
     } else {
       dispatch(command, modifierBits: modifierBits, timestamp: timestamp,
         sourceProcessID: Int32(exactly: event.getIntegerValueField(.eventSourceUnixProcessID))
-          .flatMap { $0 == 0 ? nil : $0 }, mouseButton: button)
+          .flatMap { $0 == 0 ? nil : $0 }, pointer: true, mouseButton: mouseButton)
     }
-    return nil
+  }
+
+  /// Tap thread.
+  func runBoundSwipes(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
+    announcedModifierBits: UInt64) {
+    let held = sidedModifierBits(event.flags) | announcedModifierBits
+    for fingers in boundSwipes.keys {
+      guard let direction = boundSwipes[fingers]?.update(
+        touches, aspect: aspect, time: eventSeconds(event.timestamp), held: held) else { continue }
+      let system = systemSwipes(fingers)
+      let bound = swipeBindings.bound(fingers: fingers, held: boundSwipes[fingers]?.held ?? held)
+      let vertical = direction == .up || direction == .down
+      // macOS already answers this swipe, and in the Overview its own gestures keep their fingers.
+      guard let command = bound.commands[direction], !(vertical ? system.vertical : system.horizontal),
+        !(lock.withLock { overviewModeEnabled } && overviewSwipes(fingers: fingers)),
+        lock.withLock({ mouseButtonsEnabled }), !keyboardCaptured(), !ShortcutCapture.capturesKeyboard
+      else { continue }
+      runPointerBinding(command, modifierBits: bound.modifierBits, event: event)
+    }
+  }
+
+  private func overviewSwipes(fingers: Int) -> Bool {
+    overviewSwipe?.fingers == fingers || (scrollGestureModifierBits != nil && scrollGestureFingers == fingers)
   }
 
   /// Tap thread, only while the modifier or a press it took is held.
@@ -1211,6 +1262,8 @@ final class InputMonitor: @unchecked Sendable {
     let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
     let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
     if overviewSwipe?.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) == true { return true }
+    for fingers in boundSwipes.keys where boundSwipes[fingers]?.takesScroll(
+      scrollPhase: scrollPhase, momentumPhase: momentumPhase, isBound: isSwipeBound(fingers, event)) == true { return true }
     guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits else { return false }
     // The modifier counts where the scroll begins, so its momentum stays with the swipe after a release.
     if bits != 0, [1, 128].contains(scrollPhase) {
@@ -1221,8 +1274,17 @@ final class InputMonitor: @unchecked Sendable {
     return (bits == 0 || stripSwipeHeld || overview) && fingerSwipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
   }
 
-  /// Whether the scroll is what a strip swipe's fingers leave behind as they lift.
+  private func isSwipeBound(_ fingers: Int, _ event: CGEvent) -> Bool {
+    let held = sidedModifierBits(event.flags) | lock.withLock { announcedModifierBits }
+    return !swipeBindings.bound(fingers: fingers, held: held).commands.isEmpty
+  }
+
+  /// Whether the scroll is what a swipe's fingers leave behind as they lift.
   private func swipeLeftScroll(_ event: CGEvent) -> Bool {
+    for fingers in boundSwipes.keys where boundSwipes[fingers]?.leftScroll(
+      scrollPhase: event.getIntegerValueField(.scrollWheelEventScrollPhase),
+      momentumPhase: event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+      time: eventSeconds(event.timestamp)) == true { return true }
     guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits, bits == 0 || stripSwipeHeld else { return false }
     return fingerSwipe.leftScroll(
       scrollPhase: event.getIntegerValueField(.scrollWheelEventScrollPhase),
@@ -1248,21 +1310,23 @@ final class InputMonitor: @unchecked Sendable {
     else { return }
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: systemSwipes(scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)
-      scrollGestures.horizontal = !system.horizontal
-      scrollGestures.vertical = !system.vertical
+      let system = systemSwipes(scrollGestureFingers)
+      let bound = swipeBindings.bound(fingers: scrollGestureFingers,
+        held: sidedModifierBits(event.flags) | announcedModifierBits).commands
+      scrollGestures.horizontal = !system.horizontal && bound[.left] == nil && bound[.right] == nil
+      scrollGestures.vertical = !system.vertical && bound[.up] == nil && bound[.down] == nil
     }
     // Disabled while the Overview is open: it only ends a strip pan the Overview opened over.
     _ = route(input)
   }
 
-  private func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)]) {
+  func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], announcedModifierBits: UInt64) {
     overviewSlipWatchdog?.cancel()
     overviewSlipWatchdog = nil
     guard let fingers = overviewSwipe?.fingers else { return }
@@ -1288,8 +1352,9 @@ final class InputMonitor: @unchecked Sendable {
         deadline: .now() + FingerSwipe.slip + 0.02, execute: item)
     }
     guard let swipe else { return }
-    // Mission Control already answers this swipe.
-    if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
+    // Mission Control already answers this swipe, or a binding does.
+    let bound = swipeBindings.bound(fingers: fingers, held: sidedModifierBits(event.flags) | announcedModifierBits).commands
+    if case .began(let opening) = swipe, systemSwipes(fingers).vertical || (opening && bound[.up] != nil) {
       overviewSwipe?.ignore()
       return
     }

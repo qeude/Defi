@@ -9,7 +9,7 @@ struct PointerSettingsView: View {
   let model: DefiSettingsModel
   let request: SettingsRevealRequest
   @State private var gestureDemo = SettingsPointerDemo.swipe
-  @State private var mouseBindingSheet: MouseBindingSheet?
+  @State private var bindingSheet: PointerBindingSheet?
 
   var body: some View {
     let input = model.config.input
@@ -50,27 +50,8 @@ struct PointerSettingsView: View {
           .settingsSearchTarget(.modDragMovesWindows)
       }
       Section("Mouse Buttons", symbol: "computermouse", color: .indigo) {
-        ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { accelerator in
-          HStack {
-            Button {
-              mouseBindingSheet = MouseBindingSheet(accelerator: accelerator)
-            } label: {
-              LabeledContent {
-                Text(SettingsSearchCatalog.commandTitle(model.config.mouseBindings[accelerator] ?? ""))
-              } label: {
-                keyLabelText(mouseButtonLabel(accelerator, aliases: model.config.modifierAliases),
-                  size: NSFont.systemFontSize, weight: .regular)
-              }
-            }
-            .buttonStyle(.plain)
-            Button { model.removeMouseBinding(accelerator) } label: {
-              Image(systemName: "minus.circle").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove mouse binding for \(accelerator)")
-          }
-        }
-        Button { mouseBindingSheet = MouseBindingSheet() } label: {
+        ForEach(model.config.mouseBindings.keys.sorted(), id: \.self) { bindingRow($0, trigger: .mouse) }
+        Button { bindingSheet = PointerBindingSheet(trigger: .mouse) } label: {
           SettingsAddLabel(title: SettingsOption.mouseButtons.title)
         }
         .buttonStyle(.settingsNavigation)
@@ -108,20 +89,122 @@ struct PointerSettingsView: View {
           .onHover { if $0 { gestureDemo = .overview } }
         WindowTilingConflict()
       }
+      Section("Swipe Commands", symbol: "hand.point.up.left", color: .purple) {
+        ForEach(model.config.swipeBindings.keys.sorted(), id: \.self) { bindingRow($0, trigger: .swipe) }
+        Button { bindingSheet = PointerBindingSheet(trigger: .swipe) } label: {
+          SettingsAddLabel(title: SettingsOption.swipeCommands.title)
+        }
+        .buttonStyle(.settingsNavigation)
+        .settingsSearchTarget(.swipeCommands)
+        Text("Assign commands to swipes with three or four fingers. They come before the strip's and the Overview's own swipes.")
+          .settingsNote()
+        SwipeCommandConflict(bindings: model.config.swipeBindings.keys.sorted(), aliases: model.config.modifierAliases)
+      }
     }
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: input.focusFollowsMouse)
     .animation(.smooth(duration: 0.3), value: input.scrollGestures)
     .modifier(SettingsRevealModifier(request: request))
-    .settingsSubpage(item: $mouseBindingSheet, title: { _ in Text("Mouse Button Binding") }) { sheet in
-      SettingsShortcutEditor(model: model, recordsMouse: true, mouseBinding: sheet.accelerator)
+    .settingsSubpage(item: $bindingSheet, title: { sheet in
+      sheet.trigger == .swipe ? Text("Swipe Command") : Text("Mouse Button Binding")
+    }) { sheet in
+      SettingsShortcutEditor(model: model, trigger: sheet.trigger, pointerBinding: sheet.accelerator)
+    }
+  }
+
+  private func bindingRow(_ accelerator: String, trigger: ShortcutTrigger) -> some View {
+    let aliases = model.config.modifierAliases
+    let label = trigger == .swipe ? swipeLabel(accelerator, aliases: aliases) : mouseButtonLabel(accelerator, aliases: aliases)
+    return HStack {
+      Button {
+        bindingSheet = PointerBindingSheet(trigger: trigger, accelerator: accelerator)
+      } label: {
+        LabeledContent {
+          Text(SettingsSearchCatalog.commandTitle(model.config.keys[accelerator] ?? ""))
+        } label: {
+          keyLabelText(label, size: NSFont.systemFontSize, weight: .regular)
+        }
+      }
+      .buttonStyle(.plain)
+      Button { model.removePointerBinding(accelerator) } label: {
+        Image(systemName: "minus.circle").foregroundStyle(.secondary)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Remove binding for \(label)")
     }
   }
 }
 
-private struct MouseBindingSheet: Identifiable {
+private struct PointerBindingSheet: Identifiable {
   let id = UUID()
+  let trigger: ShortcutTrigger
   var accelerator: String?
+}
+
+/// Bound swipes macOS keeps for itself, which Defi then leaves alone.
+struct SwipeCommandConflict: View {
+  let bindings: [String]
+  let aliases: [String: String]
+
+  var body: some View {
+    let taken = bindings.filter { accelerator in
+      guard let normalized = normalizedPointerAccelerator(accelerator, aliases: aliases),
+        let swipe = TrackpadSwipe(name: acceleratorKey(normalized)) else { return false }
+      let system = systemTrackpadSwipes(fingers: swipe.fingers)
+      return swipe.isVertical ? system.vertical : system.horizontal
+    }
+    if !taken.isEmpty {
+      let labels = taken.map { swipeLabel($0, aliases: aliases) }.joined(separator: ", ")
+      HStack(alignment: .firstTextBaseline) {
+        Label("macOS already uses \(labels). Change it in More Gestures to use it here.", systemImage: "exclamationmark.triangle")
+          .font(.caption)
+        Spacer()
+        MoreGesturesButton()
+      }
+    }
+  }
+}
+
+/// Picks a swipe and its modifiers. The accelerator always names a complete swipe.
+struct SettingsSwipePicker: View {
+  @Binding var accelerator: String
+  let aliases: [String: String]
+
+  private var swipe: TrackpadSwipe {
+    normalizedPointerAccelerator(accelerator, aliases: aliases).flatMap { TrackpadSwipe(name: acceleratorKey($0)) }
+      ?? TrackpadSwipe(fingers: 3, direction: .left)
+  }
+  /// As written, so `mod` stays `mod`.
+  private var modifiers: String { accelerator.split(separator: "-").dropLast().joined(separator: "-") }
+
+  var body: some View {
+    Picker("Fingers", selection: Binding(get: { swipe.fingers }, set: { set(TrackpadSwipe(fingers: $0, direction: swipe.direction)) })) {
+      Text("Three").tag(3)
+      Text("Four").tag(4)
+    }
+    Picker("Direction", selection: Binding(get: { swipe.direction }, set: { set(TrackpadSwipe(fingers: swipe.fingers, direction: $0)) })) {
+      Text("Left").tag(Direction.left)
+      Text("Right").tag(Direction.right)
+      Text("Up").tag(Direction.up)
+      Text("Down").tag(Direction.down)
+    }
+    Picker("Modifier", selection: Binding(get: { modifiers }, set: { set(swipe, modifiers: $0) })) {
+      Text("None").tag("")
+      Text(verbatim: symbols("mod")).tag("mod")
+      if !["", "mod"].contains(modifiers) { Text(verbatim: symbols(modifiers)).tag(modifiers) }
+    }
+    Text("The direction is the one your fingers move in.")
+      .settingsNote()
+  }
+
+  private func symbols(_ modifiers: String) -> String {
+    modifierSymbols(Set(normalizedAccelerator("\(modifiers)-a", aliases: aliases)?.split(separator: "-").dropLast().map(String.init) ?? []))
+  }
+
+  private func set(_ swipe: TrackpadSwipe, modifiers: String? = nil) {
+    let modifiers = modifiers ?? self.modifiers
+    accelerator = modifiers.isEmpty ? swipe.name : "\(modifiers)-\(swipe.name)"
+  }
 }
 
 /// Which fingers swipe the strip, whether the modifier must be held, and what macOS

@@ -54,6 +54,25 @@ struct ConfigTests {
     try Config(keys: ["mouse32": "diagnostic-mark"]).validate()
   }
 
+  @Test
+  func swipeBindingsNameThreeOrFourFingersAndADirection() throws {
+    #expect(Config().swipeBindings.isEmpty)
+    let config = try Config.decode(Data("""
+      [keys]
+      swipe3left = "focus-column left"
+      mod-swipe4up = "spawn-sh true"
+      mouseback = "focus-column left"
+      """.utf8))
+    #expect(config.swipeBindings == ["swipe3left": "focus-column left", "mod-swipe4up": "spawn-sh true"])
+    #expect(config.mouseBindings == ["mouseback": "focus-column left"])
+    for name in ["swipe2left", "swipe5up", "swipe3", "swipe3-left", "swipe3next"] {
+      #expect(throws: ConfigError.self) { try Config(keys: [name: "focus-column left"]).validate() }
+    }
+    #expect(throws: ConfigError.self) {
+      try Config(keys: ["mod-swipe3up": "focus-window up", "ctrl-alt-swipe3up": "focus-window down"]).validate()
+    }
+  }
+
   @Test(arguments: ["mouse1", "mouse2", "mouse33", "mouse0", "mouse06", "mouse-6", "mouse", "alt--mouseback", "fn-mouseback", "button4", "space", "return"])
   func invalidMouseBindingsAreRejected(accelerator: String) {
     #expect(throws: ConfigError.invalidValue("keys.\(accelerator)")) {

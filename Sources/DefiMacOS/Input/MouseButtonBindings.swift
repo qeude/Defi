@@ -11,16 +11,18 @@ struct MouseButtonKey: Hashable, Sendable {
   }
 
   init?(accelerator: String, aliases: [String: String]) {
-    guard let normalized = normalizedMouseAccelerator(accelerator, aliases: aliases) else { return nil }
-    let parts = normalized.split(separator: "-").map(String.init)
-    guard let last = parts.last, let number = mouseButtonNumber(last) else { return nil }
+    guard let (name, bits) = pointerBinding(accelerator, aliases: aliases), let number = mouseButtonNumber(name)
+    else { return nil }
     buttonNumber = number - 1
-    if parts.count == 1 {
-      modifierBits = 0
-    } else {
-      guard let key = try? Key(accelerator: (parts.dropLast() + ["a"]).joined(separator: "-"), aliases: [:])
-      else { return nil }
-      modifierBits = key.modifierBits
-    }
+    modifierBits = bits
   }
+}
+
+/// The key and modifiers of a mouse button or swipe binding.
+func pointerBinding(_ accelerator: String, aliases: [String: String]) -> (key: String, modifierBits: UInt64)? {
+  guard let normalized = normalizedPointerAccelerator(accelerator, aliases: aliases) else { return nil }
+  let parts = normalized.split(separator: "-").map(String.init)
+  guard parts.count > 1 else { return (normalized, 0) }
+  return (try? Key(accelerator: (parts.dropLast() + ["a"]).joined(separator: "-"), aliases: [:]))
+    .map { (parts[parts.count - 1], $0.modifierBits) }
 }

@@ -24,6 +24,19 @@ func mouseButtonLabel(_ accelerator: String, aliases: [String: String]) -> Strin
   return modifiers + name
 }
 
+func swipeLabel(_ accelerator: String, aliases: [String: String]) -> String {
+  guard let normalized = normalizedPointerAccelerator(accelerator, aliases: aliases),
+    let swipe = TrackpadSwipe(name: acceleratorKey(normalized)) else { return accelerator }
+  let arrow = switch swipe.direction {
+  case .left: "←"
+  case .right: "→"
+  case .up: "↑"
+  default: "↓"
+  }
+  return modifierSymbols(Set(normalized.split(separator: "-").dropLast().map(String.init)))
+    + (swipe.fingers == 3 ? String(localized: "3 Fingers \(arrow)") : String(localized: "4 Fingers \(arrow)"))
+}
+
 struct SettingsMouseButtonRecorder: NSViewRepresentable {
   @Binding var accelerator: String
   let aliases: [String: String]

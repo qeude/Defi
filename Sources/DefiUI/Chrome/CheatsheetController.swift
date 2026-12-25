@@ -364,8 +364,8 @@ func shortcutGroups(
           command: binding.command)
       }
   }
-  bindings += config.mouseBindings.compactMap { accelerator, command in
-    guard let normalized = normalizedMouseAccelerator(accelerator, aliases: config.modifierAliases) else { return nil }
+  bindings += config.keys.compactMap { accelerator, command in
+    guard let normalized = normalizedPointerAccelerator(accelerator, aliases: config.modifierAliases) else { return nil }
     var parts = normalized.split(separator: "-").map(String.init)
     let key = parts.removeLast()
     return ShortcutBinding(modifiers: Set(parts), key: key, command: command)
@@ -395,8 +395,8 @@ func shortcutGroups(
     .sorted { preference($0) < preference($1) }
     .map { (binding: $0, shifted: shifted[$0.chord($0.modifiers)]) }
     .filter {
-      let mouse = mouseButtonNumber($0.binding.key) != nil ? $0.binding.key : ""
-      return shown.insert("\(mouse)|\($0.binding.modifiers.sorted())|\($0.binding.command)|\($0.shifted?.command ?? "")")
+      let pointer = isPointerKey($0.binding.key) ? $0.binding.key : ""
+      return shown.insert("\(pointer)|\($0.binding.modifiers.sorted())|\($0.binding.command)|\($0.shifted?.command ?? "")")
         .inserted
     }
 
@@ -477,7 +477,7 @@ func shortcutKeyLabel(
   func label(_ modifiers: Set<String>, _ key: String) -> String {
     modifierLabel(modifiers, displayMod: displayMod, aliases: aliases) + keySymbol(key)
   }
-  guard mouseButtonNumber(key) == nil, var resolved else { return label(Set(parts), key) }
+  guard !isPointerKey(key), var resolved else { return label(Set(parts), key) }
   if resolved.key(for: normalized) == nil, resolved.inactivity(for: normalized) == nil {
     resolved = ShortcutResolution(bindings: [accelerator: ""], aliases: aliases, layout: resolved.layout)
   }
@@ -536,6 +536,7 @@ func spokenKeyLabel(_ label: String) -> String {
 
 private func keySymbol(_ key: String) -> String {
   if mouseButtonNumber(key) != nil { return mouseButtonLabel(key, aliases: [:]) }
+  if TrackpadSwipe(name: key) != nil { return swipeLabel(key, aliases: [:]) }
   let symbols = ["left": "←", "right": "→", "up": "↑", "down": "↓",
     "tab": "⇥", "space": "␣", "return": "↩", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
     "leftbracket": "[", "rightbracket": "]", "backslash": "\\", "slash": "/",
