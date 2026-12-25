@@ -7,6 +7,8 @@ struct MenuBarAppIcon {
   let color: NSColor
   /// How light the icon is overall, from 0 to 1.
   let luminance: Double
+  /// `NSColor.gray` has no hue or saturation to read, and raises.
+  private static let gray = NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
   init(_ icon: CGImage) {
     let side = 64
@@ -14,7 +16,7 @@ struct MenuBarAppIcon {
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else {
       image = NSImage(cgImage: icon, size: .zero)
-      color = .gray
+      color = Self.gray
       luminance = 0.5
       return
     }
@@ -46,7 +48,7 @@ struct MenuBarAppIcon {
     }
     color = groups.values.max { $0.weight < $1.weight }.map {
       NSColor(srgbRed: $0.red / $0.weight, green: $0.green / $0.weight, blue: $0.blue / $0.weight, alpha: 1)
-    } ?? .gray
+    } ?? Self.gray
     luminance = count > 0 ? light / count : 0.5
     let length = max(bounds.width, bounds.height)
     let square = CGRect(x: bounds.midX - length / 2, y: bounds.midY - length / 2, width: length, height: length)

@@ -194,7 +194,9 @@ func menuBarColumnsLayout(
 func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: CGFloat) -> MenuBarColumnsLayout {
   if t <= 0 { return from }
   if t >= 1 { return to }
-  func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+  // The last frame before the end stays on screen when the item keeps its size, so it lands exactly.
+  let isMoving = t < 0.9999, t = isMoving ? t : 1
+  func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { isMoving ? a + (b - a) * t : b }
   func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
     CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
   }
@@ -262,8 +264,7 @@ func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: 
   layout.frame = mix(from.frame.offsetBy(dx: fromX, dy: 0), to.frame.offsetBy(dx: toX, dy: 0))
   layout.leftRadius = mix(from.leftRadius, to.leftRadius)
   layout.rightRadius = mix(from.rightRadius, to.rightRadius)
-  // The last frame before the end stays on screen when the item keeps its size.
-  layout.isMoving = t < 0.9999
+  layout.isMoving = isMoving
   return layout
 }
 

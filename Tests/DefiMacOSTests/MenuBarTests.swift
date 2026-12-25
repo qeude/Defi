@@ -409,6 +409,26 @@ struct MenuBarTests {
       #expect(try cell(other, 7).replaced == .init(processID: 1, iconAlpha: 0.75, progress: 0.25))
     }
   }
+
+  /// That frame stays on screen when the item keeps its size, and an error of one ulp would snap to another pixel.
+  @Test func theLastMorphFrameLandsOnTheTarget() {
+    func layout(focused: Int) -> MenuBarColumnsLayout {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: [MenuColumn(x: 0, width: 500, windows: (1...4).map { MenuWindow(id: $0, processID: nil) }, focusedWindow: focused)],
+        focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: .icons)
+    }
+    let last = interpolate(layout(focused: 1), layout(focused: 2), CGFloat(1).nextDown)
+    for target in layout(focused: 2).cells {
+      #expect(last.cells.first { $0.windowID == target.windowID }?.rect == target.rect)
+    }
+  }
+
+  @Test func aTransparentAppIconGetsAGrayPlate() throws {
+    let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let icon = MenuBarAppIcon(try #require(context.makeImage()))
+    #expect(icon.plateColor(dark: true, focused: false, increaseContrast: false) == NSColor(white: 0.8, alpha: 1))
+  }
 }
 
 private extension MenuColumn {
