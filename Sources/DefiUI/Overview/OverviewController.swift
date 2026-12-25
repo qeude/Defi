@@ -728,6 +728,10 @@ public final class OverviewController: NSObject {
       isOpen, selectionCommitPending else { return }
     selectionNativeReady = true
     nativeExitCanZoom = nativeExitCanZoom && nativeFramesReady
+    // The daemon sends its snapshot first: cards it left in place have nothing to wait for.
+    if nativeExitCanZoom, projectionAnimations.isEmpty, !selectionNeedsAlignment {
+      selectionAlignmentFinished = true
+    }
     finishSelectionCloseIfReady()
   }
 

@@ -491,16 +491,22 @@ struct OverviewNavigationTests {
   /// An Overview with one window in each of its workspaces, laid out off screen, whose frames the test draws one by one.
   @MainActor
   private final class OffscreenOverview {
+    enum Carried { case pinnedColumn, scratchpad }
+
     private(set) var time = 0.0
     private(set) var focused: [WindowID] = []
     private(set) var drops: [OverviewDropTarget] = []
+    /// Work the controller asked to run later: the test decides when.
+    private(set) var scheduled: [@MainActor () -> Void] = []
     private(set) var controller: OverviewController!
     private let screen: NSScreen
     private let monitorID: MonitorID
     private let windows: [Window]
     private let columnsPerWorkspace: Int
 
-    init(windowCount: Int, columnsPerWorkspace: Int = 1, on screen: NSScreen) throws {
+    init(
+      windowCount: Int, columnsPerWorkspace: Int = 1, waitsForNativeSelectionCommit: Bool = false, on screen: NSScreen
+    ) throws {
       self.columnsPerWorkspace = columnsPerWorkspace
       self.screen = screen
       let number = try #require(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
@@ -512,14 +518,19 @@ struct OverviewNavigationTests {
       controller = OverviewController(focusWindow: { [weak self] id, _, _, _ in self?.focused.append(id) },
         focusWorkspace: { _, _ in }, drop: { [weak self] _, _, _, _, target in self?.drops.append(target) },
         activateMonitor: { _ in },
-        openStateChanged: { _ in }, notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
+        openStateChanged: { _ in }, waitsForNativeSelectionCommit: waitsForNativeSelectionCommit,
+        scheduleAfter: { [weak self] _, work in self?.scheduled.append(work) },
+        notificationCenter: NotificationCenter(), commitScrollOffsets: { _ in })
       controller.offscreenClock = { [weak self] in self?.time ?? 0 }
     }
 
-    func open(active: Int) {
-      controller.open(snapshot: snapshot(active), layout: LayoutSettings(), windowPreviewsEnabled: false)
+    /// `carried` follows the active workspace, as a pinned column or a shown scratchpad window does.
+    func open(active: Int, carrying carried: Carried? = nil) {
+      controller.open(snapshot: snapshot(active, carrying: carried), layout: LayoutSettings(), windowPreviewsEnabled: false)
     }
-    func activate(_ index: Int) { controller.update(snapshot: snapshot(index), layout: LayoutSettings()) }
+    func activate(_ index: Int, carrying carried: Carried? = nil) {
+      controller.update(snapshot: snapshot(index, carrying: carried), layout: LayoutSettings())
+    }
 
     /// Draws every refresh of a 120 Hz display for `seconds`.
     func play(_ seconds: Double) {
@@ -563,11 +574,27 @@ struct OverviewNavigationTests {
         NSRect(x: card.x, y: card.y, width: card.width, height: card.height), to: nil)).minY
     }
 
-    private func snapshot(_ active: Int) -> OverviewSnapshot {
-      let workspaces = stride(from: 0, to: windows.count, by: columnsPerWorkspace).enumerated().map { index, first in
+    private func snapshot(_ active: Int, carrying carried: Carried? = nil) -> OverviewSnapshot {
+      var windows = windows
+      var workspaces = stride(from: 0, to: windows.count, by: columnsPerWorkspace).enumerated().map { index, first in
         Workspace(id: WorkspaceID(rawValue: "offscreen-\(index)"),
           columns: windows[first..<min(first + columnsPerWorkspace, windows.count)]
             .map { Column(window: $0.id, width: .fraction(0.5)) })
+      }
+      if let carried {
+        var window = Window(id: WindowID(rawValue: 100), appID: "test", title: "Carried window",
+          frame: Rect(x: 100, y: 100, width: 300, height: 300), processID: getpid())
+        switch carried {
+        case .pinnedColumn:
+          var column = Column(window: window.id, width: .fraction(0.3))
+          column.pin = .left
+          workspaces[active].columns.insert(column, at: 0)
+          workspaces[active].focusedColumn = 1
+        case .scratchpad:
+          window.floating = true
+          workspaces[active].floatingWindows = [window.id]
+        }
+        windows.append(window)
       }
       return OverviewSnapshot(
         monitors: [Monitor(id: monitorID, workspaces: workspaces, activeWorkspace: workspaces[active].id)],
@@ -695,6 +722,37 @@ struct OverviewNavigationTests {
     #expect(abs(after - before) < abs(before) * 0.1, "A second arrow must not kick the cards")
     overview.play(1)
     #expect(abs(try overview.minY(1) - (try overview.restingMinY(1, active: 3))) <= 0.5)
+  }
+
+  @Test(arguments: [
+    (rest: 1, carried: nil, framesReady: true, closesAtOnce: true),
+    (rest: 0.05, carried: nil, framesReady: true, closesAtOnce: false),
+    (rest: 1, carried: .pinnedColumn, framesReady: true, closesAtOnce: false),
+    (rest: 1, carried: .scratchpad, framesReady: true, closesAtOnce: false),
+    (rest: 1, carried: nil, framesReady: false, closesAtOnce: false),
+  ] as [(rest: Double, carried: OffscreenOverview.Carried?, framesReady: Bool, closesAtOnce: Bool)])
+  private func choosingACardWaitsOnlyForCardsStillMoving(
+    _ choice: (rest: Double, carried: OffscreenOverview.Carried?, framesReady: Bool, closesAtOnce: Bool)
+  ) throws {
+    // CI machines reduce motion, which never waits for the cards.
+    let options = AccessibilityDisplayOptions.shared, reduceMotion = options.reduceMotion
+    options.reduceMotion = false
+    defer { options.reduceMotion = reduceMotion }
+    let overview = try OffscreenOverview(
+      windowCount: 5, waitsForNativeSelectionCommit: true, on: try #require(NSScreen.main))
+    let controller = overview.controller!
+    overview.open(active: 1, carrying: choice.carried)
+    defer { controller.close(); controller.close() }
+    controller.handleKey(.down)
+    overview.play(choice.rest)
+    controller.handleKey(.select)
+    #expect(overview.focused == [WindowID(rawValue: 3)])
+    overview.activate(2, carrying: choice.carried)
+    #expect(controller.isOpen, "The Overview must cover the native layout writes")
+    controller.selectionCommitCompleted(nativeFramesReady: choice.framesReady)
+    #expect(controller.isOpen == !choice.closesAtOnce)
+    for work in overview.scheduled { work() }
+    #expect(!controller.isOpen)
   }
 
   @Test func filterFieldShowsTheQueryAndDimsOtherCards() throws {
