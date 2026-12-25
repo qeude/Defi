@@ -142,16 +142,16 @@ func resolvedWindowButtonState(
 }
 
 /// Distinguishes a missing button from a transient AX failure so a slow app never caches a bogus enabled state.
-func windowButtonState(_ element: AXUIElement, _ attribute: String) -> WindowButtonRead {
-  var button: CFTypeRef?
-  let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &button)
+func windowButtonState(
+  _ attribute: String, of element: AXUIElement,
+  read: (AXUIElement, String) -> (error: AXError, value: CFTypeRef?)
+) -> WindowButtonRead {
+  let (error, button) = read(element, attribute)
   let hasButton = error == .success && button != nil && CFGetTypeID(button!) == AXUIElementGetTypeID()
   guard hasButton else {
     return resolvedWindowButtonState(attributeError: error, hasButton: false)
   }
-  var enabled: CFTypeRef?
-  let enabledError = AXUIElementCopyAttributeValue(
-    (button as! AXUIElement), kAXEnabledAttribute as CFString, &enabled)
+  let (enabledError, enabled) = read(button as! AXUIElement, kAXEnabledAttribute)
   return resolvedWindowButtonState(
     attributeError: .success, hasButton: true, enabledError: enabledError, enabledValue: enabled as? Bool)
 }

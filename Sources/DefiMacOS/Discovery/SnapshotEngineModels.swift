@@ -28,6 +28,10 @@ struct RunningApplicationFacts: Equatable {
 
 struct Storage {
   var processWindowRetryDeadlines: [pid_t: TimeInterval] = [:]
+  /// Processes whose Accessibility timed out in the current pass, which asks them nothing more.
+  var unresponsiveProcessIDs = Set<pid_t>()
+  /// Passes in a row each process timed out in, and when to ask it again.
+  var unresponsiveRetries: [pid_t: (passes: Int, retryAt: TimeInterval)] = [:]
   var applicationFacts: [pid_t: RunningApplicationFacts?] = [:]
   var applicationFactsGeneration: UInt64 = 0
   var discoveryMeasurementAccess: DiscoveryMeasurementAccess?
@@ -195,6 +199,8 @@ struct PreparedWindowReadRevisions: Sendable {
 // AX handles identify remote objects; only the serial snapshot queue reads their attributes.
 struct SnapshotObservations: Equatable, @unchecked Sendable {
   var createdElements: [pid_t: [AXUIElement]] = [:]
+  /// Processes an event named: read even while they back off.
+  var reportedProcessIDs = Set<pid_t>()
   var topologyPending = false
   var topologyProcessIDs = Set<pid_t>()
   var topologyRequiresFullSnapshot = false

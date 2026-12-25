@@ -64,6 +64,7 @@ extension SnapshotEngine {
     let signpost = MotionSignpost.beginCause("snapshot")
     defer { MotionSignpost.endCause("snapshot", signpost) }
     let snapshotStartedAt = discoveryNow
+    self.unresponsiveProcessIDs = []
     let focusEventGeneration = self.nativeFocusEventGeneration
     requestDueFrameCommitVerification(now: snapshotStartedAt)
     let frameCommitReads = captureFrameCommitReads()
@@ -118,6 +119,10 @@ extension SnapshotEngine {
         self.unmatchedWindowRetryAttemptsByProcess[processID] = nil
       }
     }
+    // A process that timed out waits for its own retry or an event, not for every other app's pass.
+    let backingOffProcessIDs = Set(self.unresponsiveRetries.compactMap { processID, retry in
+      retry.retryAt > snapshotStartedAt ? processID : nil
+    }).subtracting(dueWindowRetryProcessIDs).subtracting(observations.reportedProcessIDs)
     var incrementalProcessIDs =
       forceFullWindowRefresh
       ? nil
@@ -141,7 +146,7 @@ extension SnapshotEngine {
       )
     if var requestedProcessIDs = incrementalProcessIDs {
       requestedProcessIDs.formUnion(dueWindowRetryProcessIDs)
-      incrementalProcessIDs = requestedProcessIDs
+      incrementalProcessIDs = requestedProcessIDs.subtracting(backingOffProcessIDs)
     }
     var effectiveIncrementalProcessIDs = incrementalProcessIDs
     let deferredAgeAtPartition = self.deferredFreshReadsStartedAt
@@ -161,7 +166,7 @@ extension SnapshotEngine {
     }
     let urgentProcessIDs = eventProcessIDs.union(
       urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime)
-    )
+    ).subtracting(backingOffProcessIDs)
     let chunkedFullActive =
       !applications.isEmpty
       && (forceFullWindowRefresh

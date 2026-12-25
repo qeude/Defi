@@ -152,7 +152,7 @@ extension SnapshotEngine {
       let windows = job.windows.compactMap { candidate -> PreparedAXWindowRead? in
         guard isCurrent(job.processID) else { return nil }
         let parent = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [candidate.element]) {
-          self.readDiscoveryParent(candidate.element)
+          self.readDiscoveryParent(candidate.element, processID: job.processID)
         }
         return PreparedAXWindowRead(windowID: candidate.windowID, attributes: nil, parent: parent, sheets: [])
       }

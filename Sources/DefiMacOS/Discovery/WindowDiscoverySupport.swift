@@ -435,7 +435,7 @@ func transientOwnerWindowIDsFromPreparedRelationships(
   return ownerWindowIDs
 }
 
-private func axElementValue(_ value: CFTypeRef?) -> AXUIElement? {
+func axElementValue(_ value: CFTypeRef?) -> AXUIElement? {
   guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
   return (value as! AXUIElement)
 }
@@ -491,27 +491,6 @@ func copyBatchedWindowAttributes(
     parent,
     values.count > 8 ? axAttributeValue(values[8]) as? [AXUIElement] : nil
   )
-}
-
-func copyTransientOwnerRelationships(
-  _ element: AXUIElement
-) -> (parent: AXUIElement?, sheets: [AXUIElement]) {
-  var parentValue: CFTypeRef?
-  _ = AXUIElementCopyAttributeValue(
-    element,
-    kAXParentAttribute as CFString,
-    &parentValue
-  )
-  let parent = axElementValue(parentValue)
-  var sheetsValue: CFTypeRef?
-  let sheets = AXUIElementCopyAttributeValue(
-    element,
-    "AXSheets" as CFString,
-    &sheetsValue
-  ) == .success
-    ? sheetsValue as? [AXUIElement] ?? []
-    : []
-  return (parent, sheets)
 }
 
 func validatedWindowFrame(_ frame: Rect) -> Rect? {

@@ -383,7 +383,9 @@ public final class MacOSPlatform {
 
 
   @MainActor func frame(of element: AXUIElement) -> Rect? {
-    snapshotEngine.frame(of: element)
+    frameFromAXValues(
+      positionValue: copyAXAttribute(element, name: kAXPositionAttribute),
+      sizeValue: copyAXAttribute(element, name: kAXSizeAttribute))
   }
 
   func stableWindowID(

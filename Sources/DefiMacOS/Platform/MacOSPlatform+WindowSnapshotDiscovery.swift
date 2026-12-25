@@ -371,11 +371,7 @@ extension SnapshotEngine {
               accessibilityReadTimeoutSeconds,
               elements: [appElement]
             ) {
-              value(
-                appElement,
-                attribute: "AXEnhancedUserInterface",
-                as: Bool.self
-              )
+              copyAttribute(appElement, name: "AXEnhancedUserInterface", processID: processID).value as? Bool
             }
           self.enhancedUIByProcess[processID] = observedEnhancedUI
         }
@@ -419,6 +415,7 @@ extension SnapshotEngine {
           let windowListStartedAt = ProcessInfo.processInfo.systemUptime
           let preparedWindows = preparedReadIsCurrent ? preparedApplicationWindows[processID] : nil
           let copiedWindows: [AXUIElement]? = preparedWindows != nil ? preparedWindows!.elements
+            : self.unresponsiveProcessIDs.contains(processID) ? nil
             : AXMessagingTimeoutAccess.shared.withTimeout(
               accessibilityReadTimeoutSeconds,
               elements: [appElement]
@@ -652,7 +649,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               accessibilityReadTimeoutSeconds,
               elements: [element]
             ) {
-              self.nativeWindowHasTabs(in: element, windowFrame: tracked.frame)
+              self.nativeWindowHasTabs(in: element, processID: processID, windowFrame: tracked.frame)
             }
             if hasTabs == true { tabbedWindowIDs.insert(tracked.id) }
           }
@@ -674,17 +671,23 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
         } else {
           cachedWindowState = { windowID in
             guard let element = previousElements[windowID] else { return (.invalidUIElement, nil) }
-            if let read = self.discoveryMeasurementAccess?.cachedWindowState { return read(element) }
-            return AXMessagingTimeoutAccess.shared.withTimeout(
-              accessibilityReadTimeoutSeconds,
-              elements: [element]
-            ) {
-              var minimized: CFTypeRef?
-              let error = AXUIElementCopyAttributeValue(
-                element, kAXMinimizedAttribute as CFString, &minimized
-              )
-              return (error, minimized as? Bool)
+            let state = self.readUnlessUnresponsive(processID) {
+              if let read = self.discoveryMeasurementAccess?.cachedWindowState {
+                let state = read(element)
+                return (state.error, state.minimized)
+              }
+              return AXMessagingTimeoutAccess.shared.withTimeout(
+                accessibilityReadTimeoutSeconds,
+                elements: [element]
+              ) {
+                var minimized: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(
+                  element, kAXMinimizedAttribute as CFString, &minimized
+                )
+                return (error, minimized as? Bool)
+              }
             }
+            return (state.error, state.value)
           }
         }
         let retentionCGWindows = needsCachedWindowValidation ? publicCGWindows() : []
@@ -725,7 +728,9 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           previousDeadlines: self.retainedWindowDeadlines.filter {
             !confirmedWindowIDs.contains($0.key)
           },
-          now: discoveryNow
+          now: discoveryNow,
+          // Counted from the next read, however far the app has backed off.
+          gracePeriod: 0.75 + unresponsiveRetryDelay(processID)
         )
         let processRetainedWindowIDs = retention.windowIDs
         for windowID in previousWindows.map(\.id) {
@@ -948,7 +953,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
       if let prepared = preparedParents[childID] { parent = prepared }
       else {
         parent = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [child]) {
-          self.readDiscoveryParent(child)
+          processIDs[childID].flatMap { self.readDiscoveryParent(child, processID: $0) }
         }
       }
       if let parent,
