@@ -130,6 +130,7 @@ public final class AppUpdater {
   public let isEligible: Bool
 
   @ObservationIgnored private var quit: () -> Void = {}
+  @ObservationIgnored private var isMenuBarShown: () -> Bool = { true }
   @ObservationIgnored private var loop: Task<Void, Never>?
   @ObservationIgnored private var promptedVersion: String?
   @ObservationIgnored private var panel: NSPanel?
@@ -147,9 +148,10 @@ public final class AppUpdater {
       && code.map { SecCodeCheckValidity($0, [], requirement) == errSecSuccess } == true
   }
 
-  public func start(quit: @escaping () -> Void) {
+  public func start(isMenuBarShown: @escaping () -> Bool, quit: @escaping () -> Void) {
     guard isEligible, loop == nil else { return }
     self.quit = quit
+    self.isMenuBarShown = isMenuBarShown
     loop = Task {
       try? await Task.sleep(for: .seconds(30))
       while !Task.isCancelled {
@@ -180,9 +182,9 @@ public final class AppUpdater {
       let isNew = isNewerVersion(latest.version, than: installedVersion)
       release = isNew ? latest : nil
       status = !isNew && manually ? .upToDate : .idle
-      // Each version prompts once per launch; the menu keeps offering it afterwards.
-      // After a manual check the menu has closed: the panel is the only place to answer.
-      if manually || (isNew && promptedVersion != latest.version) {
+      // The menu bar announces an update without interrupting. The panel answers a manual check,
+      // and prompts once per version and launch when the menu bar item is hidden.
+      if manually || (isNew && !isMenuBarShown() && promptedVersion != latest.version) {
         if isNew { promptedVersion = latest.version }
         showPanel()
       }

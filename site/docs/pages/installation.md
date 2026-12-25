@@ -86,7 +86,7 @@ Right-click Defi in the menu bar and choose **Settings…**. In General, turn on
 
 ## Update Defi
 
-When a new release is out, a small panel offers to install it. Your workspaces stay as they are.
+When a new release is out, an arrow appears in the menu bar item. Click it and choose **Update to Defi** to install it. Your workspaces stay as they are.
 
 <details>
 <summary>What the check sends, and how to turn it off</summary>

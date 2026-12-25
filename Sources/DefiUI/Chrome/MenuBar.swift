@@ -161,12 +161,15 @@ struct MenuBarLayout: Equatable {
   var dividers: [CGFloat]
 
   func workspace(atX x: CGFloat) -> String? {
-    marks.first { $0.rect.minX <= x && x <= $0.rect.maxX }?.workspaceID
+    let marks = marks.filter { $0.workspaceID != menuBarUpdateID }
+    return marks.first { $0.rect.minX <= x && x <= $0.rect.maxX }?.workspaceID
       ?? marks.min { abs($0.rect.midX - x) < abs($1.rect.midX - x) }
         .flatMap { abs($0.rect.midX - x) <= $0.rect.width / 2 + menuBarSpacing ? $0.workspaceID : nil }
   }
 }
 
+/// The mark of an available update; a workspace name cannot contain a space.
+private let menuBarUpdateID = "defi update"
 private let menuBarHeight: CGFloat = 18
 private let menuBarCapsuleHeight: CGFloat = 15
 private let menuBarDot: CGFloat = 6
@@ -176,7 +179,7 @@ private let menuBarGroupGap: CGFloat = 8
 private let menuBarIconSize: CGFloat = 11
 
 @MainActor
-func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, increaseContrast: Bool = false) -> MenuBarLayout {
+func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvailable: Bool = false, increaseContrast: Bool = false) -> MenuBarLayout {
   let lift = { (alpha: CGFloat) in menuBarContrastAlpha(alpha, increaseContrast: increaseContrast) }
   struct Spec { var workspace: MenuWorkspace; var active: Bool; var dim: CGFloat; var label: String?; var icon: String?; var size: CGSize }
   let specs = monitors.map { monitor in
@@ -234,6 +237,13 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, increaseCon
         knockout: spec.active || filled))
       x += size.width + menuBarSpacing
     }
+  }
+  if updateAvailable, !marks.isEmpty {
+    // An arrow, since a badge dot would read as one more workspace.
+    let rect = CGRect(x: x, y: (menuBarHeight - menuBarCapsuleHeight) / 2, width: menuBarCapsuleHeight, height: menuBarCapsuleHeight)
+    marks.append(MenuBarMark(workspaceID: menuBarUpdateID, rect: rect, radius: 0, fill: 0, stroke: 0,
+      icon: "arrow.down.circle", contentAlpha: 1, knockout: false))
+    x += rect.width + menuBarSpacing
   }
   return MenuBarLayout(size: CGSize(width: max(x - menuBarSpacing + 1, 2), height: menuBarHeight),
     marks: marks, dividers: dividers)

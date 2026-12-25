@@ -14,6 +14,7 @@ public final class MenuBarController: NSObject {
   private var columnsMorph: MenuBarMorph<MenuBarColumnsLayout>?
   private lazy var menu = NSHostingMenu(rootView: MenuBarContent(state: state, commandHandler: commandHandler))
   private var target: MenuBarLayout?
+  private var updateAvailable = false
   private var morph: MenuBarMorph<MenuBarLayout>?
   /// Defers menu-bar morphs while a full-screen ribbon or Overview motion is running,
   /// so status-item redraws never compete with WindowServer's 120 Hz compositing.
@@ -43,6 +44,16 @@ public final class MenuBarController: NSObject {
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(accessibilityDisplayOptionsChanged),
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    observeUpdates()
+  }
+
+  private func observeUpdates() {
+    updateAvailable = withObservationTracking {
+      AppUpdater.shared.availableVersion != nil
+    } onChange: { [weak self] in
+      // Runs before the value changes.
+      Task { @MainActor in self?.observeUpdates() }
+    }
     render()
   }
 
@@ -50,12 +61,14 @@ public final class MenuBarController: NSObject {
     // macOS copies a status item for every change it is given, even to the same value.
     if item.isVisible != state.isInserted { item.isVisible = state.isInserted }
     renderColumns()
-    let label = String(localized: "Defi workspace \(state.activeLabel)")
+    let label = updateAvailable
+      ? String(localized: "Defi workspace \(state.activeLabel), update available")
+      : String(localized: "Defi workspace \(state.activeLabel)")
     if let button = item.button, button.toolTip != label {
       button.setAccessibilityLabel(label)
       button.toolTip = label
     }
-    let next = menuBarLayout(state.displayedMonitors, config: state.config,
+    let next = menuBarLayout(state.displayedMonitors, config: state.config, updateAvailable: updateAvailable,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != target else { return }
     target = next

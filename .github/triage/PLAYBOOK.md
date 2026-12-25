@@ -284,7 +284,7 @@ notes (`gh release list --repo qeude/Defi`) and recent commits touching the rele
 code.
 
 If the user is behind and the fix likely shipped, say so plainly. Defi checks for
-updates daily and offers to install them, and Homebrew installs can run
+updates daily and marks its menu bar item when one is available, and Homebrew installs can run
 `brew upgrade --cask defi`.
 
 ## 7. Offer outcomes

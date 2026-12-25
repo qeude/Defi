@@ -38,7 +38,9 @@ struct DefiDaemonMain: App {
         let shown = OnboardingController.showOnFirstLaunchIfNeeded {
           NavigationActor.enqueue { daemon.finishOnboarding() }
         }
-        AppUpdater.shared.start { NavigationActor.enqueue { daemon.handleMenuCommand("quit") } }
+        AppUpdater.shared.start(isMenuBarShown: { menuBar.isInserted }) {
+          NavigationActor.enqueue { daemon.handleMenuCommand("quit") }
+        }
         SupportPrompt.showAfterUpdate()
         return shown
       }
