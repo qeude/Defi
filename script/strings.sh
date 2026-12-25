@@ -12,10 +12,14 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 extracted="${2:-}"
 if [[ -z "$extracted" ]]; then
-  extracted="$work/strings"
-  # A fresh scratch path makes every file compile, so every file emits its strings.
-  swift build -q --package-path "$ROOT" --product defi-daemon --scratch-path "$work/build" \
-    -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$extracted"
+  # Every compiled file writes its strings and an unchanged one keeps those of its last compile, so both
+  # directories live and go together.
+  kept="$ROOT/.build/strings-sync"
+  extracted="$kept/strings"
+  [[ -d "$extracted" ]] || rm -rf "$kept"
+  mkdir -p "$extracted"
+  swift build -q --package-path "$ROOT" --target DefiDaemon --scratch-path "$kept/build" \
+    --disable-index-store -Xswiftc -gnone -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$extracted"
 fi
 
 # A build of the tests extracts their strings too, and a reused one keeps those of deleted files.
