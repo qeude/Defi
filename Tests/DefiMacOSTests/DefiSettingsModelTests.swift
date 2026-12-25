@@ -486,6 +486,65 @@ struct DefiSettingsModelTests {
     }
   }
 
+  private func searchResults(_ results: [SettingsSearchResult]) -> [String] {
+    results.map { "\($0.destination)|\($0.title)|\($0.context)|\($0.detail)|\($0.terms)" }
+  }
+
+  private func uncachedResults(_ query: String, _ model: DefiSettingsModel) -> [String] {
+    searchResults(SettingsSearchCatalog.results(
+      matching: query, config: model.config, shortcuts: model.shortcutRows, resolution: model.shortcutResolution))
+  }
+
+  @Test
+  func typingASearchBuildsTheCatalogOnce() throws {
+    let names = (0..<100).map { "\"space\($0)\"" }.joined(separator: ", ")
+    let keys = acceleratorKeyCodes.keys.sorted().map { "\"ctrl-shift-\($0)\" = \"spawn-sh open café-\($0)\"" }
+    try withConfig("[workspaces]\nnames = [\(names)]\n[keys]\n\(keys.joined(separator: "\n"))\n") { _, model in
+      let cache = SettingsSearchCache()
+      for query in [
+        "c", "co", "col", "column", "", " \n", "---", "café", "CAFÉ", "cafe\u{301}", "focus workspace name space3",
+        "workspace icon space42", "layout.reserved_top", "unfindable-value", "⌃⇧A", "✧←", "mod-left", "control+option", "·",
+      ] {
+        #expect(searchResults(cache.results(matching: query, model: model)) == uncachedResults(query, model), "\(query)")
+      }
+      #expect(!cache.results(matching: "café", model: model).isEmpty)
+      #expect(cache.buildCount == 1)
+    }
+  }
+
+  @Test
+  func searchFollowsEveryChangeWhileAQueryIsActive() throws {
+    try withConfig { _, model in
+      let french = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.French", keyboardType: 91))
+      let row = try #require(model.shortcutRows.first { $0.accelerator == "mod-f" })
+      let cache = SettingsSearchCache()
+      // Each step names a query whose results it changes.
+      let steps: [(name: String, query: String, change: () throws -> Void)] = [
+        ("add a workspace", "design", { model.addWorkspace("design") }),
+        ("rename a workspace", "design", { model.renameWorkspace("design", to: "code") }),
+        ("place a workspace", "display number code", { model.setWorkspaceMonitorPosition("code", position: 2) }),
+        ("record a shortcut", "⌃⇧Y", { model.saveShortcut(row, accelerator: "ctrl-shift-y", command: row.command) }),
+        ("reset a shortcut", "⌃⇧Y", {
+          model.restoreShortcut(try #require(model.shortcutRows.first { $0.accelerator.hasSuffix("shift-y") && $0.command == row.command }))
+        }),
+        ("disable a shortcut", "(Disabled)", { model.removeShortcut(row) }),
+        ("change the mod key", "⌃⌘", { model.set(table: "", key: "mod", value: "\"ctrl+cmd\"") }),
+        ("change the keyboard layout", "mod", { model.followKeyboardLayout { french } }),
+      ]
+      for (index, step) in steps.enumerated() {
+        let before = searchResults(cache.results(matching: step.query, model: model))
+        try step.change()
+        let after = searchResults(cache.results(matching: step.query, model: model))
+        #expect(after == uncachedResults(step.query, model), "\(step.name)")
+        #expect(after != before, "\(step.name)")
+        #expect(cache.buildCount == index + 2, "\(step.name)")
+      }
+      model.saveRules([SettingsRuleEdit(rule: Rule(appID: "com.example.app", workspace: "code"))])
+      #expect(model.config.rules.count == 1)
+      #expect(searchResults(cache.results(matching: "c", model: model)) == uncachedResults("c", model))
+    }
+  }
+
   @Test
   func recordingRejectsAChordHeldUnderAnotherName() throws {
     try withConfig { _, model in
