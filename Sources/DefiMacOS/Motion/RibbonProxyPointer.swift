@@ -231,7 +231,7 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   /// Copies of the carried window on the other displays previewing its drop.
   private var guests: [(layer: CALayer, area: Rect)] = []
   /// The running scroll gesture's travel, written from the input thread.
-  private var panTravel: (id: UInt64, travel: Double)?
+  private var panTravel: (id: UInt64, samples: PanResampler)?
   /// What the layers show: the pointer, or a pan's travel as x. The same input again
   /// changes nothing on screen, so its frame commits nothing.
   private var drawnInput: CGPoint?
@@ -240,7 +240,15 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
   /// Counts modes, so a frame drawn for one never writes back into the next.
   private var modeGeneration: UInt64 = 0
 
-  func setPanTravel(_ travel: (id: UInt64, travel: Double)?) { lock.withLock { panTravel = travel } }
+  /// `time` is when the fingers were there, on the display link's clock.
+  func setPanTravel(_ pan: (id: UInt64, travel: Double), at time: TimeInterval) {
+    let now = CACurrentMediaTime()
+    lock.withLock {
+      var samples = panTravel.flatMap { $0.id == pan.id ? $0.samples : nil } ?? PanResampler()
+      samples.add(pan.travel, time: time, now: now)
+      panTravel = (pan.id, samples)
+    }
+  }
 
   func set(_ mode: Mode?, display: CGDirectDisplayID? = nil) {
     lock.withLock {
@@ -278,7 +286,9 @@ final class RibbonProxyPointerTrack: @unchecked Sendable {
       guard let activeMode = self.mode else { return nil }
       var input = point
       if case .pan(let pan) = activeMode {
-        input = CGPoint(x: self.panTravel.flatMap { $0.id == pan.id ? $0.travel : nil } ?? 0, y: 0)
+        input = CGPoint(x: self.panTravel.flatMap {
+          $0.id == pan.id ? $0.samples.travel(at: time ?? CACurrentMediaTime()) : nil
+        } ?? 0, y: 0)
       } else if let time {
         self.pointerFrame = (point, time)
       }
@@ -421,7 +431,7 @@ final class RibbonProxyPointerTicker: NSObject {
 
   @objc private func tick(_ link: CADisplayLink) {
     let track = RibbonProxyPointerTrack.shared
-    guard track.followsPointer else { return track.move(to: .zero) }
+    guard track.followsPointer else { return track.move(to: .zero, at: link.timestamp) }
     let location = NSEvent.mouseLocation
     track.move(to: CGPoint(x: location.x, y: primaryHeight - location.y), at: link.targetTimestamp)
     // A window carried onto another display follows the pointer at that display's refresh.

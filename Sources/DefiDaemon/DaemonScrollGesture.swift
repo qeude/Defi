@@ -28,6 +28,8 @@ struct ScrollPan {
   let stepSize: Double
   /// Vertical, or a fullscreen single-step swipe: how many steps back (negative) or forward (positive) it may reach.
   let steps: ClosedRange<Int>
+  /// The focus a shortcut had asked for when the fingers took over.
+  var interruptedFocus: PendingAnimatedFocus?
 
   func shift(travel: Double) -> Double {
     rubberBanded(start + travel * scale, bounds: bounds, dimension: dimension, stiffness: stiffness)
@@ -116,6 +118,10 @@ extension Daemon {
       beginScrollPan(id, vertical: vertical, at: location)
     case .panEnded(let id, let travel, let velocity, let timestamp):
       endScrollPan(id, travel: travel, velocity: velocity, timestamp: timestamp)
+    case .panCancelled(let id):
+      guard let pan = scrollPan, pan.id == id else { return }
+      returnScrollPan()
+      resumeInterruptedFocus(pan)
     case .focusColumn(let direction, let timestamp):
       _ = handle("focus-column \(direction.rawValue)", inputTimestamp: timestamp, fromGesture: true)
     case .focusWorkspace(let direction, let timestamp):
@@ -143,7 +149,8 @@ extension Daemon {
     return pan.monitorID
   }
 
-  /// The focus left for another display: the content glides back to rest, and lifting the fingers does nothing.
+  /// The focus left for another display, or a finger more made it another gesture: the content glides
+  /// back to rest, and lifting the fingers does nothing.
   func returnScrollPan() {
     guard let pan = scrollPan, viewportsByMonitor[pan.monitorID] == pan.viewport,
       state.monitors.first(where: { $0.id == pan.monitorID })?.activeWorkspace == pan.workspaceID
@@ -151,6 +158,22 @@ extension Daemon {
     guard let monitorID = releaseScrollPan() else { return }
     platform.recordPerformanceTrace("scroll-pan-return id=\(pan.id) vertical=\(pan.vertical)")
     settleScrollPan(on: monitorID)
+  }
+
+  /// The swipe changed nothing: the shortcut before it still gets its focus.
+  private func resumeInterruptedFocus(_ pan: ScrollPan) {
+    guard let interrupted = pan.interruptedFocus, state.selectedWindowID(on: pan.monitorID) == interrupted.windowID
+    else { return }
+    focus.queueCommand(PendingAnimatedFocus(
+      windowID: interrupted.windowID,
+      previousSelectedWindowID: interrupted.previousSelectedWindowID,
+      monitorID: interrupted.monitorID,
+      sourceWorkspaceID: interrupted.sourceWorkspaceID,
+      commandGeneration: commandGeneration,
+      focusInputTimestamp: interrupted.focusInputTimestamp,
+      cursorWarpInputTimestamp: interrupted.cursorWarpInputTimestamp
+    ))
+    scheduleTick()
   }
 
   private func closeFullscreenSwipeHUD() {
@@ -196,6 +219,7 @@ extension Daemon {
       let viewport = viewportsByMonitor[monitorID]
     else { return }
     // The gesture overrides any motion or focus still on its way.
+    let interruptedFocus = focus.pendingAnimatedFocus ?? focus.submittedCommandFocus
     commandGeneration &+= 1
     focus.queueCommand(nil)
     invalidateSubmittedCommandFocus()
@@ -307,7 +331,8 @@ extension Daemon {
     scrollPan = ScrollPan(id: id, vertical: vertical, fullscreenStep: fullscreenStep, monitorID: monitorID,
       workspaceID: workspace.id, viewport: viewport, start: start ?? 0, scale: scale,
       bounds: ribbonPanBounds(resting, start: start ?? 0), dimension: dimension, stiffness: stiffness,
-      rest: workspace.targetScrollOffset, stripWidth: stripWidth, stepSize: stepSize, steps: steps)
+      rest: workspace.targetScrollOffset, stripWidth: stripWidth, stepSize: stepSize, steps: steps,
+      interruptedFocus: interruptedFocus)
     if let pan = scrollPan, config.input.haptics || fullscreenStep {
       // The resting places, read once here: each frame of the gesture then only looks its landing up.
       let windows = tiled.compactMap { state.windows[$0] }
@@ -377,6 +402,8 @@ extension Daemon {
         {
           _ = platform.focus(selected, unlessUserInputAfter: timestamp)
         }
+      } else {
+        resumeInterruptedFocus(pan)
       }
       return
     }
@@ -393,6 +420,7 @@ extension Daemon {
         _ = handle("focus-workspace \(target > 0 ? "down" : "up")", inputTimestamp: timestamp, fromGesture: true)
       } else {
         settleScrollPan(on: pan.monitorID)
+        resumeInterruptedFocus(pan)
       }
       return
     }

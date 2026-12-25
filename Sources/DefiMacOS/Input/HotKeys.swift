@@ -455,7 +455,18 @@ final class InputMonitor: @unchecked Sendable {
   private var overviewStripSwipe = OverviewStripSwipe()
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
-  private var overviewSlipWatchdog: DispatchWorkItem?
+  private var restingTouches = RestingTouches()
+  /// The modifiers held as the latest finger landed: they decide for a swipe that begins over from there.
+  private var landed: (flags: CGEventFlags, announced: UInt64) = ([], 0)
+  /// Counts the swipes' steps, so a watch on a slip ends only that one.
+  private var swipeStep: UInt64 = 0
+  /// The latest swipe event's, for a lift that comes without one; the time in the hotkeys' convention.
+  private var swipeLocation = CGPoint.zero, swipeTimestamp: TimeInterval = 0
+  /// When the trackpad last reported a finger, by its own event and by this thread's clock.
+  private var touchedAt: TimeInterval = 0, heardAt: TimeInterval = 0
+  private var scrollEndedAt: TimeInterval = 0
+  private var watchesSilence = false
+  private let systemSwipes: @Sendable (_ fingers: Int) -> (horizontal: Bool, vertical: Bool)
   private let overviewPinch: Bool
   private let deliverOverviewSwipe: @Sendable (OverviewSwipeEvent) -> Void
   private var stripSwipeHeld = false
@@ -470,6 +481,7 @@ final class InputMonitor: @unchecked Sendable {
   private let keyboardCaptured: @Sendable () -> Bool
   private let secureInputEnabled: @Sendable () -> Bool
   private let uptime: @Sendable () -> TimeInterval
+  private let afterPendingTouches: (_ delay: TimeInterval, _ body: @escaping () -> Void) -> Void
 
   init(
     bindings: [Key: String],
@@ -482,6 +494,8 @@ final class InputMonitor: @unchecked Sendable {
     deliverCheatsheet: @escaping @Sendable (CheatsheetInput) -> Void = { _ in },
     scrollGestureModifierBits: UInt64? = nil,
     scrollGestureFingers: Int = 2,
+    systemSwipes: @escaping @Sendable (_ fingers: Int) -> (horizontal: Bool, vertical: Bool)
+      = { SystemTrackpadSettings.shared.swipes(fingers: $0) },
     scrollGestureSpeed: Double = 1,
     overviewGestureFingers: Int? = nil,
     overviewPinch: Bool = false,
@@ -499,8 +513,10 @@ final class InputMonitor: @unchecked Sendable {
     overviewTextInputFocused: @escaping @Sendable () -> Bool = { DefiMacOS.overviewTextInputFocused.withLock { $0 } },
     keyboardCaptured: @escaping @Sendable () -> Bool = { false },
     secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
-    uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    afterPendingTouches: @escaping (_ delay: TimeInterval, _ body: @escaping () -> Void) -> Void = InputMonitor.afterPendingTouches
   ) {
+    self.afterPendingTouches = afterPendingTouches
     self.bindings = bindings
     keySides = ModifierSides(bindings.keys.map(\.modifierBits))
     mouseSides = ModifierSides(mouseBindings.keys.map(\.modifierBits))
@@ -518,6 +534,7 @@ final class InputMonitor: @unchecked Sendable {
     self.deliverModDrag = deliverModDrag
     self.modDragWindow = modDragWindow
     self.scrollGestureFingers = scrollGestureFingers
+    self.systemSwipes = systemSwipes
     self.scrollGestureSpeed = scrollGestureSpeed
     fingerSwipe = FingerSwipe(fingers: scrollGestureFingers)
     overviewSwipe = overviewGestureFingers.map(OverviewSwipe.init(fingers:))
@@ -672,11 +689,8 @@ final class InputMonitor: @unchecked Sendable {
             cachedAspect: &self.cachedTrackpadAspect
           ) else { return }
           CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
-            if let swipeBits {
-              self.swipe(event, touches: touches, aspect: aspect, modifierBits: swipeBits,
-                announcedModifierBits: announced)
-            }
-            self.swipeOverview(event, touches: touches)
+            self.follow(event, touches: touches, aspect: aspect, modifierBits: swipeBits,
+              announcedModifierBits: announced)
           }
           CFRunLoopWakeUp(runLoop)
         }
@@ -717,8 +731,7 @@ final class InputMonitor: @unchecked Sendable {
         lock.withLock { recentWindowsMouseButton = nil }
         deliver(HotKeyInvocation(command: "recent-windows cancel", timestamp: timestamp))
       }
-      overviewSlipWatchdog?.cancel()
-      overviewSlipWatchdog = nil
+      swipeStep &+= 1
       if let ended = overviewSwipe?.cancelIfActive(
         at: timestamp, overviewOpen: lock.withLock { self.overviewModeEnabled })
       {
@@ -1208,6 +1221,7 @@ final class InputMonitor: @unchecked Sendable {
   private func swipeTakesScroll(_ event: CGEvent) -> Bool {
     let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
     let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
+    if scrollPhase == 4 { scrollEnded() }
     if overviewSwipe?.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) == true { return true }
     guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits else { return false }
     // The modifier counts where the scroll begins, so its momentum stays with the swipe after a release.
@@ -1239,20 +1253,137 @@ final class InputMonitor: @unchecked Sendable {
     return route(input) ? nil : Unmanaged.passUnretained(event)
   }
 
+  /// One step of the trackpad's fingers, for the strip and the Overview.
+  func follow(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
+    modifierBits: UInt64?, announcedModifierBits: UInt64) {
+    swipeStep &+= 1
+    let time = eventSeconds(event.timestamp)
+    // macOS may have kept the last hand's lift to itself, and its fingers' identities serve again.
+    if time - touchedAt >= FingerSwipe.slip { restingTouches = RestingTouches() }
+    (touchedAt, heardAt) = (time, uptime())
+    (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
+    let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
+    let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
+    if restingTouches.landedAt == event.timestamp { landed = (event.flags, announcedModifierBits) }
+    // The swipe was theirs since they landed, unless one was already under way.
+    if let began, scrollGestures.pan == nil, !overviewStripSwipe.isPanning, overviewSwipe?.isActive != true,
+      let landing = event.copy() {
+      landing.timestamp = began.stamp
+      landing.flags = landed.flags
+      fingerSwipe.restart()
+      overviewSwipe?.restart(at: eventSeconds(began.stamp))
+      follow(landing, swiping: began.touches, aspect: aspect, modifierBits: modifierBits,
+        announcedModifierBits: landed.announced)
+    }
+    follow(event, swiping: touches, aspect: aspect, modifierBits: modifierBits,
+      announcedModifierBits: announcedModifierBits)
+    watchLift()
+  }
+
+  private func follow(_ event: CGEvent, swiping touches: [(id: Int, position: CGPoint)], aspect: Double,
+    modifierBits: UInt64?, announcedModifierBits: UInt64) {
+    // The swipe with fewer fingers goes first: it knows whether a finger more ends it or it keeps them all.
+    let overviewFirst = overviewSwipe.map { $0.fingers < scrollGestureFingers } ?? false
+    if overviewFirst { swipeOverview(event, touches: touches) }
+    if let modifierBits {
+      swipe(event, touches: touches, aspect: aspect, modifierBits: modifierBits,
+        announcedModifierBits: announcedModifierBits)
+    }
+    if !overviewFirst { swipeOverview(event, touches: touches) }
+  }
+
+  private var fingersAreDown: Bool { fingerSwipe.isDown || overviewSwipe?.isDown == true }
+  private var fingersSlip: Bool { fingerSwipe.isSlipping || overviewSwipe?.isSlipping == true }
+
+  /// macOS sends no touches for the lift itself. Its own scroll, which runs beside the swipe, ends right then.
+  private func scrollEnded() {
+    guard scrollGestureFingers >= 3 || overviewSwipe != nil else { return }
+    scrollEndedAt = uptime()
+    afterPendingTouches(0) { [weak self] in
+      guard let self, fingersAreDown else { return }
+      // It also ends when a finger joins: fingers still down report again within this delay.
+      if fingersSlip { liftFingers() } else { liftFingers(after: Self.liftConfirmation) }
+    }
+  }
+
+  /// Without that scroll, silence tells: fingers on the trackpad report about every 10 ms, even at rest.
+  private func watchLift() {
+    if fingersSlip {
+      // The last fingers of a hand often report once more after the scroll ended.
+      if uptime() - scrollEndedAt < Self.liftConfirmation { return liftFingers() }
+      return liftFingers(after: FingerSwipe.slip + 0.02)
+    }
+    guard fingersAreDown, !watchesSilence else { return }
+    let left = Self.silence - (uptime() - heardAt)
+    guard left > 0 else { return liftFingers() }
+    watchesSilence = true
+    afterPendingTouches(left) { [weak self] in
+      self?.watchesSilence = false
+      self?.watchLift()
+    }
+  }
+
+  static let liftConfirmation = 0.06, silence = 0.5
+
+  private func liftFingers(after delay: TimeInterval) {
+    let step = swipeStep
+    afterPendingTouches(delay) { [weak self] in
+      if let self, swipeStep == step { liftFingers() }
+    }
+  }
+
+  /// Runs `body` on this thread, behind the touches the main thread still has to read. The main thread
+  /// only passes it on, so nothing it captures is used from two threads.
+  private static func afterPendingTouches(delay: TimeInterval, _ body: @escaping () -> Void) {
+    nonisolated(unsafe) let body = body, runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
+    let hop = { @Sendable in
+      CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue, body)
+        CFRunLoopWakeUp(runLoop)
+      }
+      CFRunLoopWakeUp(main)
+    }
+    if delay == 0 { hop() } else {
+      DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + delay, execute: hop)
+    }
+  }
+
+  private func liftFingers() {
+    restingTouches = RestingTouches()
+    if let step = fingerSwipe.isDown ? fingerSwipe.update([], time: touchedAt) : nil {
+      var input = ScrollGestureInput(phase: step.phase, location: swipeLocation, timestamp: swipeTimestamp, seconds: touchedAt)
+      input.isAnotherGesture = step.phase == 8
+      input.leftAt = step.phase == 4 ? fingerSwipe.leftAt : nil
+      route(strip: input)
+    }
+    if let ended = overviewSwipe?.lift(at: touchedAt, overviewOpen: lock.withLock { overviewModeEnabled }) {
+      deliverOverviewSwipe(ended)
+    }
+  }
+
   func swipe(_ event: CGEvent, touches: [(id: Int, position: CGPoint)], aspect: Double,
     modifierBits: UInt64, announcedModifierBits: UInt64) {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
       natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
     else { return }
+    // The Overview's swipe keeps its fingers until they lift.
+    if input.phase == 1, overviewSwipe?.isActive == true { return }
+    route(strip: input)
+  }
+
+  private func route(strip input: ScrollGestureInput) {
     // The Overview scrolls with the strip's swipe, so one hand moves both.
     if lock.withLock({ overviewModeEnabled }) {
-      if let travel = overviewStripSwipe.update(input, system: SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)) {
+      if let travel = overviewStripSwipe.update(input, system: systemSwipes(scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
+    } else {
+      // The Overview closed under it: a swipe left running would keep the next ones from opening it.
+      overviewStripSwipe = OverviewStripSwipe()
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {
-      let system = SystemTrackpadSettings.shared.swipes(fingers: scrollGestureFingers)
+      let system = systemSwipes(scrollGestureFingers)
       scrollGestures.horizontal = !system.horizontal
       scrollGestures.vertical = !system.vertical
     }
@@ -1261,33 +1392,18 @@ final class InputMonitor: @unchecked Sendable {
   }
 
   private func swipeOverview(_ event: CGEvent, touches: [(id: Int, position: CGPoint)]) {
-    overviewSlipWatchdog?.cancel()
-    overviewSlipWatchdog = nil
     guard let fingers = overviewSwipe?.fingers else { return }
     let time = eventSeconds(event.timestamp)
     let open = lock.withLock { overviewModeEnabled }
     let swipe = overviewSwipe?.update(touches, time: time, overviewOpen: open)
-    if overviewSwipe?.isSlipping == true, let runLoop = CFRunLoopGetCurrent() {
-      let item = DispatchWorkItem { [weak self] in
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
-          guard let self else { return }
-          self.overviewSlipWatchdog = nil
-          let now = ProcessInfo.processInfo.systemUptime
-          if let ended = self.overviewSwipe?.finishSlip(
-            at: now, overviewOpen: self.lock.withLock { self.overviewModeEnabled })
-          {
-            self.deliverOverviewSwipe(ended)
-          }
-        }
-        CFRunLoopWakeUp(runLoop)
-      }
-      overviewSlipWatchdog = item
-      DispatchQueue.global(qos: .userInteractive).asyncAfter(
-        deadline: .now() + FingerSwipe.slip + 0.02, execute: item)
+    // The strip's swipe keeps its fingers until they lift, one that joins them late included.
+    if scrollGestureFingers >= 3, scrollGestures.pan != nil || overviewStripSwipe.isPanning, overviewSwipe?.isActive == false {
+      overviewSwipe?.ignore()
+      return
     }
     guard let swipe else { return }
     // Mission Control already answers this swipe.
-    if case .began = swipe, SystemTrackpadSettings.shared.swipes(fingers: fingers).vertical {
+    if case .began = swipe, systemSwipes(fingers).vertical {
       overviewSwipe?.ignore()
       return
     }
@@ -1309,7 +1425,7 @@ final class InputMonitor: @unchecked Sendable {
     }
     // Kept after the fingers lift: the overlay holds the last travel until the settle.
     if let pan = scrollGestures.pan, pan.id != before?.id || pan.travel != before?.travel {
-      RibbonProxyPointerTrack.shared.setPanTravel(pan)
+      RibbonProxyPointerTrack.shared.setPanTravel(pan, at: input.clock)
       ScrollPanDetents.shared.setTravel(pan)
     }
     for action in actions { deliverScrollGesture(action) }

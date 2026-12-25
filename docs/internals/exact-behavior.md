@@ -590,6 +590,21 @@ More Gestures.
   switch completes or springs back, depending on where the flick would stop.
 - A shortcut during a swipe takes over from where the strip is drawn; the rest of
   that swipe does nothing.
+- A three-finger swipe starts to move once its fingers have been down for 40 ms, so four
+  fingers landing one after the other move nothing. A fourth finger that lands within
+  150 ms, or before the swipe has moved, makes it another gesture: what moved glides
+  back, until every finger lifts. Later, the swipe keeps its fingers, and a thumb
+  brushing the trackpad changes nothing. The Overview swipe follows the same rules.
+- What the fingers travelled during that wait is not lost: the content starts from rest,
+  then gains on them until it has caught up. A swipe over sooner still counts as far as
+  the fingers went.
+- Fingers that lift one after the other release at the speed the first one left at. Once
+  one has been gone for 120 ms, the swipe ends with the others at rest.
+- The strip is drawn between the trackpad's reports, about 60 a second, so it moves evenly at
+  every refresh of the display.
+- A thumb or palm that stays put is no finger of a swipe. The others carry it once they
+  went 4% of the trackpad. Two fingers scrolling beside a resting thumb never move
+  the strip.
 - The mouse wheel moves one column or workspace per notch, at most one every
   150 ms.
 - On a Force Touch trackpad, a light tap marks each column or workspace the swipe
@@ -655,12 +670,15 @@ add `overview_gesture_focuses_hovered = true`.
 - Settings shows a button that opens More Gestures while macOS keeps the swipe.
   Defi reads these settings again for each swipe, so no restart is needed.
 
-- About the first two millimeters of the swipe pick its axis; a sideways swipe
-  does nothing. Every finger must take part, so a palm or thumb resting on the
-  trackpad opens nothing.
+- The Overview follows once the fingers went about two millimeters up or down. Fingers
+  that lean sideways or dip as they land still open it; past 8% of the trackpad another
+  way, the swipe does nothing. Every finger of the swipe must move.
 - The zoom follows the fingers. Lifting them finishes it the way they were moving,
-  or, if they had stopped, when they had gone past halfway. A flick needs 15% of
+  or, if they had stopped, when they had gone past halfway. A flick needs 10% of
   the way.
+- macOS almost never reports the lift itself: the touches just stop. The end of its own
+  scroll, which runs beside the swipe, tells it at once. Without that scroll, 0.5 s without
+  a touch ends the swipe, or 0.14 s when a finger had already left.
 - Once the Overview has changed since it opened, for example after scrolling, or
   with animations off, closing waits for the fingers to lift.
 - With `overview_gesture_focuses_hovered`, a swipe down focuses the selected

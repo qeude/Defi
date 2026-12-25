@@ -960,7 +960,7 @@ its key, the Dock, or a hot corner.
   three-finger drag in Accessibility › Pointer Control.
 - If the strip uses the same number of fingers, swiping up or down changes
   workspace instead.
-- Every finger must move, so a resting palm opens nothing.
+- Every finger of the swipe must move. A thumb or palm resting beside them does not count.
 - To finish the zoom, lift your fingers past halfway, or flick.
 
 </details>
