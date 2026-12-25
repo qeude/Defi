@@ -602,10 +602,46 @@ struct OverviewPreviewTests {
     for value in 2..<50 {
       _ = cache.label(for: WindowID(rawValue: UInt64(value)), text: "Downloads",
         fontSize: 13, maximumWidth: 200, scale: 2)
+      cache.trim()
       #expect(cache.byteCount <= 12_000)
     }
     cache.prune(windowIDs: [])
     #expect(cache.byteCount == 0)
+  }
+
+  @MainActor @Test func titlesInViewAreDrawnOncePastTheCacheLimit() {
+    let limit = 4 * 1024 * 1024
+    let ids = (1...60).map { WindowID(rawValue: UInt64($0)) }
+    let windows = ids.map {
+      Window(id: $0, appID: "test", title: "\($0.rawValue) " + String(repeating: "long title ", count: 40),
+        frame: Rect(x: 0, y: 0, width: 200, height: 150))
+    }
+    let snapshot = OverviewSnapshot(monitors: [], monitorFrames: [:],
+      windows: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }))
+    let monitorID = MonitorID(rawValue: 1)
+    let view = OverviewView(monitorID: monitorID, delegate: makeController())
+    func render(_ shown: some Sequence<WindowID>, x: Double) {
+      let cards = shown.map {
+        OverviewWindowProjection(windowID: $0, frame: Rect(x: x, y: 0, width: 200, height: 150),
+          layer: .tiled(columnIndex: 0, windowIndex: 0), isNativeFullscreen: false, canDrag: true)
+      }
+      let workspace = OverviewWorkspaceProjection(workspaceID: WorkspaceID(rawValue: "a"),
+        frame: Rect(x: 0, y: 0, width: 800, height: 600), windows: cards)
+      view.update(snapshot: snapshot, projection: OverviewProjection(monitorID: monitorID, workspaces: [workspace]),
+        selection: nil, drag: nil, borderStyle: WindowBorderStyle(config: BordersConfig()),
+        windowCornerRadius: 12, previews: [:], previewOpacities: [:])
+      view.updateLayer()
+    }
+    for x in 0..<5 { render(ids, x: Double(x)) }
+    #expect(view.titleRasterizationCount == ids.count)
+    #expect(view.titleByteCount > limit)
+    render(ids.prefix(2), x: 0)
+    #expect(view.titleByteCount <= limit, "Titles out of view keep to the limit")
+    render(ids.prefix(2), x: 1)
+    #expect(view.titleRasterizationCount == ids.count, "The titles still in view were kept")
+    render(ids, x: 0)
+    view.discardPreviewImages()
+    #expect(view.titleByteCount <= limit, "A closed Overview keeps to the limit")
   }
 
   @Test @MainActor
