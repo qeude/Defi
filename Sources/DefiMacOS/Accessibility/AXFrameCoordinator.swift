@@ -348,9 +348,25 @@ final class AXFrameCoordinator: @unchecked Sendable {
 
   var isBusy: Bool { lock.withLock { running || pending != nil || !inFlightWrites.isEmpty } }
 
-  func isBusy(for windowID: WindowID) -> Bool {
+  func isBusy(for windowID: WindowID) -> Bool { lock.withLock { isBusyLocked(for: windowID) } }
+
+  private func isBusyLocked(for windowID: WindowID) -> Bool {
+    activeWriteIsPendingLocked(for: windowID) || pending?.writes[windowID] != nil || inFlightWrites[windowID] != nil
+  }
+
+  /// Where the app agreed to put the window with its last write, or nil when a write is still due, failed or
+  /// went unanswered, when the window was seen elsewhere since, or while it is parked.
+  func settledPosition(for windowID: WindowID) -> CGPoint? {
     lock.withLock {
-      activeWriteIsPendingLocked(for: windowID) || pending?.writes[windowID] != nil || inFlightWrites[windowID] != nil
+      guard !isBusyLocked(for: windowID), let point = completedPositions[windowID],
+        // An overtaken frame leaves the frame's result behind; a write it lost is still unconfirmed.
+        unconfirmedPositions[windowID] == nil, latestWriteSucceededByWindowID[windowID] != false,
+        parkingTargets[windowID] == nil
+      else { return nil }
+      if let seen = borderGeometries[windowID], seen.sampledAt > borderGeometryWrittenAt[windowID] ?? -.infinity,
+        accessibilityWriter.pointDistance(CGPoint(x: seen.frame.x, y: seen.frame.y), point) > 1
+      { return nil }
+      return point
     }
   }
 

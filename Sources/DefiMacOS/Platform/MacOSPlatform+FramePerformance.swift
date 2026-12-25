@@ -472,6 +472,20 @@ extension MacOSPlatform {
     )
   }
 
+  /// Whether the window can take the keyboard. Its frame debt waits for a snapshot, which the overlay holds
+  /// until its motion ends; the app accepting the current target is enough, unless WindowServer shows
+  /// the window elsewhere.
+  public func focusFrameIsReady(_ windowID: WindowID) -> Bool {
+    guard pendingFrameWindowIDs.contains(windowID) else { return true }
+    guard !lastHiddenWindowIDs.contains(windowID), let target = targetFrames[windowID],
+      snapshotEngine.withLockedStorage({ $0.pendingFrameCorrections[windowID] }) == nil,
+      let settled = frameCoordinator.settledPosition(for: windowID)
+    else { return false }
+    func isAtTarget(_ x: Double, _ y: Double) -> Bool { abs(x - target.x) + abs(y - target.y) <= 1 }
+    guard isAtTarget(settled.x, settled.y) else { return false }
+    return frameCoordinator.borderNativeFrameReader(windowID).map { isAtTarget($0.x, $0.y) } ?? true
+  }
+
   public func overviewExitFramesReady(windowIDs: Set<WindowID>) -> Bool {
     let participants = windowIDs.subtracting(nativeFullscreenWindowIDs)
     // WindowServer has the frame as soon as the app moves; a slow app confirms it up to 1 s later.

@@ -1,9 +1,11 @@
+import ApplicationServices
 import CoreGraphics
 import DefiConfig
 import DefiCore
 import DefiIPC
 import DefiModel
 import Foundation
+import os
 import Testing
 
 @testable import DefiDaemon
@@ -141,7 +143,8 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         name: "Built-in"
       )
     ],
-    menuBar: MenuBarState
+    menuBar: MenuBarState,
+    platform: MacOSPlatform = MacOSPlatform()
   ) throws {
     self.directory = URL(filePath: "/tmp/defi-sim-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -154,7 +157,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     try fullConfig.write(to: configURL, atomically: true, encoding: .utf8)
     self.monitors = monitors
     self.daemon = try makeTestDaemon(
-      in: directory, configURL: configURL, topologyStore: topologyStore, menuBar: menuBar
+      in: directory, configURL: configURL, topologyStore: topologyStore, menuBar: menuBar, platform: platform
     )
     daemon.platform.simulatedBackend = self
     daemon.restorationInFlight = false
@@ -213,10 +216,11 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
         physicalFrame: Rect(x: 0, y: 0, width: 1_440, height: 900),
         name: "Built-in"
       )
-    ]
+    ],
+    platform: MacOSPlatform = MacOSPlatform()
   ) async throws -> SimulatedDesktop {
     let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .granted }) }
-    return try SimulatedDesktop(config: config, monitors: monitors, menuBar: menuBar)
+    return try SimulatedDesktop(config: config, monitors: monitors, menuBar: menuBar, platform: platform)
   }
 
   func cleanup() {
@@ -668,5 +672,110 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       center.x >= $0.physicalFrame.x && center.x <= $0.physicalFrame.maxX
         && center.y >= $0.physicalFrame.y && center.y <= $0.physicalFrame.maxY
     }?.id
+  }
+}
+
+/// Apps answering Accessibility behind the real frame and focus writers, so the daemon's own tick loop
+/// decides when a window gets the keyboard. A held app keeps its write in flight until released.
+final class SimulatedApps: Sendable {
+  struct State {
+    var windows: [CFHashCode: (id: WindowID, position: CGPoint)] = [:]
+    var held: Set<WindowID> = []
+    var refusing: Set<WindowID> = []
+    var focused: [WindowID] = []
+    var overlayMoving = true
+    /// Where WindowServer shows a window; nil when it cannot be read.
+    var native: [WindowID: CGPoint] = [:]
+  }
+  private let state = OSAllocatedUnfairLock(uncheckedState: State())
+  private let released = NSCondition()
+
+  func with<T>(_ body: (inout State) -> T) -> T { state.withLockUnchecked { body(&$0) } }
+
+  func hold(_ ids: WindowID...) { with { $0.held.formUnion(ids) } }
+
+  func release(_ ids: WindowID...) {
+    released.withLock {
+      with { $0.held.subtract(ids) }
+      released.broadcast()
+    }
+  }
+
+  @NavigationActor
+  func makePlatform() -> MacOSPlatform { MacOSPlatform(frameCoordinator: frameCoordinator(), focusWriter: focusWriter()) }
+
+  private nonisolated func frameCoordinator() -> AXFrameCoordinator {
+    AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
+      positionWriter: { [self] write, point in
+        let hash = CFHash(write.element)
+        guard let id = with({ $0.windows[hash]?.id }) else { return false }
+        released.withLock { while with({ $0.held.contains(id) }) { released.wait() } }
+        return with {
+          guard !$0.refusing.contains(id) else { return false }
+          $0.windows[hash]?.position = point
+          return true
+        }
+      },
+      sizeWriter: { _, _ in true },
+      sizeReader: { _ in nil },
+      positionReader: { [self] element in with { $0.windows[CFHash(element)]?.position } },
+      frameReader: { _ in nil },
+      enhancedUIWriter: { _, _ in true }))
+  }
+
+  private nonisolated func focusWriter() -> AXFocusWriter {
+    var operations = AXFocusOperations()
+    operations.targetIsFocused = { [self] element, _ in
+      with { state in
+        guard let id = state.windows[CFHash(element)]?.id else { return false }
+        if state.focused.last != id { state.focused.append(id) }
+        return true
+      }
+    }
+    operations.setMain = { _ in .success }
+    operations.raise = { _ in .success }
+    operations.applicationIsActive = { _ in false }
+    operations.awaitFrontmostProcess = { _, _, _ in }
+    operations.prepareActivation = { { _ in .success } }
+    operations.activateApplication = { _ in true }
+    operations.withTimeout = { _, _, perform in perform() }
+    return AXFocusWriter(operations: operations)
+  }
+
+  /// Hands the opened windows to the real writers. The overlay stays off: only its motion is simulated.
+  @NavigationActor
+  func attach(to desktop: SimulatedDesktop) {
+    let platform = desktop.daemon.platform, engine = platform.snapshotEngine
+    platform.simulatedBackend = nil
+    platform.suppressesPresentation.store(true, ordering: .relaxed)
+    engine.overlayMoving = { [self] in with { $0.overlayMoving } }
+    for (index, id) in desktop.windowOrder.enumerated() {
+      guard let window = desktop.windows[id] else { continue }
+      let element = AXUIElementCreateApplication(-70_000 - Int32(index))
+      with { $0.windows[CFHash(element)] = (id, CGPoint(x: window.frame.x, y: window.frame.y)) }
+      engine.elements[id] = element
+      engine.processIDs[id] = window.processID
+      engine.applications[window.processID] = AXUIElementCreateApplication(-window.processID)
+      engine.enhancedUIByProcess[window.processID] = false
+    }
+    engine.lastMonitorFrames = desktop.monitors.map(\.physicalFrame)
+    platform.frameCoordinator.borderNativeFrameReader = { [self] id in
+      with { $0.native[id].map { Rect(x: $0.x, y: $0.y, width: 100, height: 100) } }
+    }
+  }
+
+  /// Lets every released write land and the daemon tick on it.
+  @NavigationActor
+  func settle(_ desktop: SimulatedDesktop) async {
+    let platform = desktop.daemon.platform, held = with { $0.held }
+    // A frame still waiting on a held app does not end.
+    if held.isEmpty { platform.frameCoordinator.queue.sync {} }
+    for (id, processID) in platform.processIDs where !held.contains(id) {
+      platform.frameCoordinator.processWriteQueue(for: processID).sync {}
+    }
+    for _ in 0..<3 {
+      await withCheckedContinuation { continuation in NavigationActor.enqueue { continuation.resume() } }
+      platform.focusWriter.queue.sync {}
+    }
   }
 }

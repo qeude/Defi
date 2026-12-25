@@ -94,7 +94,7 @@ final class Daemon {
   let instanceLock: DaemonInstanceLock
   let configURL: URL
   var config: Config
-  let platform = MacOSPlatform()
+  let platform: MacOSPlatform
   nonisolated let displayPointerRouter = DisplayPointerRouter()
   @MainActor lazy var displayArrangement = DisplayArrangementController(
     pointerRouter: displayPointerRouter, sessionID: topologySessionID
@@ -298,6 +298,7 @@ final class Daemon {
   init(
     options: DaemonOptions,
     menuBar: MenuBarState,
+    platform: MacOSPlatform = MacOSPlatform(),
     instanceLockURL: URL = DaemonLockPath.defaultURL,
     topologyStore: WorkspaceTopologyStore = WorkspaceTopologyStore(),
     diagnosticsDirectoryURL: URL = DiagnosticRecorder.defaultDirectoryURL,
@@ -307,6 +308,7 @@ final class Daemon {
     }
   ) throws {
     self.menuBar = menuBar
+    self.platform = platform
     self.workspaceStatePublisher = workspaceStatePublisher
     self.desktopSnapshotOverviewUpdater = desktopSnapshotOverviewUpdater
     instanceLock = try DaemonInstanceLock(url: instanceLockURL)
