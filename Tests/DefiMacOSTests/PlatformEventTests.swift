@@ -1170,6 +1170,123 @@ struct PlatformEventTests {
   }
 
   @Test @MainActor
+  func unansweredApplicationIsAskedOncePerRetryAndFullyObservedAfterRecovery() {
+    let hung = ProcessInfo.processInfo.processIdentifier
+    let healthy = getppid()
+    let windows = (1...10).map { AXUIElementCreateApplication(pid_t(-$0)) }
+    let healthyWindow = AXUIElementCreateApplication(-100)
+    let healthyElements = [AXUIElementCreateApplication(healthy), healthyWindow]
+    var time: TimeInterval = 0
+    var answers = false
+    var calls = 0
+    let monitor = PlatformEventMonitor(
+      handler: { _, _ in }, now: { time },
+      addNotification: { _, element, _, _ in
+        guard !healthyElements.contains(element) else { return .success }
+        calls += 1
+        if answers { return .success }
+        time += TimeInterval(observerSubscriptionTimeoutSeconds)
+        return .cannotComplete
+      },
+      removeNotification: { _, _, _ in .success }
+    )
+    defer { monitor.stop() }
+    let applications = [hung: windows, healthy: [healthyWindow]]
+    monitor.refresh(applications: applications)
+    #expect(calls == 1)
+    #expect(monitor.processIDsWithoutReliableTopologyCoverage(activeProcessIDs: [hung, healthy]) == [hung])
+    #expect(monitor.processIDsWithoutReliableFrameCoverage == [hung])
+    #expect(monitor.incompatibleNotificationProcessIDs.isEmpty)
+    while time < 30 {
+      monitor.prepareForWindowDiscovery(processID: hung, application: AXUIElementCreateApplication(hung))
+      monitor.refresh(applications: applications)
+      time += 0.3
+    }
+    #expect(calls == notificationObservationMaxAttempts(for: .applicationTopology))
+    // Only the application was asked: no window counts as failing.
+    #expect(Set(monitor.notificationObservationFailureCountsValue.keys) == [.applicationTopology])
+
+    answers = true
+    time += reliableObservationWatchdogInterval
+    monitor.refresh(applications: applications)
+    #expect(monitor.processIDsWithoutReliableTopologyCoverage(activeProcessIDs: [hung, healthy]).isEmpty)
+    #expect(monitor.hasReliableFrameCoverage())
+    #expect(monitor.observationCoverage.topologyWindows == 11)
+    #expect(monitor.incompatibleNotificationProcessIDs.isEmpty)
+  }
+
+  @Test @MainActor
+  func applicationThatHangsOnceObservedIsNotAskedForItsOtherWindows() {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let windows = (1...6).map { AXUIElementCreateApplication(pid_t(-$0)) }
+    var time: TimeInterval = 0
+    var answers = true
+    var added: [AXUIElement] = []
+    var removed: [AXUIElement] = []
+    func answer() -> AXError {
+      if answers { return .success }
+      time += TimeInterval(observerSubscriptionTimeoutSeconds)
+      return .cannotComplete
+    }
+    let monitor = PlatformEventMonitor(
+      handler: { _, _ in }, now: { time },
+      addNotification: { _, element, _, _ in added.append(element); return answer() },
+      removeNotification: { _, element, _ in removed.append(element); return answer() }
+    )
+    defer { monitor.stop() }
+    monitor.refresh(applications: [pid: Array(windows[..<3])])
+    answers = false
+    added = []
+    // Three new windows to observe, three old ones no longer needing frames.
+    func refresh() {
+      monitor.refresh(applications: [pid: windows], requiredFrameWindows: [pid: Array(windows[3...])])
+    }
+    refresh()
+    #expect(added == [windows[3]])
+    #expect(removed.isEmpty)
+    // Past its three attempts the first new window waits for the watchdog interval.
+    while added.count < 3 { time += 0.3; refresh() }
+    #expect(added == Array(repeating: windows[3], count: 3))
+    #expect(monitor.processIDsWithoutReliableFrameCoverage == [pid])
+
+    answers = true
+    // Recovery is noticed at the next retry, and the window that timed out is asked again right after.
+    for _ in 0..<2 { time += 1; refresh() }
+    #expect(monitor.hasReliableFrameCoverage())
+    #expect(monitor.observationCoverage.topologyWindows == 6)
+    #expect(monitor.notificationObservationFailureCountsValue.isEmpty)
+    #expect(Set(removed) == Set(windows[..<3]))
+  }
+
+  @Test @MainActor
+  func timeoutInTheMiddleOfABatchStopsEveryFurtherCall() {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let window = AXUIElementCreateApplication(-1)
+    var time: TimeInterval = 0
+    var hung = true
+    var calls: [String] = []
+    let monitor = PlatformEventMonitor(
+      handler: { _, _ in }, now: { time },
+      addNotification: { _, _, notification, _ in
+        calls.append(notification as String)
+        guard hung, notification as String == kAXMainWindowChangedNotification else { return .success }
+        time += TimeInterval(observerSubscriptionTimeoutSeconds)
+        return .cannotComplete
+      },
+      removeNotification: { _, _, _ in calls.append("removed"); return .success }
+    )
+    defer { monitor.stop() }
+    monitor.refresh(applications: [pid: [window]])
+    #expect(calls == [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification])
+    #expect(monitor.observationCoverage.applicationObservers == 0)
+    hung = false
+    time += 0.25
+    monitor.refresh(applications: [pid: [window]])
+    #expect(monitor.observationCoverage.applicationObservers == 1)
+    #expect(monitor.hasReliableFrameCoverage())
+  }
+
+  @Test @MainActor
   func busyApplicationStillSubscribesWithinTheSubscriptionTimeout() {
     let pid = ProcessInfo.processInfo.processIdentifier
     var timeouts: [CFHashCode: Float] = [:]
