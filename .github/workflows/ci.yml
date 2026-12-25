@@ -16,8 +16,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # macOS runners are scarce: a change to the site or the documentation alone does not ask for one.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      swift: ${{ steps.detect.outputs.swift }}
+    steps:
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: >-
+            ${{ github.event_name == 'pull_request'
+            && format('repos/{0}/pulls/{1}/files', github.repository, github.event.pull_request.number)
+            || github.event_name == 'push'
+            && format('repos/{0}/compare/{1}...{2}', github.repository, github.event.before, github.sha)
+            || '' }}
+        run: |
+          # AGENTS.md and Python files are checked by the macOS job. A list that cannot be read runs it too.
+          documentation='^(site|docs|release-notes|perf/releases)/|^[^/]*\.md$'
+          checked='^AGENTS\.md$|\.py$'
+          swift=true
+          if [[ -n "$FILES" ]] && files="$(gh api --paginate "$FILES" \
+            --jq '(if type == "array" then . else .files end)[] | .filename, (.previous_filename // empty)')" &&
+            [[ -n "$files" ]] && ! grep -qE "$checked" <<< "$files" && ! grep -qvE "$documentation" <<< "$files"; then
+            swift=false
+          fi
+          echo "swift=$swift" | tee -a "$GITHUB_OUTPUT"
+
   swift:
     name: SwiftPM
+    needs: changes
+    # Skipped, the required check passes; so anything but a clear "false" must run it.
+    if: ${{ !cancelled() && needs.changes.outputs.swift != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 15
 
