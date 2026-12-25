@@ -19,7 +19,8 @@ kill_tree() { # kill_tree PID: stop a process and every descendant
 }
 
 digest() { shasum -a 256 | cut -c1-64; }
-files_digest() { find "$@" -type f -print0 | sort -z | xargs -0 shasum -a 256 | digest; }
+# Build products differ on every machine: with them, script/tools/.build made every digest new.
+files_digest() { find "$@" -name .build -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256 | digest; }
 
 # stale NAME KEY: whether NAME last passed with another KEY; stages KEY for record_passed.
 stale() {
