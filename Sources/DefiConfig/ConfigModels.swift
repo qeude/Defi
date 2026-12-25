@@ -437,6 +437,11 @@ public enum MenuBarDisplays: String, Codable, CaseIterable, Sendable {
   case active
 }
 
+public enum MenuBarColumnsStyle: String, Codable, CaseIterable, Sendable {
+  case bars
+  case icons
+}
+
 public struct MenuBarConfig: Codable, Equatable, Sendable {
   public var enabled: Bool
 
@@ -446,13 +451,15 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
   public var equalWidth: Bool
   public var show: MenuBarDisplays
   public var columns: Bool
+  public var columnsStyle: MenuBarColumnsStyle
+  public var columnsAppColors: Bool
   public var columnsWidth: Double
 
   public init(
     enabled: Bool = true, workspaceStyle: WorkspaceLabelStyle = .name,
     indicator: MenuBarIndicator = .dot, inactiveStyle: MenuBarInactiveStyle = .filled,
     equalWidth: Bool = true, show: MenuBarDisplays = .current, columns: Bool = false,
-    columnsWidth: Double = 60
+    columnsStyle: MenuBarColumnsStyle = .bars, columnsAppColors: Bool = false, columnsWidth: Double = 60
   ) {
     self.enabled = enabled
     self.workspaceStyle = workspaceStyle
@@ -461,6 +468,8 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
     self.equalWidth = equalWidth
     self.show = show
     self.columns = columns
+    self.columnsStyle = columnsStyle
+    self.columnsAppColors = columnsAppColors
     self.columnsWidth = columnsWidth
   }
 
@@ -472,6 +481,8 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
     case equalWidth = "equal_width"
     case show
     case columns
+    case columnsStyle = "columns_style"
+    case columnsAppColors = "columns_app_colors"
     case columnsWidth = "columns_width"
   }
 
@@ -485,7 +496,10 @@ public struct MenuBarConfig: Codable, Equatable, Sendable {
     equalWidth = try values.decode(.equalWidth, default: d.equalWidth)
     show = try values.decode(.show, default: d.show)
     columns = try values.decode(.columns, default: d.columns)
-    columnsWidth = try values.decode(.columnsWidth, default: d.columnsWidth)
+    columnsStyle = try values.decode(.columnsStyle, default: d.columnsStyle)
+    columnsAppColors = try values.decode(.columnsAppColors, default: d.columnsAppColors)
+    // Icons need more room than bars.
+    columnsWidth = try values.decode(.columnsWidth, default: columnsStyle == .icons ? 80 : d.columnsWidth)
   }
 }
 

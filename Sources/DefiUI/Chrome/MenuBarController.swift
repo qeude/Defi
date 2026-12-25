@@ -95,11 +95,11 @@ public final class MenuBarController: NSObject {
     if columnsItem.isVisible != isVisible { columnsItem.isVisible = isVisible }
     guard isVisible else { return }
     let next = menuBarColumnsLayout(state.focusedMonitor, maxWidth: state.config.columnsWidth,
+      style: state.config.columnsStyle, appColors: state.config.columnsAppColors,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
-    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-      shownColumns.bars.contains(where: { bar in next.bars.contains { $0.windowID == bar.windowID } })
+    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     else { return showColumns(next) }
     if RibbonProxyStore.shared.isMoving {
       deferUntilMotionStops()
@@ -255,6 +255,7 @@ extension NSStatusBarButton {
           context.scaleBy(x: 1, y: -1)
         }
         image.draw(in: place)
+        guard image.isTemplate else { return }
         tint.setFill()
         place.fill(using: .sourceIn)
       }?.cgImage

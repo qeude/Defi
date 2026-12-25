@@ -177,7 +177,14 @@ struct MenuBarTests {
       columns: [MenuColumn(x: 0, width: 500, windows: 2, windowID: 1), MenuColumn(x: 500, width: 700, windows: 1, windowID: 2)],
       focusedColumn: 0, screenWidth: 1000)
     let marks = menuBarLayout([monitor], config: MenuBarConfig(workspaceStyle: .iconAndName, indicator: .pill))
-    for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60))] {
+    let icons = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "2", workspaces: [],
+      columns: monitor.columns.map { column in
+        MenuColumn(x: column.x, width: column.width, windows: column.windows.map { MenuWindow(id: $0.id, processID: getpid()) })
+      },
+      focusedColumn: 0, screenWidth: 1000)
+    for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60)),
+      menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons)),
+      menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons, appColors: true))] {
       for appearance in [NSAppearance.Name.vibrantDark, .vibrantLight, .darkAqua, .aqua] {
         let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: image.size.width + 13, height: 24))
         button.imagePosition = .imageOnly
@@ -276,6 +283,21 @@ struct MenuBarTests {
 
 
   @Test
+  func smallIconsLoseTheirMarginAndKeepTheirMainColor() throws {
+    // A green plate with a white glyph, in the transparent margin macOS icons have.
+    let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0.1, green: 0.8, blue: 0.2, alpha: 1))
+    context.fill(CGRect(x: 8, y: 8, width: 48, height: 48))
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 12, y: 12, width: 36, height: 36))
+    let icon = MenuBarAppIcon(try #require(context.makeImage()))
+    #expect(icon.image.size == NSSize(width: 48, height: 48))
+    let color = try #require(icon.color.usingColorSpace(.sRGB))
+    #expect(abs(color.greenComponent - 0.8) < 0.02 && color.redComponent < 0.15)
+  }
+
+  @Test
   func columnsItemFramesTheColumnsOnScreenAndHitsTheClickedOne() throws {
     // A 1000-point strip scrolled one column right: column 1 (focused) and 2 are on screen.
     let columns = [MenuColumn(x: -500, width: 500, windows: 1, windowID: 10),
@@ -285,7 +307,7 @@ struct MenuBarTests {
     let monitor = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: columns, focusedColumn: 1, screenWidth: 1000)
     let layout = menuBarColumnsLayout(monitor, maxWidth: 60)
-    #expect(layout.bars.map(\.alpha) == [0.28, 1, 0.55, 0.28])
+    #expect(layout.cells.map(\.alpha) == [0.28, 1, 0.55, 0.55, 0.28])
     #expect(layout.frame.minX < layout.bars[1].rect.minX && layout.bars[2].rect.maxX < layout.frame.maxX)
     #expect(layout.frame.maxX < layout.bars[3].rect.minX && layout.bars[0].rect.maxX < layout.frame.minX)
     for bar in layout.bars { #expect(layout.windowID(atX: bar.rect.midX) == bar.windowID) }
@@ -311,7 +333,7 @@ struct MenuBarTests {
 
     // Scrolling slides the frame over the bars; a new column fades in.
     let scrolled = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
-      columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows, windowID: $0.windowID) }
+      columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows) }
         + [MenuColumn(x: 830, width: 300, windows: 1, windowID: 14)],
       focusedColumn: 2, screenWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
@@ -320,7 +342,7 @@ struct MenuBarTests {
     #expect(halfway.size.width == max(layout.size.width, scrolled.size.width))
     #expect(abs((halfway.size.width - halfway.frame.minX)
       - ((layout.size.width - layout.frame.minX) + (scrolled.size.width - scrolled.frame.minX)) / 2) < 0.01)
-    #expect(halfway.bars[4].alpha == scrolled.bars[4].alpha / 2)
+    #expect(halfway.cells.last?.alpha == (scrolled.cells.last?.alpha ?? 0) / 2)
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
     let crowded = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
@@ -333,6 +355,86 @@ struct MenuBarTests {
       workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(packed.bars.allSatisfy { $0.rect.width >= 2 })
     #expect(menuBarColumnsLayout(nil, maxWidth: 60).bars.isEmpty)
+
+    // Bars with icons keep the columns' proportions while there is room, and always fit a centered icon.
+    let icons = menuBarColumnsLayout(monitor, maxWidth: 80, style: .icons)
+    #expect(icons.size.width <= 80)
+    let roomyIcons = menuBarColumnsLayout(monitor, maxWidth: 120, style: .icons)
+    #expect(roomyIcons.size.width <= 120 && roomyIcons.bars[0].rect.width > roomyIcons.bars[3].rect.width)
+    #expect(icons.bars.allSatisfy { $0.rect.width >= 14 && $0.rect.width.truncatingRemainder(dividingBy: 2) == 0 })
+    #expect(icons.frame.minX < icons.bars[1].rect.minX && icons.bars[2].rect.maxX < icons.frame.maxX)
+    let crowdedIcons = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
+      workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60, style: .icons)
+    #expect(crowdedIcons.bars.allSatisfy { $0.rect.width == 14 })
+
+    // Stacked windows share the bar evenly; a taller stack shows the three around the focused one.
+    func stack(_ count: Int, focused: Int) -> [MenuBarColumnsLayout.Cell] {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: [MenuColumn(x: 0, width: 1000, windows: (1...count).map { MenuWindow(id: UInt64($0), processID: nil) },
+          focusedWindow: focused)], focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: .icons).cells
+    }
+    #expect(stack(2, focused: 1).map(\.rect.height) == [6.5, 6.5])
+    #expect(stack(3, focused: 2).map(\.rect.height) == [4, 4, 4])
+    #expect(stack(3, focused: 1).last?.rect.maxY == 16)
+    #expect(stack(5, focused: 0).map(\.windowID) == [1, 2, 3])
+    #expect(stack(5, focused: 2).map(\.windowID) == [2, 3, 4])
+    #expect(stack(5, focused: 4).map(\.windowID) == [3, 4, 5])
+    #expect(stack(5, focused: 4).map(\.focus) == [0, 0, 1])
+  }
+
+  /// Joining two columns, or changing workspace, used to swap the bars in one frame.
+  @Test(arguments: [MenuBarColumnsStyle.bars, .icons])
+  func columnsMorphWindowByWindow(style: MenuBarColumnsStyle) throws {
+    func layout(_ columns: [[UInt64]]) -> MenuBarColumnsLayout {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: columns.enumerated().map { index, windows in
+          MenuColumn(x: Double(index) * 500, width: 500, windows: windows.map { MenuWindow(id: $0, processID: Int32($0)) })
+        }, focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: style)
+    }
+    func cell(_ layout: MenuBarColumnsLayout, _ window: UInt64) throws -> MenuBarColumnsLayout.Cell {
+      try #require(layout.cells.first { $0.windowID == window })
+    }
+    let apart = layout([[1], [2]]), joined = layout([[1, 2]])
+    let joining = interpolate(apart, joined, 0.5)
+    #expect(joining.cells.count == 2)
+    let dx = joining.size.width - joined.size.width
+    #expect(try cell(joining, 2).rect.midX == (cell(apart, 2).rect.midX + cell(joined, 2).rect.midX + dx) / 2)
+    #expect(try cell(joining, 2).rect.height == (cell(apart, 2).rect.height + cell(joined, 2).rect.height) / 2)
+
+    // Another workspace: its first column takes over the first one, the second column has no heir and fades.
+    let other = interpolate(apart, layout([[7]]), 0.25)
+    #expect(try cell(other, 7).rect.height == cell(apart, 1).rect.height)
+    #expect(try cell(other, 2).alpha == cell(apart, 2).alpha * 0.75)
+    if style == .icons {
+      #expect(try cell(other, 7).replaced == .init(processID: 1, iconAlpha: 0.75, progress: 0.25))
+    }
+  }
+
+  /// That frame stays on screen when the item keeps its size, and an error of one ulp would snap to another pixel.
+  @Test func theLastMorphFrameLandsOnTheTarget() {
+    func layout(focused: Int) -> MenuBarColumnsLayout {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: [MenuColumn(x: 0, width: 500, windows: (1...4).map { MenuWindow(id: $0, processID: nil) }, focusedWindow: focused)],
+        focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: .icons)
+    }
+    let last = interpolate(layout(focused: 1), layout(focused: 2), CGFloat(1).nextDown)
+    for target in layout(focused: 2).cells {
+      #expect(last.cells.first { $0.windowID == target.windowID }?.rect == target.rect)
+    }
+  }
+
+  @Test func aTransparentAppIconGetsAGrayPlate() throws {
+    let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let icon = MenuBarAppIcon(try #require(context.makeImage()))
+    #expect(icon.plateColor(dark: true, focused: false, increaseContrast: false) == NSColor(white: 0.8, alpha: 1))
+  }
+}
+
+private extension MenuColumn {
+  /// Windows whose apps do not matter; the first one is focused.
+  init(x: Double, width: Double, windows: Int, windowID: UInt64) {
+    self.init(x: x, width: width, windows: (0..<windows).map { MenuWindow(id: windowID + UInt64($0) << 32, processID: nil) })
   }
 }
 

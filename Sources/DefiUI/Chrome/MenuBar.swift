@@ -47,18 +47,29 @@ public struct MenuMonitor: Equatable, Sendable {
 public struct MenuColumn: Equatable, Sendable {
   public let x: Double
   public let width: Double
-  public let windows: Int
+  /// The windows shown, top to bottom.
+  public let windows: [MenuWindow]
   /// The window a click on this column focuses.
-  public let windowID: UInt64
+  public let focusedWindow: Int
   /// A tabbed column, which shows one window at a time.
   public let tabbed: Bool
 
-  public init(x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false) {
-    self.tabbed = tabbed
+  public init(x: Double, width: Double, windows: [MenuWindow], focusedWindow: Int = 0, tabbed: Bool = false) {
     self.x = x
     self.width = width
     self.windows = windows
-    self.windowID = windowID
+    self.focusedWindow = focusedWindow
+    self.tabbed = tabbed
+  }
+}
+
+public struct MenuWindow: Equatable, Sendable {
+  public let id: UInt64
+  public let processID: Int32?
+
+  public init(id: UInt64, processID: Int32?) {
+    self.id = id
+    self.processID = processID
   }
 }
 
@@ -250,8 +261,8 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvail
 }
 
 /// Increase Contrast darkens faint outlines and labels, staying below the active mark's full alpha.
-func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool) -> CGFloat {
-  increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + 0.25, 0.9) : alpha
+func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool, lift: CGFloat = 0.25) -> CGFloat {
+  increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + lift, 0.9) : alpha
 }
 
 /// Marks present in both layouts move and morph; marks only in `to` appear at their place.

@@ -383,6 +383,8 @@ struct ConfigTests {
       equal_width = false
       show = "all"
       columns = true
+      columns_style = "icons"
+      columns_app_colors = true
       columns_width = 90
 
       [keys]
@@ -454,6 +456,9 @@ struct ConfigTests {
     #expect(config.menuBar.inactiveStyle == .outlined && !config.menuBar.equalWidth && Config().menuBar.equalWidth)
     #expect(Config().menuBar.indicator == .dot && Config().menuBar.show == .current)
     #expect(config.menuBar.columns && !Config().menuBar.columns)
+    #expect(config.menuBar.columnsStyle == .icons && Config().menuBar.columnsStyle == .bars)
+    #expect(config.menuBar.columnsAppColors && !Config().menuBar.columnsAppColors)
+    #expect(try Config.decode(Data("[menu_bar]\ncolumns_style = \"icons\"".utf8)).menuBar.columnsWidth == 80)
     #expect(config.menuBar.columnsWidth == 90 && Config().menuBar.columnsWidth == 60)
     #expect(config.keys["mod-d"] == "diagnostic-mark")
   }
