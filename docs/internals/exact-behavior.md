@@ -734,6 +734,9 @@ turn them on in Settings › Appearance:
 - **Pinch to zoom the Overview** (`pinch_zoom`): the next Overview opens at its usual
   size again.
 
+- A dragged card held within 56 points of a side edge scrolls the strip under it, or
+  the whole Overview with `free_scroll`, after 0.25 s, so a card on its way to another
+  display scrolls nothing.
 - Search ignores case and accents; with several words, each must match. Shift-Tab
   goes back a match, Delete and Option-Delete edit the search, and a second Escape
   closes the Overview.

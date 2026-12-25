@@ -1066,8 +1066,9 @@ and Escape clears the search.
 **Move or close a window**
 
 Drag a card beside a column to give it a column of its own, or onto a column to
-stack it. Drop it between two workspaces to make a new one. Command-W closes the
-selected window.
+stack it. Hold it at an edge of the screen to scroll to columns or workspaces out of
+view. Drop it between two workspaces to make a new one. Command-W closes the selected
+window.
 
 **Scroll and zoom**
 

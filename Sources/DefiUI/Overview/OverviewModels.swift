@@ -5,11 +5,23 @@ import DefiModel
 import OSLog
 import QuartzCore
 import DefiMacOS
+import DefiRuntime
 
 let overviewTransitionDuration: TimeInterval = 0.16
 let overviewOpenFadeDuration: TimeInterval = 0.14
 let overviewDesktopFadeDuration: TimeInterval = 0.25
 let overviewEdgeScrollSpeed = 0.2 / 0.15
+/// Points from the screen's edge where a dragged card scrolls the Overview.
+let overviewEdgeScrollMargin = 56.0
+
+/// Screen widths per second a card held at `x` scrolls sideways: faster nearer the edge, as on the desktop.
+func overviewSideScrollSpeed(x: Double, width: Double) -> Double {
+  let depth = max(overviewEdgeScrollMargin - x, x - (width - overviewEdgeScrollMargin))
+  guard depth > 0 else { return 0 }
+  let speeds = DragEdgeScroll.speeds
+  let speed = speeds.lowerBound + (speeds.upperBound - speeds.lowerBound) * min(depth / overviewEdgeScrollMargin, 1)
+  return x < width / 2 ? -speed : speed
+}
 
 /// The strip's spring, on each of the viewport's axes.
 struct OverviewViewportAnimation {
