@@ -58,6 +58,9 @@ macOS ships, such as `jq` and `lockf`.
 | `script/dev.sh verify-status` | Shows the progress of a running verification. | No |
 | `script/dev.sh install` | Builds, installs, and checks the installed daemon starts. | Yes |
 
+Builds from every worktree on a Mac share a few build slots, one per 6 CPUs, and wait for a free one
+(`script/build_slot.sh`). `DEFI_BUILD_SLOTS` changes the number, and 0 turns the limit off.
+
 Run the desktop tests that cover the interactions you changed, and widen the
 selection, up to the whole suite, wherever a side effect is plausible:
 

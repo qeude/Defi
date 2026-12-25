@@ -16,7 +16,7 @@ FIXTURE_BINARY="$PRODUCTS/DefiDesktopFocusFixture"
 
 # Build before stopping the app or reserving the desktop.
 if [[ "${1:-}" != "--run-built-tests" ]]; then
-  swift build --build-tests
+  "$ROOT_DIR/script/build_slot.sh" swift build --build-tests
   mkdir -p "$(dirname "$FIXTURE_BINARY")"
   swiftc -swift-version 6 -parse-as-library "$ROOT_DIR/Tests/Fixtures/DesktopFocusFixture.swift" -o "$FIXTURE_BINARY"
   desk_build

@@ -272,9 +272,9 @@ Choose verification by the changed behavior:
   `script/dev.sh verify`, also while iterating. It builds, then runs the
   non-desktop Swift tests (including `SimulatedDaemonJourneyTests` against
   `SimulatedDesktop`) and the workflow tests side by side under a 30-second
-  ceiling. It never touches the maintainer's desktop.
-  Prefer testing every new daemon or layout behavior in `DefiRuntimeTests` or
-  `SimulatedDaemonJourneyTests` rather than adding desktop E2E tests.
+  ceiling. Use `script/dev.sh build` and `test`, not bare `swift`: builds
+  share slots. Test daemon or layout behavior in `DefiRuntimeTests` or
+  `SimulatedDaemonJourneyTests`, not desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
   hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
   signing, or packaging) and release tagging: run scoped

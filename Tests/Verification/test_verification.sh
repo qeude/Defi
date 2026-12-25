@@ -9,6 +9,8 @@ FAILURES=0
 CURRENT=""
 # These fixtures reserve a scratch lock, never the desktop, so whether someone uses this Mac is irrelevant.
 export DEFI_DESKTOP_NOW=1
+# Nor do their fake builds wait for the real builds of other worktrees.
+export DEFI_BUILD_SLOT_DIR="$SCRATCH/build-slots"
 
 check() { # check DESCRIPTION COMMAND...: record a failed expectation without stopping
   local description=$1
@@ -33,7 +35,7 @@ await_file() { for _ in {1..600}; do [[ -e "$1" ]] && return; sleep 0.05; done; 
 fixture_root() {
   local root=$1
   mkdir -p "$root/script" "$root/Tests/Verification" "$root/bin"
-  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/check_test_waits.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
+  cp "$ROOT/script/verify.sh" "$ROOT/script/unit_tests.sh" "$ROOT/script/build_slot.sh" "$ROOT/script/check_test_waits.sh" "$ROOT/script/desktop_lock.sh" "$root/script/"
   echo "echo fixture workflow check" > "$root/Tests/Verification/test_verification.sh"
   printf 'dist/\nbin/\nprepared/\n*.out\nsession\nlive.json\n' > "$root/.gitignore"
   echo original > "$root/input.txt"
@@ -68,6 +70,36 @@ test_lock_excludes_waits_and_nests() {
   check "the kernel releases the lock with its holder" equal "$("$lock" --owner)" null
   check "the lock file keeps its inode" test -e "$DEFI_DESKTOP_LOCK_PATH"
   unset DEFI_DESKTOP_LOCK_PATH
+}
+
+test_builds_share_the_slots() {
+  local slot="$ROOT/script/build_slot.sh" holder out
+  case_dir build-slots
+  export DEFI_BUILD_SLOTS=1 DEFI_BUILD_SLOT_DIR="$dir/slots"
+  unset DEFI_BUILD_SLOT_HELD
+  "$slot" sh -c "touch \"$dir/held\"; until [ -e \"$dir/release\" ]; do sleep 0.05; done; exit 3" &
+  holder=$!
+  await_file "$dir/held"
+  out="$(DEFI_BUILD_SLOT_WAIT=0 "$slot" echo built 2>&1)"
+  check "a build never waits past its limit" contains "$out" built
+  check "it says so" contains "$out" "building anyway"
+  "$slot" sh -c "\"$slot\" touch \"$dir/second\"" 2> "$dir/waiter.out" &
+  await_file "$dir/waiter.out"
+  sleep 0.3
+  check "a second build waits for the slot" test ! -e "$dir/second"
+  touch "$dir/release"
+  wait "$holder"
+  check "the build keeps its status" equal "$?" 3
+  wait $!
+  check "the second build runs after it, and a nested one at once" test -e "$dir/second"
+  "$slot" sh -c "sleep 5 > /dev/null 2>&1 &"
+  check "a helper that outlives its build frees the slot" equal "$(DEFI_BUILD_SLOT_WAIT=1 "$slot" echo built 2>&1)" built
+  "$slot" sh -c "touch \"$dir/running\"; exec sleep 20" &
+  holder=$!
+  await_file "$dir/running"
+  kill -TERM "$holder"
+  wait "$holder"
+  check "a signal reaches the build" equal "$?" 143
 }
 
 test_idle_reservation_yields_to_a_person() {
