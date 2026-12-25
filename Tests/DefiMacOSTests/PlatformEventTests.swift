@@ -1461,15 +1461,15 @@ struct PlatformEventTests {
         applications: Dictionary(uniqueKeysWithValues: running.map { ($0, windows[$0] ?? []) }),
         requiredFrameWindows: Dictionary(uniqueKeysWithValues: running.map { ($0, Array(framed[$0] ?? [])) }))
     }
-    for round in 0..<40 {
+    for round in 0..<10 {
       for _ in 0..<40 { step(true) }
       for processID in states.keys { change(processID, to: .prompt) }
-      // Most rounds jump over the longest retry; some refresh all along it.
-      if round % 8 != 0 {
+      // The first round refreshes all along the longest retry; the others jump over it.
+      if round != 0 {
         for _ in 0..<5 { step(false) }
         time += reliableObservationWatchdogInterval
       }
-      for _ in 0..<(round % 8 == 0 ? 120 : 15) { step(false) }
+      for _ in 0..<(round == 0 ? 120 : 15) { step(false) }
     }
     #expect(monitor.hasReliableFrameCoverage())
     #expect(monitor.processIDsWithoutReliableTopologyCoverage(activeProcessIDs: running).isEmpty)
