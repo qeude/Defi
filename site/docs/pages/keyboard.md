@@ -37,6 +37,10 @@ Right-click Defi in the menu bar, choose **Settings…**, then Keyboard. Click a
 
 <!-- CONFIGURATION.md#show_cheatsheet_on_modifier_hold -->
 
+## Shortcuts in password fields
+
+<!-- CONFIGURATION.md#shortcuts-in-password-fields -->
+
 ## Keyboard layouts
 
 <!-- CONFIGURATION.md#keyboard-layouts -->
