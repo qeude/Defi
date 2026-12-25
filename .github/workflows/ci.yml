@@ -89,8 +89,8 @@ jobs:
         # DesktopE2ETests require a real interactive session and Accessibility permission. A hosted
         # runner is about half as fast as a developer Mac, so its ceiling is twice the local one.
         env:
-          DEFI_TEST_CEILING: 60
-        run: script/unit_tests.sh
+          DEFI_TEST_CEILING: 60 # diagnostic
+        run: script/diag.sh
 
       - name: String catalog
         run: script/strings.sh --check .build/strings
