@@ -35,7 +35,10 @@ struct PanResamplerTests {
 
   @Test
   func `Fingers that stop leave the strip exactly where they are`() {
-    #expect(drawn(report: 10, refresh: 1_000 / 120.0, stop: 500, until: 600).last == 1_000)
+    let frames = drawn(report: 10, refresh: 1_000 / 120.0, stop: 500, until: 600)
+    #expect(frames.last == 1_000)
+    // Drawn a little ahead of them, it eases back without a jump.
+    #expect(zip(frames, frames.dropFirst()).allSatisfy { $0 - $1 < 5 })
     #expect(PanResampler().travel(at: 5) == 0)
   }
 }

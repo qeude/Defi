@@ -458,8 +458,8 @@ final class InputMonitor: @unchecked Sendable {
   private var restingTouches = RestingTouches()
   /// Counts the swipes' steps, so a watch on a slip ends only that one.
   private var swipeStep: UInt64 = 0
-  /// The latest swipe event's, in the hotkeys' convention.
-  private var swipeTimestamp: TimeInterval = 0
+  /// The latest swipe event's, for a lift that comes without one; the time in the hotkeys' convention.
+  private var swipeLocation = CGPoint.zero, swipeTimestamp: TimeInterval = 0
   /// When the trackpad last reported a finger, by its own event and by this thread's clock.
   private var touchedAt: TimeInterval = 0, heardAt: TimeInterval = 0
   private var scrollEndedAt: TimeInterval = 0
@@ -1259,6 +1259,7 @@ final class InputMonitor: @unchecked Sendable {
     // macOS may have kept the last hand's lift to itself, and its fingers' identities serve again.
     if time - touchedAt >= FingerSwipe.slip { restingTouches = RestingTouches() }
     (touchedAt, heardAt) = (time, uptime())
+    (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
     let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
     let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
     // The swipe was theirs since they landed, unless one was already under way.
@@ -1345,7 +1346,7 @@ final class InputMonitor: @unchecked Sendable {
   private func liftFingers() {
     restingTouches = RestingTouches()
     if let step = fingerSwipe.isDown ? fingerSwipe.update([], time: touchedAt) : nil {
-      var input = ScrollGestureInput(phase: step.phase, timestamp: swipeTimestamp, seconds: touchedAt)
+      var input = ScrollGestureInput(phase: step.phase, location: swipeLocation, timestamp: swipeTimestamp, seconds: touchedAt)
       input.isAnotherGesture = step.phase == 8
       input.leftAt = step.phase == 4 ? fingerSwipe.leftAt : nil
       route(strip: input)
@@ -1360,7 +1361,6 @@ final class InputMonitor: @unchecked Sendable {
     guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: aspect, swipe: &fingerSwipe,
       natural: SystemTrackpadSettings.shared.naturalScrolling, modifierBits: modifierBits, announcedModifierBits: announcedModifierBits)
     else { return }
-    swipeTimestamp = input.timestamp
     // The Overview's swipe keeps its fingers until they lift.
     if input.phase == 1, overviewSwipe?.isActive == true { return }
     route(strip: input)

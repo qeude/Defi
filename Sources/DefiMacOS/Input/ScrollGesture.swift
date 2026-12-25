@@ -124,6 +124,11 @@ struct ScrollGestureRecognizer {
       if let vertical = current.vertical {
         let before = current.caughtUp
         current.travel += vertical ? input.dy : input.dx
+        if current.travel * current.owed < 0 {
+          // Fingers that turn back undo what the content still owed them first.
+          let left = current.owed + current.travel
+          (current.owed, current.travel) = left * current.owed > 0 ? (left, 0) : (0, left)
+        }
         Self.push(current.caughtUp - before, at: input.clock, to: &current.history)
       } else {
         current.x += input.dx
@@ -435,6 +440,8 @@ struct OverviewStripSwipe {
     }
     let before = recognizer.pan
     let actions = recognizer.handle(input, enabled: true).actions
+    // A swipe the Overview closed under ends here: its rest is not this one's.
+    guard input.phase != 1 else { return nil }
     if case .panBegan(_, let vertical, _, _)? = actions.first { self.vertical = vertical }
     let delta: Double
     if case .panEnded(_, let travel, _, _)? = actions.last {
@@ -472,6 +479,8 @@ struct OverviewSwipe {
   private var stage = Stage.ignored
   /// The fingers first went another way.
   private var turned = false
+  /// The swipe began over, without a contact that only rests.
+  private var restarted = false
   /// Where each finger touched down.
   private var origins: [Int: CGPoint] = [:]
 
@@ -500,7 +509,10 @@ struct OverviewSwipe {
   /// Whether the Overview follows the fingers.
   var isActive: Bool { stage == .opening || stage == .closing }
 
-  mutating func restart() { swipe.restart() }
+  mutating func restart() {
+    swipe.restart()
+    restarted = true
+  }
 
   /// Leaves the rest of this swipe alone.
   mutating func ignore() { stage = .ignored }
@@ -521,7 +533,10 @@ struct OverviewSwipe {
     }
     x += step.dx
     y += step.dy
-    ScrollGestureRecognizer.push(step.dy, at: time, to: &history)
+    // All the travel until the resting contact was told apart: it has no speed, and nothing followed it yet.
+    let isReplay = restarted
+    restarted = false
+    ScrollGestureRecognizer.push(isReplay ? 0 : step.dy, at: time, to: &history)
     switch stage {
     case .waiting:
       guard x * x + y * y >= Self.start * Self.start else { return nil }
@@ -531,7 +546,7 @@ struct OverviewSwipe {
         turned = true
         return nil
       }
-      if turned { y = y < 0 ? -Self.start : Self.start }
+      if turned || isReplay { y = y < 0 ? -Self.start : Self.start }
       // A resting palm or thumb never moves: wait until every contact has moved the swipe's way, held at
       // the start on the picked axis meanwhile, so a lagging finger opens from rest.
       let up = y < 0

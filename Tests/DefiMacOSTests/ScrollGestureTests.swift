@@ -130,6 +130,8 @@ struct ScrollGestureTests {
         asks: ["pan", "release"]),
       Hand(testDescription: "a flick over before its fingers settled", strip: 3, overview: 4, fingers: hold(3, 4) + [0],
         asks: ["pan", "release"]),
+      Hand(testDescription: "that flick, whose lift macOS leaves out", strip: 3, overview: 4, fingers: hold(3, 4),
+        asks: ["pan", "release"]),
       Hand(testDescription: "four fingers landing 32 ms apart", strip: 3, overview: 4, fingers: [1, 2] + hold(3, 4) + hold(4, 20) + [2, 0],
         asks: ["open", "settle"]),
       Hand(testDescription: "four fingers landing 80 ms apart", strip: 3, overview: 4, fingers: hold(3, 10) + hold(4, 20) + [0],
@@ -172,7 +174,8 @@ struct ScrollGestureTests {
       },
       deliverScrollGesture: { action in
         switch action {
-        case .panBegan: asks.withLock { $0.append("pan") }
+        // The display it moves is the pointer's.
+        case .panBegan(_, _, let location, _): asks.withLock { $0.append(location == CGPoint(x: 700, y: 300) ? "pan" : "pan at \(location)") }
         case .panEnded: asks.withLock { $0.append("release") }
         case .panCancelled: asks.withLock { $0.append("return") }
         default: asks.withLock { $0.append("step") }
@@ -185,6 +188,7 @@ struct ScrollGestureTests {
       if count > 0 { y += 0.006 }
       let event = try #require(CGEvent(source: nil))
       event.timestamp = clock.stamp
+      event.location = CGPoint(x: 700, y: 300)
       let thumb = hand.thumb && count != 0 ? [(id: 9, position: CGPoint(x: 0.2, y: 0.1))] : []
       monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: 0.3 + Double($0) * 0.1, y: y)) },
         aspect: 1, modifierBits: 0, announcedModifierBits: 0)
@@ -406,6 +410,13 @@ struct ScrollGestureTests {
     #expect(three.update(at(0.6, 0.5, 3), time: 0.01, overviewOpen: false) == nil)
     #expect(three.update(at(0.61, 0.5, 3), time: FingerSwipe.landing, overviewOpen: false) == .began(opening: true))
     #expect(progress(three.update(at(0.62, 0.5, 3), time: 0.05, overviewOpen: false)).map { abs($0 - along(140)) < 1e-9 } == true)
+    // Told apart from a resting thumb after a slow start, it opens from rest, and that start is no flick.
+    var beside = OverviewSwipe(fingers: 3)
+    beside.restart()
+    _ = beside.update(at(0.5, 0.5, 3), time: 0, overviewOpen: false)
+    #expect(beside.update(at(0.55, 0.5, 3), time: 0.25, overviewOpen: false) == .began(opening: true))
+    #expect(progress(beside.update(at(0.552, 0.5, 3), time: 0.26, overviewOpen: false)).map { abs($0 - along(86)) < 1e-9 } == true)
+    #expect(ended(beside.update([], time: 0.27, overviewOpen: false)).map { $0.velocity < 1 } == true)
   }
 
   /// What a three-finger swipe to the left asks for, one step per `milliseconds`, at 6 points a millisecond.
@@ -447,6 +458,17 @@ struct ScrollGestureTests {
       }
       #expect(abs(travel + length * 6 - ScrollGestureRecognizer.axisLock) < 1, "\(length) ms")
     }
+    // Fingers that turn back undo what it still owed them first: it ends where it was drawn.
+    var recognizer = ScrollGestureRecognizer(), drawn = 0.0
+    for (index, dx) in [0.0, -30, -30, -30, 0, 30, 30, 30].enumerated() {
+      var input = ScrollGestureInput(phase: index == 0 ? 1 : 2, dx: dx, modifierHeld: true, timestamp: Double(index) * 0.008)
+      input.isLanding = index < 4
+      _ = recognizer.handle(input, enabled: true)
+      drawn = recognizer.pan?.travel ?? 0
+    }
+    #expect(drawn == ScrollGestureRecognizer.axisLock)
+    #expect(recognizer.handle(ScrollGestureInput(phase: 4, modifierHeld: true, timestamp: 0.064), enabled: true).actions
+      .contains { if case .panEnded(_, drawn, _, _) = $0 { true } else { false } })
   }
 
   /// A thumb that lands on a running swipe is set aside without replaying the start, which would send it back.
@@ -847,6 +869,13 @@ struct ScrollGestureTests {
     #expect(swipe.update(touch(1, at: 1), system: (horizontal: true, vertical: false)) == nil)
     #expect(swipe.update(touch(2, dx: -40, at: 1.01), system: free) == nil)
     #expect(swipe.update(touch(2, dx: -40, at: 1.02), system: free) == nil)
+    // One the Overview closed under leaves nothing to the next.
+    for var landing in [touch(1, at: 1.5), touch(2, dy: -56, at: 1.51), touch(2, dy: -1, at: 1.55)] {
+      landing.isLanding = landing.timestamp < 1.55
+      _ = swipe.update(landing, system: free)
+    }
+    #expect(swipe.update(touch(1, at: 1.9), system: free) == nil)
+    _ = swipe.update(touch(4, at: 1.95), system: free)
     // A flick over before its fingers settled scrolls whole as they lift.
     for var landing in [touch(1, at: 2), touch(2, dy: -56, at: 2.01)] {
       landing.isLanding = true

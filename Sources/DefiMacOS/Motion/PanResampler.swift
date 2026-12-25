@@ -33,7 +33,10 @@ struct PanResampler {
     let from = samples[next - 1], to = samples[next]
     // Reports far apart say nothing of the speed now.
     guard to.time - from.time < Self.rest else { return time < to.time ? from.travel : to.travel }
-    let reached = min(time, to.time + min(interval, to.time - from.time) / 2)
+    let end = Self.rest - interval / 2, idle = max(time - to.time, 0)
+    // Eases back onto fingers that stopped before they count as resting, instead of jumping there.
+    let ahead = min(idle, min(interval, to.time - from.time) / 2) * min(max((end - idle) * 2 / end, 0), 1)
+    let reached = min(time, to.time) + ahead
     return from.travel + (to.travel - from.travel) * (reached - from.time) / (to.time - from.time)
   }
 }
