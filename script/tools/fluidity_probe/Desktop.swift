@@ -8,9 +8,8 @@ struct ProbeError: Error, CustomStringConvertible {
   init(_ description: String) { self.description = description }
 }
 
-/// The repository, from this file at script/tools/fluidity_probe/; the probe runs on the machine that built it.
-let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-  .deletingLastPathComponent().deletingLastPathComponent().path
+/// The checkout this copy runs in; worktrees share one build, so a path recorded by the compiler may name another.
+let root = (Bundle.main.executablePath ?? "").components(separatedBy: "/script/tools/.build/")[0]
 let home = FileManager.default.homeDirectoryForCurrentUser.path
 let cli = home + "/Applications/Defi.app/Contents/MacOS/defi"
 

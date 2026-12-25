@@ -7,8 +7,8 @@ enum Agent {
   static let binary = home.appending(path: "Library/Application Support/DefiDev/defi-dev")
   static let plist = home.appending(path: "Library/LaunchAgents/\(label).plist")
   static let log = home.appending(path: "Library/Logs/Defi/FlightRecorder/recorder.log")
-  static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent()
+  /// The checkout `install` runs in; worktrees share one build, so a path recorded by the compiler may name another.
+  static let root = URL(fileURLWithPath: (Bundle.main.executablePath ?? "").components(separatedBy: "/script/tools/.build/")[0])
   static var domain: String { "gui/\(getuid())" }
 
   @discardableResult
