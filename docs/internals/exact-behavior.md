@@ -836,8 +836,8 @@ border surfaces use `NSWindowSharingNone`.
   screen are dimmed, and those off screen are fainter. Stacked windows split their
   bar, up to three.
 - The bars narrow to keep the item within `columns_width`, down to 2 points each,
-  past which it grows. The map shows where the strip is heading, not each frame of
-  the scroll.
+  or 14 with app icons, past which it grows. The map shows where the strip is
+  heading, not each frame of the scroll.
 
 ## Display staircase and hidden windows
 

@@ -29,10 +29,12 @@ struct SettingsMenuBarPreview: View {
         Spacer(minLength: 12)
         if menuBar.columns {
           let columns = menuBarColumnsImage(menuBarColumnsLayout(Self.sampleMonitors(config, displays: 1).first,
-            maxWidth: menuBar.columnsWidth, increaseContrast: contrast == .increased))
+            maxWidth: menuBar.columnsWidth, style: menuBar.columnsStyle, appColors: menuBar.columnsAppColors,
+            increaseContrast: contrast == .increased))
           Image(nsImage: columns)
             .resizable()
-            .renderingMode(.template)
+            .renderingMode(columns.isTemplate ? .template : .original)
+            .environment(\.colorScheme, .dark)
             .frame(width: columns.size.width * 1.35, height: columns.size.height * 1.35)
             .transition(.scale.combined(with: .opacity))
         }
@@ -65,6 +67,11 @@ struct SettingsMenuBarPreview: View {
     .accessibilityLabel("Preview of the menu bar")
   }
 
+  /// The first apps with a Dock icon, so the preview shows icons the viewer knows.
+  private static var sampleApps: [Int32] {
+    NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.prefix(4).map(\.processIdentifier)
+  }
+
   /// The configured named workspaces, then numbered ones, the first active and the last empty.
   /// Without any, a named example keeps the label styles distinguishable.
   static func sampleMonitors(_ config: Config, displays: Int) -> [MenuMonitor] {
@@ -74,8 +81,10 @@ struct SettingsMenuBarPreview: View {
     let workspaces = labels.enumerated().map { index, entry in
       MenuWorkspace(id: entry.0, label: entry.0, icon: entry.1, position: index + 1, isEmpty: index == labels.count - 1)
     }
-    let columns = [MenuColumn(x: -300, width: 500, windows: 1, windowID: 1),
-      MenuColumn(x: 220, width: 700, windows: 2, windowID: 2), MenuColumn(x: 940, width: 520, windows: 1, windowID: 3)]
+    let apps = config.menuBar.columnsStyle == .icons ? Self.sampleApps : []
+    let columns = [MenuColumn(x: -300, width: 500, windows: 1, windowID: 1, processIDs: Array(apps.prefix(1))),
+      MenuColumn(x: 220, width: 700, windows: 2, windowID: 2, processIDs: Array(apps.dropFirst().prefix(2))),
+      MenuColumn(x: 940, width: 520, windows: 1, windowID: 3, processIDs: Array(apps.dropFirst(3)))]
     let main = MenuMonitor(id: 1, isFocused: true, activeWorkspace: workspaces[0].id, workspaces: workspaces,
       columns: columns, focusedColumn: 1, screenWidth: 1440)
     guard displays > 1, config.menuBar.show == .all else { return [main] }

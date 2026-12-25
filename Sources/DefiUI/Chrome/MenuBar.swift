@@ -52,8 +52,16 @@ public struct MenuColumn: Equatable, Sendable {
   public let windowID: UInt64
   /// A tabbed column, which shows one window at a time.
   public let tabbed: Bool
+  /// The apps of the windows shown, top to bottom, for their icons.
+  public let processIDs: [Int32?]
+  public let focusedWindow: Int
 
-  public init(x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false) {
+  public init(
+    x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false,
+    processIDs: [Int32?] = [], focusedWindow: Int = 0
+  ) {
+    self.processIDs = processIDs
+    self.focusedWindow = focusedWindow
     self.tabbed = tabbed
     self.x = x
     self.width = width
@@ -250,8 +258,8 @@ func menuBarLayout(_ monitors: [MenuMonitor], config: MenuBarConfig, updateAvail
 }
 
 /// Increase Contrast darkens faint outlines and labels, staying below the active mark's full alpha.
-func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool) -> CGFloat {
-  increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + 0.25, 0.9) : alpha
+func menuBarContrastAlpha(_ alpha: CGFloat, increaseContrast: Bool, lift: CGFloat = 0.25) -> CGFloat {
+  increaseContrast && alpha > 0 && alpha < 1 ? min(alpha + lift, 0.9) : alpha
 }
 
 /// Marks present in both layouts move and morph; marks only in `to` appear at their place.

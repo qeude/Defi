@@ -95,6 +95,7 @@ public final class MenuBarController: NSObject {
     if columnsItem.isVisible != isVisible { columnsItem.isVisible = isVisible }
     guard isVisible else { return }
     let next = menuBarColumnsLayout(state.focusedMonitor, maxWidth: state.config.columnsWidth,
+      style: state.config.columnsStyle, appColors: state.config.columnsAppColors,
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
@@ -255,6 +256,7 @@ extension NSStatusBarButton {
           context.scaleBy(x: 1, y: -1)
         }
         image.draw(in: place)
+        guard image.isTemplate else { return }
         tint.setFill()
         place.fill(using: .sourceIn)
       }?.cgImage

@@ -43,6 +43,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
   case menuBarEqualWidth
   case menuBarDisplays
   case menuBarColumns
+  case menuBarColumnsStyle
+  case menuBarColumnsAppColors
   case menuBarColumnsWidth
   case configurationFile
   case configurationGuide
@@ -117,6 +119,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .menuBarEqualWidth: (.menuBar, "menu_bar.equal_width same width")
     case .menuBarDisplays: (.menuBar, "menu_bar.show all displays focused display monitors active workspace only")
     case .menuBarColumns: (.menuBar, "menu_bar.columns minimap overview strip windows map")
+    case .menuBarColumnsStyle: (.menuBar, "menu_bar.columns_style minimap bars app icons")
+    case .menuBarColumnsAppColors: (.menuBar, "menu_bar.columns_app_colors tint icons")
     case .menuBarColumnsWidth: (.menuBar, "menu_bar.columns_width minimap size maximum")
     case .configurationFile: (.general, "configuration file config toml path")
     case .configurationGuide: (.general, "documentation configuration guide")
@@ -202,6 +206,8 @@ enum SettingsOption: String, CaseIterable, Sendable {
     case .menuBarEqualWidth: "Equal workspace widths"
     case .menuBarDisplays: "Displays"
     case .menuBarColumns: "Show the columns of the active workspace"
+    case .menuBarColumnsStyle: "Show columns as"
+    case .menuBarColumnsAppColors: "Fill columns with app colors"
     case .menuBarColumnsWidth: "Columns width"
     case .configurationFile: "Open Configuration File…"
     case .configurationGuide: "Configuration Guide…"

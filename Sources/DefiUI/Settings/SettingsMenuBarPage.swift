@@ -54,7 +54,18 @@ struct MenuBarSettingsView: View {
         }
         settingsToggle(model, title: SettingsOption.menuBarColumns.title, table: "menu_bar", key: "columns", value: menuBar.columns)
           .settingsSearchTarget(.menuBarColumns)
-        if menuBar.columns || request.reveals(.menuBarColumnsWidth) {
+        if menuBar.columns || request.reveals(.menuBarColumnsStyle, .menuBarColumnsAppColors, .menuBarColumnsWidth) {
+          Picker(SettingsOption.menuBarColumnsStyle.title,
+            selection: rawBinding(model, table: "menu_bar", key: "columns_style", value: menuBar.columnsStyle)) {
+            Text("Bars").tag(MenuBarColumnsStyle.bars)
+            Text("App icons").tag(MenuBarColumnsStyle.icons)
+          }
+          .settingsSearchTarget(.menuBarColumnsStyle)
+          if menuBar.columnsStyle == .icons || request.reveals(.menuBarColumnsAppColors) {
+            settingsToggle(model, title: SettingsOption.menuBarColumnsAppColors.title, table: "menu_bar",
+              key: "columns_app_colors", value: menuBar.columnsAppColors)
+              .settingsSearchTarget(.menuBarColumnsAppColors)
+          }
           SettingsNumberRow(
             title: SettingsOption.menuBarColumnsWidth.title, value: menuBar.columnsWidth,
             range: 30...300, step: 10, unit: "pt",
@@ -67,6 +78,7 @@ struct MenuBarSettingsView: View {
     .formStyle(.settingsCards)
     .animation(.smooth(duration: 0.3), value: menuBar.enabled)
     .animation(.smooth(duration: 0.3), value: menuBar.columns)
+    .animation(.smooth(duration: 0.3), value: menuBar.columnsStyle)
     .modifier(SettingsRevealModifier(request: request))
   }
 }

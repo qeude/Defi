@@ -1162,7 +1162,9 @@ show = "all"
 | `equal_width` | `true` | boolean | Gives every `"box"` or `"pill"` the width of the widest one. |
 | `show` | `"current"` | `"current"`, `"all"`, `"active"` | `"current"` shows the workspaces of the display you are on, `"all"` those of every display, `"active"` only the active workspace of the display you are on. |
 | `columns` | `false` | boolean | Adds a map of the columns of the workspace you are on. |
-| `columns_width` | `60` | 30 to 300 points | The widest the columns item gets before its bars narrow. |
+| `columns_style` | `"bars"` | `"bars"`, `"icons"` | Draws plain bars, or puts the icons of the apps in them. |
+| `columns_app_colors` | `false` | boolean | With `"icons"`, fills each bar with the main color of its app, or gray for a black or white icon. |
+| `columns_width` | `60`, or `80` with icons | 30 to 300 points | The width past which the columns item narrows its bars. It still grows once they are at their narrowest. |
 
 **What the marks mean**
 
@@ -1176,6 +1178,13 @@ solid. An empty one is the faintest, or a ring when the others are dots.
 Turn on **Show the columns of the active workspace** in Settings › Menu Bar, or set
 `columns = true`. A second item draws one bar per column, and frames the ones on
 screen. The focused column is solid. Click a bar to go to its column.
+
+To see which apps they hold, set **Show columns as** to App icons, or
+`columns_style = "icons"`. A stack shows an icon per window, up to three: the ones
+around the window you used last. A tabbed column shows only the window in front. If the
+smallest icons are hard to tell apart, turn on **Fill columns with app colors**. Icons
+need more room than bars: from five columns on, the item is wider than the default 80
+points.
 
 <!-- figure: columns -->
 
@@ -1631,6 +1640,8 @@ inactive_style = "filled"
 equal_width = true
 show = "current"
 columns = false
+columns_style = "bars"
+columns_app_colors = false
 columns_width = 60
 
 [animation]

@@ -177,7 +177,12 @@ struct MenuBarTests {
       columns: [MenuColumn(x: 0, width: 500, windows: 2, windowID: 1), MenuColumn(x: 500, width: 700, windows: 1, windowID: 2)],
       focusedColumn: 0, screenWidth: 1000)
     let marks = menuBarLayout([monitor], config: MenuBarConfig(workspaceStyle: .iconAndName, indicator: .pill))
-    for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60))] {
+    let icons = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "2", workspaces: [],
+      columns: monitor.columns.map { MenuColumn(x: $0.x, width: $0.width, windows: 2, windowID: $0.windowID, processIDs: [getpid(), getpid()]) },
+      focusedColumn: 0, screenWidth: 1000)
+    for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60)),
+      menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons)),
+      menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons, appColors: true))] {
       for appearance in [NSAppearance.Name.vibrantDark, .vibrantLight, .darkAqua, .aqua] {
         let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: image.size.width + 13, height: 24))
         button.imagePosition = .imageOnly
@@ -276,6 +281,21 @@ struct MenuBarTests {
 
 
   @Test
+  func smallIconsLoseTheirMarginAndKeepTheirMainColor() throws {
+    // A green plate with a white glyph, in the transparent margin macOS icons have.
+    let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0.1, green: 0.8, blue: 0.2, alpha: 1))
+    context.fill(CGRect(x: 8, y: 8, width: 48, height: 48))
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 12, y: 12, width: 36, height: 36))
+    let icon = MenuBarAppIcon(try #require(context.makeImage()))
+    #expect(icon.image.size == NSSize(width: 48, height: 48))
+    let color = try #require(icon.color.usingColorSpace(.sRGB))
+    #expect(abs(color.greenComponent - 0.8) < 0.02 && color.redComponent < 0.15)
+  }
+
+  @Test
   func columnsItemFramesTheColumnsOnScreenAndHitsTheClickedOne() throws {
     // A 1000-point strip scrolled one column right: column 1 (focused) and 2 are on screen.
     let columns = [MenuColumn(x: -500, width: 500, windows: 1, windowID: 10),
@@ -333,6 +353,32 @@ struct MenuBarTests {
       workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60)
     #expect(packed.bars.allSatisfy { $0.rect.width >= 2 })
     #expect(menuBarColumnsLayout(nil, maxWidth: 60).bars.isEmpty)
+
+    // Bars with icons keep the columns' proportions while there is room, and always fit a centered icon.
+    let icons = menuBarColumnsLayout(monitor, maxWidth: 80, style: .icons)
+    #expect(icons.size.width <= 80)
+    let roomyIcons = menuBarColumnsLayout(monitor, maxWidth: 120, style: .icons)
+    #expect(roomyIcons.size.width <= 120 && roomyIcons.bars[0].rect.width > roomyIcons.bars[3].rect.width)
+    #expect(icons.bars.allSatisfy { $0.rect.width >= 14 && $0.rect.width.truncatingRemainder(dividingBy: 2) == 0 })
+    #expect(icons.frame.minX < icons.bars[1].rect.minX && icons.bars[2].rect.maxX < icons.frame.maxX)
+    let crowdedIcons = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
+      workspaces: [], columns: many, focusedColumn: 0, screenWidth: 1000), maxWidth: 60, style: .icons)
+    #expect(crowdedIcons.bars.allSatisfy { $0.rect.width == 14 })
+
+    // Stacked windows share the bar evenly; a taller stack shows the three around the focused one.
+    func slices(_ apps: [Int32?], focused: Int) -> [(rect: CGRect, processID: Int32?, isFocused: Bool)] {
+      let body = CGRect(x: 0, y: 2, width: 20, height: 14)
+      return menuBarIconSlices(.init(windowID: 1, rect: body, windows: apps.count, alpha: 1, processIDs: apps,
+        focusedWindow: focused), in: body)
+    }
+    #expect(slices([1, 2], focused: 1).map(\.rect.height) == [6.5, 6.5])
+    #expect(slices([1, 2, 3], focused: 2).map(\.processID) == [1, 2, 3])
+    #expect(slices([1, 2, 3], focused: 2).map(\.rect.height) == [4, 4, 4])
+    #expect(slices([1, 2, 3, 4, 5], focused: 4).map(\.isFocused) == [false, false, true])
+    #expect(slices([1, 2, 3, 4, 5], focused: 0).map(\.processID) == [1, 2, 3])
+    #expect(slices([1, 2, 3, 4, 5], focused: 2).map(\.processID) == [2, 3, 4])
+    #expect(slices([1, 2, 3, 4, 5], focused: 4).map(\.processID) == [3, 4, 5])
+    #expect(abs((slices([1, 2, 3], focused: 1).last?.rect.maxY ?? 0) - 16) < 1e-9)
   }
 }
 
