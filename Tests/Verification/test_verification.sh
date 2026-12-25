@@ -510,6 +510,19 @@ test_invalid_build_mode_fails_before_build_or_install() {
   check "prints usage" contains "$out" "usage:"
 }
 
+test_stage_without_an_identity_fails_before_the_build() {
+  case_dir stage-identity
+  mkdir -p "$dir/script" # a copy: the checkout's own .env.local may name an identity
+  cp "$ROOT/script/build_and_run.sh" "$ROOT/script/resolve_signing_identity.sh" "$dir/script/"
+  fake "$dir/bin" security 'echo "     0 valid identities found"'
+  fake "$dir/bin" swift "echo built >> '$dir/swift'"
+  env -u DEFI_CODESIGN_IDENTITY -u DEFI_DEVELOPMENT_TEAM HOME="$dir" PATH="$dir/bin:$PATH" DEFI_STAGING_ROOT="$dir/stage" \
+    "$dir/script/build_and_run.sh" --stage > "$dir/out" 2>&1
+  check "exits 1" equal "$?" 1
+  check "names the missing identity" contains "$(cat "$dir/out")" "No Apple Development signing identity found."
+  check "never builds" test ! -e "$dir/swift"
+}
+
 test_workflow_tests_rerun_only_for_their_own_files() {
   local dir run
   case_dir rerun

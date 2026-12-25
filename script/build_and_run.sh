@@ -55,6 +55,8 @@ BUILD_ARGUMENTS=(-c "$BUILD_CONFIGURATION" --scratch-path "$SCRATCH")
 if [[ -n "${DEFI_BUILD_ARCH:-}" ]]; then
   BUILD_ARGUMENTS+=(--arch "$DEFI_BUILD_ARCH")
 fi
+# Before the build: a missing identity fails in a second instead of after minutes of compiling.
+SIGNING_IDENTITY="$("$ROOT_DIR/script/resolve_signing_identity.sh")"
 swift build "${BUILD_ARGUMENTS[@]}"
 BIN_DIR="$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)"
 
@@ -97,8 +99,6 @@ MINIMUM_SYSTEM_VERSION="$(/usr/bin/plutil -extract LSMinimumSystemVersion raw -o
 /usr/bin/plutil -insert CFBundleIconName -string \
   "$(/usr/bin/plutil -extract CFBundleIconName raw -o - "$ICON_INFO_PLIST")" \
   "$APP_CONTENTS/Info.plist"
-
-SIGNING_IDENTITY="$("$ROOT_DIR/script/resolve_signing_identity.sh")"
 
 codesign --force \
   --options runtime \
