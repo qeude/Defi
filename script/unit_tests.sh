@@ -66,11 +66,19 @@ lane() { # lane NAME ARGUMENTS...: a test process of its own; none writes to the
 # AppKit tests queue for their process's main thread, so the slowest of DefiMacOSTests get processes of their own.
 settings='DefiMacOSTests\.SettingsSearchViewTests' models='DefiMacOSTests\.(DefiSettingsModelTests|SettingsSearchTests|KeyboardLayoutResolverTests)'
 if [[ ${#bundles[@]} -gt 0 ]] && [[ ${#all[@]} -eq 1 || "$(sysctl -n hw.ncpu)" -lt 8 ]]; then
-  # Few cores, as on CI, slow down when more processes share them.
-  # Some toolchains build one package bundle, whose name matches no test: filter only to leave bundles out.
-  filter=(); [[ ${#bundles[@]} -eq ${#all[@]} ]] || filter=(--filter "^($(IFS='|'; echo "${bundles[*]}"))\.")
-  lane swift ${filter[@]+"${filter[@]}"} --skip "$settings"
-  [[ ${#all[@]} -gt 1 && " ${bundles[*]} " != *" DefiMacOSTests "* ]] || lane settings --filter "$settings"
+  # Few cores, as on CI, slow down when more than two processes share them: split the work evenly in two.
+  # Some toolchains build one package bundle, whose name matches no test: run every target then.
+  if [[ ${#all[@]} -eq 1 ]]; then names=(Tests/*Tests); else names=("${bundles[@]}"); fi
+  first=() second=()
+  for name in "${names[@]##*/}"; do
+    case "$name" in
+      DefiMacOSTests) first+=("^$name\\."); second+=("$settings") ;;
+      DefiDaemonTests) first+=("^$name\\.") ;;
+      *) second+=("^$name\\.") ;;
+    esac
+  done
+  [[ ${#first[@]} -eq 0 ]] || lane first --filter "$(IFS='|'; echo "${first[*]}")" --skip "$settings"
+  [[ ${#second[@]} -eq 0 ]] || lane second --filter "$(IFS='|'; echo "${second[*]}")"
 else
   for name in ${bundles[@]+"${bundles[@]}"}; do
     if [[ "$name" == DefiMacOSTests ]]; then
