@@ -94,7 +94,9 @@ fi
 
 workflow_pid=""
 if [[ ${#workflow[@]} -gt 0 ]]; then
-  bash Tests/Verification/test_verification.sh > "$logs/workflow" 2>&1 &
+  low=()
+  [[ "$(sysctl -n hw.ncpu)" -ge 8 ]] || low=(nice -n 19) # on few cores they starve the Swift tests as they start
+  ${low[@]+"${low[@]}"} bash Tests/Verification/test_verification.sh > "$logs/workflow" 2>&1 &
   workflow_pid=$!
 fi
 ( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
