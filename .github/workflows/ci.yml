@@ -69,9 +69,10 @@ jobs:
 
       - name: Build
         # Also extracts the strings that the String catalog step compares.
+        # Only editors read the index store, and writing it takes about a fifth of the build.
         run: |
           mkdir -p .build/strings
-          swift build --build-tests -Xswiftc -emit-localized-strings \
+          swift build --build-tests --disable-index-store -Xswiftc -emit-localized-strings \
             -Xswiftc -emit-localized-strings-path -Xswiftc "$PWD/.build/strings"
 
       - name: Linked SDK
