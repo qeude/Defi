@@ -523,6 +523,18 @@ test_workflow_tests_rerun_only_for_their_own_files() {
   check "a changed script does" contains "$(run)" "fixture workflow check"
 }
 
+test_failed_swift_tests_run_again() {
+  local dir run
+  case_dir failed-swift
+  fixture_root "$dir"
+  mkdir -p "$dir/Tests/FixtureTests" "$dir/.build/debug/FixtureTests.xctest/Contents/MacOS"
+  touch "$dir/.build/debug/FixtureTests.xctest/Contents/MacOS/FixtureTests"
+  fake "$dir/bin" swift "echo fixture swift test; exit 1"
+  run() { PATH="$dir/bin:$PATH" DEFI_TEST_CEILING=30 "$dir/script/unit_tests.sh" 2>/dev/null; }
+  check "a first run includes them" contains "$(run)" "fixture swift test"
+  check "a failure leaves no pass behind" contains "$(run)" "fixture swift test"
+}
+
 test_test_waits_need_a_reason() {
   case_dir test-waits
   printf "func a() async throws {\n  try await Task.sleep(for: .seconds(1))\n}\n" > "$dir/A.swift"

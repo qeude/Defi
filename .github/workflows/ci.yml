@@ -68,6 +68,7 @@ jobs:
           restore-keys: ${{ steps.toolchain.outputs.key }}-
 
       - name: Build
+        id: build
         # Also extracts the strings that the String catalog step compares.
         run: |
           mkdir -p .build/strings
@@ -111,7 +112,7 @@ jobs:
           [[ -z "$(git ls-files '*.py')" ]] || { echo "::error::Python files are not allowed"; git ls-files '*.py'; exit 1; }
 
       - name: Save main's build
-        if: github.event_name == 'push'
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.build.outcome == 'success' }}
         uses: actions/cache/save@v6
         with:
           path: |
