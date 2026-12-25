@@ -238,7 +238,8 @@ struct RestingTouches {
   static let still = 12.0
   private var origins: [Int: CGPoint] = [:]
   /// Where each contact was when the latest one landed, so a finger landing late has time to follow.
-  private var sinceLanding: [Int: CGPoint] = [:], landedAt: UInt64 = 0
+  private var sinceLanding: [Int: CGPoint] = [:]
+  private(set) var landedAt: UInt64 = 0
   private var moved: Set<Int> = [], resting: Set<Int> = []
 
   /// The touches that swipe. `began` says where and when they landed, once the other contacts are found to

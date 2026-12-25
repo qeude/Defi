@@ -456,6 +456,8 @@ final class InputMonitor: @unchecked Sendable {
   private let scrollGestureSpeed: Double
   private var overviewSwipe: OverviewSwipe?
   private var restingTouches = RestingTouches()
+  /// The modifiers held as the latest finger landed: they decide for a swipe that begins over from there.
+  private var landed: (flags: CGEventFlags, announced: UInt64) = ([], 0)
   /// Counts the swipes' steps, so a watch on a slip ends only that one.
   private var swipeStep: UInt64 = 0
   /// The latest swipe event's, for a lift that comes without one; the time in the hotkeys' convention.
@@ -1262,14 +1264,16 @@ final class InputMonitor: @unchecked Sendable {
     (swipeLocation, swipeTimestamp) = (event.location, Double(event.timestamp) / 1_000_000_000)
     let counts = [modifierBits == nil ? nil : scrollGestureFingers, overviewSwipe?.fingers].compactMap { $0 }
     let (touches, began) = restingTouches.swiping(touches, at: event.timestamp, counts: counts)
+    if restingTouches.landedAt == event.timestamp { landed = (event.flags, announcedModifierBits) }
     // The swipe was theirs since they landed, unless one was already under way.
     if let began, scrollGestures.pan == nil, !overviewStripSwipe.isPanning, overviewSwipe?.isActive != true,
       let landing = event.copy() {
       landing.timestamp = began.stamp
+      landing.flags = landed.flags
       fingerSwipe.restart()
       overviewSwipe?.restart(at: eventSeconds(began.stamp))
       follow(landing, swiping: began.touches, aspect: aspect, modifierBits: modifierBits,
-        announcedModifierBits: announcedModifierBits)
+        announcedModifierBits: landed.announced)
     }
     follow(event, swiping: touches, aspect: aspect, modifierBits: modifierBits,
       announcedModifierBits: announcedModifierBits)
@@ -1328,7 +1332,8 @@ final class InputMonitor: @unchecked Sendable {
     }
   }
 
-  /// Runs `body` on this thread, behind the touches the main thread still has to read.
+  /// Runs `body` on this thread, behind the touches the main thread still has to read. The main thread
+  /// only passes it on, so nothing it captures is used from two threads.
   private static func afterPendingTouches(delay: TimeInterval, _ body: @escaping () -> Void) {
     nonisolated(unsafe) let body = body, runLoop = CFRunLoopGetCurrent()!, main = CFRunLoopGetMain()!
     let hop = { @Sendable in
@@ -1372,6 +1377,9 @@ final class InputMonitor: @unchecked Sendable {
       if let travel = overviewStripSwipe.update(input, system: systemSwipes(scrollGestureFingers)) {
         deliverOverviewSwipe(.scrolled(dx: travel.dx * scrollGestureSpeed, dy: travel.dy * scrollGestureSpeed))
       }
+    } else {
+      // The Overview closed under it: a swipe left running would keep the next ones from opening it.
+      overviewStripSwipe = OverviewStripSwipe()
     }
     // The Trackpad settings may have changed since the last swipe Defi could take.
     if input.phase == 1, input.modifierHeld {

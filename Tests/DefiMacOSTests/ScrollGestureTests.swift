@@ -478,6 +478,63 @@ struct ScrollGestureTests {
       .contains { if case .panEnded(_, drawn, _, _) = $0 { true } else { false } })
   }
 
+  @Test
+  func `A swipe beside a resting thumb needs the modifier as its fingers land`() throws {
+    let bits = CGEventFlags.maskControl.rawValue
+    func pans(heldFor held: Range<Int>) throws -> Bool {
+      let panned = Mutex(false)
+      let monitor = InputMonitor(
+        bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+        tracksPointerWindowTransitions: false, scrollGestureModifierBits: bits, scrollGestureFingers: 3,
+        systemSwipes: { _ in (false, false) },
+        deliverScrollGesture: { if case .panBegan = $0 { panned.withLock { $0 = true } } },
+        deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+      let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      for step in 0...30 {
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = start + UInt64(step) * 8_000_000
+        event.flags = held.contains(step) ? .maskControl : []
+        let fingers = (0..<3).map { (id: $0, position: CGPoint(x: 0.9 - Double(step) * 0.01, y: 0.3 + Double($0) * 0.1)) }
+        monitor.follow(event, touches: fingers + [(id: 9, position: CGPoint(x: 0.1, y: 0.1))], aspect: 1,
+          modifierBits: bits, announcedModifierBits: 0)
+      }
+      return panned.withLock { $0 }
+    }
+    #expect(try pans(heldFor: 0..<2))
+    #expect(try !pans(heldFor: 2..<31))
+  }
+
+  @Test
+  func `An Overview closed under a swipe that scrolls it opens again with the next`() throws {
+    let events = Mutex<[OverviewSwipeEvent]>([])
+    let clock = TouchClock()
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 4,
+      systemSwipes: { _ in (false, false) }, overviewGestureFingers: 3,
+      deliverOverviewSwipe: { event in events.withLock { $0.append(event) } },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in },
+      uptime: { clock.uptime }, afterPendingTouches: clock.after)
+    var y = 0.2
+    func touch(_ fingers: Int, reports: Int) throws {
+      for _ in 0..<reports {
+        clock.advance(by: 0.008)
+        y += 0.01
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = clock.stamp
+        monitor.follow(event, touches: (0..<fingers).map { (id: $0, position: CGPoint(x: 0.3 + Double($0) * 0.1, y: y)) },
+          aspect: 1, modifierBits: 0, announcedModifierBits: 0)
+      }
+    }
+    monitor.setOverviewModeEnabled(true)
+    try touch(4, reports: 20)
+    #expect(events.withLock { $0.contains { if case .scrolled = $0 { true } else { false } } })
+    monitor.setOverviewModeEnabled(false)
+    clock.advance(by: 1)
+    try touch(3, reports: 12)
+    #expect(events.withLock { $0.contains(.began(opening: true)) })
+  }
+
   /// A thumb that lands on a running swipe is set aside without replaying the start, which would send it back.
   @Test
   func `A thumb brushing a running swipe leaves its travel steady`() throws {
