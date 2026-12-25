@@ -705,6 +705,58 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true], [false, true]) @NavigationActor
+  func `A swipe given back keeps the focus a shortcut had just asked for`(vertical: Bool, cancelled: Bool) async throws {
+    try await withDesktop { desktop in
+      for _ in 0..<4 { desktop.openWindow() }
+      try desktop.run("focus-column first")
+      let now = ProcessInfo.processInfo.systemUptime
+      // The app has not taken the focus yet when the fingers land.
+      desktop.defersFocus = true
+      #expect(desktop.daemon.handle("focus-column right", inputTimestamp: now).ok)
+      let selected = desktop.selectedWindowID()
+      let id = desktop.beginSwipe(vertical: vertical)
+      desktop.daemon.handleScrollGesture(cancelled ? .panCancelled(id: id)
+        : .panEnded(id: id, travel: 1, velocity: 0, timestamp: now + 0.01))
+      desktop.sync()
+      while !desktop.pendingFocusCompletions.isEmpty { desktop.resolvePendingFocus() }
+      desktop.sync()
+      #expect(desktop.selectedWindowID() == selected)
+      #expect(desktop.focusedWindowID == selected || desktop.daemon.focus.pendingAnimatedFocus?.windowID == selected)
+    }
+  }
+
+  /// Four fingers rarely land together: three first look like a strip swipe, until the fourth says otherwise.
+  @Test(arguments: [false, true], [32, 40, 80, 120]) @NavigationActor
+  func `A finger landing late on a strip swipe gives the strip back`(vertical: Bool, delay: Int) async throws {
+    try await withDesktop { desktop in
+      for _ in 0..<4 { desktop.openWindow() }
+      try desktop.run("focus-column first")
+      let selected = desktop.selectedWindowID(), workspace = desktop.activeWorkspaceID()
+      let offset = desktop.daemon.state.monitors[0].workspaces[0].targetScrollOffset
+      var fingers = FingerSwipe(fingers: 3), recognizer = ScrollGestureRecognizer()
+      let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      // A frame every 8 ms, each finger moving 0.6% of the trackpad; the fourth lands `delay` ms after the others.
+      let counts = Array(repeating: 3, count: delay / 8) + [4, 4, 4, 3, 1, 0]
+      for (step, count) in counts.enumerated() {
+        let along = 0.6 + Double(step) * (vertical ? 0.006 : -0.006)
+        let touches = (0..<count).map { (id: $0, position: vertical ? CGPoint(x: 0.5, y: along) : CGPoint(x: along, y: 0.5)) }
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = start + UInt64(step) * 8_000_000
+        event.location = CGPoint(x: 720, y: 450)
+        guard let input = ScrollGestureInput(gesture: event, touches: touches, aspect: 1, swipe: &fingers,
+          natural: true, modifierBits: 0, announcedModifierBits: 0) else { continue }
+        recognizer.handle(input, enabled: true).actions.forEach(desktop.daemon.handleScrollGesture)
+        if count == 3, delay <= 40 { #expect(desktop.daemon.scrollPan == nil, "Nothing moves while fingers land") }
+      }
+      desktop.sync()
+      #expect(desktop.daemon.scrollPan == nil && desktop.scrollPanEndings == (delay <= 40 ? [] : [.released]))
+      #expect(desktop.activeWorkspaceID() == workspace)
+      #expect(desktop.selectedWindowID() == selected && desktop.focusedWindowID == selected)
+      #expect(desktop.daemon.state.monitors[0].workspaces[0].targetScrollOffset == offset)
+    }
+  }
+
   @Test @NavigationActor
   func `Close window waits for app destruction, keeps refused windows, and works in Overview`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\"]\n") { desktop in

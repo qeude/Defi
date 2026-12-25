@@ -19,13 +19,6 @@ struct TrackpadGesture {
   private let append: Append, setInteger: SetInteger, attach: Attach
   private let registryID: UInt64
 
-  /// Whether a three-finger swipe may pan vertically, or nil when there is no trackpad
-  /// or the Trackpad settings give both axes to macOS.
-  static var freeAxis: Bool? {
-    let system = systemTrackpadSwipes(fingers: 3)
-    return TrackpadGesture() == nil || system.horizontal && system.vertical ? nil : system.horizontal
-  }
-
   init?() {
     let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleMultitouchDevice"))
     guard service != 0 else { return nil }

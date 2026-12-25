@@ -11,6 +11,8 @@ public enum ScrollGestureAction: Equatable, Sendable {
   case panBegan(id: UInt64, vertical: Bool, location: CGPoint, timestamp: TimeInterval)
   /// The fingers lifted; `velocity` is the travel per second just before, as Niri tracks it.
   case panEnded(id: UInt64, travel: Double, velocity: Double, timestamp: TimeInterval)
+  /// The swipe turned out to be another gesture: the content goes back to rest.
+  case panCancelled(id: UInt64)
   case focusColumn(Direction, timestamp: TimeInterval)
   case focusWorkspace(Direction, timestamp: TimeInterval)
 }
@@ -31,6 +33,12 @@ struct ScrollGestureInput: Equatable {
   /// Real seconds, for speeds and cooldowns; nil when `timestamp` already is.
   var seconds: TimeInterval?
   var clock: TimeInterval { seconds ?? timestamp }
+  /// Another finger may still land and make this another gesture: nothing moves on screen yet.
+  var isLanding = false
+  /// A cancelled phase because a finger more made it another gesture, not because macOS stopped the scroll.
+  var isAnotherGesture = false
+  /// When the first finger left, for fingers that lifted one after the other.
+  var leftAt: TimeInterval?
 }
 
 /// Owns every gesture that starts with the modifier held, from the first touch through
@@ -44,7 +52,14 @@ struct ScrollGestureRecognizer {
     var x = 0.0
     var y = 0.0
     var vertical: Bool?
+    /// Whether the pan was announced: the axis can be known while fingers still land.
+    var began = false
     var travel = 0.0
+    /// Fingers that land one after the other move before the content may: the travel it still has to catch up with.
+    var waits = false, owed = 0.0
+    var caughtUp: Double { travel + ScrollGestureRecognizer.catchUp(owed, after: travel) }
+    /// All the fingers did, for a swipe that ends before the content caught up.
+    var whole: Double { travel + owed }
     var history: [(time: TimeInterval, delta: Double)] = []
   }
 
@@ -58,6 +73,13 @@ struct ScrollGestureRecognizer {
   /// Fingers resting this long before they lift release without momentum.
   static let liftPause = 0.05
   static let wheelWorkspaceCooldown = 0.15
+
+  /// The content gains on the fingers from rest, fastest at first, over three times what it owes them.
+  private static func catchUp(_ owed: Double, after travel: Double) -> Double {
+    guard owed != 0 else { return 0 }
+    let share = min(max(travel / (3 * owed), 0), 1)
+    return owed * share * (2 - share)
+  }
 
   private var gesture: Gesture?
   private var swallowsMomentum = false
@@ -76,7 +98,7 @@ struct ScrollGestureRecognizer {
 
   /// The running pan and its travel so far.
   var pan: (id: UInt64, travel: Double)? {
-    gesture.flatMap { $0.vertical == nil ? nil : ($0.id, $0.travel) }
+    gesture.flatMap { $0.began ? ($0.id, $0.caughtUp) : nil }
   }
 
   /// Returns whether the event is consumed, and what it asks for.
@@ -87,22 +109,22 @@ struct ScrollGestureRecognizer {
       // mayBegin then began: the same touch.
       if phase == Self.began, let current = gesture, current.vertical == nil { return (true, []) }
       // A gesture whose end was lost (the tap was disabled) ends here.
-      let stale = gesture.flatMap { $0.vertical == nil ? nil : $0 }.map {
-        ScrollGestureAction.panEnded(id: $0.id, travel: $0.travel, velocity: 0, timestamp: input.timestamp)
+      let stale = gesture.flatMap { $0.began ? $0 : nil }.map {
+        ScrollGestureAction.panEnded(id: $0.id, travel: $0.whole, velocity: 0, timestamp: input.timestamp)
       }
       gesture = nil
       guard enabled, input.modifierHeld else { return (false, stale.map { [$0] } ?? []) }
       nextID &+= 1
-      gesture = Gesture(id: nextID)
+      gesture = Gesture(id: nextID, waits: input.isLanding)
       return (true, stale.map { [$0] } ?? [])
     }
     if phase == Self.changed {
       guard var current = gesture else { return (false, []) }
       var actions: [ScrollGestureAction] = []
       if let vertical = current.vertical {
-        let delta = vertical ? input.dy : input.dx
-        current.travel += delta
-        Self.push(delta, at: input.clock, to: &current.history)
+        let before = current.caughtUp
+        current.travel += vertical ? input.dy : input.dx
+        Self.push(current.caughtUp - before, at: input.clock, to: &current.history)
       } else {
         current.x += input.dx
         current.y += input.dy
@@ -115,23 +137,32 @@ struct ScrollGestureRecognizer {
             return (true, [])
           }
           current.vertical = vertical
+          if current.waits {
+            current.travel = (vertical ? current.y : current.x) * (1 - Self.axisLock / hypot(current.x, current.y))
+          }
           Self.push(0, at: input.clock, to: &current.history)
-          actions.append(.panBegan(id: current.id, vertical: vertical, location: input.location,
-            timestamp: input.timestamp))
         }
+      }
+      if let vertical = current.vertical, !current.began, !input.isLanding {
+        current.began = true
+        (current.owed, current.travel) = (current.travel, 0)
+        actions.append(.panBegan(id: current.id, vertical: vertical, location: input.location,
+          timestamp: input.timestamp))
       }
       gesture = current
       return (true, actions)
     }
     if phase == Self.ended || phase == Self.cancelled {
-      guard var current = gesture else { return (false, []) }
+      guard let current = gesture else { return (false, []) }
       gesture = nil
       swallowsMomentum = true
-      guard current.vertical != nil else { return (true, []) }
-      // Idle time before the lift counts, as in Niri: a pause releases without momentum.
-      Self.push(0, at: input.clock, to: &current.history)
-      return (true, [.panEnded(id: current.id, travel: current.travel,
-        velocity: phase == Self.ended ? Self.velocity(current.history, liftedAt: input.clock) : 0,
+      guard let vertical = current.vertical else { return (true, []) }
+      if input.isAnotherGesture { return (true, current.began ? [.panCancelled(id: current.id)] : []) }
+      // A flick over before the fingers had settled still counts, whole.
+      let began: [ScrollGestureAction] = current.began ? [] : [.panBegan(id: current.id, vertical: vertical,
+        location: input.location, timestamp: input.timestamp)]
+      return (true, began + [.panEnded(id: current.id, travel: current.whole,
+        velocity: phase == Self.ended ? Self.velocity(current.history, leftAt: input.leftAt ?? input.clock) : 0,
         timestamp: input.timestamp)])
     }
     if input.momentumPhase != 0 {
@@ -152,18 +183,28 @@ struct ScrollGestureRecognizer {
     return (true, [.focusWorkspace(input.lineY < 0 ? .down : .up, timestamp: input.timestamp)])
   }
 
-  private static func push(_ delta: Double, at time: TimeInterval,
+  fileprivate static func push(_ delta: Double, at time: TimeInterval,
     to history: inout [(time: TimeInterval, delta: Double)]) {
     if let last = history.last, time < last.time { return }
     history.append((time, delta))
-    history.removeAll { time > $0.time + velocityHistory }
+    history.removeAll { time > $0.time + velocityHistory + FingerSwipe.slip }
   }
 
   /// Niri's swipe tracker: the travel over the kept history divided by its duration.
-  private static func velocity(_ history: [(time: TimeInterval, delta: Double)], liftedAt lift: TimeInterval) -> Double {
-    guard let moved = history.last(where: { $0.delta != 0 }), lift - moved.time <= liftPause,
-      let first = history.first, let last = history.last, last.time > first.time else { return 0 }
-    return history.reduce(0) { $0 + $1.delta } / (last.time - first.time)
+  /// Idle time before the lift counts, as in Niri: a pause releases without momentum. Fingers that turn back
+  /// while the last ones leave say more than the speed the first one left at.
+  fileprivate static func velocity(_ history: [(time: TimeInterval, delta: Double)], leftAt left: TimeInterval,
+    over window: TimeInterval = velocityHistory) -> Double {
+    func speed(at lift: TimeInterval) -> Double {
+      let recent = history.filter { $0.time <= lift && lift <= $0.time + window }
+      guard let moved = recent.last(where: { $0.delta != 0 }), lift - moved.time <= liftPause,
+        let first = recent.first, lift > first.time else { return 0 }
+      return recent.reduce(0) { $0 + $1.delta } / (lift - first.time)
+    }
+    let leaving = speed(at: left)
+    guard let last = history.last, last.time > left else { return leaving }
+    let after = history.reduce(0) { $1.time > left ? $0 + $1.delta : $0 }
+    return after * leaving < 0 ? speed(at: last.time) : leaving
   }
 }
 
@@ -184,6 +225,42 @@ extension ScrollGestureInput {
   }
 }
 
+/// Tells the fingers of a swipe from a thumb or palm resting beside them, which macOS leaves out of its own swipes.
+struct RestingTouches {
+  /// How far the fingers go, in scroll points, before a contact that stayed put is no part of their swipe.
+  static let travel = 120.0
+  /// A contact that went this far takes part.
+  static let still = 12.0
+  private var origins: [Int: CGPoint] = [:]
+  /// Where each contact was when the latest one landed, so a finger landing late has time to follow.
+  private var sinceLanding: [Int: CGPoint] = [:], landedAt: UInt64 = 0
+  private var moved: Set<Int> = [], resting: Set<Int> = []
+
+  /// The touches that swipe. `began` says where and when they landed, once the other contacts are found to
+  /// rest. `counts` are the fingers Defi's swipes take.
+  mutating func swiping(_ touches: [(id: Int, position: CGPoint)], at stamp: UInt64, counts: [Int])
+    -> (touches: [(id: Int, position: CGPoint)], began: (touches: [(id: Int, position: CGPoint)], stamp: UInt64)?) {
+    let ids = Set(touches.map(\.id))
+    if !ids.isSubset(of: origins.keys) {
+      sinceLanding = Dictionary(touches.map { ($0.id, $0.position) }) { $1 }
+      landedAt = stamp
+    }
+    origins = Dictionary(touches.map { ($0.id, origins[$0.id] ?? $0.position) }) { $1 }
+    moved.formIntersection(ids)
+    resting.formIntersection(ids)
+    func travel(_ touch: (id: Int, position: CGPoint), from: [Int: CGPoint]) -> Double {
+      from[touch.id].map { hypot(touch.position.x - $0.x, touch.position.y - $0.y) * FingerSwipe.travelPerWidth } ?? 0
+    }
+    moved.formUnion(touches.filter { travel($0, from: origins) >= Self.still }.map(\.id))
+    let candidates = touches.filter { !resting.contains($0.id) }
+    let movers = candidates.filter { moved.contains($0.id) }
+    guard movers.count < candidates.count, counts.contains(movers.count),
+      movers.allSatisfy({ travel($0, from: sinceLanding) >= Self.travel }) else { return (candidates, nil) }
+    resting.formUnion(Set(candidates.map(\.id)).subtracting(moved))
+    return (movers, (movers.map { ($0.id, sinceLanding[$0.id] ?? $0.position) }, landedAt))
+  }
+}
+
 /// Turns the touches of trackpad gesture events into the phases of a scroll gesture,
 /// for swipes with three or four fingers, which send no scroll events.
 struct FingerSwipe {
@@ -192,17 +269,39 @@ struct FingerSwipe {
   static let travelPerWidth = 3000.0
   /// How long a finger may slip off before the swipe counts as ended.
   static let slip = 0.12
+  /// The fingers of a hand land a few hundredths of a second apart. Nothing moves on screen until a
+  /// fourth would have landed; four fingers wait for no fifth.
+  static let landing = 0.04
+  /// A finger more makes it another gesture this long after the fingers landed. Later, the swipe
+  /// keeps its fingers until they lift, and a thumb brushing the trackpad changes nothing.
+  static let undecided = 0.15
   let fingers: Int
   private var touches: [Int: CGPoint]?
+  private var startedAt = 0.0
+  private var travelled = CGPoint.zero, hasMoved = false
+  /// Fingers that landed on a swipe under way.
+  private var bystanders: Set<Int> = []
+  /// Where each finger landed, until it moves. One that never does is a resting thumb: no swipe with this many fingers.
+  private var still: [Int: CGPoint] = [:]
+  /// Every finger landed and moved: the content may follow.
+  private var isSettled = false
+  var isLanding: Bool { touches != nil && !isSettled }
   private var slippedAt: TimeInterval?
-  /// More fingers touched: theirs is another gesture until every finger lifts, whatever count it passes on the way.
+  /// When the first finger left, for a swipe whose fingers all lifted within `slip`.
+  private(set) var leftAt: TimeInterval?
+  /// The fingers left belong to another gesture until every one lifts, whatever count they pass on the way.
   private var waitsForLift = false
   /// The direction macOS scrolls in, read as a swipe begins: without natural scrolling the strip moves against the fingers.
   var natural = true
 
   var isSlipping: Bool { slippedAt != nil }
+  /// Fingers this swipe follows, or waits to see lift.
+  var isDown: Bool { touches != nil || waitsForLift }
 
   init(fingers: Int) { self.fingers = fingers }
+
+  /// The fingers left are this swipe's after all: the others only rest.
+  mutating func restart() { waitsForLift = false }
 
   private var takesMomentum = false
 
@@ -246,31 +345,54 @@ struct FingerSwipe {
   /// fingers on the trackpad, and `time` the event's, which times a slip.
   mutating func update(_ current: [(id: Int, position: CGPoint)], time: TimeInterval)
     -> (phase: Int64, dx: Double, dy: Double)? {
-    if current.isEmpty { waitsForLift = false } else if current.count > fingers { waitsForLift = true }
+    if current.isEmpty { waitsForLift = false }
     guard let previous = touches else {
+      if current.count > fingers { waitsForLift = true }
       guard current.count == fingers, !waitsForLift else { return nil }
       touches = Dictionary(current.map { ($0.id, $0.position) }) { $1 }
+      (startedAt, travelled, hasMoved, bystanders) = (time, .zero, false, [])
+      (still, isSettled) = (touches ?? [:], false)
       return (1, 0, 0)
     }
-    if current.count == fingers {
+    let stayed = current.filter { previous[$0.id] != nil }
+    let landed = current.filter { previous[$0.id] == nil && !bystanders.contains($0.id) }
+    // A finger that slipped off comes back, or another takes its place.
+    let joined = landed.prefix(fingers - stayed.count)
+    if landed.count > joined.count {
+      guard hasMoved, time - startedAt >= Self.undecided else {
+        (touches, slippedAt, liftedAt, waitsForLift) = (nil, nil, time, true)
+        return (8, 0, 0)
+      }
+      bystanders.formUnion(landed.dropFirst(joined.count).map(\.id))
+    }
+    for touch in stayed where still[touch.id].map({
+      hypot(touch.position.x - $0.x, touch.position.y - $0.y) * Self.travelPerWidth >= RestingTouches.still
+    }) == true { still[touch.id] = nil }
+    // A finger that takes another's place moves for it.
+    if !joined.isEmpty { still = still.filter { id, _ in stayed.contains { $0.id == id } } }
+    let swiping = stayed + joined
+    if swiping.count == fingers, !stayed.isEmpty {
       slippedAt = nil
+      if still.isEmpty, fingers >= 4 || time - startedAt >= Self.landing { isSettled = true }
     } else {
-      // A fast swipe drops a finger for a moment; lifting them all, or a finger more (another gesture), ends it at once.
+      // A fast swipe drops a finger for a moment; lifting them all ends it at once.
       let slipped = slippedAt ?? time
       slippedAt = slipped
-      if !(1..<fingers).contains(current.count) || time - slipped >= Self.slip {
-        (touches, slippedAt) = (nil, nil)
-        liftedAt = time
-        return (4, 0, 0)
+      if stayed.isEmpty || time - slipped >= Self.slip {
+        leftAt = current.isEmpty && time - slipped < Self.slip ? slipped : nil
+        (touches, slippedAt, liftedAt) = (nil, nil, time)
+        waitsForLift = !bystanders.isEmpty && !current.isEmpty
+        return (hasMoved && !still.isEmpty ? 8 : 4, 0, 0)
       }
     }
-    touches = Dictionary(current.map { ($0.id, $0.position) }) { $1 }
+    touches = Dictionary(swiping.map { ($0.id, $0.position) }) { $1 }
     // The fingers that stayed carry the swipe: one that slips, returns or is swapped makes no jump.
-    let moves = current.compactMap { touch in previous[touch.id].map { (from: $0, to: touch.position) } }
-    guard !moves.isEmpty else { return nil }
+    let moves = stayed.compactMap { touch in previous[touch.id].map { (from: $0, to: touch.position) } }
     let dx = moves.reduce(0) { $0 + $1.to.x - $1.from.x } / Double(moves.count)
     let dy = moves.reduce(0) { $0 + $1.from.y - $1.to.y } / Double(moves.count)
     guard dx != 0 || dy != 0 else { return nil }
+    travelled = CGPoint(x: travelled.x + dx, y: travelled.y + dy)
+    if hypot(travelled.x, travelled.y) * Self.travelPerWidth >= ScrollGestureRecognizer.axisLock { hasMoved = true }
     return (2, dx * Self.travelPerWidth, dy * Self.travelPerWidth)
   }
 }
@@ -299,6 +421,7 @@ public let scrollPanWorkspaceTravel = scrollPanWidthTravel / 4
 struct OverviewStripSwipe {
   private var recognizer = ScrollGestureRecognizer()
   private var vertical = false
+  var isPanning: Bool { recognizer.pan != nil }
 
   /// The travel since the previous step, or nil. `system` is read as the swipe begins.
   mutating func update(_ input: ScrollGestureInput,
@@ -311,11 +434,18 @@ struct OverviewStripSwipe {
       (recognizer.horizontal, recognizer.vertical) = (!system.horizontal, !system.vertical)
     }
     let before = recognizer.pan
-    if case .panBegan(_, let vertical, _, _)? = recognizer.handle(input, enabled: true).actions.first {
-      self.vertical = vertical
+    let actions = recognizer.handle(input, enabled: true).actions
+    if case .panBegan(_, let vertical, _, _)? = actions.first { self.vertical = vertical }
+    let delta: Double
+    if case .panEnded(_, let travel, _, _)? = actions.last {
+      // What the fingers did before the scroll followed, for a flick over by then.
+      delta = travel - (before?.travel ?? 0)
+    } else if let before, let pan = recognizer.pan, pan.id == before.id {
+      delta = pan.travel - before.travel
+    } else {
+      return nil
     }
-    guard let before, let pan = recognizer.pan, pan.id == before.id, pan.travel != before.travel else { return nil }
-    let delta = pan.travel - before.travel
+    guard delta != 0 else { return nil }
     return vertical ? (0, delta) : (delta, 0)
   }
 }
@@ -327,15 +457,21 @@ struct OverviewSwipe {
   static let travel = 650.0
   /// Vertical travel before the Overview starts to follow, about two millimeters: a brushed trackpad shows nothing.
   static let start = 80.0
+  /// A swipe this far along another way is not the Overview's, even if it turns.
+  static let otherWay = 240.0
+  /// Shorter than the strip's: fingers that turn back undo the zoom at once.
+  static let velocityHistory = 0.045
   /// Slower releases settle by distance alone.
   static let flickSpeed = 500.0
   /// A flick finishes only a swipe already this far along, so a twitch of the fingers opens nothing.
-  static let flickProgress = 0.15
+  static let flickProgress = 0.1
   private enum Stage { case waiting, ignored, opening, closing }
   private var swipe: FingerSwipe
   private var x = 0.0, y = 0.0
-  private var velocity = 0.0, lastMove = 0.0
+  private var history: [(time: TimeInterval, delta: Double)] = []
   private var stage = Stage.ignored
+  /// The fingers first went another way.
+  private var turned = false
   /// Where each finger touched down.
   private var origins: [Int: CGPoint] = [:]
 
@@ -343,22 +479,28 @@ struct OverviewSwipe {
 
   var fingers: Int { swipe.fingers }
   var isSlipping: Bool { swipe.isSlipping }
+  var isDown: Bool { swipe.isDown }
 
-  /// Ends a slipped swipe when no further trackpad event arrives after `FingerSwipe.slip`.
-  mutating func finishSlip(at time: TimeInterval, overviewOpen: Bool) -> OverviewSwipeEvent? {
-    guard swipe.isSlipping else { return nil }
+  /// Every finger left, `time` being when they were last seen.
+  mutating func lift(at time: TimeInterval, overviewOpen: Bool) -> OverviewSwipeEvent? {
+    guard swipe.isDown else { return nil }
     return update([], time: time, overviewOpen: overviewOpen)
   }
 
   /// Finishes an active swipe when the event tap is temporarily disabled so the Overview never freezes mid-zoom.
   mutating func cancelIfActive(at time: TimeInterval, overviewOpen: Bool) -> OverviewSwipeEvent? {
-    guard stage == .opening || stage == .closing else { return nil }
+    guard isActive else { return nil }
     return update([], time: time, overviewOpen: overviewOpen)
   }
 
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
     swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
   }
+
+  /// Whether the Overview follows the fingers.
+  var isActive: Bool { stage == .opening || stage == .closing }
+
+  mutating func restart() { swipe.restart() }
 
   /// Leaves the rest of this swipe alone.
   mutating func ignore() { stage = .ignored }
@@ -368,31 +510,32 @@ struct OverviewSwipe {
     guard let step = swipe.update(touches, time: time) else { return nil }
     guard step.phase == 2 else {
       origins = Dictionary(touches.map { ($0.id, $0.position) }) { $1 }
-      defer { (x, y, velocity, stage) = (0, 0, 0, step.phase == 1 ? .waiting : .ignored) }
-      guard stage == .opening || stage == .closing else { return nil }
-      // Fingers that rested before lifting have no speed left.
-      let speed = time - lastMove > 0.05 ? 0 : (stage == .opening ? -velocity : velocity)
+      defer { (x, y, history, turned, stage) = (0, 0, [], false, step.phase == 1 ? .waiting : .ignored) }
+      guard isActive else { return nil }
+      if step.phase == 8 { return .ended(commit: false) }
+      let left = ScrollGestureRecognizer.velocity(history, leftAt: swipe.leftAt ?? time, over: Self.velocityHistory)
+      let speed = stage == .opening ? -left : left
       let flicked = abs(speed) >= Self.flickSpeed
       return .ended(commit: flicked ? speed > 0 && progress >= Self.flickProgress : progress >= 0.5,
         velocity: speed / Self.travel)
     }
     x += step.dx
     y += step.dy
-    let elapsed = time - lastMove
-    if elapsed > 0 { velocity = elapsed > 0.05 ? 0 : velocity * 0.5 + step.dy / elapsed * 0.5 }
-    lastMove = time
+    ScrollGestureRecognizer.push(step.dy, at: time, to: &history)
     switch stage {
     case .waiting:
       guard x * x + y * y >= Self.start * Self.start else { return nil }
-      // Like the strip's swipes, the first points pick the axis; up opens, down closes.
+      // Up opens, down closes. Landing fingers may lean or dip a little first: the Overview then opens from rest.
       guard abs(y) > abs(x), (y < 0) != overviewOpen else {
-        stage = .ignored
+        if x * x + y * y >= Self.otherWay * Self.otherWay { stage = .ignored }
+        turned = true
         return nil
       }
+      if turned { y = y < 0 ? -Self.start : Self.start }
       // A resting palm or thumb never moves: wait until every contact has moved the swipe's way, held at
       // the start on the picked axis meanwhile, so a lagging finger opens from rest.
       let up = y < 0
-      guard touches.allSatisfy({ touch in
+      guard !swipe.isLanding, touches.allSatisfy({ touch in
         origins[touch.id].map { (touch.position.y - $0.y) * (up ? 1 : -1) * FingerSwipe.travelPerWidth >= Self.start / 2 }
           ?? true
       }) else {
@@ -444,6 +587,9 @@ extension ScrollGestureInput {
     if step.phase == 1 { swipe.natural = natural() }
     let sign = swipe.natural ? 1.0 : -1.0
     phase = step.phase
+    isLanding = swipe.isLanding
+    isAnotherGesture = step.phase == 8
+    leftAt = step.phase == 4 ? swipe.leftAt : nil
     dx = step.dx * sign
     // Positions are shares of the trackpad's width and height: the same finger travel counts the same on both axes.
     dy = step.dy * aspect * sign

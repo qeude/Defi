@@ -76,10 +76,10 @@ struct ScrollGestureTests {
     #expect(swipe.update(at(0.2, [1, 2]), time: 0.06) == nil)
     #expect(swipe.update(at(0.2, [1, 2]), time: 0.06 + FingerSwipe.slip)! == (4, 0, 0))
     #expect(swipe.update(at(0.2, [1]), time: 0.3) == nil)
-    // A finger more is another gesture, such as the Overview's: it ends the swipe at once, and none begins
-    // while its fingers lift, until they all have.
+    // Another finger soon after is another gesture, such as the Overview's: it cancels the swipe at once, and
+    // none begins while its fingers lift, until they all have.
     _ = swipe.update(at(0.5, [1, 2, 3]), time: 0.35)
-    #expect(swipe.update(at(0.5, [1, 2, 3, 4]), time: 0.36)! == (4, 0, 0))
+    #expect(swipe.update(at(0.5, [1, 2, 3, 4]), time: 0.36)! == (8, 0, 0))
     #expect(swipe.update(at(0.4, [1, 2, 3, 4]), time: 0.37) == nil)
     #expect(swipe.update(at(0.3, [1, 2, 3]), time: 0.38) == nil)
     #expect(swipe.update(at(0.2, [1, 2]), time: 0.39) == nil)
@@ -90,6 +90,204 @@ struct ScrollGestureTests {
     _ = swipe.update(at(0.5, [1, 2, 3]), time: 0.5)
     #expect(swipe.update(at(0.5, [1]), time: 0.51) == nil)
     #expect(swipe.update([], time: 0.52)! == (4, 0, 0))
+    // Fingers that have not moved yet still wait for one more, however late it lands.
+    _ = swipe.update(at(0.5, [1, 2, 3]), time: 1)
+    #expect(swipe.update(at(0.5, [1, 2, 3, 4]), time: 1.4)! == (8, 0, 0))
+    _ = swipe.update([], time: 1.5)
+    // A thumb brushing a swipe under way neither ends it nor slows it, and lifting around it starts no other.
+    _ = swipe.update(at(0.6, [1, 2, 3]), time: 2)
+    #expect(tenth(swipe.update(at(0.5, [1, 2, 3]), time: 2.1)))
+    let thumb = at(0.9, [4])
+    #expect(tenth(swipe.update(at(0.4, [1, 2, 3]) + thumb, time: 2.2)))
+    #expect(tenth(swipe.update(at(0.3, [1, 2, 3]) + thumb, time: 2.21)))
+    #expect(swipe.update(at(0.3, [1, 2]) + thumb, time: 2.22) == nil)
+    #expect(swipe.update(at(0.3, [1, 2]) + thumb, time: 2.22 + FingerSwipe.slip)! == (4, 0, 0))
+    #expect(swipe.update(at(0.2, [1, 2]) + thumb, time: 2.4) == nil)
+    _ = swipe.update([], time: 2.5)
+    // Fingers whose lift was never seen are not the next swipe's.
+    _ = swipe.update(at(0.5, [1, 2, 3]), time: 3)
+    #expect(swipe.update(at(0.9, [5, 6, 7]), time: 4)! == (4, 0, 0))
+    #expect(swipe.update(at(0.9, [5, 6, 7]), time: 4.01)! == (1, 0, 0))
+  }
+
+  /// What a hand on the trackpad asks for: one entry per 8 ms of finger count, moving 0.6% of the
+  /// trackpad each, or resting when negative.
+  struct Hand: CustomTestStringConvertible, Sendable {
+    let testDescription: String
+    let strip: Int, overview: Int
+    let fingers: [Int]
+    /// A thumb rests on the trackpad from the first finger to the last.
+    var thumb = false
+    let asks: [String]
+  }
+
+  private static func hands() -> [Hand] {
+    func hold(_ count: Int, _ steps: Int) -> [Int] { Array(repeating: count, count: steps) }
+    return [
+      Hand(testDescription: "three fingers", strip: 3, overview: 4, fingers: hold(3, 20) + [0],
+        asks: ["pan", "release"]),
+      Hand(testDescription: "a three-finger flick", strip: 3, overview: 4, fingers: hold(3, 9) + [2, 0],
+        asks: ["pan", "release"]),
+      Hand(testDescription: "a flick over before its fingers settled", strip: 3, overview: 4, fingers: hold(3, 4) + [0],
+        asks: ["pan", "release"]),
+      Hand(testDescription: "four fingers landing 32 ms apart", strip: 3, overview: 4, fingers: [1, 2] + hold(3, 4) + hold(4, 20) + [2, 0],
+        asks: ["open", "settle"]),
+      Hand(testDescription: "four fingers landing 80 ms apart", strip: 3, overview: 4, fingers: hold(3, 10) + hold(4, 20) + [0],
+        asks: ["pan", "return", "open", "settle"]),
+      Hand(testDescription: "a fourth finger joining three at rest", strip: 3, overview: 4, fingers: hold(-3, 40) + hold(4, 20) + [0],
+        asks: ["open", "settle"]),
+      Hand(testDescription: "a thumb brushing a three-finger swipe", strip: 3, overview: 4, fingers: hold(3, 25) + hold(4, 10) + hold(3, 10) + [0],
+        asks: ["pan", "release"]),
+      Hand(testDescription: "four fingers, the Overview on three", strip: 4, overview: 3, fingers: hold(3, 4) + hold(4, 20) + [3, 0],
+        asks: ["pan", "release"]),
+      Hand(testDescription: "a thumb brushing the Overview's three", strip: 4, overview: 3, fingers: hold(3, 25) + hold(4, 20) + [0],
+        asks: ["open", "settle"]),
+      Hand(testDescription: "four fingers beside a resting thumb", strip: 3, overview: 4, fingers: [1, 2, 3] + hold(4, 30) + [0], thumb: true,
+        asks: ["open", "settle"]),
+      Hand(testDescription: "three fingers beside a resting thumb", strip: 3, overview: 4, fingers: [1, 2] + hold(3, 30) + [0], thumb: true,
+        asks: ["pan", "release"]),
+      Hand(testDescription: "two fingers scrolling beside a resting thumb", strip: 3, overview: 4, fingers: hold(2, 30) + [0], thumb: true,
+        asks: []),
+      Hand(testDescription: "the Overview's three beside a resting thumb", strip: 4, overview: 3, fingers: [1, 2] + hold(3, 30) + [0], thumb: true,
+        asks: ["open", "settle"]),
+      Hand(testDescription: "two fingers resting after the third lifts", strip: 3, overview: 4, fingers: hold(3, 20) + [-2],
+        asks: ["pan", "release"]),
+    ]
+  }
+
+  @Test(arguments: hands())
+  func `A hand on the trackpad gets one gesture, from its landing to its lift`(hand: Hand) throws {
+    let asks = Mutex<[String]>([])
+    let clock = TouchClock()
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: hand.strip,
+      systemSwipes: { _ in (false, false) }, overviewGestureFingers: hand.overview,
+      deliverOverviewSwipe: { swipe in
+        switch swipe {
+        case .began: asks.withLock { $0.append("open") }
+        case .ended: asks.withLock { $0.append("settle") }
+        default: break
+        }
+      },
+      deliverScrollGesture: { action in
+        switch action {
+        case .panBegan: asks.withLock { $0.append("pan") }
+        case .panEnded: asks.withLock { $0.append("release") }
+        case .panCancelled: asks.withLock { $0.append("return") }
+        default: asks.withLock { $0.append("step") }
+        }
+      },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in }, uptime: { clock.uptime }, afterPendingTouches: clock.after)
+    var y = 0.2
+    for count in hand.fingers {
+      clock.advance(by: 0.008)
+      if count > 0 { y += 0.006 }
+      let event = try #require(CGEvent(source: nil))
+      event.timestamp = clock.stamp
+      let thumb = hand.thumb && count != 0 ? [(id: 9, position: CGPoint(x: 0.2, y: 0.1))] : []
+      monitor.follow(event, touches: thumb + (0..<abs(count)).map { (id: $0, position: CGPoint(x: 0.3 + Double($0) * 0.1, y: y)) },
+        aspect: 1, modifierBits: 0, announcedModifierBits: 0)
+    }
+    clock.advance(by: 1)
+    #expect(asks.withLock { $0 } == hand.asks)
+  }
+
+  /// Time for a lift the trackpad leaves unsaid: `advance` runs what the monitor put off until then.
+  private final class TouchClock: @unchecked Sendable {
+    let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    private(set) var now = 0.0
+    private var pending: [(due: Double, body: () -> Void)] = []
+    var stamp: UInt64 { start + UInt64(now * 1_000_000_000) }
+    var uptime: Double { Double(stamp) / 1_000_000_000 }
+
+    func after(_ delay: TimeInterval, _ body: @escaping () -> Void) { pending.append((now + delay, body)) }
+
+    func advance(by seconds: Double) {
+      let end = now + seconds
+      while let next = pending.indices.min(by: { pending[$0].due < pending[$1].due }), pending[next].due <= end {
+        let (due, body) = pending.remove(at: next)
+        now = max(now, due)
+        body()
+      }
+      now = end
+    }
+  }
+
+  /// macOS reports the touches of a hand until it lifts, then nothing: in a recording of 24 swipes, one had an empty touch event.
+  @Test
+  func `A swipe ends as its fingers leave, though macOS never says so`() throws {
+    let events = Mutex<[OverviewSwipeEvent]>([])
+    let clock = TouchClock()
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, systemSwipes: { _ in (false, false) }, overviewGestureFingers: 3,
+      deliverOverviewSwipe: { event in events.withLock { $0.append(event) } },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in },
+      uptime: { clock.uptime }, afterPendingTouches: clock.after)
+    var y = 0.2
+    /// One report every 8 ms, `step` further up each time.
+    func touch(_ fingers: Int, reports: Int, step: Double) throws {
+      for _ in 0..<reports {
+        clock.advance(by: 0.008)
+        y += step
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = clock.stamp
+        monitor.follow(event, touches: (0..<fingers).map { (id: $0, position: CGPoint(x: 0.3 + Double($0) * 0.1, y: y)) },
+          aspect: 1, modifierBits: nil, announcedModifierBits: 0)
+      }
+    }
+    func scrollEnds() throws {
+      let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0))
+      event.setIntegerValueField(.scrollWheelEventScrollPhase, value: 4)
+      event.timestamp = clock.stamp
+      _ = monitor.intercept(type: .scrollWheel, event: event)
+    }
+    /// How the swipe ended since the last call, nil while it runs.
+    func end() -> (commit: Bool, velocity: Double)? {
+      let last = events.withLock { events in defer { events = [] }; return events.last }
+      if case .ended(let commit, let velocity)? = last { return (commit, velocity) }
+      return nil
+    }
+    // All three leave at once: the end of macOS's own scroll ends the flick, at the speed it had.
+    try touch(3, reports: 12, step: 0.01)
+    clock.advance(by: 0.01)
+    try scrollEnds()
+    clock.advance(by: 0.07)
+    let flick = try #require(end())
+    #expect(flick.commit)
+    #expect(flick.velocity > 1)
+    // One was seen leaving, just before that scroll ended or just after: nothing is left to wait for.
+    for scrollFirst in [false, true] {
+      clock.advance(by: 1)
+      try touch(3, reports: 12, step: 0.01)
+      if scrollFirst { try scrollEnds() }
+      try touch(1, reports: 1, step: 0)
+      if !scrollFirst { try scrollEnds() }
+      clock.advance(by: 0)
+      let uneven = try #require(end())
+      #expect(uneven.commit)
+      #expect(uneven.velocity > 1)
+    }
+    // That scroll also ends under fingers that stay: the Overview keeps following them.
+    clock.advance(by: 1)
+    try touch(3, reports: 12, step: 0.006)
+    try scrollEnds()
+    try touch(3, reports: 20, step: 0.0001)
+    #expect(end() == nil)
+    // Without it, silence ends the swipe instead of leaving the Overview halfway.
+    clock.advance(by: 0.51)
+    #expect(end()?.commit == false)
+    // A hand set aside for its fourth finger does not take the next one with it.
+    try touch(4, reports: 10, step: 0.01)
+    try scrollEnds()
+    clock.advance(by: 0.3)
+    #expect(end() == nil)
+    try touch(2, reports: 1, step: 0)
+    try touch(3, reports: 12, step: 0.01)
+    try scrollEnds()
+    clock.advance(by: 0.07)
+    #expect(end()?.commit == true)
   }
 
   @Test
@@ -152,19 +350,33 @@ struct ScrollGestureTests {
     _ = move(0.59, count: 3); _ = move(0.6, count: 3)
     #expect(move(0.6, count: 3, after: FingerSwipe.slip) == .ended(commit: false))
     _ = lift()
+    // Fingers that leave one after the other keep the speed they had as the first one left.
+    _ = move(0.5); _ = move(0.53); _ = move(0.56)
+    _ = move(0.56, count: 3, after: 0.02); _ = move(0.56, count: 1, after: 0.03)
+    let uneven = ended(lift(after: 0.03))
+    #expect(uneven?.commit == true)
+    #expect((uneven?.velocity ?? 0) > 1)
     // Down closes an open Overview; down while closed asks nothing.
     _ = move(0.5, open: true)
     #expect(move(0.47, open: true) == .began(opening: false))
     #expect(progress(move(0.4, open: true)).map { abs($0 - along(300)) < 1e-9 } == true)
     #expect(ended(lift(open: true))?.commit == true)
     _ = move(0.5)
-    #expect(move(0.48) == nil)
+    #expect(move(0.4) == nil)
     #expect(lift() == nil)
     // A sideways swipe asks nothing, even if it later turns vertical.
     _ = move(0.5)
-    #expect(move(0.5, 0.53) == nil)
-    #expect(move(0.7, 0.53) == nil)
+    #expect(move(0.5, 0.6) == nil)
+    #expect(move(0.7, 0.6) == nil)
     #expect(lift() == nil)
+    // Fingers that lean sideways or dip as they land still open it, from rest.
+    for (x, y) in [(0.53, 0.5), (0.5, 0.47)] {
+      _ = move(0.5)
+      #expect(move(y, x) == nil)
+      #expect(move(0.56, x) == .began(opening: true))
+      #expect(progress(move(0.58, x)).map { abs($0 - along(140)) < 1e-9 } == true)
+      _ = lift()
+    }
     // A palm resting beside fingers that swipe up opens nothing: it never moves.
     let palm = (id: 4, position: CGPoint(x: 0.9, y: 0.02))
     func moveBeside(_ y: Double, _ x: Double = 0.5, still: (id: Int, position: CGPoint)) -> OverviewSwipeEvent? {
@@ -181,12 +393,103 @@ struct ScrollGestureTests {
     #expect(moveBeside(0.62, 0.54, still: late(0.52)) == .began(opening: true))
     #expect(progress(moveBeside(0.64, 0.54, still: late(0.54))).map { abs($0 - along(200)) < 1e-9 } == true)
     _ = lift()
+    // A finger more makes it another gesture: the Overview goes back, however fast or far the swipe was.
+    _ = move(0.5); _ = move(0.53); _ = move(0.8)
+    #expect(move(0.82, count: 5) == .ended(commit: false))
+    _ = lift()
     // Three fingers are not the Overview's, unless it is set to three.
     #expect(move(0.5, count: 3) == nil)
     #expect(move(0.7, count: 3) == nil)
     var three = OverviewSwipe(fingers: 3)
     _ = three.update(at(0.5, 0.5, 3), time: 0, overviewOpen: false)
-    #expect(three.update(at(0.6, 0.5, 3), time: 0.01, overviewOpen: false) == .began(opening: true))
+    // A fourth finger may still land: the Overview opens once it would have, from rest.
+    #expect(three.update(at(0.6, 0.5, 3), time: 0.01, overviewOpen: false) == nil)
+    #expect(three.update(at(0.61, 0.5, 3), time: FingerSwipe.landing, overviewOpen: false) == .began(opening: true))
+    #expect(progress(three.update(at(0.62, 0.5, 3), time: 0.05, overviewOpen: false)).map { abs($0 - along(140)) < 1e-9 } == true)
+  }
+
+  /// What a three-finger swipe to the left asks for, one step per `milliseconds`, at 6 points a millisecond.
+  private func leftSwipe(_ milliseconds: [Double], lifting: [Int] = [0])
+    -> (actions: [ScrollGestureAction], travels: [Double]) {
+    var swipe = FingerSwipe(fingers: 3), recognizer = ScrollGestureRecognizer()
+    let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    var x = 0.9, last = 0.0, actions: [ScrollGestureAction] = [], travels: [Double] = []
+    func step(_ ids: [Int], at milliseconds: Double) {
+      guard let event = CGEvent(source: nil) else { return }
+      event.timestamp = start + UInt64(milliseconds * 1_000_000)
+      guard let input = ScrollGestureInput(gesture: event, touches: ids.map { (id: $0, position: CGPoint(x: x, y: 0.5)) },
+        aspect: 1, swipe: &swipe, natural: true, modifierBits: 0, announcedModifierBits: 0) else { return }
+      actions += recognizer.handle(input, enabled: true).actions
+      if let pan = recognizer.pan { travels.append(pan.travel) }
+    }
+    for time in milliseconds {
+      x -= (time - last) * 6 / FingerSwipe.travelPerWidth
+      last = time
+      step([0, 1, 2], at: time)
+    }
+    for (index, count) in lifting.enumerated() { step(Array(0..<count), at: last + Double(index) * 25) }
+    return (actions, travels)
+  }
+
+  @Test
+  func `The strip catches up with fingers that moved while they landed, without a jump`() {
+    let travels = leftSwipe(stride(from: 0, through: 200, by: 8).map { $0 }).travels
+    // It starts from rest, and never moves twice as fast as the fingers.
+    #expect(travels.first == 0)
+    #expect(zip(travels, travels.dropFirst()).allSatisfy { $1 < $0 && $0 - $1 < 2 * 48 })
+    // In the end only the travel that picked the axis is left out.
+    #expect(abs((travels.last ?? 0) + 200 * 6 - ScrollGestureRecognizer.axisLock) < 1)
+    // However short the swipe, it ends as far as the fingers went.
+    for length in [24.0, 48, 64, 88, 200] {
+      guard case .panEnded(_, let travel, _, _)? = leftSwipe(Array(stride(from: 0, through: length, by: 8))).actions.last else {
+        Issue.record("a \(length) ms swipe must end its pan")
+        continue
+      }
+      #expect(abs(travel + length * 6 - ScrollGestureRecognizer.axisLock) < 1, "\(length) ms")
+    }
+  }
+
+  /// A thumb that lands on a running swipe is set aside without replaying the start, which would send it back.
+  @Test
+  func `A thumb brushing a running swipe leaves its travel steady`() throws {
+    let asked = Mutex<[ScrollGestureAction]>([])
+    func swipe(thumb: Int?) throws -> [String] {
+      asked.withLock { $0 = [] }
+      let monitor = InputMonitor(
+        bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+        tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
+        systemSwipes: { _ in (false, false) }, deliverScrollGesture: { action in asked.withLock { $0.append(action) } },
+        deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
+      let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      for step in 0...50 {
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = start + UInt64(step) * 8_000_000
+        var touches = (0..<3).map { (id: $0, position: CGPoint(x: 0.9 - Double(step) * 0.01, y: 0.3 + Double($0) * 0.1)) }
+        if let thumb, step >= thumb { touches.append((id: 9, position: CGPoint(x: 0.1, y: 0.1))) }
+        monitor.follow(event, touches: step == 50 ? [] : touches, aspect: 1, modifierBits: 0, announcedModifierBits: 0)
+      }
+      return asked.withLock { $0.map { action in
+        switch action {
+        case .panBegan: "began"
+        case .panEnded(_, let travel, let velocity, _): "ended \(travel.rounded()) at \(velocity.rounded())"
+        default: "other"
+        }
+      } }
+    }
+    let alone = try swipe(thumb: nil)
+    #expect(alone.count == 2)
+    for step in 25..<50 { #expect(try swipe(thumb: step) == alone, "thumb at report \(step)") }
+  }
+
+  @Test
+  func `Fingers leaving the strip one after the other hand over the speed the first one left at`() {
+    func speed(_ actions: [ScrollGestureAction]) -> Double? {
+      if case .panEnded(_, _, let velocity, _) = actions.last { velocity } else { nil }
+    }
+    let steps = stride(from: 0.0, through: 200, by: 8).map { $0 }
+    let together = speed(leftSwipe(steps).actions) ?? 0
+    #expect(together < -5_000)
+    #expect(speed(leftSwipe(steps, lifting: [2, 1, 1, 0]).actions).map { abs($0 - together) < 600 } == true)
   }
 
   @Test
@@ -314,13 +617,14 @@ struct ScrollGestureTests {
 
   /// The input monitor's tap runs on its own thread; AppKit gives a gesture's touches only on the main one.
   @MainActor
-  @Test(.enabled(if: TrackpadGesture.freeAxis != nil, "needs a trackpad with a three-finger axis left free"))
-  func `Three fingers seen on the tap thread pan the strip`() throws {
-    let trackpad = try #require(TrackpadGesture()), vertical = try #require(TrackpadGesture.freeAxis as Bool?)
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"), arguments: [false, true])
+  func `Three fingers seen on the tap thread pan the strip`(vertical: Bool) throws {
+    let trackpad = try #require(TrackpadGesture())
     let actions = Mutex<[ScrollGestureAction]>([])
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
       tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
+      systemSwipes: { _ in (false, false) },
       deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
     let type = try #require(CGEventType(rawValue: gestureEventType))
@@ -348,14 +652,14 @@ struct ScrollGestureTests {
 
   /// In the Overview the strip's swipe scrolls the Overview and never pans the strip behind it.
   @MainActor
-  @Test(.enabled(if: TrackpadGesture.freeAxis != nil, "needs a trackpad with a three-finger axis left free"))
-  func `Three fingers in the Overview scroll it, not the strip`() throws {
-    let trackpad = try #require(TrackpadGesture()), vertical = try #require(TrackpadGesture.freeAxis as Bool?)
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"), arguments: [false, true])
+  func `Three fingers in the Overview scroll it, not the strip`(vertical: Bool) throws {
+    let trackpad = try #require(TrackpadGesture())
     let pans = Mutex<[ScrollGestureAction]>([]), scrolls = Mutex<[OverviewSwipeEvent]>([])
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
       tracksPointerWindowTransitions: false, scrollGestureModifierBits: CGEventFlags.maskControl.rawValue,
-      scrollGestureFingers: 3, scrollGestureSpeed: 2,
+      scrollGestureFingers: 3, systemSwipes: { _ in (false, false) }, scrollGestureSpeed: 2,
       deliverOverviewSwipe: { swipe in scrolls.withLock { $0.append(swipe) } },
       deliverScrollGesture: { action in pans.withLock { $0.append(action) } },
       deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
@@ -372,12 +676,12 @@ struct ScrollGestureTests {
     #expect(travel.allSatisfy { vertical ? $0.0 == 0 && $0.1 != 0 : $0.1 == 0 && $0.0 != 0 })
   }
 
-  /// A finger slipping off for a moment keeps one pan; a fourth finger landing after three is
+  /// A finger slipping off for a moment keeps one pan; a fourth finger landing right after three is
   /// another gesture, such as macOS's, and the strip leaves it alone.
   @MainActor
-  @Test(.enabled(if: TrackpadGesture.freeAxis != nil, "needs a trackpad with a three-finger axis left free"))
-  func `Trackpad touches keep a swipe through a slip, and leave a fourth finger's swipe alone`() throws {
-    let trackpad = try #require(TrackpadGesture()), vertical = try #require(TrackpadGesture.freeAxis as Bool?)
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"), arguments: [false, true])
+  func `Trackpad touches keep a swipe through a slip, and leave a fourth finger's swipe alone`(vertical: Bool) throws {
+    let trackpad = try #require(TrackpadGesture())
     let type = try #require(CGEventType(rawValue: gestureEventType))
     var timebase = mach_timebase_info()
     mach_timebase_info(&timebase)
@@ -400,6 +704,7 @@ struct ScrollGestureTests {
       let monitor = InputMonitor(
         bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
         tracksPointerWindowTransitions: false, scrollGestureModifierBits: 0, scrollGestureFingers: 3,
+      systemSwipes: { _ in (false, false) },
         deliverScrollGesture: { action in actions.withLock { $0.append(action) } },
         deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in })
       handOnTapThread(events, to: monitor, type: type)
@@ -423,14 +728,13 @@ struct ScrollGestureTests {
 
   /// The Overview hears of the swipe before the toggle that opens it, then follows it to the lift.
   @MainActor
-  @Test(.enabled(if: TrackpadGesture() != nil && !systemTrackpadSwipes(fingers: 3).vertical,
-    "needs a trackpad with the three-finger vertical swipe left free"))
+  @Test(.enabled(if: TrackpadGesture() != nil, "needs a trackpad"))
   func `Three fingers swiped up open the Overview, follow it, and settle by the lift`() throws {
     let trackpad = try #require(TrackpadGesture())
     let seen = Mutex<[String]>([])
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
-      tracksPointerWindowTransitions: false, overviewGestureFingers: 3,
+      tracksPointerWindowTransitions: false, systemSwipes: { _ in (false, false) }, overviewGestureFingers: 3,
       deliverOverviewSwipe: { swipe in
         let name = switch swipe {
         case .began(let opening): "began(\(opening))"
@@ -543,6 +847,12 @@ struct ScrollGestureTests {
     #expect(swipe.update(touch(1, at: 1), system: (horizontal: true, vertical: false)) == nil)
     #expect(swipe.update(touch(2, dx: -40, at: 1.01), system: free) == nil)
     #expect(swipe.update(touch(2, dx: -40, at: 1.02), system: free) == nil)
+    // A flick over before its fingers settled scrolls whole as they lift.
+    for var landing in [touch(1, at: 2), touch(2, dy: -56, at: 2.01)] {
+      landing.isLanding = true
+      #expect(swipe.update(landing, system: free) == nil)
+    }
+    #expect(swipe.update(touch(4, at: 2.02), system: free).map { [$0.dx, $0.dy] } == [0, -40])
   }
 
   @Test
