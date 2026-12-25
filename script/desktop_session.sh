@@ -119,22 +119,39 @@ CLOSE='def close($a; $b):
   elif ($a|type) == "array" and ($b|type) == "array" then ($a|length) == ($b|length) and all(range($a|length); . as $i | close($a[$i]; $b[$i]))
   else $a == $b end;'
 
+# A display that left and came back, such as the one macOS draws on a Mac without any, returns under a new
+# identifier, maybe a new UUID, and a new empty workspace. $m is a checkpointed monitor, the input the live list:
+# its monitor now is the one with its identifier, else the one that holds its workspaces.
+PLACE='([.monitors[] | select(.id == $m.id)] + [.monitors[] | select(any(.workspaces[].id; IN($m.workspaces[].id)))])[0] // empty
+  | {id, display, focused, activeWorkspace, from: $m.id, fresh: .workspaces[-1].id,
+     gone: ([$m.workspaces[].id] - [.workspaces[].id])}
+  | .wanted = (if (.gone | index([$m.activeWorkspace])) then .fresh else $m.activeWorkspace end)'
+# The monitors of a store, under the identifiers of $places when one moved.
+MONITORS='def monitors($places): .topology.monitors | if all($places[]; .id == .from) then . else
+    map(.id as $id | (first($places[] | select(.id == $id or .from == $id)) // {id: $id, gone: []}) as $p
+      | def workspace: if IN($p.gone[]) then $p.fresh else . end;
+        del(.previousWorkspace) | .id = $p.id | .activeWorkspace |= workspace
+      | .workspaces[] |= (.id |= workspace
+          | .affinity |= (. as $a | first($places[] | select(.from == $a) | .id) // $a)))
+    | sort_by(.id) end;'
+
 restore() {
-  local dir=$1 monitor id active focused current display initial status
+  local dir=$1 monitor current place places='[]' initial status
   [[ -e "$dir/ready" ]] || fail "No complete session checkpoint available"
   [[ "$(jq -r .sessionID "$dir/$STORE")" == "$(jq -r .sessionID "$STATE/$STORE")" ]] \
     || fail "Login session changed; refusing stale session restoration"
   replace_store "$dir" || exit 1
   # Restore other monitors first, then the initially focused monitor.
-  while IFS=$'\t' read -r id active focused; do
-    current="$(cli list-workspaces --json | jq -c --argjson id "$id" '.monitors[] | select(.id == $id)')" || exit 1
-    [[ -n "$current" ]] || fail "Monitor topology changed during verification"
-    if [[ "$(jq -r .activeWorkspace <<< "$current")" != "$active" ]] \
-        || [[ "$focused" == true && "$(jq -r .focused <<< "$current")" != true ]]; then
-      display="$(jq -r .display <<< "$current")"
-      cli --monitor "$display" workspace "$active" >/dev/null || exit 1
+  while read -r monitor; do
+    current="$(cli list-workspaces --json)" || exit 1
+    place="$(jq -c --argjson m "$monitor" "$PLACE" <<< "$current")"
+    [[ -n "$place" ]] && jq -e --argjson p "$place" 'all(.[]; .id != $p.id)' <<< "$places" >/dev/null \
+      || fail "Monitor topology changed during verification"
+    places="$(jq -c --argjson p "$place" '. + [$p]' <<< "$places")"
+    if jq -e --argjson m "$monitor" '.activeWorkspace != .wanted or ($m.focused and (.focused | not))' <<< "$place" >/dev/null; then
+      cli --monitor "$(jq -r .display <<< "$place")" workspace "$(jq -r .wanted <<< "$place")" >/dev/null || exit 1
     fi
-  done < <(jq -r '.monitors | sort_by(.focused)[] | [.id, .activeWorkspace, .focused] | @tsv' "$dir/workspaces.json")
+  done < <(jq -c '.monitors | sort_by(.focused)[]' "$dir/workspaces.json")
   initial="$(grep -oE '(^|[[:space:]])focused=[^[:space:]]+' "$dir/status.txt" | head -1 | sed 's/.*focused=//')"
   # Validates persisted logical state and managed-frame convergence;
   # native focus and visual quality still require the Computer Use reservation.
@@ -144,8 +161,8 @@ restore() {
     status="$(cli status)" || exit 1
     echo "$status" > "$dir/restored-status.txt"
     jq . "$STATE/$STORE" > "$dir/restored-topology.json"
-    if jq -en --slurpfile a "$STATE/$STORE" --slurpfile b "$dir/$STORE" \
-          "$CLOSE close(\$a[0].topology.monitors; \$b[0].topology.monitors)" >/dev/null \
+    if jq -en --slurpfile a "$STATE/$STORE" --slurpfile b "$dir/$STORE" --argjson places "$places" \
+          "$CLOSE $MONITORS close(\$a[0] | monitors(\$places); \$b[0] | monitors(\$places))" >/dev/null \
         && [[ " $status " == *" focused=$initial "* && "$status" == *"drift=0["* ]] \
         && [[ "$status" == *"focusPending=false"* && "$status" == *"axPending=false"* ]] \
         && [[ "$(daemons)" -eq 1 ]]; then

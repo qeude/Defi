@@ -1,5 +1,6 @@
 // Test-only: holds one extra virtual display until TERM, for the two-display tests. Prints "ready" once it is
 // active, and exits only once the desktop has lost it. With "auto", a Mac that has two displays gets none.
+// A Mac without any display gets two: macOS drops the placeholder it draws there once another display appears.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -36,6 +37,16 @@ static BOOL waitUntilListed(BOOL expected, CGDirectDisplayID display) {
   }
   return YES;
 }
+static CGVirtualDisplay *makeDisplay(unsigned int serial) {
+  CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
+  d.queue = dispatch_get_main_queue(); d.name = @"Defi Test Display";
+  d.maxPixelsWide = 1280; d.maxPixelsHigh = 800; d.sizeInMillimeters = CGSizeMake(340, 210);
+  d.vendorID = 0xDEF1; d.productID = 1; d.serialNum = serial;
+  CGVirtualDisplay *v = [[CGVirtualDisplay alloc] initWithDescriptor:d];
+  CGVirtualDisplaySettings *s = [CGVirtualDisplaySettings new];
+  s.hiDPI = 0; s.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:1280 height:800 refreshRate:60]];
+  return [v applySettings:s] ? v : nil;
+}
 int main(int argc, char **argv) { @autoreleasepool {
   uint32_t active = 0;
   if (argc > 1 && !strcmp(argv[1], "auto") && CGGetActiveDisplayList(0, NULL, &active) == kCGErrorSuccess && active > 1) {
@@ -48,18 +59,16 @@ int main(int argc, char **argv) { @autoreleasepool {
   dispatch_source_set_event_handler(term, ^{ stopped = YES; });
   dispatch_resume(term);
   [NSApplication sharedApplication];
-  CGVirtualDisplayDescriptor *d = [CGVirtualDisplayDescriptor new];
-  d.queue = dispatch_get_main_queue(); d.name = @"Defi Test Display";
-  d.maxPixelsWide = 1280; d.maxPixelsHigh = 800; d.sizeInMillimeters = CGSizeMake(340, 210);
-  d.vendorID = 0xDEF1; d.productID = 1; d.serialNum = 1;
-  CGVirtualDisplay *v = [[CGVirtualDisplay alloc] initWithDescriptor:d];
-  CGVirtualDisplaySettings *s = [CGVirtualDisplaySettings new];
-  s.hiDPI = 0; s.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:1280 height:800 refreshRate:60]];
-  if (![v applySettings:s]) return 1;
-  CGDirectDisplayID display = v.displayID;
-  if (!waitUntilListed(YES, display)) return 1;
+  BOOL placeholder = CGDisplayVendorNumber(CGMainDisplayID()) == 'unkn';
+  NSMutableArray<CGVirtualDisplay *> *held = [NSMutableArray new];
+  NSMutableArray<NSNumber *> *ids = [NSMutableArray new];
+  for (unsigned int serial = 1; serial <= (placeholder ? 2 : 1); serial++) {
+    CGVirtualDisplay *v = makeDisplay(serial);
+    if (!v || !waitUntilListed(YES, v.displayID)) return 1;
+    [held addObject:v]; [ids addObject:@(v.displayID)];
+  }
   puts("ready"); fflush(stdout);
   while (!stopped) @autoreleasepool { [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; }
-  v = nil;
-  waitUntilListed(NO, display);
+  held = nil;
+  for (NSNumber *display in ids) waitUntilListed(NO, display.unsignedIntValue);
 } return 0; }
