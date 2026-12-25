@@ -7,25 +7,53 @@ struct MenuBarColumnsLayout: Equatable {
   struct Bar: Equatable {
     var windowID: UInt64
     var rect: CGRect
-    var windows: Int
+  }
+
+  /// The part of a bar one window takes. A window keeps its cell from one column to the next.
+  struct Cell: Equatable {
+    var windowID: UInt64
+    var processID: Int32?
+    var column: Int
+    var row: Int
+    var rect: CGRect
+    var topRadius: CGFloat
+    var bottomRadius: CGFloat
     var alpha: CGFloat
-    var tabbed = false
-    /// The apps whose icons the bar shows, one per window; empty for plain bars.
-    var processIDs: [Int32?] = []
-    var focusedWindow = 0
-    var isFocused = false
-    var iconAlpha: CGFloat = 1
-    /// The bar behind the other windows of a focused stack.
-    var siblingAlpha: CGFloat = 1
+    /// From 0 to 1, for the focused window.
+    var focus: CGFloat = 0
+    var iconSize: CGFloat = 0
+    var iconAlpha: CGFloat = 0
+    /// The window that had this place, while its icon fades out.
+    var replaced: Replaced?
+  }
+
+  struct Replaced: Equatable {
+    var processID: Int32?
+    var iconAlpha: CGFloat
+    var progress: CGFloat
+  }
+
+  /// The line left of a tabbed column.
+  struct Rail: Equatable {
+    var windowID: UInt64
+    var rect: CGRect
+    var alpha: CGFloat
   }
 
   var size: CGSize
-  var bars: [Bar]
+  var bars: [Bar] = []
+  var cells: [Cell] = []
+  var rails: [Rail] = []
   /// The screen, over the columns it shows.
   var frame: CGRect
+  var leftRadius: CGFloat = 3
+  var rightRadius: CGFloat = 3
+  var style = MenuBarColumnsStyle.bars
   /// Fills the bars behind icons with the apps' colors.
   var appColors = false
   var increaseContrast = false
+  /// Between two layouts, where nothing snaps to pixels.
+  var isMoving = false
 
   func windowID(atX x: CGFloat) -> UInt64? {
     bars.first { $0.rect.minX <= x && x <= $0.rect.maxX }?.windowID
@@ -52,13 +80,15 @@ func menuBarColumnsLayout(
   increaseContrast: Bool = false
 ) -> MenuBarColumnsLayout {
   let height: CGFloat = 18
+  let icons = style == .icons
   guard let monitor, !monitor.columns.isEmpty, monitor.screenWidth > 0 else {
-    return MenuBarColumnsLayout(size: CGSize(width: 12, height: height), bars: [],
-      frame: CGRect(x: 1, y: 0.75, width: 10, height: 16.5))
+    return icons
+      ? MenuBarColumnsLayout(size: CGSize(width: 12, height: height), frame: CGRect(x: 1.5, y: 0.5, width: 9, height: 17),
+        leftRadius: 4.5, rightRadius: 4.5, style: style, appColors: appColors, increaseContrast: increaseContrast)
+      : MenuBarColumnsLayout(size: CGSize(width: 12, height: height), frame: CGRect(x: 1, y: 0.75, width: 10, height: 16.5))
   }
   let columns = monitor.columns
   let total = columns.reduce(0) { $0 + $1.width }
-  let icons = style == .icons
   let gap = icons ? menuBarIconColumnGap : menuBarColumnGap
   let room = maxWidth - 2 * menuBarColumnPadding - gap * CGFloat(columns.count - 1)
   var scale = min((icons ? menuBarIconColumnsPerScreen : menuBarColumnsPerScreen) / monitor.screenWidth,
@@ -77,6 +107,11 @@ func menuBarColumnsLayout(
   }
   var x = menuBarColumnPadding
   var bars: [MenuBarColumnsLayout.Bar] = []
+  var cells: [MenuBarColumnsLayout.Cell] = []
+  var rails: [MenuBarColumnsLayout.Rail] = []
+  // With icons, the bar tells the focused column and the icon tells what is on screen.
+  let strength: (focused: CGFloat, onScreen: CGFloat, offScreen: CGFloat) = !icons ? (1, 0.55, 0.28)
+    : appColors ? (1, 0.45, 0.25) : (increaseContrast ? 0.95 : 0.8, 0.2, 0.12)
   for (index, column) in columns.enumerated() {
     var width = max(minimums[index], column.width * scale)
     // An even number of whole points keeps the icons sharp and centered on every display.
@@ -87,16 +122,36 @@ func menuBarColumnsLayout(
     let rect = CGRect(x: x, y: icons ? 2 : 3, width: width, height: icons ? 14 : 12)
     let center = column.x + column.width / 2
     let onScreen = center > 0 && center < monitor.screenWidth
-    // With icons, the bar tells the focused column and the icon tells what is on screen.
-    let strength: (focused: CGFloat, onScreen: CGFloat, offScreen: CGFloat) = !icons ? (1, 0.55, 0.28)
-      : appColors ? (1, 0.45, 0.25) : (increaseContrast ? 0.95 : 0.8, 0.2, 0.12)
+    let isFocused = index == monitor.focusedColumn
     let quiet = menuBarContrastAlpha(onScreen ? strength.onScreen : strength.offScreen,
       increaseContrast: increaseContrast, lift: icons ? 0.12 : 0.25)
-    let alpha = index == monitor.focusedColumn ? strength.focused : quiet
-    bars.append(.init(windowID: column.windowID, rect: rect, windows: column.windows, alpha: alpha,
-      tabbed: column.tabbed, processIDs: icons ? column.processIDs : [], focusedWindow: icons ? column.focusedWindow : 0,
-      isFocused: index == monitor.focusedColumn,
-      iconAlpha: onScreen || index == monitor.focusedColumn ? 1 : increaseContrast ? 0.85 : 0.75, siblingAlpha: quiet))
+    let windowID = column.windows.indices.contains(column.focusedWindow) ? column.windows[column.focusedWindow].id : 0
+    bars.append(.init(windowID: windowID, rect: rect))
+    var body = rect
+    // A tabbed column: a thin rail line left of its bar, as on the desktop.
+    if column.tabbed, rect.width >= 6 {
+      let line = icons ? CGSize(width: 1.5, height: 10) : CGSize(width: 1.4, height: 9)
+      rails.append(.init(windowID: windowID,
+        rect: CGRect(origin: CGPoint(x: rect.minX, y: rect.midY - line.height / 2), size: line),
+        alpha: (isFocused ? strength.focused : quiet) * (appColors && icons ? 0.7 : 1)))
+      let inset = icons ? menuBarIconColumnRailWidth : menuBarColumnRailWidth
+      body = CGRect(x: rect.minX + inset, y: rect.minY, width: rect.width - inset, height: rect.height)
+    }
+    // Past three windows the slices would be thinner than a point, so a taller stack shows the three around
+    // the focused one.
+    let count = min(column.windows.count, 3)
+    let first = min(max(column.focusedWindow - 1, 0), column.windows.count - count)
+    let slice = (body.height - CGFloat(count - 1)) / CGFloat(max(count, 1))
+    for row in 0..<count {
+      let window = column.windows[first + row]
+      let focused = isFocused && (!icons || first + row == column.focusedWindow)
+      cells.append(.init(windowID: window.id, processID: icons ? window.processID : nil, column: index, row: row,
+        rect: CGRect(x: body.minX, y: body.minY + CGFloat(row) * (slice + 1), width: body.width, height: slice),
+        topRadius: !icons ? 1.5 : row == 0 ? 3 : 1, bottomRadius: !icons ? 1.5 : row == count - 1 ? 3 : 1,
+        alpha: focused ? strength.focused : quiet, focus: focused ? 1 : 0,
+        iconSize: !icons ? 0 : count == 1 ? menuBarColumnIconSize : count == 2 ? 6 : slice,
+        iconAlpha: !icons ? 0 : onScreen || isFocused ? 1 : increaseContrast ? 0.85 : 0.75))
+    }
     x = rect.maxX + gap
   }
   let width = (x - gap + menuBarColumnPadding - 0.001).rounded(.up)
@@ -122,12 +177,20 @@ func menuBarColumnsLayout(
   var maxX = min(width - inset, imageX(monitor.screenWidth, leading: false) + 1.5)
   // The one-point line fills whole pixels when centered on a half point.
   if icons { (minX, maxX) = (minX.rounded(.down) + 0.5, maxX.rounded(.up) - 0.5) }
+  // Around whole columns the corners follow their bars. Across a column they are tighter, or no straight
+  // line would show above and below its icon.
+  func radius(_ x: CGFloat) -> CGFloat {
+    !icons ? 3 : bars.contains { $0.rect.minX < x && x < $0.rect.maxX } ? 2.5 : 4.5
+  }
   return MenuBarColumnsLayout(
-    size: CGSize(width: width, height: height), bars: bars,
-    frame: CGRect(x: minX, y: inset, width: max(maxX - minX, 3), height: height - 2 * inset), appColors: icons && appColors,
+    size: CGSize(width: width, height: height), bars: bars, cells: cells, rails: rails,
+    frame: CGRect(x: minX, y: inset, width: max(maxX - minX, 3), height: height - 2 * inset),
+    leftRadius: radius(minX), rightRadius: radius(maxX), style: style, appColors: icons && appColors,
     increaseContrast: icons && increaseContrast)
 }
 
+/// Windows in both layouts move to their new place. Another window at the same place fades into it, so
+/// changing workspace morphs its columns. The rest fades in or out where it stands.
 func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: CGFloat) -> MenuBarColumnsLayout {
   if t <= 0 { return from }
   if t >= 1 { return to }
@@ -135,65 +198,101 @@ func interpolate(_ from: MenuBarColumnsLayout, _ to: MenuBarColumnsLayout, _ t: 
   func mix(_ a: CGRect, _ b: CGRect) -> CGRect {
     CGRect(x: mix(a.minX, b.minX), y: mix(a.minY, b.minY), width: mix(a.width, b.width), height: mix(a.height, b.height))
   }
-  let sources = Dictionary(from.bars.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
-  let bars = to.bars.map { target -> MenuBarColumnsLayout.Bar in
-    // A new column fades in where it lands.
-    guard let source = sources[target.windowID] else { return .init(windowID: target.windowID, rect: target.rect,
-      windows: target.windows, alpha: target.alpha * t, tabbed: target.tabbed,
-      processIDs: target.processIDs, focusedWindow: target.focusedWindow, isFocused: target.isFocused, iconAlpha: target.iconAlpha * t,
-      siblingAlpha: target.siblingAlpha * t) }
-    return .init(windowID: target.windowID, rect: mix(source.rect, target.rect),
-      windows: t < 0.5 ? source.windows : target.windows, alpha: mix(source.alpha, target.alpha),
-      tabbed: t < 0.5 ? source.tabbed : target.tabbed,
-      processIDs: t < 0.5 ? source.processIDs : target.processIDs,
-      focusedWindow: t < 0.5 ? source.focusedWindow : target.focusedWindow,
-      isFocused: t < 0.5 ? source.isFocused : target.isFocused,
-      iconAlpha: mix(source.iconAlpha, target.iconAlpha), siblingAlpha: mix(source.siblingAlpha, target.siblingAlpha))
-  }
   // Fixed widest width, content right-aligned: see the workspace marks.
   let width = max(from.size.width, to.size.width)
-  let dx = width - mix(from.size.width, to.size.width)
-  return MenuBarColumnsLayout(size: CGSize(width: width, height: to.size.height),
-    bars: bars.map { var bar = $0; bar.rect.origin.x += dx; return bar },
-    frame: mix(from.frame, to.frame).offsetBy(dx: dx, dy: 0), appColors: to.appColors, increaseContrast: to.increaseContrast)
-}
+  let (fromX, toX) = (width - from.size.width, width - to.size.width)
 
-/// One slice per window. Past three they would be too thin, so a taller stack shows the three around
-/// the focused window.
-func menuBarIconSlices(
-  _ bar: MenuBarColumnsLayout.Bar, in body: CGRect, scale: CGFloat = 2
-) -> [(rect: CGRect, processID: Int32?, isFocused: Bool)] {
-  let count = min(bar.processIDs.count, 3)
-  let first = min(max(bar.focusedWindow - 1, 0), bar.processIDs.count - count)
-  // Two slices around one point would end between pixels without Retina.
-  let gap: CGFloat = count == 2 && scale < 2 ? 2 : 1
-  let height = (body.height - gap * CGFloat(count - 1)) / CGFloat(count)
-  return (0..<count).map { index in
-    (CGRect(x: body.minX, y: body.minY + CGFloat(index) * (height + gap), width: body.width, height: height),
-      bar.processIDs[first + index], first + index == bar.focusedWindow)
+  let targets = Set(to.cells.map(\.windowID))
+  let sources = Dictionary(from.cells.map { ($0.windowID, $0) }, uniquingKeysWith: { a, _ in a })
+  var leaving = from.cells.filter { !targets.contains($0.windowID) }
+  let arriving = to.cells.map { target -> MenuBarColumnsLayout.Cell in
+    var cell = target
+    var source = sources[target.windowID]
+    if source == nil, let index = leaving.firstIndex(where: { $0.column == target.column && $0.row == target.row }) {
+      source = leaving.remove(at: index)
+    }
+    guard let source else {
+      cell.rect.origin.x += toX
+      cell.alpha *= t
+      cell.iconAlpha *= t
+      return cell
+    }
+    cell.rect = mix(source.rect.offsetBy(dx: fromX, dy: 0), target.rect.offsetBy(dx: toX, dy: 0))
+    cell.topRadius = mix(source.topRadius, target.topRadius)
+    cell.bottomRadius = mix(source.bottomRadius, target.bottomRadius)
+    cell.alpha = mix(source.alpha, target.alpha)
+    cell.focus = mix(source.focus, target.focus)
+    cell.iconSize = mix(source.iconSize, target.iconSize)
+    if source.processID == target.processID {
+      cell.iconAlpha = mix(source.iconAlpha, target.iconAlpha)
+    } else {
+      cell.iconAlpha = target.iconAlpha * t
+      cell.replaced = .init(processID: source.processID, iconAlpha: source.iconAlpha * (1 - t), progress: t)
+    }
+    return cell
   }
-}
+  let departing = leaving.map { source -> MenuBarColumnsLayout.Cell in
+    var cell = source
+    cell.rect.origin.x += fromX
+    cell.alpha *= 1 - t
+    cell.iconAlpha *= 1 - t
+    cell.replaced = nil
+    return cell
+  }
 
-private func menuBarIconRect(in slice: CGRect, count: Int, scale: CGFloat) -> CGRect {
-  let size: CGFloat = switch count {
-  case 1: menuBarColumnIconSize
-  case 2: 6
-  default: slice.height
+  let rails = to.rails.map { target -> MenuBarColumnsLayout.Rail in
+    var rail = target
+    if let source = from.rails.first(where: { $0.windowID == target.windowID }) {
+      rail.rect = mix(source.rect.offsetBy(dx: fromX, dy: 0), target.rect.offsetBy(dx: toX, dy: 0))
+      rail.alpha = mix(source.alpha, target.alpha)
+    } else {
+      rail.rect.origin.x += toX
+      rail.alpha *= t
+    }
+    return rail
+  } + from.rails.filter { source in !to.rails.contains { $0.windowID == source.windowID } }.map { source in
+    .init(windowID: source.windowID, rect: source.rect.offsetBy(dx: fromX, dy: 0), alpha: source.alpha * (1 - t))
   }
-  func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
-  return CGRect(x: snap(slice.midX - size / 2), y: snap(slice.midY - size / 2), width: size, height: size)
+
+  var layout = to
+  layout.size.width = width
+  layout.bars = to.bars.map { .init(windowID: $0.windowID, rect: $0.rect.offsetBy(dx: toX, dy: 0)) }
+  layout.cells = departing + arriving
+  layout.rails = rails
+  layout.frame = mix(from.frame.offsetBy(dx: fromX, dy: 0), to.frame.offsetBy(dx: toX, dy: 0))
+  layout.leftRadius = mix(from.leftRadius, to.leftRadius)
+  layout.rightRadius = mix(from.rightRadius, to.rightRadius)
+  // The last frame before the end stays on screen when the item keeps its size.
+  layout.isMoving = t < 0.9999
+  return layout
 }
 
 private func menuBarFramePath(_ rect: CGRect, left: CGFloat, right: CGFloat) -> NSBezierPath {
-  let limit = min(rect.width, rect.height) / 2
-  let (left, right) = (min(left, limit), min(right, limit))
+  menuBarRoundedPath(rect, topLeft: left, topRight: right, bottomRight: right, bottomLeft: left)
+}
+
+/// In a flipped image, where the top is the smallest y.
+private func menuBarRoundedPath(
+  _ rect: CGRect, topLeft: CGFloat, topRight: CGFloat, bottomRight: CGFloat, bottomLeft: CGFloat
+) -> NSBezierPath {
+  if topLeft == topRight, topRight == bottomRight, bottomRight == bottomLeft {
+    return NSBezierPath(roundedRect: rect, xRadius: topLeft, yRadius: topLeft)
+  }
+  // A thin slice rounds one side past half its height when the other side leaves the room.
+  func fit(_ radius: CGFloat, across vertical: CGFloat, beside horizontal: CGFloat) -> CGFloat {
+    min(radius, max(rect.height / 2, rect.height - vertical), max(rect.width / 2, rect.width - horizontal))
+  }
+  let start = fit(topLeft, across: bottomLeft, beside: topRight)
   let path = NSBezierPath()
-  path.move(to: CGPoint(x: rect.minX + left, y: rect.minY))
+  path.move(to: CGPoint(x: rect.minX + start, y: rect.minY))
   for (corner, next, radius) in [
-    (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), right),
-    (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY), right),
-    (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.minY), left),
-    (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), left),
+    (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY),
+      fit(topRight, across: bottomRight, beside: topLeft)),
+    (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
+      fit(bottomRight, across: topRight, beside: bottomLeft)),
+    (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.minY),
+      fit(bottomLeft, across: topLeft, beside: bottomRight)),
+    (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), start),
   ] {
     path.appendArc(from: corner, to: next, radius: radius)
   }
@@ -201,40 +300,57 @@ private func menuBarFramePath(_ rect: CGRect, left: CGFloat, right: CGFloat) -> 
   return path
 }
 
-/// The part of a bar right of its tab line.
-private func menuBarColumnBody(_ bar: MenuBarColumnsLayout.Bar) -> CGRect {
-  guard bar.tabbed, bar.rect.width >= 6 else { return bar.rect }
-  let rail = bar.processIDs.isEmpty ? menuBarColumnRailWidth : menuBarIconColumnRailWidth
-  return CGRect(x: bar.rect.minX + rail, y: bar.rect.minY, width: bar.rect.width - rail, height: bar.rect.height)
+private extension MenuBarColumnsLayout {
+  func rect(of cell: Cell, scale: CGFloat) -> CGRect {
+    guard style == .icons, !isMoving else { return cell.rect }
+    // Slices of 6.5 points would end between pixels without Retina.
+    let minY = (cell.rect.minY * scale).rounded(.up) / scale, maxY = (cell.rect.maxY * scale).rounded(.down) / scale
+    return CGRect(x: cell.rect.minX, y: minY, width: cell.rect.width, height: maxY - minY)
+  }
+
+  func iconRect(of cell: Cell, scale: CGFloat) -> CGRect {
+    let rect = rect(of: cell, scale: scale)
+    func snap(_ value: CGFloat) -> CGFloat { isMoving ? value : (value * scale).rounded() / scale }
+    return CGRect(x: snap(rect.midX - cell.iconSize / 2), y: snap(rect.midY - cell.iconSize / 2),
+      width: cell.iconSize, height: cell.iconSize)
+  }
 }
 
-/// The bar of a column with icons: one rounded shape, split between its windows.
 @MainActor
-private func drawMenuBarIconColumn(
-  _ bar: MenuBarColumnsLayout.Bar, in body: CGRect, icons: [Int32: MenuBarAppIcon], layout: MenuBarColumnsLayout, scale: CGFloat,
-  ink: NSColor
+private func drawMenuBarIconCell(
+  _ cell: MenuBarColumnsLayout.Cell, icons: [Int32: MenuBarAppIcon], layout: MenuBarColumnsLayout, scale: CGFloat
 ) {
   guard let context = NSGraphicsContext.current else { return }
   let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-  let slices = menuBarIconSlices(bar, in: body, scale: scale)
+  func plate(_ processID: Int32?) -> NSColor {
+    guard layout.appColors, let icon = processID.flatMap({ icons[$0] }) else { return .labelColor }
+    func color(_ focused: Bool) -> NSColor {
+      icon.plateColor(dark: dark, focused: focused, increaseContrast: layout.increaseContrast)
+    }
+    return cell.focus <= 0 ? color(false) : cell.focus >= 1 ? color(true)
+      : color(false).blended(withFraction: cell.focus, of: color(true)) ?? color(true)
+  }
+  var color = plate(cell.processID)
+  if let replaced = cell.replaced, layout.appColors {
+    color = plate(replaced.processID).blended(withFraction: replaced.progress, of: color) ?? color
+  }
+  // On a light bar, a full-strength plate would swallow black icons.
+  let alpha = layout.appColors || dark ? cell.alpha : cell.alpha * (1 - 0.25 * cell.focus)
+  let path = menuBarRoundedPath(layout.rect(of: cell, scale: scale), topLeft: cell.topRadius, topRight: cell.topRadius,
+    bottomRight: cell.bottomRadius, bottomLeft: cell.bottomRadius)
+  color.withAlphaComponent(alpha).setFill()
+  path.fill()
+
   context.saveGraphicsState()
   defer { context.restoreGraphicsState() }
   context.imageInterpolation = .high
-  NSBezierPath(roundedRect: body, xRadius: 3, yRadius: 3).addClip()
-  for slice in slices {
-    let icon = slice.processID.flatMap { icons[$0] }
-    let isFocused = bar.isFocused && slice.isFocused
-    let color = layout.appColors
-      ? icon?.plateColor(dark: dark, focused: isFocused, increaseContrast: layout.increaseContrast) ?? ink : ink
-    // On a light bar, a full-strength plate would swallow black icons.
-    let focusedAlpha = layout.appColors || dark || !isFocused ? bar.alpha : bar.alpha * 0.75
-    color.withAlphaComponent(slice.isFocused ? focusedAlpha : bar.siblingAlpha).setFill()
-    let radius: CGFloat = slices.count > 1 ? 1 : 0
-    NSBezierPath(roundedRect: slice.rect, xRadius: radius, yRadius: radius).fill()
-    guard let icon else { continue }
+  path.addClip()
+  func draw(_ processID: Int32?, alpha: CGFloat) {
+    guard alpha > 0, let icon = processID.flatMap({ icons[$0] }) else { return }
     context.saveGraphicsState()
+    defer { context.restoreGraphicsState() }
     // A black icon on a dark bar, or a white one on a light bar, keeps its outline through a faint halo.
-    let onDark = dark != isFocused
+    let onDark = dark != (cell.focus > 0.5)
     if onDark ? icon.luminance < 0.3 : icon.luminance > 0.7 {
       let halo = NSShadow()
       // Shadows ignore the drawing scale.
@@ -243,72 +359,64 @@ private func drawMenuBarIconColumn(
       halo.shadowColor = onDark ? NSColor(white: 1, alpha: 0.7) : NSColor(white: 0, alpha: 0.35)
       halo.set()
     }
-    icon.image.draw(in: menuBarIconRect(in: slice.rect, count: slices.count, scale: scale), from: .zero, operation: .sourceOver,
-      fraction: bar.iconAlpha, respectFlipped: true, hints: nil)
-    context.restoreGraphicsState()
+    icon.image.draw(in: layout.iconRect(of: cell, scale: scale), from: .zero, operation: .sourceOver,
+      fraction: alpha, respectFlipped: true, hints: nil)
   }
+  if let replaced = cell.replaced { draw(replaced.processID, alpha: replaced.iconAlpha) }
+  draw(cell.processID, alpha: cell.iconAlpha)
 }
 
 @MainActor
 func menuBarColumnsImage(_ layout: MenuBarColumnsLayout) -> NSImage {
+  let showsIcons = layout.style == .icons
   var icons: [Int32: MenuBarAppIcon] = [:]
-  for case let processID? in layout.bars.flatMap(\.processIDs) where icons[processID] == nil {
+  for case let processID? in layout.cells.flatMap({ [$0.processID, $0.replaced?.processID] }) where icons[processID] == nil {
     icons[processID] = MenuBarAppIcon.of(processID)
   }
   // A template would flatten the icons to one color, so the rest follows the menu bar's appearance itself.
-  let ink = icons.isEmpty ? NSColor.black : .labelColor
-  let quiet = !icons.isEmpty
+  let ink = showsIcons ? NSColor.labelColor : .black
   func strokeFrame(scale: CGFloat) {
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
-    // The screen edge passes behind the icons of a column half off screen.
-    for bar in layout.bars where !bar.processIDs.isEmpty {
-      let slices = menuBarIconSlices(bar, in: menuBarColumnBody(bar), scale: scale)
-      let icons = slices.reduce(CGRect.null) { $0.union(menuBarIconRect(in: $1.rect, count: slices.count, scale: scale)) }
-      let clip = NSBezierPath(rect: CGRect(origin: .zero, size: layout.size))
-      clip.append(NSBezierPath(roundedRect: icons, xRadius: icons.width * 0.22, yRadius: icons.width * 0.22))
-      clip.windingRule = .evenOdd
-      clip.addClip()
+    if showsIcons {
+      // The screen edge passes behind the icons of a column half off screen, and between those of a stack.
+      let visible = layout.cells.filter { $0.iconAlpha > 0.5 }
+      let covered = layout.isMoving ? visible.map { layout.iconRect(of: $0, scale: scale) }
+        : Dictionary(grouping: visible, by: \.column).values.map { cells in
+          cells.reduce(CGRect.null) { $0.union(layout.iconRect(of: $1, scale: scale)) }
+        }
+      for rect in covered {
+        let clip = NSBezierPath(rect: CGRect(origin: .zero, size: layout.size))
+        clip.append(NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.22, yRadius: rect.width * 0.22))
+        clip.windingRule = .evenOdd
+        clip.addClip()
+      }
     }
-    ink.withAlphaComponent(quiet && !layout.increaseContrast ? 0.5 : 0.9).setStroke()
-    // Around whole columns the corners follow their plates. Across a column they are tighter, or no straight
-    // line would show above and below its icon.
-    func radius(_ x: CGFloat) -> CGFloat {
-      guard quiet else { return 3 }
-      return layout.bars.contains { $0.rect.minX < x && x < $0.rect.maxX } ? 2.5 : 4.5
-    }
-    let path = menuBarFramePath(layout.frame, left: radius(layout.frame.minX), right: radius(layout.frame.maxX))
-    path.lineWidth = quiet ? 1 : 1.2
+    ink.withAlphaComponent(showsIcons && !layout.increaseContrast ? 0.5 : 0.9).setStroke()
+    let path = menuBarFramePath(layout.frame, left: layout.leftRadius, right: layout.rightRadius)
+    path.lineWidth = showsIcons ? 1 : 1.2
     path.stroke()
   }
   let image = NSImage(size: layout.size, flipped: true) { _ in
     let scale = max(abs(NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform.a ?? 2), 1)
-    if quiet { strokeFrame(scale: scale) }
-    for bar in layout.bars {
-      ink.withAlphaComponent(layout.appColors ? bar.alpha * 0.7 : bar.alpha).setFill()
-      let body = menuBarColumnBody(bar)
-      // A tabbed column: a thin rail line left of its bar, as on the desktop.
-      if bar.tabbed, bar.rect.width >= 6 {
-        let line = quiet ? CGSize(width: scale < 2 ? 1 : 1.5, height: 10) : CGSize(width: 1.4, height: 9)
-        NSBezierPath(roundedRect: CGRect(origin: CGPoint(x: bar.rect.minX, y: body.midY - line.height / 2), size: line),
-          xRadius: 0.7, yRadius: 0.7).fill()
-      }
-      if !bar.processIDs.isEmpty {
-        drawMenuBarIconColumn(bar, in: body, icons: icons, layout: layout, scale: scale, ink: ink)
-        continue
-      }
-      // Past three stacked windows the slices would be thinner than a point.
-      let count = min(bar.windows, 3)
-      let slice = (body.height - CGFloat(count - 1)) / CGFloat(count)
-      for index in 0..<count {
-        let rect = CGRect(x: body.minX, y: body.minY + CGFloat(index) * (slice + 1),
-          width: body.width, height: slice)
-        NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5).fill()
+    if showsIcons { strokeFrame(scale: scale) }
+    for rail in layout.rails {
+      var rect = rail.rect
+      if showsIcons, scale < 2 { rect.size.width = 1 }
+      ink.withAlphaComponent(rail.alpha).setFill()
+      NSBezierPath(roundedRect: rect, xRadius: 0.7, yRadius: 0.7).fill()
+    }
+    for cell in layout.cells {
+      if showsIcons {
+        drawMenuBarIconCell(cell, icons: icons, layout: layout, scale: scale)
+      } else {
+        ink.withAlphaComponent(cell.alpha).setFill()
+        NSBezierPath(roundedRect: cell.rect, xRadius: cell.topRadius, yRadius: cell.topRadius).fill()
       }
     }
-    if !quiet { strokeFrame(scale: scale) }
+    if !showsIcons { strokeFrame(scale: scale) }
     return true
   }
-  image.isTemplate = icons.isEmpty
+  image.isTemplate = !showsIcons
   return image
 }

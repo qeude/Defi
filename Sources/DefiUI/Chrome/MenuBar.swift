@@ -47,26 +47,29 @@ public struct MenuMonitor: Equatable, Sendable {
 public struct MenuColumn: Equatable, Sendable {
   public let x: Double
   public let width: Double
-  public let windows: Int
+  /// The windows shown, top to bottom.
+  public let windows: [MenuWindow]
   /// The window a click on this column focuses.
-  public let windowID: UInt64
+  public let focusedWindow: Int
   /// A tabbed column, which shows one window at a time.
   public let tabbed: Bool
-  /// The apps of the windows shown, top to bottom, for their icons.
-  public let processIDs: [Int32?]
-  public let focusedWindow: Int
 
-  public init(
-    x: Double, width: Double, windows: Int, windowID: UInt64, tabbed: Bool = false,
-    processIDs: [Int32?] = [], focusedWindow: Int = 0
-  ) {
-    self.processIDs = processIDs
-    self.focusedWindow = focusedWindow
-    self.tabbed = tabbed
+  public init(x: Double, width: Double, windows: [MenuWindow], focusedWindow: Int = 0, tabbed: Bool = false) {
     self.x = x
     self.width = width
     self.windows = windows
-    self.windowID = windowID
+    self.focusedWindow = focusedWindow
+    self.tabbed = tabbed
+  }
+}
+
+public struct MenuWindow: Equatable, Sendable {
+  public let id: UInt64
+  public let processID: Int32?
+
+  public init(id: UInt64, processID: Int32?) {
+    self.id = id
+    self.processID = processID
   }
 }
 

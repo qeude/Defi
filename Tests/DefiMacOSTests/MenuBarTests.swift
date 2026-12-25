@@ -178,7 +178,9 @@ struct MenuBarTests {
       focusedColumn: 0, screenWidth: 1000)
     let marks = menuBarLayout([monitor], config: MenuBarConfig(workspaceStyle: .iconAndName, indicator: .pill))
     let icons = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "2", workspaces: [],
-      columns: monitor.columns.map { MenuColumn(x: $0.x, width: $0.width, windows: 2, windowID: $0.windowID, processIDs: [getpid(), getpid()]) },
+      columns: monitor.columns.map { column in
+        MenuColumn(x: column.x, width: column.width, windows: column.windows.map { MenuWindow(id: $0.id, processID: getpid()) })
+      },
       focusedColumn: 0, screenWidth: 1000)
     for image in [menuBarImage(marks), menuBarColumnsImage(menuBarColumnsLayout(monitor, maxWidth: 60)),
       menuBarColumnsImage(menuBarColumnsLayout(icons, maxWidth: 60, style: .icons)),
@@ -305,7 +307,7 @@ struct MenuBarTests {
     let monitor = MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
       columns: columns, focusedColumn: 1, screenWidth: 1000)
     let layout = menuBarColumnsLayout(monitor, maxWidth: 60)
-    #expect(layout.bars.map(\.alpha) == [0.28, 1, 0.55, 0.28])
+    #expect(layout.cells.map(\.alpha) == [0.28, 1, 0.55, 0.55, 0.28])
     #expect(layout.frame.minX < layout.bars[1].rect.minX && layout.bars[2].rect.maxX < layout.frame.maxX)
     #expect(layout.frame.maxX < layout.bars[3].rect.minX && layout.bars[0].rect.maxX < layout.frame.minX)
     for bar in layout.bars { #expect(layout.windowID(atX: bar.rect.midX) == bar.windowID) }
@@ -331,7 +333,7 @@ struct MenuBarTests {
 
     // Scrolling slides the frame over the bars; a new column fades in.
     let scrolled = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
-      columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows, windowID: $0.windowID) }
+      columns: columns.map { MenuColumn(x: $0.x - 500, width: $0.width, windows: $0.windows) }
         + [MenuColumn(x: 830, width: 300, windows: 1, windowID: 14)],
       focusedColumn: 2, screenWidth: 1000), maxWidth: 60)
     #expect(interpolate(layout, scrolled, 0) == layout && interpolate(layout, scrolled, 1) == scrolled)
@@ -340,7 +342,7 @@ struct MenuBarTests {
     #expect(halfway.size.width == max(layout.size.width, scrolled.size.width))
     #expect(abs((halfway.size.width - halfway.frame.minX)
       - ((layout.size.width - layout.frame.minX) + (scrolled.size.width - scrolled.frame.minX)) / 2) < 0.01)
-    #expect(halfway.bars[4].alpha == scrolled.bars[4].alpha / 2)
+    #expect(halfway.cells.last?.alpha == (scrolled.cells.last?.alpha ?? 0) / 2)
 
     let many = (0..<40).map { MenuColumn(x: Double($0) * 500, width: 500, windows: 1, windowID: UInt64($0)) }
     let crowded = menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1",
@@ -366,19 +368,53 @@ struct MenuBarTests {
     #expect(crowdedIcons.bars.allSatisfy { $0.rect.width == 14 })
 
     // Stacked windows share the bar evenly; a taller stack shows the three around the focused one.
-    func slices(_ apps: [Int32?], focused: Int) -> [(rect: CGRect, processID: Int32?, isFocused: Bool)] {
-      let body = CGRect(x: 0, y: 2, width: 20, height: 14)
-      return menuBarIconSlices(.init(windowID: 1, rect: body, windows: apps.count, alpha: 1, processIDs: apps,
-        focusedWindow: focused), in: body)
+    func stack(_ count: Int, focused: Int) -> [MenuBarColumnsLayout.Cell] {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: [MenuColumn(x: 0, width: 1000, windows: (1...count).map { MenuWindow(id: UInt64($0), processID: nil) },
+          focusedWindow: focused)], focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: .icons).cells
     }
-    #expect(slices([1, 2], focused: 1).map(\.rect.height) == [6.5, 6.5])
-    #expect(slices([1, 2, 3], focused: 2).map(\.processID) == [1, 2, 3])
-    #expect(slices([1, 2, 3], focused: 2).map(\.rect.height) == [4, 4, 4])
-    #expect(slices([1, 2, 3, 4, 5], focused: 4).map(\.isFocused) == [false, false, true])
-    #expect(slices([1, 2, 3, 4, 5], focused: 0).map(\.processID) == [1, 2, 3])
-    #expect(slices([1, 2, 3, 4, 5], focused: 2).map(\.processID) == [2, 3, 4])
-    #expect(slices([1, 2, 3, 4, 5], focused: 4).map(\.processID) == [3, 4, 5])
-    #expect(abs((slices([1, 2, 3], focused: 1).last?.rect.maxY ?? 0) - 16) < 1e-9)
+    #expect(stack(2, focused: 1).map(\.rect.height) == [6.5, 6.5])
+    #expect(stack(3, focused: 2).map(\.rect.height) == [4, 4, 4])
+    #expect(stack(3, focused: 1).last?.rect.maxY == 16)
+    #expect(stack(5, focused: 0).map(\.windowID) == [1, 2, 3])
+    #expect(stack(5, focused: 2).map(\.windowID) == [2, 3, 4])
+    #expect(stack(5, focused: 4).map(\.windowID) == [3, 4, 5])
+    #expect(stack(5, focused: 4).map(\.focus) == [0, 0, 1])
+  }
+
+  /// Joining two columns, or changing workspace, used to swap the bars in one frame.
+  @Test(arguments: [MenuBarColumnsStyle.bars, .icons])
+  func columnsMorphWindowByWindow(style: MenuBarColumnsStyle) throws {
+    func layout(_ columns: [[UInt64]]) -> MenuBarColumnsLayout {
+      menuBarColumnsLayout(MenuMonitor(id: 1, isFocused: true, activeWorkspace: "1", workspaces: [],
+        columns: columns.enumerated().map { index, windows in
+          MenuColumn(x: Double(index) * 500, width: 500, windows: windows.map { MenuWindow(id: $0, processID: Int32($0)) })
+        }, focusedColumn: 0, screenWidth: 1000), maxWidth: 80, style: style)
+    }
+    func cell(_ layout: MenuBarColumnsLayout, _ window: UInt64) throws -> MenuBarColumnsLayout.Cell {
+      try #require(layout.cells.first { $0.windowID == window })
+    }
+    let apart = layout([[1], [2]]), joined = layout([[1, 2]])
+    let joining = interpolate(apart, joined, 0.5)
+    #expect(joining.cells.count == 2)
+    let dx = joining.size.width - joined.size.width
+    #expect(try cell(joining, 2).rect.midX == (cell(apart, 2).rect.midX + cell(joined, 2).rect.midX + dx) / 2)
+    #expect(try cell(joining, 2).rect.height == (cell(apart, 2).rect.height + cell(joined, 2).rect.height) / 2)
+
+    // Another workspace: its first column takes over the first one, the second column has no heir and fades.
+    let other = interpolate(apart, layout([[7]]), 0.25)
+    #expect(try cell(other, 7).rect.height == cell(apart, 1).rect.height)
+    #expect(try cell(other, 2).alpha == cell(apart, 2).alpha * 0.75)
+    if style == .icons {
+      #expect(try cell(other, 7).replaced == .init(processID: 1, iconAlpha: 0.75, progress: 0.25))
+    }
+  }
+}
+
+private extension MenuColumn {
+  /// Windows whose apps do not matter; the first one is focused.
+  init(x: Double, width: Double, windows: Int, windowID: UInt64) {
+    self.init(x: x, width: width, windows: (0..<windows).map { MenuWindow(id: windowID + UInt64($0) << 32, processID: nil) })
   }
 }
 

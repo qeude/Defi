@@ -82,9 +82,10 @@ struct SettingsMenuBarPreview: View {
       MenuWorkspace(id: entry.0, label: entry.0, icon: entry.1, position: index + 1, isEmpty: index == labels.count - 1)
     }
     let apps = config.menuBar.columnsStyle == .icons ? Self.sampleApps : []
-    let columns = [MenuColumn(x: -300, width: 500, windows: 1, windowID: 1, processIDs: Array(apps.prefix(1))),
-      MenuColumn(x: 220, width: 700, windows: 2, windowID: 2, processIDs: Array(apps.dropFirst().prefix(2))),
-      MenuColumn(x: 940, width: 520, windows: 1, windowID: 3, processIDs: Array(apps.dropFirst(3)))]
+    let windows = (0..<4).map { MenuWindow(id: UInt64($0), processID: apps.indices.contains($0) ? apps[$0] : nil) }
+    let columns = [MenuColumn(x: -300, width: 500, windows: [windows[0]]),
+      MenuColumn(x: 220, width: 700, windows: Array(windows[1...2])),
+      MenuColumn(x: 940, width: 520, windows: [windows[3]])]
     let main = MenuMonitor(id: 1, isFocused: true, activeWorkspace: workspaces[0].id, workspaces: workspaces,
       columns: columns, focusedColumn: 1, screenWidth: 1440)
     guard displays > 1, config.menuBar.show == .all else { return [main] }

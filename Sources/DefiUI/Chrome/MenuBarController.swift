@@ -99,8 +99,7 @@ public final class MenuBarController: NSObject {
       increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     guard next != columnsLayout else { return }
     columnsLayout = next
-    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-      shownColumns.bars.contains(where: { bar in next.bars.contains { $0.windowID == bar.windowID } })
+    guard let shownColumns = columnsMorph?.layout(at: CACurrentMediaTime()), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     else { return showColumns(next) }
     if RibbonProxyStore.shared.isMoving {
       deferUntilMotionStops()
