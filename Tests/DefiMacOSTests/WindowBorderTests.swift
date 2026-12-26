@@ -220,6 +220,9 @@ struct WindowBorderTests {
       displayedFrames: displayed, stacking: frontmostStacking(for: one))
     manager.prepareForSelection(two, displayedFrame: displayed[two], raisesOverFloating: true)
     #expect(manager.showsActiveRing(for: two))
+    manager.prepareForSelection(one, displayedFrame: displayed[one], raisesOverFloating: true)
+    #expect(manager.showsActiveRing(for: one))
+    #expect(manager.dimmedWindowIDs.isEmpty)
 
     // Switching tabs hides the previous tab and hands off the ring in place without dimming it.
     let tabFrame = displayed[one]!
