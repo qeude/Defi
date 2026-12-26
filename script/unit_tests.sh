@@ -5,6 +5,7 @@
 # A test bundle whose binary and inputs match its last passing run, or workflow tests whose scripts
 # do, pass again without running; delete dist/verification/passed to run everything.
 #   unit_tests.sh   ceiling: DEFI_TEST_CEILING seconds, else 30 times the load per CPU above 1
+#   DEFI_TEST_TARGET: seconds past which a passing run warns on GitHub instead of failing
 set -uo pipefail
 shopt -s nullglob
 
@@ -134,3 +135,6 @@ fi
 [[ "$swift_code" -eq 0 && "$workflow_code" -eq 0 ]] \
   || { echo "tests failed after ${elapsed}s (swift $swift_code, workflow $workflow_code)" >&2; exit 1; }
 echo "tests passed in ${elapsed}s (ceiling ${CEILING}s); ran: ${bundles[*]:-} ${workflow[*]:-}"
+if [[ -n "${DEFI_TEST_TARGET:-}" ]] && perl -e "exit !($elapsed >= $DEFI_TEST_TARGET)"; then
+  echo "::warning::tests took ${elapsed}s, over their ${DEFI_TEST_TARGET}s target; find the slow one with swift test --no-parallel"
+fi
