@@ -349,7 +349,7 @@ Preserve user changes. Never revert unrelated work.
 
 Greptile reviews a PR on open; after a rewrite, comment `@greptileai review`.
 Label it `macroscope-review` for a second opinion when a bug could lose data
-or break an install or release. CI labels risky modules.
+or break an install or release. CI adds it past 50 lines.
 
 ## Style
 

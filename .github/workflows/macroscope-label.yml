@@ -1,9 +1,10 @@
 name: Macroscope label
 
-# Greptile reviews every pull request. Macroscope gives a second opinion on the risky ones: its correctness
-# review runs on manual invocation only, and the macroscope-review label invokes it. A fork's pull_request
-# token is read-only and GitHub blocks pull_request_target on public repositories, so an hourly run labels
-# the forks' PRs that are ready for review.
+# Greptile reviews every pull request. Macroscope gives a second opinion on those above 50 changed lines,
+# tests and documents aside: 9 in 10 of its findings came from them. Its correctness review runs on manual
+# invocation only, and the macroscope-review label invokes it. A fork's pull_request token is read-only and
+# GitHub blocks pull_request_target on public repositories, so an hourly run labels the forks' PRs that are
+# ready for review.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
@@ -24,10 +25,11 @@ jobs:
     steps:
       - if: github.event_name == 'pull_request'
         run: |
-          files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-          if grep -qE '^Sources/Defi(Core|Runtime|MacOS|Daemon)/' <<< "$files"; then
-            gh pr edit "$PR" --add-label macroscope-review
-          fi
+          lines="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[]
+            | select(.filename | test("^Tests/|\\.(md|json|xcstrings|png|txt)$") | not) | .changes' |
+            awk '{ total += $1 } END { print total + 0 }')"
+          echo "$lines changed lines"
+          if (( lines > 50 )); then gh pr edit "$PR" --add-label macroscope-review; fi
         env:
           PR: ${{ github.event.pull_request.number }}
       - if: github.event_name == 'schedule'
