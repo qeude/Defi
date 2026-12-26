@@ -58,6 +58,8 @@ public final class DefiSettingsRuntimeStatus {
   /// Accelerators another app reserves. Their rows read "Held by another app" the next time Settings refreshes.
   public private(set) var heldShortcuts: Set<String> = []
   var requestedSettingsPage: SettingsPage?
+  /// Told of each configuration Settings has just written to the file.
+  @ObservationIgnored public var onSave: ((Config) -> Void)?
 
   private init() {}
 
@@ -137,6 +139,7 @@ public final class DefiSettingsModel {
   private(set) var pendingBorderColors: [String: String] = [:]
   @ObservationIgnored private var borderColorSave: Task<Void, Never>?
   @ObservationIgnored private let configURL: URL
+  @ObservationIgnored private let onSave: ((Config) -> Void)?
   @ObservationIgnored private var lastWrittenData: Data? {
     didSet { unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? [] }
   }
@@ -146,8 +149,9 @@ public final class DefiSettingsModel {
   @ObservationIgnored private var systemStatusGeneration = 0
   @ObservationIgnored private var applicationsGeneration = 0
 
-  public init(configURL: URL = Config.defaultURL) {
+  public init(configURL: URL = Config.defaultURL, onSave: ((Config) -> Void)? = nil) {
     self.configURL = configURL
+    self.onSave = onSave ?? DefiSettingsRuntimeStatus.shared.onSave
     do {
       lastWrittenData = try Self.read(configURL)
       unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? []
@@ -976,6 +980,7 @@ public final class DefiSettingsModel {
       lastWrittenData = updatedData
       config = updatedConfig
       message = nil
+      onSave?(updatedConfig)
       return
     } catch {
       message = String(localized: "Settings could not be saved: \(String(describing: error))")

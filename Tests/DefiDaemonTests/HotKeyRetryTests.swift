@@ -126,6 +126,20 @@ struct HotKeyRetryTests {
   }
 
   @Test @NavigationActor
+  func `A shortcut saved in Settings waits for the watcher, as its keys are still held`() async throws {
+    try await withTap(failures: 0) { daemon, tap in
+      daemon.installHotKeys()
+      let toml = "[keys]\nctrl-alt-j = \"focus-column left\"\n"
+      try toml.write(to: daemon.configURL, atomically: true, encoding: .utf8)
+      daemon.reloadAfterSettingsSave(try Config.decode(Data(toml.utf8)), buttonIsDown: false)
+      #expect(daemon.configReloadTask == nil)
+      daemon.reloadConfiguration()
+      await daemon.configReloadTask?.value
+      #expect(tap.attempts == 2)
+    }
+  }
+
+  @Test @NavigationActor
   func retryDuringOnboardingKeepsShortcutsSuspended() async throws {
     try await withTap(failures: 1) { daemon, tap in
       daemon.installHotKeys()
