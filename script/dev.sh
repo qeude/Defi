@@ -9,20 +9,16 @@ command="${1:-help}"
 [[ $# -gt 0 ]] && shift
 script="$ROOT/script/${command//-/_}.sh"
 
-# Worktrees share the tools built from the same sources and Xcode. Each runs its own copy, because a tool
-# finds its checkout from where it runs.
+# SwiftPM takes about a second to find nothing to build, so skip it while the sources and Xcode are those of the
+# last build and nothing has replaced the binary since.
 build_tools() {
-  local key binary shared
+  local key binary="$TOOLS/.build/release/defi-dev" stamp="$TOOLS/.build/defi-dev.key"
   key="$(tools_key)" || return 1
-  binary="$TOOLS/.build/shared/$key/defi-dev"
-  shared="$HOME/Library/Caches/Defi/tools/$key"
-  if [[ ! -x "$binary" ]]; then
-    if [[ ! -x "$shared" ]]; then
-      swift build -c release --package-path "$TOOLS" -q >&2 || return 1
-      [[ "$(tools_key)" == "$key" ]] || { echo "The tools changed while they were built; run this again" >&2; return 1; }
-      place "$TOOLS/.build/release/defi-dev" "$shared" || return 1
-    fi
-    place "$shared" "$binary" || return 1
+  if [[ ! -x "$binary" || "$binary" -nt "$stamp" || "$(cat "$stamp" 2>/dev/null)" != "$key" ]]; then
+    rm -f "$stamp"
+    swift build -c release --package-path "$TOOLS" -q >&2 || return 1
+    # A source edited during the build leaves no stamp, so the next call builds again.
+    [[ "$(tools_key)" != "$key" ]] || echo "$key" > "$stamp"
   fi
   echo "$binary"
 }
@@ -33,10 +29,6 @@ tools_key() {
   { cat "$developer/../version.plist" 2>/dev/null || swift --version 2>/dev/null; uname -m
     cd "$TOOLS" && find . -name .build -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -c1-64
-}
-
-place() { # place FROM TO: copy under a temporary name, so no other agent runs half a binary
-  mkdir -p "$(dirname "$2")" && cp -c "$1" "$2.$$" && mv "$2.$$" "$2"
 }
 
 case "$command" in

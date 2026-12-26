@@ -510,24 +510,27 @@ test_invalid_build_mode_fails_before_build_or_install() {
   check "prints usage" contains "$out" "usage:"
 }
 
-test_worktrees_share_one_build_of_the_tools() {
-  local tree
-  case_dir shared-tools
+test_the_tools_build_only_when_their_sources_change() {
+  local tools
+  case_dir tools-build
+  tools="$dir/script/tools"
   fake "$dir/bin" swift "echo built >> '$dir/builds'
-while [ \$# -gt 0 ]; do [ \"\$1\" = --package-path ] && tools=\$2; shift; done
-mkdir -p \"\$tools/.build/release\" && printf '#!/bin/bash\necho \"\$0\"\n' > \"\$tools/.build/release/defi-dev\" && chmod +x \"\$tools/.build/release/defi-dev\""
-  for tree in a b; do
-    mkdir -p "$dir/$tree/script/tools/film_kit"
-    cp "$ROOT/script/dev.sh" "$dir/$tree/script/"
-    echo source > "$dir/$tree/script/tools/film_kit/Film.swift"
-  done
-  build() { HOME="$dir" PATH="$dir/bin:$PATH" "$dir/$1/script/dev.sh" --build; }
-  build a > /dev/null
-  check "each worktree runs its own copy" contains "$("$(build b)")" "$dir/b/script/tools/.build/"
-  check "one build serves both" equal "$(wc -l < "$dir/builds" | tr -d ' ')" 1
-  echo changed > "$dir/b/script/tools/film_kit/Film.swift"
-  build b > /dev/null
-  check "changed sources build again" equal "$(wc -l < "$dir/builds" | tr -d ' ')" 2
+[ ! -e '$dir/broken' ] || exit 1
+mkdir -p '$tools/.build/release' && printf '#!/bin/bash\n' > '$tools/.build/release/defi-dev' && chmod +x '$tools/.build/release/defi-dev'"
+  mkdir -p "$tools/film_kit"
+  cp "$ROOT/script/dev.sh" "$dir/script/"
+  echo source > "$tools/film_kit/Film.swift"
+  build() { PATH="$dir/bin:$PATH" "$dir/script/dev.sh" --build; }
+  builds() { wc -l < "$dir/builds" | tr -d ' '; }
+  build > /dev/null
+  check "prints the binary" equal "$(build)" "$tools/.build/release/defi-dev"
+  check "unchanged sources build once" equal "$(builds)" 1
+  echo changed > "$tools/film_kit/Film.swift"
+  touch "$dir/broken"
+  check "a failed build fails the command" not build
+  rm "$dir/broken"
+  build > /dev/null
+  check "changed sources build until one succeeds" equal "$(builds)" 3
 }
 
 test_workflow_tests_rerun_only_for_their_own_files() {
