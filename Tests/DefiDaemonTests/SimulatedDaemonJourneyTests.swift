@@ -1909,6 +1909,8 @@ struct SimulatedDaemonJourneyTests {
     try desktop.run("focus-column first")
     apps.attach(to: desktop)
     try await body(desktop, apps, ids)
+    // From another thread, SkyLight can stop it and the main thread for half a second.
+    #expect(!apps.with { $0.readQueues }.contains(NavigationActor.shared.queue.label))
   }
 
   /// Goes past a window and back while its app still answers, so its frame debt outlives its last write.
@@ -1937,6 +1939,7 @@ struct SimulatedDaemonJourneyTests {
       await apps.settle(desktop)
       // Never a window an earlier key selected.
       #expect(apps.with { $0.focused } == [target])
+      #expect(apps.with { $0.readQueues }.contains(DispatchQueue.main.label))
       // Only the keyboard stops waiting: the layout keeps the debt until it sees the window.
       #expect(desktop.daemon.platform.pendingFrameWindowIDs.contains(target))
     }
@@ -1959,21 +1962,22 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
-  @Test(arguments: [false, true]) @NavigationActor
-  func `A window whose write failed, or that macOS pulled back, does not take the keyboard`(pulledBack: Bool) async throws {
+  @Test(arguments: ["write failed", "pulled back", "unreadable"]) @NavigationActor
+  func `A window whose write failed, or that is not seen in place, does not take the keyboard`(reason: String) async throws {
     try await withApps(columns: 4) { desktop, apps, ids in
       returnToSecondColumn(desktop, apps, ids)
-      if pulledBack {
-        apps.with { $0.native[ids[1]] = CGPoint(x: 3_000, y: 25) }
-      } else {
-        apps.with { _ = $0.refusing.insert(ids[1]) }
+      apps.with {
+        switch reason {
+        case "write failed": $0.refusing.insert(ids[1])
+        case "pulled back": $0.native[ids[1]] = CGPoint(x: 3_000, y: 25)
+        default: $0.windowServerUnreadable = true
+        }
       }
       for id in ids { apps.release(id) }
       await apps.settle(desktop)
       #expect(apps.with { $0.focused.isEmpty })
-      guard pulledBack else { return }
-      let target = try #require(desktop.daemon.platform.targetFrames[ids[1]])
-      apps.with { $0.native[ids[1]] = CGPoint(x: target.x, y: target.y) }
+      guard reason != "write failed" else { return }
+      apps.with { $0.native = [:]; $0.windowServerUnreadable = false }
       desktop.daemon.tick()
       await apps.settle(desktop)
       #expect(apps.with { $0.focused } == [ids[1]])
@@ -2014,6 +2018,8 @@ struct SimulatedDaemonJourneyTests {
         undo()
         #expect(platform.focusFrameIsReady(id), "\(reason), undone")
       }
+      // No sample may land between a contradiction and its check.
+      apps.with { $0.windowServerUnreadable = true }
       blocks("a newer target", { platform.targetFrames[id] = away }, undo: { platform.targetFrames[id] = target })
       blocks("hidden", { platform.lastHiddenWindowIDs.insert(id) }, undo: { platform.lastHiddenWindowIDs.remove(id) })
       blocks("parked", { coordinator.parkingTargets[id] = write }, undo: { coordinator.parkingTargets[id] = nil })
@@ -2024,8 +2030,11 @@ struct SimulatedDaemonJourneyTests {
         undo: { coordinator.latestWriteSucceededByWindowID[id] = true })
       blocks("a known rollback", { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = away } },
         undo: { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = nil } })
-      blocks("seen elsewhere since", { coordinator.borderGeometries[id] = (away, .infinity) },
-        undo: { coordinator.borderGeometries[id] = nil })
+      let sample = coordinator.borderGeometries[id], writtenAt = try #require(coordinator.borderGeometryWrittenAt[id])
+      for (reason, contradiction) in [("not seen", nil), ("seen before the write only", (target, writtenAt)),
+        ("seen elsewhere since", (away, .infinity))] {
+        blocks(reason, { coordinator.borderGeometries[id] = contradiction }, undo: { coordinator.borderGeometries[id] = sample })
+      }
       coordinator.invalidate(reason: "display-change")
       #expect(!platform.focusFrameIsReady(id))
     }

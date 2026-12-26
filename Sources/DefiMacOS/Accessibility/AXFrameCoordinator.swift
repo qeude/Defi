@@ -355,18 +355,19 @@ final class AXFrameCoordinator: @unchecked Sendable {
   }
 
   /// Where the app agreed to put the window with its last write, or nil when a write is still due, failed or
-  /// went unanswered, when the window was seen elsewhere since, or while it is parked.
-  func settledPosition(for windowID: WindowID) -> CGPoint? {
+  /// went unanswered, or while it is parked. `seen` once a later sample shows the window there.
+  func settledPosition(for windowID: WindowID) -> (point: CGPoint, seen: Bool)? {
     lock.withLock {
       guard !isBusyLocked(for: windowID), let point = completedPositions[windowID],
         // An overtaken frame leaves the frame's result behind; a write it lost is still unconfirmed.
         unconfirmedPositions[windowID] == nil, latestWriteSucceededByWindowID[windowID] != false,
         parkingTargets[windowID] == nil
       else { return nil }
-      if let seen = borderGeometries[windowID], seen.sampledAt > borderGeometryWrittenAt[windowID] ?? -.infinity,
-        accessibilityWriter.pointDistance(CGPoint(x: seen.frame.x, y: seen.frame.y), point) > 1
-      { return nil }
-      return point
+      let seen = borderGeometries[windowID].map {
+        $0.sampledAt > borderGeometryWrittenAt[windowID] ?? -.infinity
+          && accessibilityWriter.pointDistance(CGPoint(x: $0.frame.x, y: $0.frame.y), point) <= 1
+      }
+      return (point, seen ?? false)
     }
   }
 

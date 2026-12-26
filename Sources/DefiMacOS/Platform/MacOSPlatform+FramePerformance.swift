@@ -473,17 +473,34 @@ extension MacOSPlatform {
   }
 
   /// Whether the window can take the keyboard. Its frame debt waits for a snapshot, which the overlay holds
-  /// until its motion ends; the app accepting the current target is enough, unless WindowServer shows
-  /// the window elsewhere.
+  /// until its motion ends; the app accepting the current target is enough, once a later sample
+  /// shows the window there.
   public func focusFrameIsReady(_ windowID: WindowID) -> Bool {
     guard pendingFrameWindowIDs.contains(windowID) else { return true }
     guard !lastHiddenWindowIDs.contains(windowID), let target = targetFrames[windowID],
       snapshotEngine.withLockedStorage({ $0.pendingFrameCorrections[windowID] }) == nil,
       let settled = frameCoordinator.settledPosition(for: windowID)
     else { return false }
-    func isAtTarget(_ x: Double, _ y: Double) -> Bool { abs(x - target.x) + abs(y - target.y) <= 1 }
-    guard isAtTarget(settled.x, settled.y) else { return false }
-    return frameCoordinator.borderNativeFrameReader(windowID).map { isAtTarget($0.x, $0.y) } ?? true
+    guard abs(settled.point.x - target.x) + abs(settled.point.y - target.y) <= 1 else { return false }
+    if !settled.seen { sampleFocusFrame(windowID) }
+    return settled.seen
+  }
+
+  /// Reads the window on the main thread, where WindowServer queries belong, and wakes the daemon once it is in
+  /// place. Otherwise the ticks of the waiting focus ask again.
+  private func sampleFocusFrame(_ windowID: WindowID) {
+    guard focusFrameSamples.insert(windowID).inserted else { return }
+    let coordinator = frameCoordinator
+    DispatchQueue.main.async { [weak self] in
+      let sampledAt = ProcessInfo.processInfo.systemUptime
+      if let frame = coordinator.borderNativeFrameReader(windowID).flatMap(validatedWindowFrame) {
+        coordinator.recordObservedBorderFrame(frame, windowID: windowID, sampledAt: sampledAt)
+      }
+      NavigationActor.enqueue {
+        self?.focusFrameSamples.remove(windowID)
+        if coordinator.settledPosition(for: windowID)?.seen == true { coordinator.writeSettledHandler?() }
+      }
+    }
   }
 
   public func overviewExitFramesReady(windowIDs: Set<WindowID>) -> Bool {

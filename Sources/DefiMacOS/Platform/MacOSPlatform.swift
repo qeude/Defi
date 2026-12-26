@@ -653,6 +653,8 @@ public final class MacOSPlatform {
   @MainActor var presentedNativeFullscreenWindowIDs = Set<WindowID>()
   @MainActor var presentedSelectedWindowID: WindowID?
 
+  /// Windows a focus waits on whose WindowServer sample is on its way.
+  var focusFrameSamples: Set<WindowID> = []
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0

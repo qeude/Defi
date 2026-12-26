@@ -684,8 +684,11 @@ final class SimulatedApps: Sendable {
     var refusing: Set<WindowID> = []
     var focused: [WindowID] = []
     var overlayMoving = true
-    /// Where WindowServer shows a window; nil when it cannot be read.
+    /// Where WindowServer shows a window, when not where its app put it.
     var native: [WindowID: CGPoint] = [:]
+    var windowServerUnreadable = false
+    /// The dispatch queue of each WindowServer read.
+    var readQueues: [String] = []
   }
   private let state = OSAllocatedUnfairLock(uncheckedState: State())
   private let released = NSCondition()
@@ -760,7 +763,13 @@ final class SimulatedApps: Sendable {
     }
     engine.lastMonitorFrames = desktop.monitors.map(\.physicalFrame)
     platform.frameCoordinator.borderNativeFrameReader = { [self] id in
-      with { $0.native[id].map { Rect(x: $0.x, y: $0.y, width: 100, height: 100) } }
+      let queue = String(cString: __dispatch_queue_get_label(nil))
+      return with { state in
+        state.readQueues.append(queue)
+        guard !state.windowServerUnreadable else { return nil }
+        let position = state.native[id] ?? state.windows.values.first { $0.id == id }?.position
+        return position.map { Rect(x: $0.x, y: $0.y, width: 100, height: 100) }
+      }
     }
   }
 
@@ -775,6 +784,7 @@ final class SimulatedApps: Sendable {
     }
     for _ in 0..<3 {
       await withCheckedContinuation { continuation in NavigationActor.enqueue { continuation.resume() } }
+      await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
       platform.focusWriter.queue.sync {}
     }
   }
