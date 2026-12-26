@@ -1835,6 +1835,13 @@ final class DesktopE2ETests: XCTestCase {
   /// Cooperative activation lets the runner activate only when the active app yields to it.
   private func activateTestRunner(through fixtures: DesktopFocusFixturePair, _ platform: MacOSPlatform) throws {
     try activate(fixtures.floatingProcess, focusing: fixtures.floatingWindowID, platform)
+    // A runner left active by an earlier test still reads as active until AppKit handles its resign event, which
+    // would pass the check below at once. A request made before the event loop turns again loses to the fixture.
+    XCTAssertTrue(pumpApplicationEvents(until: { !NSApplication.shared.isActive }, timeout: 2),
+      "The test runner must resign before it activates again")
+    while let event = NSApplication.shared.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+      NSApplication.shared.sendEvent(event)
+    }
     let source = try XCTUnwrap(NSRunningApplication(processIdentifier: fixtures.floatingProcess.processIdentifier))
     NSApplication.shared.setActivationPolicy(.regular)
     fixtures.yieldActivation(to: getpid())
