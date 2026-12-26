@@ -21,6 +21,8 @@ sign-off before breaking it.
 - Embed a picture of any drawing you changed, taken from the real view, once you
   looked at it: `script/dev.sh settings-picture PAGE OUT.png` for Settings, an
   offscreen `cacheDisplay` or `film` for the rest.
+- Offer to install a ready visible change on the Mac in use (lowest
+  `script/dev.sh desktop-presence`), with gestures to try.
 - Asked about an issue, to judge, answer, or fix it: first read
   [issues](docs/agents/issues.md).
 
@@ -174,7 +176,6 @@ competing event taps, socket ownership, AX writes, and visible layout glitches.
   `DEFI_CODESIGN_IDENTITY` to the installed app's identity (`'Defi Release'` on
   the maintainer's Mac)
 - stop the current instance before replacing the installed app bundle
-- after build/run verification, confirm exactly one `defi-daemon` process remains
 
 Managed tiled windows fill vertical workspace space. Width changes reflow siblings. Inactive workspace windows park offscreen. Active-workspace focus stays explicit.
 
@@ -318,8 +319,8 @@ Choose verification by the changed behavior:
   performance lanes.
 - Leave out tests for what types already guarantee, trivial logic, and copy.
 
-Complete the applicable checks and fix failures caused by the requested change
-before handoff. Report any check that could not run and why.
+Fix failures the change caused before handoff. Report any check that could not
+run and why.
 
 Use a separate worktree per concurrent code writer. Bundles and results live
 under `dist/verification/`; source drift invalidates a run.
