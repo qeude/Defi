@@ -19,6 +19,19 @@ kill_tree() { # kill_tree PID: stop a process and every descendant
   kill -TERM "$1" 2>/dev/null
 }
 
+# A stuck run names no failing test: its call stacks show what it waits for.
+print_stacks() { # print_stacks PID: every thread of the test processes under PID
+  local child
+  for child in $(pgrep -P "$1"); do
+    if [[ "$(ps -o comm= -p "$child")" == *testing-helper ]]; then
+      sample "$child" 1 -mayDie -file "$logs/stacks-$child" > /dev/null 2>&1
+      [[ ! -e "$logs/stacks-$child" ]] || sed -i '' '/^Total number in stack/,$d' "$logs/stacks-$child"
+    else
+      print_stacks "$child"
+    fi
+  done
+}
+
 digest() { shasum -a 256 | cut -c1-64; }
 # Build products differ on every machine: with them, script/tools/.build made every digest new.
 files_digest() { find "$@" -name .build -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256 | digest; }
@@ -118,7 +131,7 @@ if [[ ${#workflow[@]} -gt 0 ]]; then
   bash Tests/Verification/test_verification.sh > "$logs/workflow" 2>&1 &
   workflow_pid=$!
 fi
-( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
+( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"}; do print_stacks "$pid"; done; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
 watchdog=$!
 swift_code=0 workflow_code=0
 for pid in ${lanes[@]+"${lanes[@]}"}; do wait "$pid" || swift_code=1; done
