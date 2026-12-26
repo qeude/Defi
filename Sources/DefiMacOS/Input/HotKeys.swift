@@ -1146,7 +1146,7 @@ final class InputMonitor: @unchecked Sendable {
       lock.withLock { modDrag = nil }
       modDragPointer.withLock { $0 = nil }
       guard let windowID = modDragWindowID(event) else { break }
-      modDragPointer.withLock { $0 = ModDragPointer(location: event.location) }
+      holdPointer(at: event.location, pressed: true)
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
       wakeKeepWarmOnInput()
@@ -1160,7 +1160,7 @@ final class InputMonitor: @unchecked Sendable {
       return nil
     case .leftMouseDragged:
       guard let drag = lock.withLock({ modDrag }) else { break }
-      modDragPointer.withLock { $0 = ModDragPointer(location: event.location) }
+      holdPointer(at: event.location, pressed: !drag.cancelled)
       pointerMotionTracker.record(timestamp: timestamp)
       if !drag.moving, !drag.cancelled,
         hypot(event.location.x - drag.start.x, event.location.y - drag.start.y) > leftPressDragThreshold
@@ -1174,7 +1174,7 @@ final class InputMonitor: @unchecked Sendable {
         defer { modDrag = nil }
         return modDrag
       }) else { break }
-      modDragPointer.withLock { $0 = ModDragPointer(location: event.location, frozen: CGEvent(source: nil)?.location) }
+      holdPointer(at: event.location, pressed: false)
       updateModDragTap()
       if !drag.cancelled { deliverModDrag(.ended(at: event.location)) }
       return nil
@@ -1196,7 +1196,15 @@ final class InputMonitor: @unchecked Sendable {
       defer { modDrag?.cancelled = true }
       return modDrag?.cancelled == false
     }
-    if running { deliverModDrag(.cancelled) }
+    guard running else { return }
+    // Its release may never come: the tap can be off by then.
+    if let location = modDragPointer.withLock({ $0?.location }) { holdPointer(at: location, pressed: false) }
+    deliverModDrag(.cancelled)
+  }
+
+  private func holdPointer(at location: CGPoint, pressed: Bool) {
+    let frozen = pressed ? nil : CGEvent(source: nil)?.location
+    modDragPointer.withLock { $0 = pressed || frozen != nil ? ModDragPointer(location: location, frozen: frozen) : nil }
   }
 
   /// Call with `lock` held.

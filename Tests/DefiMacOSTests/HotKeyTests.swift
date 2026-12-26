@@ -967,6 +967,12 @@ struct ModDragTapTests {
     #expect(mousePointerLocation(system: system).x == 190, "macOS moves it only at the next event")
     #expect(mousePointerLocation(system: CGPoint(x: system.x + 30, y: system.y)).x == system.x + 30)
     #expect(mousePointerLocation(system: system) == system)
+
+    #expect(try fixture.takes(.leftMouseDown))
+    #expect(try fixture.takes(.leftMouseDragged, x: 180))
+    fixture.monitor.forgetHeldModifiers()
+    let cancelled = try #require(modDragPointer.withLock { $0?.frozen }, "The release may be missed")
+    #expect(mousePointerLocation(system: CGPoint(x: cancelled.x + 30, y: cancelled.y)).x == cancelled.x + 30)
   }
 
   @Test

@@ -269,9 +269,15 @@ struct SimulatedDaemonJourneyTests {
       for (id, delta) in [(a, CGPoint(x: 200, y: 40)), (a, CGPoint(x: 1_500, y: 40)), (floating, CGPoint(x: 1_500, y: 40))] {
         let place = desktop.frame(of: id)
         _ = try follow(id, by: delta)
+        if id == floating {
+          // What a desktop read over the other display does.
+          moveFloatingWindow(id, to: right.id, state: &desktop.daemon.state)
+          desktop.daemon.activeMonitorID = right.id
+        }
         desktop.daemon.handleModDrag(.cancelled)
         desktop.sync()
         #expect(desktop.frame(of: id) == place && desktop.monitorID(containing: id) == left.id)
+        #expect(desktop.daemon.activeMonitorID == left.id)
         #expect(desktop.columns(of: "a") == columns)
       }
 

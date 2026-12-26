@@ -14,7 +14,7 @@ let modDragHoldsLeftButton = Atomic<Bool>(false)
 /// next event after the release. Synthetic events move it all the same. Global top-left coordinates.
 struct ModDragPointer {
   var location: CGPoint
-  /// Where macOS left the pointer at the release; nil while the press is held.
+  /// Where macOS left the pointer at the release or the cancel; nil while the press is held.
   var frozen: CGPoint?
 }
 let modDragPointer = Mutex<ModDragPointer?>(nil)
