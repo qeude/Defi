@@ -141,7 +141,8 @@ touch \"\$5\"; kill -TERM \"\$4\""
   rm "$dir/started"
   fake "$dir/slow" pgrep "/usr/bin/pgrep \"\$@\"; code=\$?; sleep 0.3; exit \$code"
   PATH="$dir/slow:$PATH" idle bash -c "touch \"$dir/started\"; sleep 0.5; sleep 21 & echo \$! > \"$dir/child\"; wait" > /dev/null
-  check "a child started during the stop stops too" not kill -0 "$(cat "$dir/child" 2>/dev/null || echo none)" 2>/dev/null
+  kill -0 "$(cat "$dir/child" 2>/dev/null || echo none)" 2>/dev/null; code=$?
+  check "a child started during the stop stops too" test "$code" -ne 0
   rm "$dir/started"
   out="$(idle --retry bash -c "[ ! -e \"$dir/again\" ] || exit 0; touch \"$dir/again\"; trap 'rm \"$dir/returns\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
   check "a retried run starts over and finishes" equal "$?" 0
