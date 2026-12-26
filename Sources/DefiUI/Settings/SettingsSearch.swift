@@ -339,12 +339,18 @@ struct SettingsSearchResult: Identifiable {
 
   var id: SettingsDestination { destination }
 
-  func matches(_ query: String) -> Bool {
-    SettingsSearchCatalog.matches(query, in: [title, context, detail, terms].joined(separator: " "))
+  /// Everything a query can match, ready to search.
+  var searchText: String {
+    SettingsSearchCatalog.normalizedSearchText([title, context, detail, terms].joined(separator: " "))
   }
 }
 
 enum SettingsSearchCatalog {
+  struct Entry {
+    let result: SettingsSearchResult
+    let text: String
+  }
+
   static func contains(_ destination: SettingsDestination, config: Config, shortcuts: [SettingsShortcutRow]) -> Bool {
     switch destination {
     case .page, .option:
@@ -361,47 +367,64 @@ enum SettingsSearchCatalog {
     matching query: String, config: Config, shortcuts: [SettingsShortcutRow],
     resolution: ShortcutResolution? = nil
   ) -> [SettingsSearchResult] {
-    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+    filter(entries(config: config, shortcuts: shortcuts, resolution: resolution), matching: query)
+  }
+
+  static func filter(_ entries: [Entry], matching query: String) -> [SettingsSearchResult] {
+    let terms = searchTerms(query)
+    guard !terms.isEmpty else { return [] }
+    return entries.filter { matches(terms, in: $0.text) }.map(\.result)
+  }
+
+  static func entries(
+    config: Config, shortcuts: [SettingsShortcutRow], resolution: ShortcutResolution?
+  ) -> [Entry] {
+    // Each lookup of a localized string is slow, so the ones shared by many results are read once.
+    let pageContext = String(localized: "Settings page")
     let pages = SettingsPage.allCases.map {
-      SettingsSearchResult(destination: .page($0), title: $0.title, context: String(localized: "Settings page"))
+      SettingsSearchResult(destination: .page($0), title: $0.title, context: pageContext)
     }
     let options = SettingsOption.allCases.map {
       SettingsSearchResult(destination: .option($0), title: String(localized: $0.title),
         context: $0.page.title, terms: $0.terms)
     }
+    let workspaceContext = String(localized: "Workspaces · Named workspaces")
+    let fields = SettingsWorkspaceField.allCases.map { (field: $0, title: $0.title) }
     let workspaces = config.workspaces.names.flatMap { name in
-      SettingsWorkspaceField.allCases.compactMap { field -> SettingsSearchResult? in
+      fields.compactMap { field, title -> SettingsSearchResult? in
         if field == .displayNumber && config.workspaces.monitors[name] == nil { return nil }
         return SettingsSearchResult(destination: .workspace(name: name, field: field),
-          title: "\(field.title) · \(name)", context: String(localized: "Workspaces · Named workspaces"), terms: field.terms)
+          title: "\(title) · \(name)", context: workspaceContext, terms: field.terms)
       }
     }
     return (pages + options + workspaces + shortcutResults(config: config, shortcuts: shortcuts, resolution: resolution))
-      .filter { $0.matches(query) }
+      .map { Entry(result: $0, text: $0.searchText) }
   }
 
   static func shortcutResults(
     config: Config, shortcuts: [SettingsShortcutRow], resolution: ShortcutResolution? = nil
   ) -> [SettingsSearchResult] {
     let bindings = Dictionary(grouping: shortcuts, by: \.command)
+    let context = String(localized: "Input · Keyboard shortcuts")
+    let notAssigned = String(localized: "Not assigned")
     return SettingsShortcutActions.commands(workspaces: config.workspaces.names, rows: shortcuts).map { command in
       let rows = bindings[command] ?? []
-      let labels = rows.map { row in
-        let label = shortcutKeyLabel(
-          row.accelerator, aliases: config.modifierAliases, resolved: resolution)
-        return row.isEnabled ? label : String(localized: "\(label) (Disabled)")
+      let keyLabels = rows.map {
+        shortcutKeyLabel($0.accelerator, aliases: config.modifierAliases, resolved: resolution)
       }
-      let keys = rows.flatMap { row -> [String] in
+      let labels = zip(rows, keyLabels).map { row, label in
+        row.isEnabled ? label : String(localized: "\(label) (Disabled)")
+      }
+      let keys = zip(rows, keyLabels).flatMap { row, label -> [String] in
         let normalized = normalizedAccelerator(row.accelerator, aliases: config.modifierAliases) ?? row.accelerator
         let words = normalized.replacingOccurrences(of: "alt", with: "option")
           .replacingOccurrences(of: "ctrl", with: "control")
           .replacingOccurrences(of: "cmd", with: "command")
-        return [row.accelerator, normalized, words,
-          shortcutKeyLabel(row.accelerator, aliases: config.modifierAliases, resolved: resolution),
+        return [row.accelerator, normalized, words, label,
           shortcutKeyLabel(row.accelerator, aliases: config.modifierAliases, displayMod: true, resolved: resolution)]
       }
       return SettingsSearchResult(destination: .shortcut(command), title: commandTitle(command),
-        context: String(localized: "Input · Keyboard shortcuts"), detail: labels.isEmpty ? String(localized: "Not assigned") : labels.joined(separator: " · "),
+        context: context, detail: labels.isEmpty ? notAssigned : labels.joined(separator: " · "),
         terms: ([command, "keys keybinding binding shortcut"] + keys).joined(separator: " "))
     }
   }
@@ -412,17 +435,42 @@ enum SettingsSearchCatalog {
 
   static func matches(_ query: String, in text: String) -> Bool {
     guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
-    let query = normalizedSearchText(query).split(whereSeparator: \.isWhitespace)
-    guard !query.isEmpty else { return false }
-    let text = normalizedSearchText(text)
-    return query.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    let terms = searchTerms(query)
+    return !terms.isEmpty && matches(terms, in: normalizedSearchText(text))
   }
 
-  private static func normalizedSearchText(_ text: String) -> String {
+  private static func searchTerms(_ query: String) -> [String] {
+    normalizedSearchText(query).split(whereSeparator: \.isWhitespace).map(String.init)
+  }
+
+  private static func matches(_ terms: [String], in text: String) -> Bool {
+    terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+  }
+
+  fileprivate static func normalizedSearchText(_ text: String) -> String {
     text.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "-", with: " ")
       .replacingOccurrences(of: "_", with: " ")
       .replacingOccurrences(of: "+", with: " ")
+  }
+}
+
+/// Keeps the catalog between keystrokes. A new shortcut resolution follows every change of the
+/// configuration or the keyboard layout, the only inputs that change while Defi runs.
+@MainActor
+final class SettingsSearchCache {
+  private var version: Int?
+  private var entries: [SettingsSearchCatalog.Entry] = []
+  private(set) var buildCount = 0
+
+  func results(matching query: String, model: DefiSettingsModel) -> [SettingsSearchResult] {
+    if version != model.shortcutResolutionVersion {
+      entries = SettingsSearchCatalog.entries(
+        config: model.config, shortcuts: model.shortcutRows, resolution: model.shortcutResolution)
+      version = model.shortcutResolutionVersion
+      buildCount += 1
+    }
+    return SettingsSearchCatalog.filter(entries, matching: query)
   }
 }
 
