@@ -359,6 +359,6 @@ summary::-webkit-details-marker{display:none}
   .d-prose ul>li::before{print-color-adjust:exact;background:#555}
   :is(.d-figure,details){break-inside:avoid}
   .d-code code{border:0}
-  :is(h2,h3,.d-opt,.d-code){break-inside:avoid;break-after:auto}
+  :is(h2,h3,.d-opt,.d-code){break-inside:avoid}
   :is(h2,h3){break-after:avoid}
 }

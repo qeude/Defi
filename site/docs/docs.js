@@ -127,7 +127,7 @@ const find = query => {
 };
 const lit = (text, query) => {
   const terms = wordsOf(query).flat().map(t => esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return terms.length ? esc(text).replace(new RegExp(`(?<![\\w&#])(${terms.join('|')})(?![^&]*;)`, 'gi'), '<mark>$1</mark>') : esc(text);
+  return terms.length ? esc(text).replace(new RegExp(`(?<![\\w&#])(${terms.join('|')})`, 'gi'), '<mark>$1</mark>') : esc(text);
 };
 const snippet = (text, query) => {
   const low = text.toLowerCase(), at = Math.min(...wordsOf(query).flat().map(w => low.indexOf(w)).filter(i => i >= 0));

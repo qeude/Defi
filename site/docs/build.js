@@ -313,7 +313,7 @@ export default function docs() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['/', ...built.pages.map(p => p.path)].map(p => `  <url><loc>${origin}${p}</loc></url>`).join('\n')}\n</urlset>\n` });
     },
     configureServer(server) {
-      server.watcher.add([resolve(repo, 'CONFIGURATION.md'), resolve(repo, 'README.md'), resolve(site, 'docs/pages')]);
+      server.watcher.add([resolve(repo, 'CONFIGURATION.md'), resolve(repo, 'README.md'), resolve(repo, 'contrib'), resolve(site, 'docs/pages')]);
       server.watcher.on('change', path => { if (path.endsWith('.md')) server.ws.send({ type: 'full-reload' }); });
       server.middlewares.use(async (req, res, next) => {
         const url = req.url.split('?')[0];
