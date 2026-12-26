@@ -1838,6 +1838,53 @@ struct PlatformEventTests {
     #expect(!travelled(), "The next press starts afresh")
   }
 
+  @Test @MainActor
+  func aDragThatMovesNoWindowSynchronizesAtABoundedRate() throws {
+    var clock = 100.0, movesWindow = false
+    var events: [PlatformEventKind] = []
+    let monitor = PlatformEventMonitor(handler: { kind, _ in events.append(kind) }, now: { clock })
+    monitor.leftPressMovesWindow = { movesWindow }
+    func send(_ type: NSEvent.EventType) throws {
+      monitor.handleMouseEvent(try #require(NSEvent.mouseEvent(with: type, location: .zero,
+        modifierFlags: [], timestamp: clock, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+    }
+    func drag(events count: Int, hz: Double = 120, reporting extra: PlatformEventKind? = nil) throws {
+      for _ in 0..<count {
+        clock += 1 / hz
+        if let extra { monitor.handler(extra, 7) }
+        try send(.leftMouseDragged)
+      }
+    }
+    func count(_ kind: PlatformEventKind) -> Int { events.count { $0 == kind } }
+
+    try send(.leftMouseDown)
+    try drag(events: 1)
+    #expect(events == [.mouse], "The first drag event synchronizes at once")
+    try drag(events: 240)
+    #expect((36...41).contains(count(.mouse)), "2 s at 120 Hz: \(count(.mouse))")
+    try drag(events: 1)
+    events = []
+    try send(.leftMouseUp)
+    #expect(events == [.mouse, .mouseRelease], "The release synchronizes, however recent the last one")
+
+    // Two quick drags: the second starts within the interval of the first.
+    clock += 0.004
+    try send(.leftMouseDown)
+    events = []
+    try drag(events: 1)
+    #expect(events == [.mouse])
+
+    // An app's own reports are never held back.
+    events = []
+    try drag(events: 12, reporting: .frame)
+    #expect(count(.frame) == 12 && count(.mouse) <= 3)
+
+    events = []
+    movesWindow = true
+    try drag(events: 120)
+    #expect(count(.mouse) == 120, "Every event from the moment the window is known to move")
+  }
+
   @Test
   func mouseGestureSynchronizesOnlyWhileDraggingAndEndsOnRelease() {
     typealias Actions = MouseGestureEventNormalizer.Actions

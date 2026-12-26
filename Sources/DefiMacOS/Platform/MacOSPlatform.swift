@@ -120,6 +120,10 @@ public final class MacOSPlatform {
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
   public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
+  /// A sync during the press found the window under it moved or resized, in ways the flag above
+  /// does not cover: a floating window, a height.
+  nonisolated let leftPressChangedFrame = Atomic<Bool>(false)
+  public func noteLeftPressChangedFrame() { leftPressChangedFrame.store(true, ordering: .relaxed) }
   /// A light trackpad tap as a dragged window's drop slot moves, for a trackpad drag
   /// only: macOS plays it on a Force Touch trackpad even while a mouse drags.
   public func playDropSlotHaptic() {

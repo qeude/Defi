@@ -263,6 +263,27 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A held window that moves or changes height lifts the idle drag limit`(floating: Bool) async throws {
+    try await withDesktop { desktop in
+      let id = desktop.openWindow()
+      if floating { try desktop.run("toggle-floating") }
+      let platform = desktop.daemon.platform
+      func lifted() -> Bool { platform.leftPressChangedFrame.load(ordering: .relaxed) }
+      desktop.daemon.beginMouseGesture()
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      #expect(!lifted(), "A selection moves no window")
+
+      let start = try #require(desktop.frame(of: id))
+      desktop.windows[id]?.frame = floating
+        ? Rect(x: start.x + 1, y: start.y, width: start.width, height: start.height)
+        : Rect(x: start.x, y: start.y, width: start.width, height: start.height - 40)
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      #expect(lifted())
+    }
+  }
+
   @Test @NavigationActor
   func `A resized window asks for the keyboard again when a newer layout replaced its focus`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
