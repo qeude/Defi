@@ -21,7 +21,7 @@ enum ServiceManager {
       try stop()
       print("stopped")
     case "restart":
-      try stop(ignoreFailure: true, handoff: true)
+      try stop(handoff: true)
       do {
         try start()
       } catch {
@@ -191,7 +191,7 @@ enum ServiceError: Error, CustomStringConvertible {
     switch self {
     case let .invalidCommand(command): "unknown service command: \(command)"
     case let .daemonMissing(path): "defi-daemon missing beside CLI: \(path)"
-    case .daemonDidNotStop: "defi-daemon did not stop"
+    case .daemonDidNotStop: "defi-daemon did not stop; end it with: killall -9 defi-daemon"
     case .approvalRequired:
       "launch at login requires approval in System Settings"
     case let .openFailed(status): "open exited with status \(status)"
