@@ -6,6 +6,26 @@ import TOMLDecoder
 
 struct LosslessTOMLDocumentTests {
   @Test
+  func replacingAOneLineMultilineStringKeepsOnlyTheNewValue() {
+    var document = LosslessTOMLDocument("[[rules]]\ntitle = '''it's #1'''\n")
+    document.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(document.render() == "[[rules]]\ntitle = \"new\"\n")
+
+    let following = "app_id = \"example\"\n[layout]\ngaps = 8\n"
+    var quoted = LosslessTOMLDocument("[[rules]]\ntitle = '''don't'''' # keep\n" + following)
+    quoted.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(
+      quoted.render() == "[[rules]]\ntitle = \"new\" # keep\n" + following,
+      "a quote may touch the closing delimiter")
+
+    var continued = LosslessTOMLDocument("[[rules]]\ntitle = \"\"\"it \\\n\"\"\"\n" + following)
+    continued.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(
+      continued.render() == "[[rules]]\ntitle = \"new\"\n" + following,
+      "a backslash that ends a line escapes nothing on the next one")
+  }
+
+  @Test
   func targetedUpdatesKeepCommentsAndUnknownTables() {
     let source =
       "# config comment\n[layout]\ngaps = 8 # keep this\nunknown_option = 4\n[custom]\nvalue = \"keep\"\n[[rules]]\napp_id = \"example\"\n"
