@@ -164,6 +164,10 @@ workspace.
   them there.
 - macOS puts the focused window of another app in front, so the scratchpad goes
   behind when you focus a window of the strip. `mod-s` brings it forward again.
+- While a scratchpad window has the focus, `focus-column`, `focus-window`, and their
+  `-or-monitor` and `-or-workspace` variants reach only the other scratchpad windows
+  and their dialogs, and stay put past the last one. Click a window outside it, or
+  use `activate-floating` or `focus-monitor`, to leave without hiding it.
 - Focusing a hidden scratchpad window, with Command-Tab, the Dock, or
   `focus-window-previous`, shows the scratchpad.
 - A window you take out stays where it is as an ordinary floating window.

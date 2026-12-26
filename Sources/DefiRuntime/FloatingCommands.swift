@@ -39,12 +39,13 @@ func applyToFloatingWindow(
 }
 
 /// An `…-or-monitor` or `…-or-workspace` command on a selected floating window: focus crosses
-/// when no floating window is on that side, and a move never does.
+/// when no floating window is on that side, except from the scratchpad, and a move never does.
 func resolvedFloatingCommand(
   _ command: Command, windowID: WindowID, in workspace: Workspace, state: RuntimeState
 ) -> Command {
+  let stays = isScratchpadFamily(windowID, in: state)
   func focus(_ inLayer: Command, orElse crossing: Command) -> Command {
-    floatingFocusTarget(inLayer, from: windowID, in: workspace, state: state) == nil ? crossing : inLayer
+    !stays && floatingFocusTarget(inLayer, from: windowID, in: workspace, state: state) == nil ? crossing : inLayer
   }
   return switch command {
   case .focusColumnOrMonitor(let direction): focus(.focusColumn(direction), orElse: .focusMonitor(direction))
@@ -56,8 +57,15 @@ func resolvedFloatingCommand(
   }
 }
 
+/// A scratchpad window, or a dialog of one.
+private func isScratchpadFamily(_ windowID: WindowID, in state: RuntimeState) -> Bool {
+  state.scratchpadWindowIDs.contains(windowID)
+    || state.windows[windowID]?.transientOwnerID.map(state.scratchpadWindowIDs.contains) == true
+}
+
 /// The floating window with the nearest center on that side, or the outermost one by its left
-/// or top edge for `first` and `last`. Among equals, the one used last, which is on top.
+/// or top edge for `first` and `last`. Among equals, the one used last, which is on top. From the
+/// scratchpad, only its own windows count.
 private func floatingFocusTarget(
   _ command: Command, from windowID: WindowID, in workspace: Workspace, state: RuntimeState
 ) -> WindowID? {
@@ -69,7 +77,9 @@ private func floatingFocusTarget(
   case .focusWindow(let value): (direction, center, edge) = (value, { $0.y + $0.height / 2 }, { $0.y })
   default: return nil
   }
-  let topFirst = state.recentWindowIDs.filter(workspace.floatingWindows.contains) + workspace.floatingWindows
+  let candidates = isScratchpadFamily(windowID, in: state)
+    ? workspace.floatingWindows.filter { isScratchpadFamily($0, in: state) } : workspace.floatingWindows
+  let topFirst = state.recentWindowIDs.filter(candidates.contains) + candidates
   let frames = topFirst.compactMap { id in state.windows[id].map { (id: id, frame: $0.frame) } }
   switch direction {
   case .first: return frames.min { edge($0.frame) < edge($1.frame) }?.id

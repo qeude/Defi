@@ -139,6 +139,33 @@ struct FloatingWindowTests {
   }
 
   @Test
+  func `Directional focus from the scratchpad stays in it`() throws {
+    // 2 and 5 are in the scratchpad, 3 floats between them, 4 is a dialog of 5.
+    var state = try floatingState([
+      Rect(x: 100, y: 100, width: 200, height: 200), Rect(x: 300, y: 100, width: 200, height: 200),
+      Rect(x: 700, y: 100, width: 200, height: 200), Rect(x: 500, y: 100, width: 200, height: 200),
+    ])
+    state.scratchpadWindowIDs = [wid(2), wid(5)]
+    state.windows[wid(4)]?.transientOwnerID = wid(5)
+    let steps: [(Command, UInt64)] = [
+      (.focusColumn(.right), 5), (.focusColumn(.right), 4), (.focusColumn(.right), 4), (.focusColumn(.left), 5),
+      (.focusColumn(.left), 2), (.focusColumn(.left), 2), (.focusColumn(.last), 4), (.focusColumn(.first), 2),
+    ]
+    for (index, (command, expected)) in steps.enumerated() {
+      try run(command, &state)
+      #expect(state.selectedWindowID(on: monitorID) == wid(expected), "step \(index): \(command)")
+    }
+    // At its edge, the variants that cross stay too.
+    let frames = [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 800), mid(2): Rect(x: -1_000, y: 0, width: 1_000, height: 800)]
+    let cases: [(Command, Command)] = [
+      (.focusColumnOrMonitor(.left), .focusColumn(.left)), (.focusWindowOrWorkspace(.up), .focusWindow(.up)),
+    ]
+    for (command, expected) in cases {
+      #expect(resolvedCommand(command, on: monitorID, state: state, monitorFrames: frames) == expected)
+    }
+  }
+
+  @Test
   func `Move and center act on the floating window and leave the columns`() throws {
     var state = try floatingState([Rect(x: 100, y: 100, width: 401, height: 300)])
     let columns = state.monitors[0].workspaces[0].columns

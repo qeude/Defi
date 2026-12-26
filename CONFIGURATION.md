@@ -211,7 +211,8 @@ calculator. `mod-shift-s` adds the focused window, which hides until
 you show the scratchpad. Press it again on that window to take it out.
 
 `mod-s` shows the scratchpad on the display you are on, and hides it. While it
-shows, it follows you from workspace to workspace.
+shows, it follows you from workspace to workspace. While one of its windows
+has the focus, the direction shortcuts go only to its other windows.
 
 <details>
 <summary>More about the scratchpad</summary>
@@ -708,9 +709,9 @@ A floating window has no column. While one is focused:
 - `center-column` centers it on its display. `center-visible-columns` does
   nothing.
 - `focus-column-or-monitor` and `focus-window-or-workspace` go to the next
-  display or workspace when no floating window is on that side.
-  `move-column-or-to-monitor` and `move-window-or-to-workspace` only move it 50
-  points.
+  display or workspace when no floating window is on that side. From the
+  [scratchpad](#scratchpad), focus stays in it. `move-column-or-to-monitor` and
+  `move-window-or-to-workspace` only move it 50 points.
 - The commands that take a column to a workspace or a display take that window
   alone.
 - `set-column-width` and `cycle-width` resize it around its center. Its widths are
