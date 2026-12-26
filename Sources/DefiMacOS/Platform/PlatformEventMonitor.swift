@@ -56,6 +56,7 @@ final class PlatformEventMonitor {
   private let addNotification: (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError
   private let removeNotification: (AXObserver, AXUIElement, CFString) -> AXError
   private let messagingTimeoutAccess: AXMessagingTimeoutAccess
+  private let awaitAnswer: (pid_t, @escaping @MainActor @Sendable () -> Void) -> Void
   private var workspaceTokens: [NSObjectProtocol] = []
   private var sessionTokens: [NSObjectProtocol] = []
   private var defaultCenterTokens: [NSObjectProtocol] = []
@@ -66,6 +67,10 @@ final class PlatformEventMonitor {
   private var topologyObservedProcessIDs = Set<pid_t>()
   private var lastFullyCoveredRefresh: ObservationRefreshInputs?
   private var notificationFailures: [NotificationObservationKind: [AXUIElement: NotificationObservationFailure]] = [:]
+  /// Processes whose last call timed out: nothing is asked of them before the retry.
+  private var unansweredProcesses: [pid_t: (attempts: Int, retryAfter: TimeInterval, endedEarly: Bool)] = [:]
+  /// Whether these are registered is unknown, as a timed-out call may still land: uncovered until asked again.
+  private var uncertainFrameWindows: [pid_t: Set<AXUIElement>] = [:]
   private var observedWindows: [pid_t: [AXUIElement]] = [:]
   private var topologyRequiredWindows: [pid_t: [AXUIElement]] = [:]
   private var frameRequiredWindows: [pid_t: [AXUIElement]] = [:]
@@ -92,7 +97,8 @@ final class PlatformEventMonitor {
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     addNotification: @escaping (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError = AXObserverAddNotification,
     removeNotification: @escaping (AXObserver, AXUIElement, CFString) -> AXError = AXObserverRemoveNotification,
-    messagingTimeoutAccess: AXMessagingTimeoutAccess = .shared
+    messagingTimeoutAccess: AXMessagingTimeoutAccess = .shared,
+    awaitAnswer: @escaping (pid_t, @escaping @MainActor @Sendable () -> Void) -> Void = awaitApplicationAnswer
   ) {
     self.handler = handler
     self.userInputTracker = userInputTracker
@@ -110,6 +116,7 @@ final class PlatformEventMonitor {
     self.addNotification = addNotification
     self.removeNotification = removeNotification
     self.messagingTimeoutAccess = messagingTimeoutAccess
+    self.awaitAnswer = awaitAnswer
   }
 
   func start() {
@@ -333,6 +340,7 @@ final class PlatformEventMonitor {
           && (kind == .applicationTopology || liveElements.contains($0.key))
       }
     }
+    unansweredProcesses = unansweredProcesses.filter { activeProcessIDs.contains($0.key) }
     for processID in observers.keys where !activeProcessIDs.contains(processID) {
       observers[processID] = nil
       topologyObservedProcessIDs.remove(processID)
@@ -341,6 +349,7 @@ final class PlatformEventMonitor {
       frameRequiredWindows[processID] = nil
       topologyObservedWindows[processID] = nil
       frameObservedWindows[processID] = nil
+      uncertainFrameWindows[processID] = nil
     }
 
     for (processID, windows) in applications {
@@ -418,18 +427,26 @@ final class PlatformEventMonitor {
           known.append(window)
         }
       }
-      let obsoleteFrameWindows = frameObserved.filter { !requiredFrameSet.contains($0) }
-      for window in obsoleteFrameWindows {
-        messagingTimeoutAccess.withTimeout(observerSubscriptionTimeoutSeconds, elements: [window]) {
-          for notification in [kAXMovedNotification, kAXResizedNotification] {
-            _ = removeNotification(observer, window, notification as CFString)
+      for window in frameObservedSet.union(uncertainFrameWindows[processID] ?? []).subtracting(requiredFrameSet) {
+        var removed = !processAwaitsRetry(processID)
+        if removed {
+          messagingTimeoutAccess.withTimeout(observerSubscriptionTimeoutSeconds, elements: [window]) {
+            for notification in [kAXMovedNotification, kAXResizedNotification] where !processAwaitsRetry(processID) {
+              let result = ask(processID) { removeNotification(observer, window, notification as CFString) }
+              removed = removed && result != .cannotComplete
+            }
           }
         }
+        markFrameObservation(of: window, processID: processID, uncertain: !removed && windowSet.contains(window))
       }
       observedWindows[processID] = known.filter { windowSet.contains($0) }
-      fullyCovered = fullyCovered && topologyObservedProcessIDs.contains(processID)
+      let covered = topologyObservedProcessIDs.contains(processID)
+        && uncertainFrameWindows[processID] == nil
         && requiredTopology.allSatisfy(topologyObservedSet.contains)
         && (!frameNotificationsEnabled || requiredFrames.allSatisfy(frameObservedSet.contains))
+      // The app answered and nothing is left to ask: a later hang starts from the first retry.
+      if covered, unansweredProcesses[processID]?.endedEarly == true { unansweredProcesses[processID] = nil }
+      fullyCovered = fullyCovered && covered
       topologyRequiredWindows[processID] = requiredTopology
       frameRequiredWindows[processID] = requiredFrames
       topologyObservedWindows[processID] = topologyObserved.filter { windowSet.contains($0) }
@@ -499,8 +516,44 @@ final class PlatformEventMonitor {
   private func notificationObservationIsDeferred(
     _ kind: NotificationObservationKind, processID: pid_t, element: AXUIElement? = nil
   ) -> Bool {
+    if processAwaitsRetry(processID) { return true }
     let element = element ?? AXUIElementCreateApplication(processID)
     return notificationFailures[kind]?[element].map { now() < $0.retryAfter } ?? false
+  }
+
+  private func processAwaitsRetry(_ processID: pid_t) -> Bool {
+    unansweredProcesses[processID].map { now() < $0.retryAfter } ?? false
+  }
+
+  /// A launching or quitting app refuses with the same error at once; only a wait of the timeout is a hang.
+  private func ask(_ processID: pid_t, _ call: () -> AXError) -> AXError {
+    let askedAt = now()
+    let result = call()
+    let answeredAt = now()
+    guard result == .cannotComplete, answeredAt - askedAt >= TimeInterval(observerSubscriptionTimeoutSeconds) / 2
+    else { return result }
+    let delays = notificationObservationRetryDelays(for: .applicationTopology) + [reliableObservationWatchdogInterval]
+    let previous = unansweredProcesses[processID]
+    let attempts = min((previous?.attempts ?? 0) + 1, delays.count)
+    unansweredProcesses[processID] = (attempts, answeredAt + delays[attempts - 1], false)
+    // An app may answer that request and still time out here: never two early retries in a row.
+    if attempts == delays.count, previous?.endedEarly != true {
+      awaitAnswer(processID) { [weak self] in self?.applicationAnswered(processID) }
+    }
+    return result
+  }
+
+  private func markFrameObservation(of window: AXUIElement, processID: pid_t, uncertain: Bool) {
+    var windows = uncertainFrameWindows[processID] ?? []
+    if uncertain { windows.insert(window) } else { windows.remove(window) }
+    uncertainFrameWindows[processID] = windows.isEmpty ? nil : windows
+  }
+
+  private func applicationAnswered(_ processID: pid_t) {
+    guard let wait = unansweredProcesses[processID], processAwaitsRetry(processID) else { return }
+    unansweredProcesses[processID] = (wait.attempts, now(), true)
+    retryTimedOutObservations(of: processID)
+    handler(.windows, processID)
   }
 
   private func incompatibleNotificationProcessIDs(for kind: NotificationObservationKind) -> Set<pid_t> {
@@ -569,6 +622,8 @@ final class PlatformEventMonitor {
   func resetAccessibilityObservers() {
     lastFullyCoveredRefresh = nil
     notificationFailures.removeAll(keepingCapacity: true)
+    unansweredProcesses.removeAll(keepingCapacity: true)
+    uncertainFrameWindows.removeAll(keepingCapacity: true)
     for observer in observers.values {
       CFRunLoopRemoveSource(
         CFRunLoopGetMain(),
@@ -677,12 +732,22 @@ final class PlatformEventMonitor {
     let result = messagingTimeoutAccess.withTimeout(observerSubscriptionTimeoutSeconds, elements: [element]) {
       registerNotificationBatch(
         notifications: notifications,
-        add: { addNotification(observer, element, $0 as CFString, context) },
-        remove: { _ = removeNotification(observer, element, $0 as CFString) }
+        add: { notification in
+          ask(processID) { addNotification(observer, element, notification as CFString, context) }
+        },
+        remove: { notification in
+          // Left registered after a timeout: the retry settles it.
+          guard !processAwaitsRetry(processID) else { return }
+          _ = ask(processID) { removeNotification(observer, element, notification as CFString) }
+        }
       )
+    }
+    if kind == .frame {
+      markFrameObservation(of: element, processID: processID, uncertain: result == .cannotComplete)
     }
     if result == .success {
       notificationFailures[kind]?[element] = nil
+      if unansweredProcesses.removeValue(forKey: processID) != nil { retryTimedOutObservations(of: processID) }
     } else {
       let maxAttempts = notificationObservationMaxAttempts(for: kind)
       let permanentlyUnsupported = result == .notificationUnsupported || result == .notImplemented
@@ -698,6 +763,17 @@ final class PlatformEventMonitor {
       )
     }
     return result == .success
+  }
+
+  /// Elements that used up their attempts during the hang need not wait for the watchdog.
+  private func retryTimedOutObservations(of processID: pid_t) {
+    for kind in NotificationObservationKind.allCases {
+      notificationFailures[kind] = notificationFailures[kind]?.mapValues {
+        guard $0.processID == processID, $0.error == .cannotComplete else { return $0 }
+        return NotificationObservationFailure(
+          processID: processID, attempts: $0.attempts, error: $0.error, retryAfter: now())
+      }
+    }
   }
 
   func stop() {
