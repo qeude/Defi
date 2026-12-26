@@ -105,9 +105,17 @@ jobs:
           bash Tests/Release/test_homebrew_release.sh
           bash Tests/Release/test_install_script.sh
           bash Tests/Release/test_release_notes.sh
-          bash Tests/Verification/test_perf_report.sh
-          bash Tests/Verification/test_fluidity_probe.sh
-          bash Tests/Verification/test_glitch_table.sh
+          # As in unit_tests.sh: the developer tools' checks pass again when nothing they read changed.
+          passed=dist/verification/passed/tools
+          key="$(find script/tools script/dev.sh Tests/Verification -name .build -prune -o -type f -print0 \
+            | sort -z | xargs -0 shasum -a 256 | shasum -a 256)"
+          if [[ "$(cat "$passed" 2>/dev/null)" != "$key" ]]; then
+            bash Tests/Verification/test_perf_report.sh
+            bash Tests/Verification/test_fluidity_probe.sh
+            bash Tests/Verification/test_glitch_table.sh
+            mkdir -p "$(dirname "$passed")"
+            echo "$key" > "$passed"
+          fi
           # AGENTS.md: developer tools are bash or Swift, never Python.
           [[ -z "$(git ls-files '*.py')" ]] || { echo "::error::Python files are not allowed"; git ls-files '*.py'; exit 1; }
 
