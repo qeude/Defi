@@ -36,6 +36,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
   public var floatingWindowFrames: [WindowID: Rect]?
   // A new key: stores written before the scratchpad decode and start without one.
   public var scratchpadWindowIDs: [WindowID]?
+  // A new key: windows of older stores float on when they leave the scratchpad.
+  public var scratchpadStripWindowIDs: Set<WindowID>?
   // A new key: stores written before hidden windows kept their place start with none.
   public var hiddenWindows: [HiddenWindow]?
   // New keys: stores written before display rules start with none.
@@ -63,6 +65,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     case latestWindowID
     case floatingWindowFrames
     case scratchpadWindowIDs
+    case scratchpadStripWindowIDs
     case hiddenWindows
     case displayRuleMemories
     case pendingDisplayRuleWindowIDs
@@ -104,6 +107,8 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
       [WindowID: Rect].self, forKey: .floatingWindowFrames)
     scratchpadWindowIDs = try values.decodeIfPresent(
       [WindowID].self, forKey: .scratchpadWindowIDs)
+    scratchpadStripWindowIDs = try values.decodeIfPresent(
+      Set<WindowID>.self, forKey: .scratchpadStripWindowIDs)
     hiddenWindows = try values.decodeIfPresent(
       [HiddenWindow].self, forKey: .hiddenWindows)
     displayRuleMemories = try values.decodeIfPresent(
@@ -133,6 +138,7 @@ public struct WorkspaceTopology: Equatable, Codable, Sendable {
     recentWindowIDs = state.recentWindowIDs
     latestWindowID = state.latestWindowID
     scratchpadWindowIDs = state.scratchpadWindowIDs
+    scratchpadStripWindowIDs = state.scratchpadStripWindowIDs
     hiddenWindows = state.hiddenWindows
     displayRuleMemories = state.displayRuleMemories
     pendingDisplayRuleWindowIDs = state.pendingDisplayRuleWindowIDs
@@ -187,6 +193,8 @@ public struct RuntimeState: Equatable, Sendable {
   public var latestWindowID: WindowID?
   /// The scratchpad's windows, shown as floating windows or parked in `Workspace.scratchpadWindows`.
   public var scratchpadWindowIDs: [WindowID] = []
+  /// Those that joined it from the strip, where they return when taken out.
+  var scratchpadStripWindowIDs: Set<WindowID> = []
   /// Minimized windows and those of hidden apps, oldest first, with the place each returns to.
   public var hiddenWindows: [HiddenWindow] = []
   var displayRuleMemories: [WindowID: DisplayRuleMemory] = [:]
@@ -245,6 +253,7 @@ public struct RuntimeState: Equatable, Sendable {
     recentWindowIDs = topology.recentWindowIDs ?? []
     latestWindowID = topology.latestWindowID
     scratchpadWindowIDs = topology.scratchpadWindowIDs ?? []
+    scratchpadStripWindowIDs = topology.scratchpadStripWindowIDs ?? []
     hiddenWindows = topology.hiddenWindows ?? []
     displayRuleMemories = topology.displayRuleMemories ?? [:]
     pendingDisplayRuleWindowIDs = topology.pendingDisplayRuleWindowIDs ?? []
@@ -508,6 +517,7 @@ public struct RuntimeState: Equatable, Sendable {
   public mutating func maintainWorkspaceLifecycle() {
     // A window tiled again, by `toggle-floating` or a rule, leaves the scratchpad.
     scratchpadWindowIDs.removeAll { windows[$0]?.floating != true }
+    scratchpadStripWindowIDs.formIntersection(scratchpadWindowIDs + hiddenWindows.map(\.window.id))
     for monitorIndex in monitors.indices {
       carryPinnedColumns(on: monitorIndex)
       carryScratchpadWindows(on: monitorIndex)
