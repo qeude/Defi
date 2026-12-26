@@ -432,8 +432,10 @@ final class RibbonProxyPointerTicker: NSObject {
   @objc private func tick(_ link: CADisplayLink) {
     let track = RibbonProxyPointerTrack.shared
     guard track.followsPointer else { return track.move(to: .zero, at: link.timestamp) }
-    let location = NSEvent.mouseLocation
-    track.move(to: CGPoint(x: location.x, y: primaryHeight - location.y), at: link.targetTimestamp)
+    let system = NSEvent.mouseLocation
+    let pointer = mousePointerLocation(system: CGPoint(x: system.x, y: primaryHeight - system.y))
+    let location = CGPoint(x: pointer.x, y: primaryHeight - pointer.y)
+    track.move(to: pointer, at: link.targetTimestamp)
     // A window carried onto another display follows the pointer at that display's refresh.
     if !linkScreen.contains(location), let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) {
       tick(with: screen)

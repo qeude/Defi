@@ -1144,7 +1144,9 @@ final class InputMonitor: @unchecked Sendable {
       return handle(type: type, event: event)
     case .leftMouseDown:
       lock.withLock { modDrag = nil }
+      modDragPointer.withLock { $0 = nil }
       guard let windowID = modDragWindowID(event) else { break }
+      modDragPointer.withLock { $0 = ModDragPointer(location: event.location) }
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
       wakeKeepWarmOnInput()
@@ -1158,6 +1160,7 @@ final class InputMonitor: @unchecked Sendable {
       return nil
     case .leftMouseDragged:
       guard let drag = lock.withLock({ modDrag }) else { break }
+      modDragPointer.withLock { $0 = ModDragPointer(location: event.location) }
       pointerMotionTracker.record(timestamp: timestamp)
       if !drag.moving, !drag.cancelled,
         hypot(event.location.x - drag.start.x, event.location.y - drag.start.y) > leftPressDragThreshold
@@ -1171,6 +1174,7 @@ final class InputMonitor: @unchecked Sendable {
         defer { modDrag = nil }
         return modDrag
       }) else { break }
+      modDragPointer.withLock { $0 = ModDragPointer(location: event.location, frozen: CGEvent(source: nil)?.location) }
       updateModDragTap()
       if !drag.cancelled { deliverModDrag(.ended(at: event.location)) }
       return nil
@@ -1502,6 +1506,7 @@ final class InputMonitor: @unchecked Sendable {
       self.taps = []
       pointerTap = nil
       modDragTap = nil
+      if modDrag != nil { modDragPointer.withLock { $0 = nil } }
       modDrag = nil
       registeredHotKeys = false
       return (taps, self.runLoop)
