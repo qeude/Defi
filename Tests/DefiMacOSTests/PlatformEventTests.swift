@@ -1839,6 +1839,26 @@ struct PlatformEventTests {
   }
 
   @Test @MainActor
+  func onlyTheSecondPressOfAPlainDoubleClickIsReported() throws {
+    var reported: [WindowID] = []
+    let monitor = PlatformEventMonitor(handler: { _, _ in }, doubleClickHandler: { id, _ in reported.append(id) })
+    func press(_ clicks: Int, _ modifiers: NSEvent.ModifierFlags = []) throws {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: modifiers,
+          timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)?.cgEvent)
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: 42)
+        monitor.handleMouseEvent(try #require(NSEvent(cgEvent: event)))
+      }
+    }
+    try press(1)
+    try press(2, .command)
+    try press(3)
+    #expect(reported.isEmpty)
+    try press(2)
+    #expect(reported == [WindowID(rawValue: 42)])
+  }
+
+  @Test @MainActor
   func aDragThatMovesNoWindowSynchronizesAtABoundedRate() throws {
     var clock = 100.0, movesWindow = false
     var events: [PlatformEventKind] = []

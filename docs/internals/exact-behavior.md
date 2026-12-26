@@ -474,6 +474,15 @@ empty workspace, and that display keeps its remembered selection.
 column and keeps the focus. With no display in that direction, both behave
 exactly like `focus-column` and `move-column`.
 
+**Title bar double-click.** Defi does not look for title bars or read the macOS
+setting. A resize that follows a plain double-click inside a tiled window is a
+zoom: at the first change of size, Defi runs `maximize-column` in place of the size
+macOS chose. An app animating its zoom answers no Accessibility read, so the
+WindowServer frame tells the change. A press in the top 52 points draws the display
+still first, so that macOS's own resize never shows; without a resize, the still
+picture lifts 250 ms after the release. A double-click on an edge is no zoom, and a
+floating window keeps the size macOS gives it.
+
 **Widths.** `expand-column-to-available-width` fills the space beside the other
 fully visible columns. Width commands respect the usable width and each window's verified
 minimum and maximum width. `set-column-width` clamps to the whole usable width,

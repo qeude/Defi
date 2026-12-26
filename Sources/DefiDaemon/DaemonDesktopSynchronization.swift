@@ -472,7 +472,16 @@ extension Daemon {
     }
     if mouseGestureSettlement?.generation != mouseGestureGeneration { mouseGestureSettlement = nil }
     let postReleaseMouseGestureActive = mouseGestureSettlement != nil
-    var mouseResizeGestureActive = !mouseGesturePreempted
+    if displayGeometryChanged { cancelTitleBarZoom() }
+    let titleBarZoomStep = advanceTitleBarZoom(now: snapshotCompletedAt)
+    if let windowID = titleBarZoomStep.resizing {
+      // The width macOS zooms to must not age into an app constraint.
+      targetMismatchObservationState.forget(windowID)
+      lastTiledSizeMismatches[windowID] = nil
+      targetMismatches.removeAll { $0.windowID == windowID }
+    }
+    // A click that jitters reports a gesture too; its zoom is no dragged width to learn.
+    var mouseResizeGestureActive = !mouseGesturePreempted && titleBarZoom == nil && titleBarZoomStep.resizing == nil
       && (snapshot.leftMouseButtonDown || mouseGestureEnded
         || snapshot.mouseResizeGestureObserved || postReleaseMouseGestureActive)
     if snapshot.leftMouseButtonDown,
@@ -1166,7 +1175,8 @@ extension Daemon {
       updateVisibility: true,
       positionTimeoutSeconds: 0.05,
       animated: animatesNativeFocus || animatesLifecycle || animatesMouseDrop || nativeWorkspaceTransition != nil,
-      skipping: nativeFocusSkippedWindowIDs.union(slidingDesktopWindowIDs).union(frozenDesktopWindowIDs),
+      skipping: nativeFocusSkippedWindowIDs.union(slidingDesktopWindowIDs).union(frozenDesktopWindowIDs)
+        .union(titleBarZoomStep.resizing.map { [$0] } ?? []),
       positionsOnly: animatesNativeFocus || nativeWorkspaceTransition != nil,
       stagesVisibleBeforeParking: nativelyActivatedWorkspace && nativeWorkspaceTransition == nil,
       postCommitFocus: PostCommitFocus(
@@ -1217,6 +1227,7 @@ extension Daemon {
       mouseGestureScrollAnchor = nil
     }
     askOpeningWidths()
+    applyTitleBarZoom(titleBarZoomStep)
   }
 
   /// A click, Command-Tab, an activation, or a key press in the app that just closed a window can

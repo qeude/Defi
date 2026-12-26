@@ -3,7 +3,7 @@
 # Usage: script/dev.sh film [--base REV] [--config FILE] [--windows N] STEPS
 #   STEPS is a bash file or a string, such as 'key mod-right; sleep 1.5; key mod-r; sleep 1.5'. It can call:
 #     key mod-shift-left       a real key press; mod is Control-Option, the default
-#     drag X Y X2 Y2 [mod]     a real drag, and click X Y, in fractions of the display from 0 to 1
+#     drag X Y X2 Y2 [mod]     a real drag, click X Y and doubleclick X Y, in fractions of the display from 0 to 1
 #     defi COMMAND...          the filmed build's CLI
 #     app NAME FILE...         another real app, in an instance of its own
 #     mark TEXT                a caption for what key, drag and click do not say
@@ -30,6 +30,7 @@ RECORDER=""
 key() { "$DEV" film-kit key "$@"; }
 drag() { "$DEV" film-kit drag "$@"; }
 click() { "$DEV" film-kit click "$@"; }
+doubleclick() { "$DEV" film-kit doubleclick "$@"; }
 mark() { "$DEV" film-kit mark "$*"; }
 defi() { "$DEFI_CLI" "$@"; }
 settle() { # wait-idle also waits seconds for the owner of windows that have none

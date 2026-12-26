@@ -54,6 +54,8 @@ final class PlatformEventMonitor {
   private let ownActivationHandler: () -> Void
   /// A left press: with the window a plain click pressed, nil under a modifier.
   private let mouseGestureStartedHandler: (_ clickedWindowID: WindowID?) -> Void
+  /// The second press of a plain double-click.
+  private let doubleClickHandler: (WindowID, CGPoint) -> Void
   private let now: () -> TimeInterval
   private let addNotification: (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError
   private let removeNotification: (AXObserver, AXUIElement, CFString) -> AXError
@@ -96,6 +98,7 @@ final class PlatformEventMonitor {
     borderStackingHandler: @escaping () -> Void = {},
     ownActivationHandler: @escaping () -> Void = {},
     mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in },
+    doubleClickHandler: @escaping (WindowID, CGPoint) -> Void = { _, _ in },
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     addNotification: @escaping (AXObserver, AXUIElement, CFString, UnsafeMutableRawPointer?) -> AXError = AXObserverAddNotification,
     removeNotification: @escaping (AXObserver, AXUIElement, CFString) -> AXError = AXObserverRemoveNotification,
@@ -114,6 +117,7 @@ final class PlatformEventMonitor {
     self.borderStackingHandler = borderStackingHandler
     self.ownActivationHandler = ownActivationHandler
     self.mouseGestureStartedHandler = mouseGestureStartedHandler
+    self.doubleClickHandler = doubleClickHandler
     self.now = now
     self.addNotification = addNotification
     self.removeNotification = removeNotification
@@ -307,6 +311,11 @@ final class PlatformEventMonitor {
       // A modified click (Command keeps the app in the background) is not a focus.
       let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
       mouseGestureStartedHandler(modifiers.isEmpty ? pressedWindowID : nil)
+      if event.type == .leftMouseDown, event.clickCount == 2, modifiers.isEmpty,
+        let pressedWindowID, let location = leftPressLocation
+      {
+        doubleClickHandler(pressedWindowID, location)
+      }
     }
     if actions.needsGestureSynchronization, !skipsIdleDrag {
       handler(.mouse, nil)

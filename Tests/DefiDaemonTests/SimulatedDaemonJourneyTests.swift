@@ -265,6 +265,67 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test(arguments: [false, true]) @NavigationActor
+  func `A title bar double-click that zooms the window toggles the maximized column`(jitters: Bool) async throws {
+    try await withDesktop(config: "[layout]\ndefault_column_width = 0.4\ngaps = 8\n") { desktop in
+      let id = desktop.openWindow(), other = desktop.openWindow()
+      try desktop.run("focus-column first")
+      let start = try #require(desktop.frame(of: id)), neighbour = try #require(desktop.frame(of: other))
+      try desktop.run("maximize-column")
+      let maximized = try #require(desktop.frame(of: id))
+      try desktop.run("maximize-column")
+      #expect(desktop.frame(of: id) == start && maximized.width > start.width)
+      @NavigationActor func doubleClick(yOffset: Double = 10, zoomingTo frames: [Rect]) throws {
+        let frame = try #require(desktop.frame(of: id))
+        desktop.daemon.beginMouseGesture()
+        desktop.daemon.beginTitleBarZoom(id, at: CGPoint(x: frame.midX, y: frame.y + yOffset))
+        desktop.sync(mouseResizeGestureObserved: jitters, mouseFocusIntentWindowID: id)
+        for (step, frame) in frames.enumerated() {
+          desktop.windows[id]?.frame = frame
+          desktop.writes.removeAll()
+          desktop.sync(externallyChangedFrames: [id: frame],
+            targetMismatches: [FrameMismatch(windowID: id, actual: frame, target: start)])
+          if desktop.daemon.titleBarZoom != nil {
+            #expect(desktop.writes.contains { $0.windowID == id } == (step == 0), "Maximized once, at the first resize")
+          }
+        }
+        if desktop.daemon.titleBarZoom?.settlement != nil {
+          desktop.daemon.titleBarZoom?.settlement?.stableSince = 0
+          desktop.sync()
+        }
+        desktop.sync()
+      }
+      let zoomed = Rect(x: 0, y: 25, width: 1_440, height: 875)
+      let halfway = Rect(x: 4, y: 28, width: 1_000, height: 868)
+
+      try doubleClick(zoomingTo: [halfway, zoomed])
+      #expect(desktop.frame(of: id) == maximized)
+      let column = try #require(desktop.daemon.state.monitors[0].workspaces.first?.columns.first)
+      #expect(column.width == .fraction(1) && column.preMaximizedWidth == .fraction(0.4))
+
+      try doubleClick(zoomingTo: [zoomed])
+      #expect(desktop.frame(of: id) == start && desktop.frame(of: other) == neighbour)
+
+      // A command during the zoom takes over, and the size the app still applies is corrected after it.
+      desktop.daemon.beginTitleBarZoom(id, at: CGPoint(x: start.midX, y: start.y + 10))
+      desktop.windows[id]?.frame = halfway
+      desktop.sync(externallyChangedFrames: [id: halfway])
+      try desktop.run("maximize-column")
+      desktop.sync()
+      #expect(desktop.daemon.titleBarZoom?.settlement != nil)
+      desktop.daemon.titleBarZoom?.settlement?.stableSince = 0
+      desktop.sync()
+      desktop.sync()
+      #expect(desktop.daemon.titleBarZoom == nil && desktop.frame(of: id) == start)
+
+      // Selecting a word resizes nothing, and an edge only extends itself.
+      try doubleClick(yOffset: 300, zoomingTo: [])
+      #expect(desktop.frame(of: id) == start)
+      try doubleClick(yOffset: 1, zoomingTo: [])
+      #expect(desktop.daemon.titleBarZoom == nil)
+    }
+  }
+
+  @Test(arguments: [false, true]) @NavigationActor
   func `A held window that moves or changes height lifts the idle drag limit`(floating: Bool) async throws {
     try await withDesktop { desktop in
       let id = desktop.openWindow()
