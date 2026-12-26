@@ -1115,39 +1115,18 @@ extension SnapshotEngine {
       }
     }
     withLockedStorage { $0.fallbackWindowAttributeReadCount += 1 }
+    // Read one by one through the same guard: a hung app costs one timeout here too.
+    func read(_ name: String) -> CFTypeRef? { copyAttribute(element, name: name, processID: processID) }
     let attributes = fallbackWindowAttributes(
-      minimized: {
-        value(
-          element,
-          attribute: kAXMinimizedAttribute,
-          as: Bool.self
-        )
+      minimized: { read(kAXMinimizedAttribute) as? Bool },
+      frame: {
+        guard let position = read(kAXPositionAttribute), let size = read(kAXSizeAttribute) else { return nil }
+        return frameFromAXValues(positionValue: position, sizeValue: size)
       },
-      frame: { self.frame(of: element) },
-      title: {
-        value(
-          element,
-          attribute: kAXTitleAttribute,
-          as: String.self
-        )
-      },
-      role: {
-        value(element, attribute: kAXRoleAttribute, as: String.self)
-      },
-      subrole: {
-        value(
-          element,
-          attribute: kAXSubroleAttribute,
-          as: String.self
-        )
-      },
-      modal: {
-        value(
-          element,
-          attribute: kAXModalAttribute,
-          as: Bool.self
-        )
-      }
+      title: { read(kAXTitleAttribute) as? String },
+      role: { read(kAXRoleAttribute) as? String },
+      subrole: { read(kAXSubroleAttribute) as? String },
+      modal: { read(kAXModalAttribute) as? Bool }
     )
     return (attributes, nil, nil)
   }

@@ -325,5 +325,11 @@ final class UnresponsiveApplicationTests: Sendable {
     error.withLock { $0 = .notImplemented }
     _ = engine.windowAttributes(element, processID: 41)
     #expect(engine.multipleAttributeReadsSupportedByProcess[41] == false)
+    // Reads made one by one are watched for a hang too.
+    engine.unresponsiveProcessIDs = []
+    let samples = Mutex(0)
+    engine.discoveryMeasurementAccess?.now = { samples.withLock { $0 += 1 }; return 1000 }
+    _ = engine.windowAttributes(element, processID: 41)
+    #expect(samples.withLock { $0 } > 0)
   }
 }
