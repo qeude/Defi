@@ -207,6 +207,16 @@ struct ScriptingTests {
   func `Completions name every command once`(shell: String) throws {
     let script = try Completions.script(for: shell)
     #expect(script.contains("place-window") && script.contains("doctor"))
+    let service = try #require(script.split(separator: "\n").first { $0.contains("restart status") })
+    #expect(service.contains("service") && service.contains("enable disable start stop"))
+    let focusWindow = try #require(script.split(separator: "\n").first { $0.contains("up down previous next first last") })
+    #expect(focusWindow.contains("focus-window"))
     if shell != "fish" { #expect(script.components(separatedBy: " wait-idle ").count == 3) }
+  }
+
+  @Test
+  func `Uninstall without purge says which command removes Defi`() throws {
+    let error = #expect(throws: CLIFailure.self) { try DefiCLI.run(Options(arguments: ["uninstall"], environment: [:])) }
+    #expect(error?.remedy == "defi uninstall --purge")
   }
 }
