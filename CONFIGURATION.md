@@ -220,7 +220,8 @@ shows, it follows you from workspace to workspace.
 - If the scratchpad is behind other windows, or on another display, `mod-s` brings
   it to you.
 - Going to one of its windows with Command-Tab or the Dock shows the scratchpad.
-- A window you take out stays floating. `mod-v` puts it back in a column.
+- A window you take out goes back to the strip, in a column of its own, or stays
+  floating if it floated before you added it.
 - Its windows cannot move to another workspace, and both shortcuts are off while
   the Overview is open.
 

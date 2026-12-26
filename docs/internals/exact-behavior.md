@@ -166,8 +166,9 @@ workspace.
   behind when you focus a window of the strip. `mod-s` brings it forward again.
 - Focusing a hidden scratchpad window, with Command-Tab, the Dock, or
   `focus-window-previous`, shows the scratchpad.
-- A window you take out stays where it is as an ordinary floating window.
-  `toggle-floating` then tiles it.
+- A window you take out goes back to the strip if it was tiled when it joined, in a
+  column of its own beside the focused one, as with `toggle-floating`. One that
+  floated stays where it is as an ordinary floating window.
 - Defi refuses to move a scratchpad window to another workspace, and refuses both
   commands while the Overview is open.
 

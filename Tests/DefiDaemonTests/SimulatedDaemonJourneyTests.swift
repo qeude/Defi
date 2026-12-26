@@ -1409,6 +1409,11 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.activeWorkspaceID() == "a")
       try desktop.run("toggle-scratchpad")
       #expect(desktop.frame(of: scratch) == shownFrame)
+
+      // Taken out, it takes its column back, as tall as its neighbour.
+      try desktop.run("toggle-scratchpad-window")
+      #expect(desktop.columns(of: "a") == [[tiled], [scratch]] && desktop.selectedWindowID() == scratch)
+      #expect(desktop.frame(of: scratch)?.height == desktop.frame(of: tiled)?.height)
     }
   }
 

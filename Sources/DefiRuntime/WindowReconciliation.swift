@@ -551,6 +551,7 @@ private func applyWindowIDReplacements(
       }
     }
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
+    replace(previousID, with: replacementID, in: &state.scratchpadStripWindowIDs)
     if let memory = state.displayRuleMemories.removeValue(forKey: previousID) {
       state.displayRuleMemories[replacementID] = memory
     }
