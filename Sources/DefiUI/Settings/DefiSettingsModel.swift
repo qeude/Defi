@@ -224,10 +224,11 @@ public final class DefiSettingsModel {
 
   private func makeShortcutRows() -> [SettingsShortcutRow] {
     let inherited = inheritedBindings
+    let defaultsByCommand = Dictionary(grouping: inherited.keys.sorted()) { inherited[$0] }
     var rows = config.keys.filter { normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == nil }
       .sorted { $0.key < $1.key }.map { accelerator, command in
       // A command can have two defaults, such as `mod-h` and `mod-left`: a moved one came from the disabled one.
-      let defaults = inherited.keys.sorted().filter { inherited[$0] == command }
+      let defaults = defaultsByCommand[command] ?? []
       let defaultAccelerator = defaults.first { sameAccelerator($0, accelerator) }
         ?? defaults.first(where: isDisabledKey) ?? defaults.first
       let isOverride = config.keyOverrides[accelerator] != nil
