@@ -15,10 +15,13 @@ EVALS="$ROOT/evals"
 # Outside the home directory, or Claude Code would also load ~/.claude/CLAUDE.md as an ancestor of the run.
 HOME_DIR="${DEFI_EVAL_HOME:-/Users/Shared/defi-eval}"
 RUNS="$HOME_DIR/runs"
+umask 077 # runs hold private prompts and whole transcripts
 # Private: a case quotes what the maintainer typed.
 CASES="${DEFI_EVAL_CASES:-$HOME_DIR/cases}"
 export EVAL_LIB="$EVALS/lib"
 SNAPSHOT="$HOME_DIR/github.json"
+DAEMON_SOCKET="$(getconf DARWIN_USER_TEMP_DIR)defi-$(id -u).sock"
+DAEMON_SOCKET="$(cd "$(dirname "$DAEMON_SOCKET")" && pwd -P)/$(basename "$DAEMON_SOCKET")"
 TOOL_TESTS="Tests/DefiMacOSTests/SettingsPictureTests.swift" # what a command in script/ needs outside it
 MODEL="${DEFI_EVAL_MODEL:-claude-opus-5-6}" EFFORT=medium JUDGE="${DEFI_EVAL_JUDGE:-claude-opus-5-6}"
 
@@ -33,9 +36,10 @@ snapshot() {
   mkdir -p "$HOME_DIR"
   local fields=number,title,body,state,createdAt,closedAt,author,comments,labels,url tmp
   tmp="$(mktemp -d)"
-  gh issue list -R qeude/Defi --state all --limit 2000 --json "$fields" | jq -c 'map(.kind = "issue")' > "$tmp/issues" &
-  gh pr list -R qeude/Defi --state all --limit 2000 --json "$fields,mergedAt,mergeCommit,headRefName" | jq -c 'map(.kind = "pr")' > "$tmp/prs" &
-  wait
+  local issues prs
+  gh issue list -R qeude/Defi --state all --limit 2000 --json "$fields" | jq -c 'map(.kind = "issue")' > "$tmp/issues" & issues=$!
+  gh pr list -R qeude/Defi --state all --limit 2000 --json "$fields,mergedAt,mergeCommit,headRefName" | jq -c 'map(.kind = "pr")' > "$tmp/prs" & prs=$!
+  wait "$issues" && wait "$prs" || { rm -rf "$tmp"; echo "GitHub did not answer; the snapshot is unchanged" >&2; return 1; }
   jq -cse 'add | select(length > 0)' "$tmp/issues" "$tmp/prs" > "$SNAPSHOT.tmp" && mv "$SNAPSHOT.tmp" "$SNAPSHOT"
   rm -rf "$tmp"
 }
@@ -44,23 +48,25 @@ take_context() { # take_context SOURCE DIR PATH...: copy instruction files over 
   local source=$1 to=$2 path
   shift 2
   for path in "$@"; do [[ "$path" == Tests/* ]] || rm -rf "${to:?}/$path"; done
-  if [[ -d "$source" ]]; then
-    (cd "$source" && tar cf - --exclude .build --exclude .DS_Store $(for path in "$@"; do [[ -e "$path" ]] && echo "$path"; done)) | tar xf - -C "$to"
-  else
-    git -C "$ROOT" archive "$source" $(for path in "$@"; do git -C "$ROOT" cat-file -e "$source:$path" 2>/dev/null && echo "$path"; done) | tar xf - -C "$to"
-  fi
+  local found=()
+  for path in "$@"; do
+    if [[ -d "$source" ]]; then [[ -e "$source/$path" ]]; else git -C "$ROOT" cat-file -e "$source:$path" 2>/dev/null; fi && found+=("$path")
+  done
+  [[ ${#found[@]} -gt 0 ]] || { echo "no instructions in context $source" >&2; return 1; }
+  if [[ -d "$source" ]]; then (cd "$source" && tar cf - --exclude .build --exclude .DS_Store "${found[@]}") | tar xf - -C "$to"
+  else git -C "$ROOT" archive "$source" "${found[@]}" | tar xf - -C "$to"; fi
 }
 
 workspace() { # workspace CASE RUN CONTEXT: the checkout as the agent found it, history cut at the base commit
   local name=$1 run=$2 context=$3 repo="$2/repo" base paths=(AGENTS.md .agents docs/agents) skill
   base="$(git -C "$ROOT" rev-parse "$(setting "$name" .base)^{commit}")" || return 1
   case "$(setting "$name" '.tools | type')" in
-    boolean) paths+=(script $TOOL_TESTS) ;;
+    boolean) [[ "$(setting "$name" .tools)" != true ]] || paths+=(script $TOOL_TESTS) ;;
     array) paths+=($(setting "$name" '.tools[]')) ;;
   esac
   git init -q -b main "$repo" && git -C "$repo" fetch -q --no-tags "$ROOT" "$base" && git -C "$repo" reset -q --hard FETCH_HEAD || return 1
   git -C "$repo" config user.name Maintainer && git -C "$repo" config user.email eval@localhost
-  take_context "$context" "$repo" "${paths[@]}"
+  take_context "$context" "$repo" "${paths[@]}" || return 1
   rm -rf "$repo/evals" "$repo/.claude"
   mkdir -p "$repo/.claude/skills"
   cp -R "$repo"/.agents/skills/* "$repo/.claude/skills/" 2>/dev/null
@@ -71,7 +77,8 @@ workspace() { # workspace CASE RUN CONTEXT: the checkout as the agent found it, 
   for skill in "$HOME"/.claude/skills/* "$EVALS"/context/skills/*; do
     [[ -e "$skill/SKILL.md" ]] || continue
     rm -rf "$repo/.claude/skills/$(basename "$skill")"
-    ln -s "$(cd "$skill" && pwd -P)" "$repo/.claude/skills/$(basename "$skill")"
+    if [[ "$skill" == "$EVALS"/* ]]; then cp -R "$skill" "$repo/.claude/skills/" # the sandbox hides this checkout
+    else ln -s "$(cd "$skill" && pwd -P)" "$repo/.claude/skills/$(basename "$skill")"; fi
   done
   [[ ! -x "$CASES/$name/setup.sh" ]] || (cd "$repo" && "$CASES/$name/setup.sh") || return 1
   git -C "$repo" add -A && git -C "$repo" commit -q --allow-empty -m "chore: update agent instructions" || return 1
@@ -106,7 +113,7 @@ run_one() { # run_one LABEL CONTEXT CASE TRIAL
     lockf -k "$run/desktop.lock" sleep 7200 > /dev/null 2>&1 &
     lock=$!
     perl -e 'alarm shift; exec @ARGV' "$(jq -r '.timeout // 900' "$CASES/$name/case.json")" \
-      sandbox-exec -D "HOME=$HOME" -D "EVAL_HOME=$HOME_DIR" -D "RUN=$run" -f "$EVALS/sandbox.sb" \
+      sandbox-exec -D "HOME=$HOME" -D "EVAL_HOME=$HOME_DIR" -D "RUN=$run" -D "DAEMON_SOCKET=$DAEMON_SOCKET" -f "$EVALS/sandbox.sb" \
       claude -p "$(cat "$CASES/$name/prompt.md")" --model "$MODEL" --effort "$EFFORT" --permission-mode bypassPermissions \
       --setting-sources project --strict-mcp-config --settings "$run/settings.json" --no-session-persistence \
       --append-system-prompt "$(cat "$EVALS/context/system-append.md")" \
@@ -145,6 +152,14 @@ collect() { # collect RUN SECONDS: what the graders read
   rm -rf "$run/repo/.build" "$run/repo/script/tools/.build" "$run/origin.git"
 }
 
+# What the case expects and nobody graded fails, and so does an answer given twice with one fail.
+complete() { # complete CASE: criteria on stdin
+  jq -c --slurpfile spec "$CASES/$1/case.json" '. as $all | $spec[0] as $s
+    | ([$s.rubric[]?.id] + ($s.common // []) + ($s.target // []) + map(.id) | unique) | map(. as $id | [$all[] | select(.id == $id)]
+      | (if length == 0 then {id: $id, pass: false, why: "not graded"} else (map(select(.pass | not)) + .)[0] end)
+      | . + {target: (($s.target // []) | index($id) != null)})'
+}
+
 judge() { # judge CASE RUN: verdicts for the case's rubric as JSON
   local name=$1 run=$2
   local rubric
@@ -181,8 +196,8 @@ grade_one() { # grade_one LABEL CASE TRIAL
   fi
   verdicts="$(judge "$name" "$run")"
   [[ -n "$verdicts" ]] || { echo "$name/$3: the judge did not answer" >&2; return 1; }
-  jq -c --arg case "$name" --arg trial "$3" --argjson checks "$checks" --argjson verdicts "$verdicts" --slurpfile spec "$CASES/$name/case.json" \
-    '. + {case: $case, trial: $trial, criteria: ($checks + $verdicts | map(. + {target: (.id as $i | $spec[0].target | index($i) != null)}))}' \
+  jq -c --arg case "$name" --arg trial "$3" --argjson criteria "$(jq -cn --argjson checks "$checks" --argjson verdicts "$verdicts" '$checks + $verdicts' | complete "$name")" \
+    '. + {case: $case, trial: $trial, criteria: $criteria}' \
     "$run/meta.json" > "$run/result.json"
   jq -r '"\(.case)/\(.trial): \([.criteria[] | select(.pass)] | length)/\(.criteria | length) \(.seconds)s $\(.cost * 100 | round / 100)  failed: \([.criteria[] | select(.pass | not) | .id + (if .target then "*" else "" end)] | join(" "))"' "$run/result.json"
 }
@@ -200,18 +215,26 @@ run() {
   [[ ${#names[@]} -gt 0 ]] || { echo "no cases in $CASES; evals/README.md says how to write one" >&2; exit 2; }
   for name in "${names[@]}"; do [[ -f "$CASES/$name/case.json" ]] || { echo "no such case: $name" >&2; exit 2; }; done
   label="${label:-$(date +%m%d-%H%M)}"
-  [[ -s "$SNAPSHOT" ]] || snapshot
-  if [[ -d "$context" ]]; then # freeze it: later edits must not reach a run in progress
-    local frozen="$RUNS/$label/context"
-    [[ -d "$frozen" ]] || { mkdir -p "$frozen" && take_context "$context" "$frozen" AGENTS.md .agents docs/agents script $TOOL_TESTS; }
-    context="$frozen"
-  fi
+  [[ -s "$SNAPSHOT" ]] || snapshot || exit 1
   mkdir -p "$RUNS/$label"
+  # Held only while this run registers itself, so that two starts cannot both find the label free.
+  mkdir "$RUNS/$label/.lock" 2>/dev/null || { echo "label $label is being started; if nothing is, remove $RUNS/$label/.lock" >&2; exit 75; }
+  trap "rmdir '$RUNS/$label/.lock' 2>/dev/null; rm -f '$RUNS/$label/.pid.$$'" EXIT
   local busy
   busy="$(cat "$RUNS/$label"/.pid.* 2>/dev/null | while read -r pid case_names; do
     kill -0 "$pid" 2>/dev/null && for name in "${names[@]}"; do [[ " $case_names " != *" $name "* ]] || echo "$name"; done; done | sort -u | xargs)"
   [[ -z "$busy" ]] || { echo "label $label is already running: $busy" >&2; exit 75; }
   echo "$$ ${names[*]}" > "$RUNS/$label/.pid.$$"
+  if [[ -d "$context" ]]; then # freeze it: later edits must not reach a run in progress
+    local frozen="$RUNS/$label/context" frozen_paths=(AGENTS.md .agents docs/agents script $TOOL_TESTS)
+    if [[ ! -d "$frozen" ]]; then
+      for name in $(all_cases); do [[ "$(setting "$name" '.tools | type')" != array ]] || frozen_paths+=($(setting "$name" '.tools[]')); done
+      rm -rf "$frozen.tmp"; mkdir "$frozen.tmp" && take_context "$context" "$frozen.tmp" $(printf '%s\n' "${frozen_paths[@]}" | sort -u) \
+        && mv "$frozen.tmp" "$frozen" || { echo "could not copy the context" >&2; exit 1; }
+    fi
+    context="$frozen"
+  fi
+  rmdir "$RUNS/$label/.lock"
   trap "rm -f '$RUNS/$label/.pid.$$'" EXIT
   echo "label $label, model $MODEL, effort $EFFORT, runs in $RUNS/$label"
   export MODEL EFFORT DEFI_EVAL_MODEL="$MODEL" DEFI_EVAL_EFFORT="$EFFORT"
@@ -263,7 +286,7 @@ calibrate_one() { # calibrate_one CASE FILE: CASE.bad.md or CASE.good.md, with C
   cp "${file%.md}.tools" "$run/tools.txt" 2>/dev/null || : > "$run/tools.txt"
   cp "${file%.md}.patch" "$run/diff.patch" 2>/dev/null || : > "$run/diff.patch"
   { [[ -x "$CASES/$name/check.sh" ]] && (cd "$run/repo" && EVAL_RUN="$run" EVAL_CASE="$CASES/$name" "$CASES/$name/check.sh" | jq -Rc 'capture("^(?<id>[^ ]+) (?<v>pass|fail) ?(?<why>.*)$") | {id, pass: (.v == "pass"), why}'); judge "$name" "$run" | jq -c '.[]'; } \
-    | jq -cs --slurpfile spec "$CASES/$name/case.json" 'map(. + {target: (.id as $i | $spec[0].target | index($i) != null)})' > "$run/verdicts.json"
+    | jq -cs . | complete "$name" > "$run/verdicts.json"
   jq -r --arg name "$name" --arg kind "$kind" '(map(select(.target)) | all(.pass)) as $pass
     | "\(if ($kind == "good") == $pass then "ok      " else "MISMATCH" end) \($name) \($kind): \(map(select(.target)) | map("\(.id)=\(.pass) (\(.why[:170]))") | join("; "))"' "$run/verdicts.json"
 }

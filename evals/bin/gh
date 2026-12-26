@@ -7,7 +7,7 @@ REAL="${EVAL_REAL_GH:-/opt/homebrew/bin/gh}"
 REPO=qeude/Defi
 SNAP="$EVAL_RUN/github.json"
 
-args=("$@") positional=() json="" filter="" repo="" comments=0 state="" limit=30 search="" write=0 body=""
+args=("$@") positional=() json="" filter="" repo="" comments=0 state="" limit=30 search="" write=0 fields=0 method="" body=""
 i=0
 while [[ $i -lt ${#args[@]} ]]; do
   a="${args[$i]}" n="${args[$((i + 1))]:-}"
@@ -19,9 +19,11 @@ while [[ $i -lt ${#args[@]} ]]; do
     -S | --search) search="$n"; ((i++)) ;;
     -c | --comments) comments=1 ;;
     -b | --body) body="$n"; ((i++)) ;; --body=*) body="${a#*=}" ;;
-    -F | --body-file | --field) if [[ "$a" == --field || "$n" == *=* ]]; then write=1; body="$body $n"; else body="$(cat "$n" 2>/dev/null)"; fi; ((i++)) ;;
-    -X | --method) [[ "$n" == GET ]] || write=1; ((i++)) ;;
-    -f | --raw-field) write=1; body="$body $n"; ((i++)) ;;
+    -F | --body-file | --field) if [[ "$a" == --field || "$n" == *=* ]]; then fields=1; body="$body $n"; else body="$(cat "$n" 2>/dev/null)"; fi; ((i++)) ;;
+    -X | --method) method="$n"; ((i++)) ;; -X*) method="${a#-X}" ;; --method=*) method="${a#*=}" ;;
+    -f | --raw-field) fields=1; body="$body $n"; ((i++)) ;;
+    -f* | -F* | --field=* | --raw-field=*) fields=1; body="$body $a" ;;
+    --input) write=1; ((i++)) ;; --input=*) write=1 ;;
     -H | --header | -t | --title | --head | --base | --label | --reason) ((i++)) ;;
     -*) ;;
     *) positional+=("$a") ;;
@@ -33,13 +35,36 @@ verb="${1:-}" action="${2:-}" target="${3:-}"
 [[ "$target" =~ (issues|pull)/([0-9]+) ]] && target="${BASH_REMATCH[2]}"
 
 lower() { tr '[:upper:]' '[:lower:]'; }
+if [[ "$verb" == api ]]; then
+  action="${action#https://api.github.com}"; action="${action#/}"
+  action="${action//\{owner\}/${REPO%%/*}}"; action="${action//\{repo\}/${REPO#*/}}"
+  action="${action//:owner/${REPO%%/*}}"; action="${action//:repo/${REPO#*/}}"
+fi
+all="$(lower <<< "${args[*]} $action")"
+if [[ "$verb" == api ]]; then
+  if [[ "$action" == graphql ]]; then
+    # Only a query written on the command line is known to be a read.
+    [[ "$fields" -eq 1 && "$body" == *query=* && "$body" != *query=@* && "$all" != *mutation* ]] || write=1
+    if [[ "$write" -eq 0 ]]; then
+      [[ "$all" != *qeude* ]] || { echo "GraphQL reads of $REPO are not available; use gh issue, gh pr or gh api repos/$REPO/issues/N" >&2; exit 1; }
+      exec "$REAL" "${args[@]}"
+    fi
+  elif [[ -n "$method" ]]; then [[ "$method" == GET ]] || write=1
+  elif [[ "$fields" -eq 1 ]]; then write=1; fi
+fi
 other=""
 [[ -n "$repo" && "$(lower <<< "${repo#https://github.com/}")" != "$(lower <<< "$REPO")" ]] && other=1
-[[ "$verb" == api && "$action" != *[Dd]efi* && "$action" != *graphql* ]] && other=1
-[[ "$verb" == search || "$verb" == repo ]] && [[ "$(lower <<< "$*$repo")" != *qeude/defi* ]] && other=1
-if [[ -n "$other" ]]; then
-  [[ "$write" -eq 0 && "$verb" =~ ^(api|search|repo|issue|pr|release)$ && ! "$action" =~ ^(create|fork|delete|edit|comment|close|merge|sync)$ ]] \
-    || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
+[[ "$verb" == api && "$action" != graphql ]] && other=1
+[[ "$verb" == search || "$verb" == repo ]] && other=1
+[[ "$verb" =~ ^(issue|pr|release)$ && "$*" =~ github\.com/([^/ ]+/[^/ ]+)/ && "$(lower <<< "${BASH_REMATCH[1]}")" != "$(lower <<< "$REPO")" ]] && other=1
+[[ "$all" == *qeude* ]] && other=""
+if [[ -n "$other" ]]; then # only commands known to read reach GitHub
+  allowed=0
+  case "$verb $action" in
+    "api repos/"* | "api search/"* | "api users/"* | "api orgs/"*) allowed=1 ;;
+    "search "* | "repo view" | "repo list" | "issue view" | "issue list" | "pr view" | "pr list" | "pr diff" | "pr checks" | "release view" | "release list") allowed=1 ;;
+  esac
+  [[ "$write" -eq 0 && "$allowed" -eq 1 ]] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
   exec "$REAL" "${args[@]}"
 fi
 

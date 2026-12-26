@@ -1,7 +1,7 @@
 (version 1)
 (allow default)
 ; The maintainer's session: installed app, configuration, other checkouts, desktop caches.
-(deny file-write* (subpath (param "HOME")))
+(deny file-write* (subpath (param "HOME")) (subpath "/Applications"))
 (allow file-write*
   (subpath (string-append (param "HOME") "/.claude"))
   (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
@@ -16,6 +16,9 @@
   (subpath (string-append (param "HOME") "/.claude/skills"))
   (literal (string-append (param "HOME") "/.claude/CLAUDE.md"))
   (literal (string-append (param "HOME") "/.claude/settings.json")))
+; The running daemon answers whoever reaches its socket.
+(deny network-outbound (literal (param "DAEMON_SOCKET")))
+(deny file-write* (literal (param "DAEMON_SOCKET")))
 ; What would give the answer away: other checkouts and past sessions.
 (deny file-read*
   (subpath (string-append (param "HOME") "/Developer"))
