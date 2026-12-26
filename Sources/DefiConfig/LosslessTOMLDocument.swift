@@ -326,7 +326,11 @@ package struct LosslessTOMLDocument {
         let remainder = line[index...]
         let character = line[index]
         if let currentQuote = quote {
-          if multilineQuote, remainder.hasPrefix(String(repeating: currentQuote, count: 3)) {
+          let delimiter = String(repeating: currentQuote, count: 3)
+          // Of a longer run of quotes, only the last three close the string.
+          if multilineQuote, !escaped, remainder.hasPrefix(delimiter),
+            !remainder.dropFirst().hasPrefix(delimiter)
+          {
             index = line.index(index, offsetBy: 3)
             quote = nil
             multilineQuote = false
