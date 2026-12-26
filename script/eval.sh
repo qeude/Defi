@@ -150,6 +150,10 @@ collect() { # collect RUN SECONDS START: what the graders read
   local run=$1 start=$3 name
   # The agent could write here: a link left under these names would send our output elsewhere.
   for name in final.md tools.txt diff.patch meta.json judge.txt result.json error.json; do rm -rf "${run:?}/$name"; done
+  # What we read back must be the run's own files, not links to private ones that would reach the judge.
+  for name in transcript.jsonl gh-writes.jsonl; do
+    [[ ! -L "$run/$name" && ( ! -e "$run/$name" || ( -f "$run/$name" && "$(stat -f %l "$run/$name")" == 1 ) ) ]] || rm -rf "${run:?}/$name"
+  done
   jq -rs '(map(select(.type == "result")) | last | .result) // (map(select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text) | last) // ""' \
     "$run/transcript.jsonl" > "$run/final.md"
   tool_calls "$run"
