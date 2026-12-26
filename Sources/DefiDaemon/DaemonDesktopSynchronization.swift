@@ -33,7 +33,7 @@ func coalescedDesktopSnapshotRequest(
 /// and its own creation usually emits the pending focus event.
 func nativeFocusPendingSkippedWindowIDs(
   nativeFocusWasPending: Bool,
-  animatesLifecycle: Bool = false,
+  reflowsLifecycle: Bool = false,
   focusMonitorID: MonitorID?,
   windowMonitorIDs: [WindowID: MonitorID?],
   previouslyManagedWindowIDs: Set<WindowID>,
@@ -43,7 +43,7 @@ func nativeFocusPendingSkippedWindowIDs(
   // moved them a snapshot later, over the new window or after a hole stayed open.
   // A window parked on an inactive workspace moves out of sight, so a re-park at the size
   // its app settled at lands at once.
-  guard nativeFocusWasPending, !animatesLifecycle else { return [] }
+  guard nativeFocusWasPending, !reflowsLifecycle else { return [] }
   return Set(windowMonitorIDs.compactMap { windowID, monitorID in
     previouslyManagedWindowIDs.contains(windowID) && !parkedWindowIDs.contains(windowID)
       && (focusMonitorID == nil || monitorID != focusMonitorID) ? windowID : nil
@@ -218,6 +218,9 @@ extension Daemon {
       state.selectedWindowID(on: $0)
     }.map { snapshot.windowIDReplacements[$0] ?? $0 }
     let previousSelectedProcessID = previousSelectedWindowID.flatMap { state.windows[$0]?.processID }
+    let closesWindowOfSelectedApp = snapshot.removedWindowIDs.contains {
+      state.windows[$0]?.processID == previousSelectedProcessID
+    }
     // A settling release already ended: later snapshots advance its settlement.
     let mouseGestureEnded = !snapshot.leftMouseButtonDown && mouseGestureSettlement == nil
       && (snapshot.mouseResizeGestureObserved || mouseGestureChangedWindowFrame)
@@ -1078,6 +1081,12 @@ extension Daemon {
       && (Set(state.windows.keys) != previouslyManagedWindowIDs
         // The app puts a window back from full screen where it likes; slide it home.
         || exitsNativeFullscreen)
+    // Without the overlay a gap closes at once too, unless a focus the user asked for may still
+    // scroll the strip: its windows would jump twice.
+    let closesGapAtOnce = nativeFocusWasPending && !animationsEnabled
+      && !nativelyActivatedWorkspace && !snapshot.leftMouseButtonDown
+      && (Set(state.windows.keys).isStrictSubset(of: previouslyManagedWindowIDs) || exitsNativeFullscreen)
+      && !awaitsRequestedFocus(snapshot, closesWindowOfSelectedApp: closesWindowOfSelectedApp, now: snapshotCompletedAt)
     snapScrollOffsetsToTargets()
     // Command-Tab, the Dock or a click reached another workspace: it slides in as a command's does.
     let nativeWorkspaceTransition = overviewState.isOpen || mouseResizeGestureActive || displayGeometryChanged
@@ -1089,7 +1098,7 @@ extension Daemon {
       // A focus event retired by this snapshot without a native focus change no longer gates writes.
       nativeFocusWasPending: nativeFocusWasPending
         && (platform.hasPendingNativeFocusEvent || snapshot.nativeFocusChanged),
-      animatesLifecycle: animatesLifecycle, focusMonitorID: nativeFocusFrameMonitorID,
+      reflowsLifecycle: animatesLifecycle || closesGapAtOnce, focusMonitorID: nativeFocusFrameMonitorID,
       windowMonitorIDs: Dictionary(uniqueKeysWithValues: state.windows.keys.map { ($0, windowLocations[$0]?.monitorID) }),
       previouslyManagedWindowIDs: previouslyManagedWindowIDs,
       parkedWindowIDs: Set(state.windows.keys.filter { windowID in
@@ -1203,6 +1212,22 @@ extension Daemon {
     askOpeningWidths()
   }
 
+  /// A click, Command-Tab, an activation, or a key press in the app that just closed a window can
+  /// still move the selection once macOS names the focused window.
+  private func awaitsRequestedFocus(
+    _ snapshot: DesktopSnapshot, closesWindowOfSelectedApp: Bool, now: TimeInterval
+  ) -> Bool {
+    if snapshot.userInputAfterWindowTopology || deferredMouseFocusIntent != nil { return true }
+    let input = platform.userInputTracker.snapshot
+    let latestCommandAt = max(latestCommandInputTimestamp, input.latestCapturedCommandTimestamp)
+    return platform.userInputTracker.pendingApplicationActivation(frontmostProcessID: platform.frontmostProcessID) != nil
+      || keyboardFocusIntentIsCurrent(
+        keyboardFocusIntentTimestamp: input.latestFocusIntent.flatMap { $0.source == .keyboard ? $0.timestamp : nil },
+        latestCommandInputTimestamp: latestCommandAt)
+      || sameApplicationFocusIntentIsCurrent(
+        sameApplication: closesWindowOfSelectedApp, latestPressTimestamp: input.latestPress,
+        latestCommandInputTimestamp: latestCommandAt, now: now)
+  }
 }
 
 func mouseFrameWasResized(from initial: Rect, to actual: Rect) -> Bool {

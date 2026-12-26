@@ -109,7 +109,7 @@ struct DaemonCommandPolicyTests {
       nativeFocusWasPending: true, focusMonitorID: main,
       windowMonitorIDs: windows, previouslyManagedWindowIDs: managed) == [other, floating])
     #expect(nativeFocusPendingSkippedWindowIDs(
-      nativeFocusWasPending: true, animatesLifecycle: true, focusMonitorID: nil,
+      nativeFocusWasPending: true, reflowsLifecycle: true, focusMonitorID: nil,
       windowMonitorIDs: windows, previouslyManagedWindowIDs: managed).isEmpty)
     // A parked window re-parked at the size its app settled at must not stay half-shown.
     #expect(nativeFocusPendingSkippedWindowIDs(

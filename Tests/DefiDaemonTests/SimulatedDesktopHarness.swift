@@ -498,13 +498,16 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
   }
 
   /// A snapshot of what macOS reports natively, with the input and activation the tracker holds.
-  func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [],
-    inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false,
+  /// `focusPending`: macOS announced a focus change that no window answers for yet.
+  func syncNative(focused: WindowID?, removing removed: Set<WindowID> = [], focusPending: Bool = false,
+    leftMouseButtonDown: Bool = false, inputAfterRemoval: Bool = false, focusEvent: Bool = true, pressedDock: Bool = false, desktopHidden: Bool = false,
     beforeApplying: () -> Void = {}) {
     for id in removed { windows[id] = nil }
     windowOrder.removeAll(where: removed.contains)
     nativeFullscreenWindowIDs.subtract(removed)
     focusedWindowID = focused
+    let focusWasPending = focusPending || daemon.platform.nativeFocusEventPending
+    daemon.platform.nativeFocusEventPending = focusPending
     let input = daemon.platform.userInputTracker.snapshot
     let frontmost = focused.flatMap { windows[$0]?.processID }
     daemon.platform.presentationStatus.frontmostProcessID = frontmost
@@ -525,6 +528,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       explicitlyDestroyedWindowIDs: removed,
       latestUserInputTimestamp: input.latestEventTimestamp,
       userInputAfterWindowTopology: inputAfterRemoval,
+      leftMouseButtonDown: leftMouseButtonDown,
       mouseFocusIntentWindowID: mouseWindowID,
       mouseFocusIntentTimestamp: mouseWindowID == nil ? nil : input.latestFocusIntent?.timestamp,
       mousePressedDock: pressedDock,
@@ -534,7 +538,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
       frontmostProcessID: frontmost
     )
     beforeApplying()
-    daemon.applySnapshot(snapshot)
+    daemon.applySnapshot(snapshot, nativeFocusWasPending: focusWasPending)
   }
 
   /// Drags `windowID` to `pointer`, checking preview state while held, then releases.
