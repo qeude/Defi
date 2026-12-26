@@ -1,7 +1,7 @@
 # Defi performance initiative
 
 This document records the performance and native-integration contract agreed
-before implementation. The initiative targets macOS 26 and later.
+before implementation. Defi supports macOS 15.4 and later.
 
 ## Outcome
 
@@ -95,7 +95,7 @@ move-window-to-monitor left|right|up|down
 - A moved tiled window becomes an independent column; it never joins a stack
   implicitly.
 - Pixel widths scale with the source-to-destination viewport ratio. Fractional
-  widths retain their semantic value.
+  widths scale with the ratio of the two displays' default widths.
 - Focus follows the moved window or column and the target monitor becomes active.
 - Floating windows remain floating, keep their size, and are rebased inside the
   destination viewport.

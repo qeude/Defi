@@ -239,9 +239,9 @@ monitors = { tools = 2 }
 icons = { dev = "terminal", web = "globe" }
 ```
 
-Numbers count the workspaces of the display you are on, named ones first. Here,
-`mod-1` and `mod-2` go to `dev` and `web`. `tools` is on your second display, where
-`mod-1` goes to it.
+The first number shortcuts go to these workspaces in `names` order, on any display:
+here `mod-1`, `mod-2` and `mod-3` go to `dev`, `web` and `tools`. Later numbers go to
+a position on the display you are on.
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |

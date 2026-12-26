@@ -60,9 +60,8 @@ frame pacing. Both lanes take the desktop, one after the other.
   `pinned` vary widely. Scenarios the change reaches:
   columns, workspaces, windows, activation, overview, fullscreen, restart,
   slow, displays (with `DEFI_SECOND_DISPLAY=1`), settings, hidden-close,
-  pinned, app-switch, requested. A scenario takes about 30 seconds per build.
-- **Cadence**, under `script/desktop_lock.sh --idle --wait`, with a scratch
-  `--config`.
+  pinned, tabs, app-switch, requested. A scenario takes about 30 seconds per build.
+- **Cadence**, under `script/desktop_lock.sh --idle --wait`.
   `DEFI_PROBE_REST=4 script/dev.sh fluidity-probe OUT --bundle base=…
   --bundle cand=… --trials 3 --only ACTION`, then `script/dev.sh
   fluidity-report OUT --base base`. Base trials pool across worktrees in
