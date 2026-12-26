@@ -294,9 +294,10 @@ struct ScrollGestureTests {
     #expect(end()?.commit == true)
   }
 
-  /// As macOS sends a fast swipe up: its scroll ends with the first finger to leave, and the last two start another.
+  /// Recorded on a trackpad: the momentum of a fast swipe outlives the lift, and the last finger to leave
+  /// announces another scroll, phase 128, in the middle of it.
   @Test(arguments: [true, false])
-  func `The scroll of the last fingers to leave an Overview swipe stays out of the Overview`(scrollEndsFirst: Bool) throws {
+  func `The momentum of an Overview swipe stays out of the Overview`(scrollEndsFirst: Bool) throws {
     let clock = TouchClock()
     let monitor = InputMonitor(
       bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
@@ -326,17 +327,17 @@ struct ScrollGestureTests {
       if scrollEndsFirst { #expect(try !reachesOverview(4)) }
       try touch(2, reports: 1, step: .zero)
       if !scrollEndsFirst { #expect(try !reachesOverview(4)) }
-      return try [reachesOverview(1), reachesOverview(2), reachesOverview(4), reachesOverview(0, momentum: 1),
+      return try [reachesOverview(0, momentum: 1), reachesOverview(0, momentum: 2), reachesOverview(128),
         reachesOverview(0, momentum: 2), reachesOverview(0, momentum: 3)]
     }
     try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
     #expect(try !reachesOverview(2))
-    #expect(try reachingAfterLift() == Array(repeating: false, count: 6))
-    // Nor does the scroll of another swipe up, which has nothing left to open.
+    #expect(try reachingAfterLift() == Array(repeating: false, count: 5))
+    // Nor does the momentum of another swipe up, which has nothing left to open.
     monitor.setOverviewModeEnabled(true)
     clock.advance(by: 1)
     try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
-    #expect(try reachingAfterLift() == Array(repeating: false, count: 6))
+    #expect(try reachingAfterLift() == Array(repeating: false, count: 5))
     monitor.setOverviewModeEnabled(false)
     // A wheel step and a scroll begun later are the user's.
     #expect(try reachesOverview(0))
@@ -351,10 +352,10 @@ struct ScrollGestureTests {
     #expect(try !reachesOverview(1))
     clock.advance(by: 0.3)
     #expect(try !reachesOverview(2))
-    // A sideways swipe is not the Overview's, nor is the scroll after it.
+    // A sideways swipe is not the Overview's.
     clock.advance(by: 1)
     try touch(3, reports: 12, step: CGVector(dx: 0.02, dy: 0))
-    #expect(try reachingAfterLift().allSatisfy { $0 })
+    #expect(try reachingAfterLift() == [false, false, true, true, true])
   }
 
   @Test

@@ -505,7 +505,8 @@ struct OverviewSwipe {
     return update([], time: time, overviewOpen: overviewOpen)
   }
 
-  /// The last fingers to leave a swipe up or down can start a scroll of their own: it would move the open Overview.
+  /// As the last fingers leave a swipe up or down they announce a scroll: the momentum of the swipe goes on
+  /// after it, and would move the open Overview.
   mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64, time: TimeInterval) -> Bool {
     let left = swipe.leftScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase, time: time)
     return swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) || left && isVertical
