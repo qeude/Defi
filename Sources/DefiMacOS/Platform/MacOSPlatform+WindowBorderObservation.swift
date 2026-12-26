@@ -836,13 +836,15 @@ extension MacOSPlatform {
     windowEventHandler: ((PlatformEventKind, pid_t?, AXUIElement) -> Void)? = nil,
     mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in }
   ) -> PlatformEventMonitor {
-    PlatformEventMonitor(
+    let monitor = PlatformEventMonitor(
       handler: handler, userInputTracker: userInputTracker,
       desktopSessionHandler: desktopSessionHandler, windowEventHandler: windowEventHandler,
       liveFrameHandler: { [weak self] pressedWindowID, type, eventPointer in
         guard let self else { return }
         if type != .leftMouseDown {
           self.enqueueBorderGeometry(self.borderManager.liveGeometryWindowIDs, requiresNativeRead: true)
+        } else {
+          self.leftPressChangedFrame.store(false, ordering: .relaxed)
         }
         // The event's own location: the queue may run after the pointer left the edge.
         if let pressedWindowID, type != .leftMouseUp,
@@ -864,6 +866,10 @@ extension MacOSPlatform {
         publishPresentationStatus()
       },
       mouseGestureStartedHandler: mouseGestureStartedHandler)
+    monitor.leftPressMovesWindow = { [weak self] in
+      leftPressMovesWindowFlag.load(ordering: .relaxed) || self?.leftPressChangedFrame.load(ordering: .relaxed) == true
+    }
+    return monitor
   }
 
   private func resolvedWindowBorderStacking(

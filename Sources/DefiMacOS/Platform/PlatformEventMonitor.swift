@@ -16,10 +16,10 @@ let leftPressPointerTravelled = Atomic<Bool>(false)
 /// Farther than a click's jitter.
 let leftPressDragThreshold = 6.0
 /// The last left press grabbed a window edge, or the overlay carries the pressed window:
-/// only then do drag events read native frames at their own rate.
+/// drag events then read native frames and synchronize at their own rate.
 let leftPressMovesWindowFlag = Atomic<Bool>(false)
 /// A drag that moves no window (a selection, a scroll bar) still notices one starting.
-let idleDragFrameReadInterval = 0.05
+let idleDragUpdateInterval = 0.05
 
 func delayedApplicationActivationIsCurrent(
   startedAt: TimeInterval,
@@ -46,7 +46,9 @@ final class PlatformEventMonitor {
     (_ pressedWindowID: WindowID?, _ type: NSEvent.EventType, _ pointer: CGPoint?) -> Void
   private var pressedWindowID: WindowID?
   private var leftPressLocation: CGPoint?
-  private var lastIdleDragFrameRead: TimeInterval = 0
+  /// The pressed window moves with the drag, as far as known.
+  var leftPressMovesWindow: () -> Bool = { leftPressMovesWindowFlag.load(ordering: .relaxed) }
+  private var lastIdleDragUpdate: TimeInterval = -.infinity
   private let borderStackingHandler: () -> Void
   /// Defi came to the front for one of its own cards, without a window to manage.
   private let ownActivationHandler: () -> Void
@@ -267,6 +269,7 @@ final class PlatformEventMonitor {
         leftPressLocation = event.cgEvent?.location
         leftPressPointerTravelled.store(false, ordering: .relaxed)
         leftPressMovesWindowFlag.store(false, ordering: .relaxed)
+        lastIdleDragUpdate = -.infinity
         pressedWindowID = mouseFocusIntentWindowID(rawWindowID: rawWindowID)
         liveFrameHandler(pressedWindowID, event.type, event.cgEvent?.location)
       }
@@ -284,12 +287,10 @@ final class PlatformEventMonitor {
     {
       leftPressPointerTravelled.store(true, ordering: .relaxed)
     }
-    if event.type == .leftMouseUp
-      || event.type == .leftMouseDragged
-        && (leftPressMovesWindowFlag.load(ordering: .relaxed)
-          || event.timestamp - lastIdleDragFrameRead >= idleDragFrameReadInterval)
-    {
-      if event.type == .leftMouseDragged { lastIdleDragFrameRead = event.timestamp }
+    let skipsIdleDrag = event.type == .leftMouseDragged && !leftPressMovesWindow()
+      && now() - lastIdleDragUpdate < idleDragUpdateInterval
+    if event.type == .leftMouseUp || event.type == .leftMouseDragged && !skipsIdleDrag {
+      if event.type == .leftMouseDragged { lastIdleDragUpdate = now() }
       liveFrameHandler(pressedWindowID, event.type, event.cgEvent?.location)
     }
     if event.type == .leftMouseUp {
@@ -307,7 +308,7 @@ final class PlatformEventMonitor {
       let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
       mouseGestureStartedHandler(modifiers.isEmpty ? pressedWindowID : nil)
     }
-    if actions.needsGestureSynchronization {
+    if actions.needsGestureSynchronization, !skipsIdleDrag {
       handler(.mouse, nil)
     }
     if actions.endsFocusInteraction {

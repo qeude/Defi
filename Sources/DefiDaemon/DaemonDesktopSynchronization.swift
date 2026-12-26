@@ -475,6 +475,13 @@ extension Daemon {
     var mouseResizeGestureActive = !mouseGesturePreempted
       && (snapshot.leftMouseButtonDown || mouseGestureEnded
         || snapshot.mouseResizeGestureObserved || postReleaseMouseGestureActive)
+    if snapshot.leftMouseButtonDown,
+      let heldWindowID = snapshot.mouseFocusIntentWindowID ?? snapshot.focusedWindowID,
+      let previousFrame = previousObservedWindowFrames[heldWindowID],
+      snapshot.windows.contains(where: { $0.id == heldWindowID && $0.frame != previousFrame })
+    {
+      platform.noteLeftPressChangedFrame()
+    }
     let reassignedFloatingMonitorIDs = updateFloatingWindowFrames(
       from: snapshot.windows, externallyChangedFrames: snapshot.externallyChangedFrames,
       displayGeometryChanged: displayGeometryChanged, mouseResizeGestureActive: mouseResizeGestureActive
