@@ -376,14 +376,15 @@ struct DaemonDesktopSynchronizationTests {
       daemon.state.monitors[0].workspaces[0].targetScrollOffset = 0
       @NavigationActor func sync(_ windows: [Window], focusPending: Bool) {
         daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows,
-          focusedWindowID: windows[0].id, nativeFocusChanged: focusPending), nativeFocusWasPending: focusPending)
+          focusedWindowID: windows[0].id, nativeFocusChanged: focusPending,
+          userInputAfterWindowTopology: focusPending), nativeFocusWasPending: focusPending)
       }
       sync(windows, focusPending: false)
       let third = windows[2].id
       #expect(daemon.platform.lastHiddenWindowIDs == [third, windows[3].id])
       daemon.needsDesktopSync = false
       sync([windows[0], windows[2], windows[3]], focusPending: true)
-      #expect(daemon.platform.lastHiddenWindowIDs.contains(third), "Held back while native focus resolves")
+      #expect(daemon.platform.lastHiddenWindowIDs.contains(third), "Held back while the focus the user asked for resolves")
       #expect(daemon.needsDesktopSync, "Nothing else is coming to write the window that should now show")
       sync([windows[0], windows[2], windows[3]], focusPending: false)
       #expect(daemon.platform.lastHiddenWindowIDs == [windows[3].id])
