@@ -33,25 +33,25 @@ marker() { cat "$TARGET/Defi.app/marker"; }
 leftovers() { find "$TARGET" -maxdepth 1 -name '.Defi-install.*' | wc -l | tr -d ' '; }
 
 if CODESIGN_FAILS=1 run; then echo "accepted an invalid signature" >&2; exit 1; fi
-[[ "$(marker)" == old && ! -e "$TEST_DIR/opened" && "$(leftovers)" == 0 ]]
+[[ "$(marker)" == old && ! -e "$TEST_DIR/opened" && "$(leftovers)" == 0 ]] || { echo "invalid signature changed the app" >&2; exit 1; }
 
 printf '%064d  Defi-v9.9.9.zip\n' 1 > "$RELEASE/good.sha256"
 mv "$RELEASE/Defi-v9.9.9.zip.sha256" "$RELEASE/saved.sha256"
 mv "$RELEASE/good.sha256" "$RELEASE/Defi-v9.9.9.zip.sha256"
 if run; then echo "accepted a wrong checksum" >&2; exit 1; fi
-[[ "$(marker)" == old && "$(leftovers)" == 0 ]]
+[[ "$(marker)" == old && "$(leftovers)" == 0 ]] || { echo "wrong checksum changed the app" >&2; exit 1; }
 mv "$RELEASE/saved.sha256" "$RELEASE/Defi-v9.9.9.zip.sha256"
 
 chmod a-w "$TARGET/Defi.app"
 if run; then echo "accepted an unwritable app" >&2; exit 1; fi
 chmod u+w "$TARGET/Defi.app"
 grep -q 'cannot replace' "$TEST_DIR/log"
-[[ "$(marker)" == old && ! -e "$TEST_DIR/opened" && "$(leftovers)" == 0 ]]
+[[ "$(marker)" == old && ! -e "$TEST_DIR/opened" && "$(leftovers)" == 0 ]] || { echo "rejected an unwritable app incorrectly" >&2; exit 1; }
 
 run
-[[ "$(marker)" == new && "$(leftovers)" == 0 && "$(cat "$TEST_DIR/opened")" == "$TARGET/Defi.app" ]]
+[[ "$(marker)" == new && "$(leftovers)" == 0 && "$(cat "$TEST_DIR/opened")" == "$TARGET/Defi.app" ]] || { echo "install did not replace the app" >&2; exit 1; }
 
 rm -rf "$TARGET/Defi.app"
 run
-[[ "$(marker)" == new ]]
+[[ "$(marker)" == new ]] || { echo "reinstalling did not restore the app" >&2; exit 1; }
 echo "install script tests passed"

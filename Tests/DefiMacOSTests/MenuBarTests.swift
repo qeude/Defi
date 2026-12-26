@@ -244,7 +244,7 @@ struct MenuBarTests {
   @Test
   func refreshesAccessibilityPermissionWhenMenuOpens() {
     var access = AccessibilityPermissionState.denied
-    let state = MenuBarState(accessibilityState: { access })
+    let state = MenuBarState(accessibilityState: { access }, detectConflictingWindowManagers: { [] })
     #expect(state.needsAccessibilityPermission)
 
     access = .limited

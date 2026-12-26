@@ -336,7 +336,7 @@ export default function docs() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap(built.pages) });
     },
     configureServer(server) {
-      server.watcher.add([resolve(repo, 'CONFIGURATION.md'), resolve(repo, 'README.md'), resolve(site, 'docs/pages')]);
+      server.watcher.add([resolve(repo, 'CONFIGURATION.md'), resolve(repo, 'README.md'), resolve(repo, 'contrib'), resolve(site, 'docs/pages')]);
       server.watcher.on('change', path => { if (path.endsWith('.md')) server.ws.send({ type: 'full-reload' }); });
       server.middlewares.use(async (req, res, next) => {
         const url = req.url.split('?')[0];

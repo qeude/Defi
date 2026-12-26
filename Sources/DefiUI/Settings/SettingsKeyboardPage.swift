@@ -383,7 +383,7 @@ struct SettingsShortcutEditor: View {
                 resolved: model.shortcutResolution),
             command: String(localized: "New shortcut"),
             unset: accelerator.isEmpty,
-            onRecord: { accelerator = $0 }
+            onRecord: { accelerator = $0; return true }
           )
           Text("Use Control, Option, or Command with a supported key.")
             .settingsNote()

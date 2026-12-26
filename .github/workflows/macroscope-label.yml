@@ -1,11 +1,15 @@
 name: Macroscope label
 
-# Correctness runs on manual invocation only, and the macroscope-review label invokes it. A fork's
-# pull_request token is read-only and GitHub blocks pull_request_target on public repositories, so an
+# Greptile reviews every pull request. The macroscope-review label asks Macroscope for a second opinion: the
+# author of a pull request in this repository decides, see AGENTS.md. A fork's author cannot set a label, so an
 # hourly run labels the forks' PRs that are ready for review.
+#
+# Repository settings that live only in the Macroscope dashboard (Settings → Repos):
+# - Review Cross-Repo PRs: on
+# - Correctness: Manual invocation only
+# - Always Review PR Labels: macroscope-review
+# - Approvability: Never run
 on:
-  pull_request:
-    types: [opened, reopened]
   schedule:
     - cron: '17 * * * *'
 
@@ -14,18 +18,12 @@ permissions:
 
 jobs:
   label:
-    if: github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - if: github.event_name == 'pull_request'
-        run: gh pr edit "$PR" --add-label macroscope-review
-        env:
-          PR: ${{ github.event.pull_request.number }}
-      - if: github.event_name == 'schedule'
-        run: |
+      - run: |
           gh pr list --limit 100 --search 'draft:false -label:macroscope-review' --json number,isCrossRepository \
             --jq '.[] | select(.isCrossRepository) | .number' | xargs -r -n 1 gh pr edit --add-label macroscope-review

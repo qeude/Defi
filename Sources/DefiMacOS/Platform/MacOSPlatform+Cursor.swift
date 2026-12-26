@@ -276,7 +276,7 @@ extension MacOSPlatform {
   @MainActor public func managedWindowIDUnderPointer(
     retaining previousWindowID: WindowID? = nil
   ) -> WindowID? {
-    guard !Task.isCancelled, let location = CGEvent(source: nil)?.location else { return nil }
+    guard !Task.isCancelled, let location = mousePointerLocation() else { return nil }
     return managedWindowID(at: location, retaining: previousWindowID)
   }
 
@@ -423,7 +423,7 @@ extension MacOSPlatform {
             }
           ),
           let frame = frame(),
-          let currentLocation = CGEvent(source: nil)?.location,
+          let currentLocation = mousePointerLocation(),
           let destination = cursorWarpDestination(frame: frame, currentLocation: currentLocation)
         else { return nil }
         return destination

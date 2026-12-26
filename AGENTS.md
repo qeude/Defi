@@ -21,6 +21,8 @@ sign-off before breaking it.
 - Embed a picture of any drawing you changed, taken from the real view, once you
   looked at it: `script/dev.sh settings-picture PAGE OUT.png` for Settings, an
   offscreen `cacheDisplay` or `film` for the rest.
+- Offer to install a ready visible change on the Mac in use (lowest
+  `script/dev.sh desktop-presence`), with gestures to try.
 - Asked about an issue, to judge, answer, or fix it: first read
   [issues](docs/agents/issues.md).
 
@@ -174,7 +176,6 @@ competing event taps, socket ownership, AX writes, and visible layout glitches.
   `DEFI_CODESIGN_IDENTITY` to the installed app's identity (`'Defi Release'` on
   the maintainer's Mac)
 - stop the current instance before replacing the installed app bundle
-- after build/run verification, confirm exactly one `defi-daemon` process remains
 
 Managed tiled windows fill vertical workspace space. Width changes reflow siblings. Inactive workspace windows park offscreen. Active-workspace focus stays explicit.
 
@@ -263,7 +264,7 @@ No compatibility aliases before first stable release. Ask before preserving obso
 
 ## Documentation
 
-Most code changes need no documentation change; agents can read the code.
+Most code changes need no documentation change.
 
 - `docs/internals/` holds architectural decisions and their reasons,
   constraints that span modules, and traps the source does not reveal. Before
@@ -318,8 +319,8 @@ Choose verification by the changed behavior:
   performance lanes.
 - Leave out tests for what types already guarantee, trivial logic, and copy.
 
-Complete the applicable checks and fix failures caused by the requested change
-before handoff. Report any check that could not run and why.
+Fix failures the change caused before handoff. Report any check that could not
+run and why.
 
 Use a separate worktree per concurrent code writer. Bundles and results live
 under `dist/verification/`; source drift invalidates a run.
@@ -343,10 +344,13 @@ Platform smoke tests must report whether Accessibility permission was available.
 
 ## Git
 
-Use conventional branch names in `type/short-kebab-description` form. Prefer
-`feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, or `chore` as type.
-Write documentation, comments, commit messages, and PR text in English.
+Name branches `type/short-kebab` (conventional types).
+Write docs, comments, commits and PRs in English.
 Preserve user changes. Never revert unrelated work.
+
+Greptile reviews new PRs; after a rewrite, comment `@greptileai review`.
+If complex, risky, or unsure, label it `macroscope-review`.
+If one is out of quota, ask the other: label or `@greptileai tier: plus`.
 
 ## Style
 
@@ -361,6 +365,5 @@ Write developer scripts in bash, or in Swift under `script/tools/`, run with
 
 - Before calling an animation, overlay, parking, gesture or glitch fix smooth,
   or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
-- Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`
-  and, for labels, `docs/agents/triage-labels.md`.
-- Domain docs: see `docs/agents/domain.md`.
+- Issues: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`;
+  domain: `docs/agents/domain.md`.

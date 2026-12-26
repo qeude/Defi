@@ -122,8 +122,12 @@ another workspace would be carried straight back, so the reducer refuses it.
 macOS raises only the window it focuses, so the daemon raises every scratchpad
 window through Accessibility, the selected one last, each time the scratchpad
 comes forward with the focus, and never while another window has it: raised at
-every layout, its windows swapped places with each other many times a second. Accessibility cannot
-order a window above the active app's windows: a raise stops just below them. So
+every layout, its windows swapped places with each other many times a second. A click has
+already brought its window forward, and a window of the same app raised then would
+flash over it, so those overlapping it stay where they are. Accessibility cannot
+order a window above the active app's windows: a raise stops just below them, while
+within the active app it goes on top. Focusing a tiled window therefore leaves
+its app's scratchpad windows where they are, or they would flash over it. So
 the scratchpad stays in front only while it has the focus, which is why a focused
 scratchpad keeps it across a workspace switch, and `toggle-scratchpad` parks
 only a focused scratchpad and brings an unfocused one forward. For the same

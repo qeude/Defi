@@ -633,7 +633,9 @@ extension MacOSPlatform {
     }
     guard let targetMonitor = focusDisplay(for: targetWindowID) else { return pinned }
 
-    var remaining = floatingWindowIDs.subtracting(lastHiddenWindowIDs).filter {
+    var remaining = floatingWindowIDsRaised(over: targetWindowID, floating: floatingWindowIDs,
+      scratchpad: scratchpadWindowIDs, processIDs: processIDs
+    ).subtracting(lastHiddenWindowIDs).filter {
       windowID in
       focusFrame(windowID).map {
         targetIntersects($0, monitor: targetMonitor)
@@ -784,4 +786,12 @@ extension MacOSPlatform {
       }
     }
   }
+}
+
+/// A scratchpad stays in front only while it has the focus. macOS puts a raised window above its app's
+/// other windows, so raised with a window of its app, it would flash over the one just focused.
+func floatingWindowIDsRaised(
+  over target: WindowID, floating: Set<WindowID>, scratchpad: Set<WindowID>, processIDs: [WindowID: pid_t]
+) -> Set<WindowID> {
+  floating.filter { !scratchpad.contains($0) || processIDs[$0] != processIDs[target] }
 }

@@ -223,6 +223,23 @@ struct WindowLifecycleTests {
   }
 
   @Test
+  func `A native tab replacement keeps the window's place in focus history`() throws {
+    let config = Config()
+    var state = makeSingleMonitorState(monitorID, config: config)
+    let first = testWindow(1, appID: "terminal", frame: Rect(x: 0, y: 0, width: 800, height: 700), monitorID: monitorID)
+    let second = testWindow(2, appID: "editor", frame: Rect(x: 0, y: 0, width: 800, height: 700), monitorID: monitorID)
+    reconcileWindows([first, second], config: config, appliesOpenFocus: false, state: &state)
+    state.recordCommittedFocus(first.id)
+    state.recordCommittedFocus(second.id)
+    let replacement = testWindow(9, appID: "terminal", frame: first.frame, monitorID: monitorID)
+    reconcileWindows(
+      [replacement, second], config: config, windowIDReplacements: [first.id: replacement.id], state: &state)
+    focusWindow(second.id, state: &state)
+    #expect(state.recentWindowIDs == [second.id, replacement.id])
+    #expect(state.previousFocusedWindowTarget == replacement.id)
+  }
+
+  @Test
   func `Only a floating window the app in use opens appears on the active monitor`() {
     let second = mid(2), config = Config()
     var state = makeTwoMonitorState(sourceID: monitorID, targetID: second, config: config)

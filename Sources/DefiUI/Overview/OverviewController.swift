@@ -2067,6 +2067,11 @@ extension OverviewController: OverviewViewDelegate {
     }
   }
 
+  func overviewView(_ view: OverviewView, pressed windowID: WindowID) {
+    guard isOpen, !selectionCommitPending, let location = snapshot?.location(of: windowID) else { return }
+    choose(.window(windowID: windowID, monitorID: location.monitorID, workspaceID: location.workspaceID), on: view.monitorID)
+  }
+
   private func choose(_ choice: OverviewSelection, on monitorID: MonitorID) {
     activateMonitorHandler(monitorID)
     selection = choice

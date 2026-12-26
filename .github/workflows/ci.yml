@@ -141,9 +141,11 @@ jobs:
 
       - name: Tests under their ceiling
         # DesktopE2ETests require a real interactive session and Accessibility permission. A hosted
-        # runner is about half as fast as a developer Mac, so its ceiling is twice the local one.
+        # runner is about half as fast as a developer Mac, so its target is twice the local ceiling. Its
+        # speed varies between runs: past the target it warns, and the ceiling stops only a stuck run.
         env:
-          DEFI_TEST_CEILING: 60
+          DEFI_TEST_TARGET: 60
+          DEFI_TEST_CEILING: 180
         run: script/unit_tests.sh
 
       - name: String catalog

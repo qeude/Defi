@@ -352,7 +352,8 @@ struct FloatingWindowTests {
     let config = Config()
     let sibling = window(82), modal = window(83)
     var stacked = try makeState([sibling, modal])
-    let origCol = Column(windows: [sibling.id, modal.id], focusedWindow: 0, width: .pixels(913), preMaximizedWidth: .fraction(0.7))
+    var origCol = Column(windows: [sibling.id, modal.id], focusedWindow: 0, width: .pixels(913), preMaximizedWidth: .fraction(0.7))
+    origCol.windowHeights = [sibling.id: 0.7, modal.id: 0.3]
     stacked.monitors[0].workspaces[0].columns = [origCol]
     reconcileWindows([sibling, automaticFloater(modal)], config: config, state: &stacked)
     var edited = stacked

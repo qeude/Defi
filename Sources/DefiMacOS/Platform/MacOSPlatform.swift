@@ -505,6 +505,8 @@ public final class MacOSPlatform {
 
   @MainActor lazy var borderManager = WindowBorderManager()
   @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
+  /// The floating window whose ring already shows in front, until macOS raises it or the wait ends.
+  @MainActor var expectedBorderRaise: (windowID: WindowID, deadline: TimeInterval)?
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider
@@ -699,7 +701,7 @@ public final class MacOSPlatform {
 
   /// Windows restored from the session store that closed while no daemon ran.
   public func closedWindowIDs(among windowIDs: Set<WindowID>) -> Set<WindowID> {
-    missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
+    windowIDs.isEmpty ? [] : missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
   }
 
   /// Hidden windows the session store knew: the next snapshot drops those that closed.

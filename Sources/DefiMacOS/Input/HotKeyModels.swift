@@ -10,6 +10,30 @@ package let settingsTextInputFocused = Mutex(false)
 public let modDraggableWindowIDs = Mutex<Set<WindowID>>([])
 /// macOS reports the button up while a tap keeps its press from the app.
 let modDragHoldsLeftButton = Atomic<Bool>(false)
+/// macOS keeps the pointer where it was while a tap keeps a mouse's drags from the app, and until the
+/// next event after the release. Synthetic events move it all the same. Global top-left coordinates.
+struct ModDragPointer {
+  var location: CGPoint
+  /// Where macOS left the pointer at the release or the cancel; nil while the press is held.
+  var frozen: CGPoint?
+}
+let modDragPointer = Mutex<ModDragPointer?>(nil)
+
+/// `system` is what macOS reports.
+func mousePointerLocation(system: CGPoint) -> CGPoint {
+  modDragPointer.withLock { held in
+    guard let pointer = held else { return system }
+    if let frozen = pointer.frozen, hypot(system.x - frozen.x, system.y - frozen.y) >= 0.5 {
+      held = nil
+      return system
+    }
+    return pointer.location
+  }
+}
+
+package func mousePointerLocation() -> CGPoint? {
+  (CGEvent(source: nil)?.location).map(mousePointerLocation(system:))
+}
 package let overviewTextInputFocused = Mutex(false)
 /// A display shows a native fullscreen Space, where activating Defi would switch to the desktop.
 package let nativeFullscreenSpaceShown = Mutex(false)
@@ -136,12 +160,12 @@ func overviewKeyAction(
     case .moveWindow(.down): return .moveDown
     case .moveWindow(.up): return .moveUp
     // Letter aliases such as mod-h navigate like the arrows.
-    case .focusColumn(.left): return .left
-    case .focusColumn(.right): return .right
+    case .focusColumn(.left), .focusColumnOrMonitor(.left): return .left
+    case .focusColumn(.right), .focusColumnOrMonitor(.right): return .right
     case .focusColumn(.first): return .firstColumn
     case .focusColumn(.last): return .lastColumn
-    case .focusWindow(.up): return .up
-    case .focusWindow(.down): return .down
+    case .focusWindow(.up), .focusWindowOrWorkspace(.up): return .up
+    case .focusWindow(.down), .focusWindowOrWorkspace(.down): return .down
     case .focusMonitor(let direction): return .monitor(direction)
     case .activateWindow: return .select
     case .closeWindow(nil): return .layout(command)
