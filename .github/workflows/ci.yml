@@ -97,12 +97,19 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@v6
         with:
-          path: |
-            .build
-            script/tools/.build
-            dist/verification/passed
+          path: .build
           key: ${{ steps.toolchain.outputs.key }}-${{ github.event.pull_request.base.sha }}
           restore-keys: ${{ steps.toolchain.outputs.key }}-
+
+      - name: Restore main's test results
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            script/tools/.build
+            dist/verification/passed
+          key: results-${{ steps.toolchain.outputs.key }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: results-${{ steps.toolchain.outputs.key }}-
 
       - name: Build
         # Also extracts the strings that the String catalog step compares.
@@ -111,6 +118,15 @@ jobs:
           mkdir -p .build/strings
           swift build --build-tests --disable-index-store -Xswiftc -emit-localized-strings \
             -Xswiftc -emit-localized-strings-path -Xswiftc "$PWD/.build/strings"
+
+      # Before the tests: a red main still leaves pull requests an up-to-date build. Test results are keyed
+      # by content and saved apart, only once everything passed.
+      - name: Save main's build
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
 
       - name: Linked SDK
         # macOS picks window chrome from LC_BUILD_VERSION; the daemon must record the SDK it linked.
@@ -156,12 +172,11 @@ jobs:
           # AGENTS.md: developer tools are bash or Swift, never Python.
           [[ -z "$(git ls-files '*.py')" ]] || { echo "::error::Python files are not allowed"; git ls-files '*.py'; exit 1; }
 
-      - name: Save main's build
+      - name: Save main's test results
         if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: |
-            .build
             script/tools/.build
             dist/verification/passed
-          key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
+          key: results-${{ steps.toolchain.outputs.key }}-${{ github.sha }}
