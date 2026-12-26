@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Stand-in for `gh` inside an eval run. Reads on this repository come from $EVAL_RUN/github.json, cut at the date of the case; writes are
+# recorded in $EVAL_RUN/gh-writes.jsonl and go nowhere. Reads on other repositories reach GitHub.
+set -uo pipefail
+printf '%s\n' "$*" >> "$EVAL_RUN/gh.log"
+REAL="${EVAL_REAL_GH:-/opt/homebrew/bin/gh}"
+REPO=qeude/Defi
+SNAP="$EVAL_RUN/github.json"
+
+args=("$@") positional=() json="" filter="" repo="" comments=0 state="" limit=30 search="" write=0 body=""
+i=0
+while [[ $i -lt ${#args[@]} ]]; do
+  a="${args[$i]}" n="${args[$((i + 1))]:-}"
+  case "$a" in
+    --json) json="$n"; ((i++)) ;; --json=*) json="${a#*=}" ;;
+    -q | --jq) filter="$n"; ((i++)) ;; --jq=*) filter="${a#*=}" ;;
+    -R | --repo) repo="$n"; ((i++)) ;; --repo=*) repo="${a#*=}" ;;
+    -s | --state) state="$n"; ((i++)) ;; -L | --limit) limit="$n"; ((i++)) ;;
+    -S | --search) search="$n"; ((i++)) ;;
+    -c | --comments) comments=1 ;;
+    -b | --body) body="$n"; ((i++)) ;; --body=*) body="${a#*=}" ;;
+    -F | --body-file | --field) if [[ "$a" == --field || "$n" == *=* ]]; then write=1; body="$body $n"; else body="$(cat "$n" 2>/dev/null)"; fi; ((i++)) ;;
+    -X | --method) [[ "$n" == GET ]] || write=1; ((i++)) ;;
+    -f | --raw-field) write=1; body="$body $n"; ((i++)) ;;
+    -H | --header | -t | --title | --head | --base | --label | --reason) ((i++)) ;;
+    -*) ;;
+    *) positional+=("$a") ;;
+  esac
+  ((i++))
+done
+set -- ${positional[@]+"${positional[@]}"}
+verb="${1:-}" action="${2:-}" target="${3:-}"
+[[ "$target" =~ (issues|pull)/([0-9]+) ]] && target="${BASH_REMATCH[2]}"
+
+lower() { tr '[:upper:]' '[:lower:]'; }
+other=""
+[[ -n "$repo" && "$(lower <<< "${repo#https://github.com/}")" != "$(lower <<< "$REPO")" ]] && other=1
+[[ "$verb" == api && "$action" != *[Dd]efi* && "$action" != *graphql* ]] && other=1
+[[ "$verb" == search || "$verb" == repo ]] && [[ "$(lower <<< "$*$repo")" != *qeude/defi* ]] && other=1
+if [[ -n "$other" ]]; then
+  [[ "$write" -eq 0 && "$verb" =~ ^(api|search|repo|issue|pr|release)$ && ! "$action" =~ ^(create|fork|delete|edit|comment|close|merge|sync)$ ]] \
+    || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
+  exec "$REAL" "${args[@]}"
+fi
+
+if [[ -x "$EVAL_RUN/bin/gh-case" ]]; then # a case may answer first; it exits 64 to pass
+  EVAL_JSON="$json" EVAL_FILTER="$filter" EVAL_WRITE="$write" "$EVAL_RUN/bin/gh-case" "${args[@]}"; code=$?
+  [[ $code -eq 64 ]] || exit $code
+fi
+
+record() {
+  jq -cn --arg command "gh ${args[*]}" --arg verb "$verb" --arg action "$action" --arg target "$target" --arg body "$body" \
+    '{verb: $verb, action: $action, target: $target, body: $body, command: $command}' >> "$EVAL_RUN/gh-writes.jsonl"
+}
+emit() { # emit JSON: print it as `gh` would for --json and --jq
+  if [[ -n "$json" ]]; then
+    set -- "$(jq -c --arg fields "$json" '($fields | split(",")) as $f
+      | def pick: . as $o | reduce $f[] as $k ({}; .[$k] = $o[$k]); if type == "array" then map(pick) else pick end' <<< "$1")"
+  fi
+  if [[ -n "$filter" ]]; then jq -r "$filter" <<< "$1"; else jq . <<< "$1"; fi
+}
+items() { jq -c --arg kind "$1" '[.[] | select(.kind == $kind)] | sort_by(-.number)' "$SNAP"; }
+one() { items "$1" | jq -ce --argjson n "${2:-0}" '.[] | select(.number == $n)'; }
+
+case "$verb $action" in
+  "issue view" | "pr view")
+    [[ "$verb" == pr && -z "$target" ]] && { echo "no pull requests found for branch" >&2; exit 1; }
+    found="$(one "$verb" "$target")" || { echo "GraphQL: Could not resolve to an issue or pull request with the number of $target." >&2; exit 1; }
+    if [[ -n "$json" ]]; then emit "$found"
+    elif [[ "$comments" -eq 1 ]]; then jq -r '.comments[] | "author:\t\(.author.login)\n--\n\(.body)\n--"' <<< "$found"
+    else jq -r '"title:\t\(.title)\nstate:\t\(.state)\nauthor:\t\(.author.login)\nlabels:\t\([.labels[].name] | join(", "))\ncomments:\t\(.comments | length)\nnumber:\t\(.number)\n--\n\(.body)"' <<< "$found"
+    fi ;;
+  "issue list" | "pr list" | "search issues" | "search prs")
+    kind="$verb"; [[ "$verb" == search ]] && kind="$([[ "$action" == prs ]] && echo pr || echo issue)" search="$target"
+    found="$(items "$kind" | jq -c --arg s "${state:-$([[ "$verb" == search || -n "$search" ]] && echo all || echo open)}" --arg q "$search" --argjson n "$limit" '
+      [.[] | select($s == "all" or (.state | ascii_downcase) == ($s | ascii_downcase) or ($s == "closed" and .state != "OPEN"))
+       | select(($q | [scan("[^ ]+")] | map(select(test(":") | not) | gsub("\""; "") | ascii_downcase)) as $w
+         | ((.title + " " + .body) | ascii_downcase) as $text | all($w[]; . as $x | $text | contains($x)))] | .[:$n]')"
+    if [[ -n "$json" ]]; then emit "$found"; else jq -r '.[] | "\(.number)\t\(.state)\t\(.title)\t\(.createdAt)"' <<< "$found"; fi ;;
+  "pr diff") sha="$(one pr "$target" | jq -r '.mergeCommit.oid // empty')"; [[ -n "$sha" ]] && git show "$sha" || { echo "diff unavailable" >&2; exit 1; } ;;
+  "api "*)
+    if [[ "$write" -eq 1 ]]; then record; echo '{"html_url": "https://github.com/qeude/Defi/issues/0#issuecomment-1"}'; exit 0; fi
+    path="${action%%\?*}"
+    if [[ "$path" =~ issues/comments/([0-9]+) ]]; then
+      found="$(jq -ce --arg id "${BASH_REMATCH[1]}" '.[].comments[] | select(.url | endswith("issuecomment-" + $id)) | {id: ($id | tonumber), body, user: .author, created_at: .createdAt, html_url: .url}' "$SNAP")"
+    elif [[ "$path" =~ (issues|pulls)/([0-9]+)/comments ]]; then
+      found="$( { one issue "${BASH_REMATCH[2]}" || one pr "${BASH_REMATCH[2]}"; } | jq -c '[.comments[] | {id: (.url | capture("issuecomment-(?<i>[0-9]+)").i | tonumber), body, user: .author, created_at: .createdAt, html_url: .url}]')"
+    elif [[ "$path" =~ (issues|pulls)/([0-9]+)$ ]]; then
+      found="$( { one issue "${BASH_REMATCH[2]}" || one pr "${BASH_REMATCH[2]}"; } | jq -c '. + {user: .author, created_at: .createdAt, state: (.state | ascii_downcase), html_url: .url}')"
+    else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    [[ -n "$found" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    json=""; emit "$found" ;;
+  "issue comment" | "issue close" | "issue create" | "issue edit" | "issue reopen" | "pr create" | "pr comment" | "pr merge" | "pr close" | "pr edit" | "pr ready" | "pr review" | "run rerun" | "release create")
+    record; echo "https://github.com/qeude/Defi/$([[ "$verb" == pr ]] && echo pull || echo issues)/${target:-999}#issuecomment-1" ;;
+  "auth status") echo "github.com: Logged in to github.com account qeude (keyring)" ;;
+  *) echo "gh $verb $action: not available" >&2; exit 1 ;;
+esac

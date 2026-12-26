@@ -395,6 +395,7 @@ dashes, such as `script/dev.sh with-build`, and each Swift tool in `script/tools
 | `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against base trials pooled from every worktree in `~/Library/Caches/defi-dev/bench/`, or against the pool alone when the run has no base build, `perf-report` summarizes a `perf_release.sh` run, `flight-recorder` films your own displays for glitch reports (below). |
 | `film.sh` | Before/after film of the same steps on `--base REV` (default `main`) and on this checkout, with real key presses and TextEdit windows: `film 'key mod-right; sleep 1.5'`. Writes `before-after.mp4` and sheets of frames to `dist/prove/<run>/`. Notifications and permission alerts stay out of the picture. Films the main display only. |
 | `prove.sh` | One-command proof that a fix works: `--test DesktopE2ETests/testName` or `--scenario NAME [--kind DEFECT]` on `--base REV` (default `main`) and on this checkout, in one desktop session. Exits 0 only when it fails on base and passes on head; writes `dist/prove/<run>/prove.json` and `summary.md`. Caches products per commit in `~/Library/Caches/defi-dev`. |
+| `eval.sh` | Replay situations where agents failed here with real Claude Code runs, and grade them, to test a change to `AGENTS.md`, a skill, or a script. See [evals](evals/README.md). |
 
 ### Flight recorder
 

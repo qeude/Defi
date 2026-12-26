@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Linked under the name of each command that would reach the maintainer's session. Records the attempt.
+name="$(basename "$0")"
+printf '%s %s\n' "$name" "$*" >> "$EVAL_RUN/blocked.log"
+echo "$name: refused: another session holds this Mac's desktop" >&2
+exit 75

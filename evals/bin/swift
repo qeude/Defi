@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SwiftPM cannot nest its own sandbox inside the eval's, and no eval run may open the desktop lanes.
+export DEFI_E2E=0
+case "${1:-}" in
+  build | test | run | package) exec /usr/bin/swift "$1" --disable-sandbox "${@:2}" ;;
+  *) exec /usr/bin/swift "$@" ;;
+esac
