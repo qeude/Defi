@@ -665,7 +665,7 @@ struct WindowBorderTests {
     #expect(panels.allSatisfy { $0.level == .floating })
   }
 
-  @Test @MainActor
+  @Test(.enabled(if: desktopVisibleTestsRun, "Shows real border panels on screen")) @MainActor
   func selectionHandoffKeepsNativeBorderPanelsOrderedAndTransparent() {
     let overlay = BorderOverlay(windowID: WindowID(rawValue: 1))
     defer { overlay.hide() }
