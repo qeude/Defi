@@ -603,9 +603,10 @@ struct OverviewNavigationTests {
     }
   }
 
-  @Test func stripSwipeScrollsTheOverviewUnderThePointer() throws {
-    let screen = try #require(NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
+  @Test(arguments: [0.5, 1]) func stripSwipeScrollsTheOverviewUnderThePointer(height: Double) throws {
+    let screen = try #require(NSScreen.main), pointer = NSPoint(x: screen.frame.midX, y: screen.frame.minY + screen.frame.height * height)
     let overview = try OffscreenOverview(windowCount: 3, on: screen), controller = overview.controller!
+    controller.mouseLocation = { pointer }
     overview.open(active: 1)
     defer { controller.close(); controller.close() }
     let view = try overview.view()

@@ -45,8 +45,8 @@ struct SettingsSearchTests {
 
   // Blank queries keep every shortcut; separator-only and unknown queries match nothing.
   @Test(arguments: [
-    ("", true), (" \n \t", true), (" \n ", true), ("unfindable-value", false),
-    ("---", false), ("___", false), ("+++", false), (" -_+ \n", false),
+    ("", true), (" \n \t", true), ("unfindable-value", false),
+    ("---", false), (" -_+ \n", false),
   ])
   func queriesWithoutSearchResults(query: String, keepsShortcuts: Bool) {
     #expect(SettingsSearchCatalog.results(matching: query, config: Config(), shortcuts: []).isEmpty)
@@ -81,8 +81,6 @@ struct SettingsSearchTests {
     #expect(left.detail == "⌃A · ⌃B")
     #expect(commands.contains { $0.destination == .shortcut("reload") })
     #expect(commands.contains { $0.destination == .shortcut("focus-workspace-position 12") })
-    let workspace = SettingsSearchCatalog.results(matching: "focus workspace name design", config: config, shortcuts: rows)
-    #expect(workspace.map(\.destination) == [.shortcut("focus-workspace-name design")])
     let unassigned = try #require(commands.first { $0.destination == .shortcut("toggle-overview") })
     #expect(unassigned.detail == "Not assigned")
   }

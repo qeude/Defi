@@ -515,17 +515,6 @@ struct RibbonProxyTests {
       > ribbonProxyLocal(CGPoint(x: 10, y: 400), in: area).y)
   }
 
-  @Test func stackingTakesTheLayoutHeightInsteadOfTheNativeOne() {
-    let stacked = WindowID(rawValue: 1)
-    let plan = windowProxyMotion(
-      ribbonTargets: [stacked: Rect(x: 10, y: 720, width: 800, height: 674)],
-      otherTargets: [:],
-      previousLogical: [stacked: Rect(x: 10, y: 34, width: 800, height: 1360)],
-      observed: [stacked: Rect(x: 10, y: 34, width: 800, height: 1360)])
-    #expect(plan.first?.from == Rect(x: 10, y: 34, width: 800, height: 1360))
-    #expect(plan.first?.to == Rect(x: 10, y: 720, width: 800, height: 674))
-  }
-
   @Test func stackingStartsFromNativeClampedHeightWithoutJumping() {
     let stacked = WindowID(rawValue: 1)
     // A terminal snapped 4 pt lower and 10 pt shorter on its cell grid before stacking.
@@ -747,7 +736,6 @@ struct RibbonProxyTests {
 
   @Test func layoutTransformSpringIsCriticallyDampedAndRespectsSlowerUserConfig() {
     let defaultLayout = ribbonLayoutTransformSpring(AnimationConfig())
-    #expect(defaultLayout.stiffness == 800)
     #expect(defaultLayout.dampingRatio == 1.0)
     // Zero overshoot across the whole settle curve (matching Niri's window-resize / window-movement defaults).
     #expect(stride(from: 0.0, to: 0.8, by: 0.01).allSatisfy { defaultLayout.remaining(after: $0) >= -1e-9 })

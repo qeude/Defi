@@ -31,7 +31,7 @@ struct BorderGeometryReadTests {
 
   private func engine(_ coordinator: AXFrameCoordinator, ids: [WindowID] = [WindowID(rawValue: 1)],
     processIDs: [pid_t] = [-41]) -> SnapshotEngine {
-    let engine = SnapshotEngine(frameCoordinator: coordinator, userInputTracker: UserInputTracker())
+    let engine = makeTestEngine(frameCoordinator: coordinator)
     bind(engine, ids: ids, processIDs: processIDs)
     coordinator.borderBindingIsCurrent = { [weak engine] in engine?.borderBindingIsCurrent($0) == true }
     return engine
