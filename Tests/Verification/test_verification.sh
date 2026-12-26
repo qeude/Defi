@@ -513,14 +513,14 @@ test_invalid_build_mode_fails_before_build_or_install() {
 test_the_tools_build_only_when_their_sources_change() {
   local tools
   case_dir tools-build
-  tools="$dir/script/tools"
+  tools="$dir/checkout/script/tools"
   fake "$dir/bin" swift "echo built >> '$dir/builds'
 [ ! -e '$dir/broken' ] || exit 1
 mkdir -p '$tools/.build/release' && printf '#!/bin/bash\n' > '$tools/.build/release/defi-dev' && chmod +x '$tools/.build/release/defi-dev'"
   mkdir -p "$tools/film_kit"
-  cp "$ROOT/script/dev.sh" "$dir/script/"
+  cp "$ROOT/script/dev.sh" "$dir/checkout/script/"
   echo source > "$tools/film_kit/Film.swift"
-  build() { PATH="$dir/bin:$PATH" "$dir/script/dev.sh" --build; }
+  build() { PATH="$dir/bin:$PATH" "$dir/checkout/script/dev.sh" --build; }
   builds() { wc -l < "$dir/builds" | tr -d ' '; }
   build > /dev/null
   check "prints the binary" equal "$(build)" "$tools/.build/release/defi-dev"
@@ -531,6 +531,9 @@ mkdir -p '$tools/.build/release' && printf '#!/bin/bash\n' > '$tools/.build/rele
   rm "$dir/broken"
   build > /dev/null
   check "changed sources build until one succeeds" equal "$(builds)" 3
+  mv "$dir/checkout" "$dir/moved"
+  PATH="$dir/bin:$PATH" "$dir/moved/script/dev.sh" --build > /dev/null
+  check "a moved checkout builds again" equal "$(builds)" 4
 }
 
 test_workflow_tests_rerun_only_for_their_own_files() {

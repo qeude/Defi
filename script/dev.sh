@@ -10,7 +10,7 @@ command="${1:-help}"
 script="$ROOT/script/${command//-/_}.sh"
 
 # SwiftPM takes about a second to find nothing to build, so skip it while the sources and Xcode are those of the
-# last build and nothing has replaced the binary since.
+# last build and nothing has replaced the binary since. The tools hold the path of their checkout, so a moved one builds again.
 build_tools() {
   local key binary="$TOOLS/.build/release/defi-dev" stamp="$TOOLS/.build/defi-dev.key"
   key="$(tools_key)" || return 1
@@ -26,7 +26,7 @@ build_tools() {
 tools_key() {
   local developer
   developer="${DEVELOPER_DIR:-$(xcode-select -p)}"
-  { cat "$developer/../version.plist" 2>/dev/null || swift --version 2>/dev/null; uname -m
+  { cat "$developer/../version.plist" 2>/dev/null || swift --version 2>/dev/null; uname -m; echo "$TOOLS"
     cd "$TOOLS" && find . -name .build -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -c1-64
 }
