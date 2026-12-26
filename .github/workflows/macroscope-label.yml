@@ -6,7 +6,7 @@ name: Macroscope label
 # the forks' PRs that are ready for review.
 on:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
   schedule:
     - cron: '17 * * * *'
 
