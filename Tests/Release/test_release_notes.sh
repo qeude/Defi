@@ -15,7 +15,7 @@ gh() {
   [[ "$*" == 'api repos/qeude/Defi/releases/generate-notes -f tag_name=v9.9.9 -f target_commitish=main --jq .body' ]] || return 1
   cat <<'BODY'
 ## What's Changed
-* fix(parking): park beside a display by @alice in https://github.com/qeude/Defi/pull/1
+* CSA fix(parking): park beside a display by @alice in https://github.com/qeude/Defi/pull/1
 * feat(workspaces): follow a list of displays by @qeude in https://github.com/qeude/Defi/pull/2
 * fix(scrolling): hold the centered view by @bob in https://github.com/qeude/Defi/pull/3
 * perf(layout): skip unchanged frames by @qeude in https://github.com/qeude/Defi/pull/4
@@ -61,4 +61,5 @@ result="$(bash "$NOTES" 9.9.9)"
 printf -- '- **Steady scrolling.** The centered view holds. <!-- #3 #4 -->\n' > "$TEST_DIR/release-notes/v9.9.9.md"
 [[ "$(bash "$NOTES" 9.9.9)" == *$'holds. <!-- #3 #4 -->\n\n### Plus 1 more bug fix.\n\n<details>'* ]] \
   || { echo 'Miscounted the other fixes after the last highlight' >&2; exit 1; }
+[[ "$result" == *'* fix(parking): park'* ]] || { echo 'Kept the tag before a title' >&2; exit 1; }
 echo 'Release notes checks passed'

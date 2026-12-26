@@ -11,6 +11,8 @@ HIGHLIGHTS="$ROOT/release-notes/v$VERSION.md"
 # GitHub ignores target_commitish once the tag exists.
 generated="$(gh api "repos/${GITHUB_REPOSITORY:-qeude/Defi}/releases/generate-notes" \
   -f tag_name="v$VERSION" -f target_commitish=main --jq .body)"
+# Some titles carry a tag before the type, such as "CSA fix(cli): …", which would hide them from the count.
+generated="$(sed -E 's/^\* [A-Z]+ ([a-z]+(\([^)]*\))?!?: )/* \1/' <<< "$generated")"
 changes="$(awk '/^## New Contributors/ { exit } /^\* /' <<< "$generated")"
 [[ -n "$changes" ]] || { echo "GitHub listed no changes for v$VERSION" >&2; exit 1; }
 
