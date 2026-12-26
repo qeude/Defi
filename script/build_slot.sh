@@ -2,7 +2,7 @@
 # Runs a build in one of this Mac's build slots, which every Defi worktree shares: a Swift build uses every
 # core and over 1 GB per compiler process, so more than a few at once swap and all finish later.
 # Usage: script/build_slot.sh COMMAND...
-# There is one slot per 6 CPUs, or DEFI_BUILD_SLOTS; 0 turns the limit off. A build that waited
+# There is one slot per 6 CPUs, rounded up, or DEFI_BUILD_SLOTS; 0 turns the limit off. A build that waited
 # DEFI_BUILD_SLOT_WAIT seconds (600) starts anyway, so a stuck build never blocks the others for good.
 set -euo pipefail
 [[ $# -gt 0 ]] || { sed -n '4p' "$0" | sed 's/^# //' >&2; exit 2; }
@@ -31,11 +31,13 @@ exec perl -e '
   printf STDERR "Waited %.0fs for a build slot\n", time - $start if $said;
   my $child;
   # The command gets each signal once: from the terminal with this process, or passed on from here.
+  # It keeps what it would have ignored: a background job starts with INT ignored.
+  my %inherited = map { $_ => $SIG{$_} || "DEFAULT" } qw(INT TERM HUP);
   $SIG{INT} = "IGNORE";
   $SIG{$_} = sub { kill $_[0], $child if $child } for qw(TERM HUP);
   $child = fork // die "fork: $!\n";
   if (!$child) {
-    $SIG{$_} = "DEFAULT" for qw(INT TERM HUP);
+    $SIG{$_} = $inherited{$_} for keys %inherited;
     exec { $command[0] } @command or do { print STDERR "$command[0]: $!\n"; POSIX::_exit(127) };
   }
   1 while waitpid($child, 0) < 0 && $!{EINTR};

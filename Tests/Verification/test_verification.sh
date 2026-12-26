@@ -100,6 +100,9 @@ test_builds_share_the_slots() {
   kill -TERM "$holder"
   wait "$holder"
   check "a signal reaches the build" equal "$?" 143
+  "$slot" sh -c 'kill -INT $$; echo ignored' > "$dir/background.out" &
+  wait $!
+  check "a background build still ignores SIGINT" contains "$(cat "$dir/background.out")" ignored
 }
 
 test_idle_reservation_yields_to_a_person() {

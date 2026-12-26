@@ -25,7 +25,7 @@ since() { perl -e "printf '%.1f', $(now) - $1"; }
 
 build_app() { # build_app SRC DEST: stage SRC's signed Defi.app as DEST
   local stage="$DEST_TMP"
-  DEFI_CODESIGN_IDENTITY="Defi Release" DEFI_STAGING_ROOT="$stage" "$1/script/build_and_run.sh" --stage &&
+  DEFI_CODESIGN_IDENTITY="Defi Release" DEFI_STAGING_ROOT="$stage" "$ROOT/script/build_slot.sh" "$1/script/build_and_run.sh" --stage &&
     mv "$stage/Defi.app" "$2" && rm -rf "$stage"
 }
 
