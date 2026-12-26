@@ -24,8 +24,10 @@ public final class RecentWindowsController {
 
   // Kept ordered out between uses, so a switch shows without creating a window.
   private var panel: NSPanel?
-  private var hosting: NSHostingView<RecentWindowsView>?
+  private(set) var hosting: NSHostingView<RecentWindowsView>?
   private let selection = RecentWindowsSelection()
+  /// Tests keep the panel off the desktop.
+  var orderFront: (NSPanel) -> Void = { $0.orderFrontRegardless() }
   private var generation = 0
   private var shown: (entries: [RecentWindowsEntry], monitorID: MonitorID?, previews: Bool)?
 
@@ -54,6 +56,8 @@ public final class RecentWindowsController {
 
   private func build(_ entries: [RecentWindowsEntry], on monitorID: MonitorID?, previews: Bool) {
     guard let screen = screenForMonitor(monitorID) ?? NSScreen.main else { return }
+    // The same windows keep their scroll view: a title that changes updates in place.
+    if shown?.entries.map(\.id) != entries.map(\.id) { generation &+= 1 }
     shown = (entries, monitorID, previews)
     let cards = entries.map { RecentWindowCard(entry: $0, previews: previews) }
     let bounds = screen.visibleFrame
@@ -64,10 +68,9 @@ public final class RecentWindowsController {
       x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
       width: size.width, height: size.height)
     let panel = panel ?? makePanel()
-    generation &+= 1
     hosting?.rootView = RecentWindowsView(cards: cards, selection: selection, generation: generation)
     panel.setFrame(frame, display: false)
-    panel.orderFrontRegardless()
+    orderFront(panel)
   }
 
   private func makePanel() -> NSPanel {

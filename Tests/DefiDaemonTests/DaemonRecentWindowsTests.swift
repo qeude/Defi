@@ -1,3 +1,4 @@
+import AppKit
 import DefiConfig
 import DefiMacOS
 import DefiModel
@@ -81,5 +82,51 @@ struct DaemonRecentWindowsTests {
       apply(width: 1_200)
       #expect(!daemon.recentWindows.isOpen)
     }
+  }
+
+  /// Shows the entries without ordering the panel in, and returns its scroll view and pixels.
+  @MainActor
+  private func render(_ entries: [RecentWindowsEntry], selection: Int, in controller: RecentWindowsController)
+    throws -> (scrollView: NSScrollView, pixels: Data) {
+    func scrollView(in view: NSView) -> NSScrollView? {
+      view as? NSScrollView ?? view.subviews.lazy.compactMap(scrollView).first
+    }
+    controller.orderFront = { _ in }
+    controller.show(entries, selection: selection, on: nil, previews: false)
+    #expect(!controller.isVisible)
+    let hosting = try #require(controller.hosting)
+    hosting.layoutSubtreeIfNeeded()
+    let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+    hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+    return (try #require(scrollView(in: hosting)), try #require(bitmap.tiffRepresentation))
+  }
+
+  @Test(.enabled("needs a display") { await MainActor.run { NSScreen.main != nil } }) @MainActor
+  func titleChangeKeepsTheOpenSwitchersScrollView() throws {
+    func entries(_ title: String, count: UInt64 = 30) -> [RecentWindowsEntry] {
+      (1...count).map {
+        RecentWindowsEntry(id: WindowID(rawValue: $0), title: $0 == 26 ? title : "Window \($0)",
+          processID: ProcessInfo.processInfo.processIdentifier)
+      }
+    }
+    let controller = RecentWindowsController()
+    let opened = try render(entries("before"), selection: 25, in: controller)
+    let offset = opened.scrollView.documentVisibleRect.minX
+    #expect(offset > 0)
+
+    let retitled = try render(entries("after"), selection: 25, in: controller)
+    #expect(retitled.scrollView === opened.scrollView)
+    #expect(retitled.scrollView.documentVisibleRect.minX == offset)
+    #expect(retitled.pixels != opened.pixels)
+    let fresh = try render(entries("after"), selection: 25, in: RecentWindowsController())
+    #expect(retitled.pixels == fresh.pixels)
+
+    // A closed window or a new opening still starts centered on its selection.
+    let shorter = try render(entries("after", count: 29), selection: 25, in: controller)
+    #expect(shorter.scrollView !== opened.scrollView)
+    controller.close()
+    let reopened = try render(entries("after", count: 29), selection: 0, in: controller)
+    #expect(reopened.scrollView !== shorter.scrollView)
+    #expect(reopened.scrollView.documentVisibleRect.minX == 0)
   }
 }
