@@ -2937,16 +2937,6 @@
         }
       }
     },
-    "Input · Keyboard shortcuts" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "输入 · 键盘快捷键"
-          }
-        }
-      }
-    },
     "Inside window" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3083,6 +3073,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "键盘"
+          }
+        }
+      }
+    },
+    "Keyboard · Keyboard shortcuts" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "键盘 · 键盘快捷键"
           }
         }
       }

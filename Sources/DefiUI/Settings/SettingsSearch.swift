@@ -405,7 +405,7 @@ enum SettingsSearchCatalog {
     config: Config, shortcuts: [SettingsShortcutRow], resolution: ShortcutResolution? = nil
   ) -> [SettingsSearchResult] {
     let bindings = Dictionary(grouping: shortcuts, by: \.command)
-    let context = String(localized: "Input · Keyboard shortcuts")
+    let context = String(localized: "Keyboard · Keyboard shortcuts")
     let notAssigned = String(localized: "Not assigned")
     return SettingsShortcutActions.commands(workspaces: config.workspaces.names, rows: shortcuts).map { command in
       let rows = bindings[command] ?? []
