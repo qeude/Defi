@@ -241,6 +241,60 @@ struct SimulatedDaemonJourneyTests {
   }
 
   @Test @NavigationActor
+  func `Without an overlay the window follows the modifier drag, then drops or goes back`() async throws {
+    let left = monitor(1, name: "Left"), right = monitor(2, x: 1_440, name: "Right")
+    let config = "[animation]\nenabled = false\n[layout]\ndefault_column_width = 0.3\n[workspaces]\nnames = [\"a\", \"b\"]\n"
+    try await withDesktop(config: config, monitors: [left, right]) { desktop in
+      try desktop.run("workspace a")
+      let a = desktop.openWindow(on: left.id), b = desktop.openWindow(on: left.id)
+      let floating = desktop.openWindow(on: left.id)
+      try desktop.run("toggle-floating")
+      let columns = desktop.columns(of: "a")
+      @NavigationActor func follow(_ id: WindowID, by delta: CGPoint) throws -> CGPoint {
+        let from = try #require(desktop.frame(of: id))
+        let start = CGPoint(x: from.midX, y: from.midY)
+        try desktop.holdModDrag(id, from: start, to: start)
+        desktop.writes.removeAll()
+        // A read of the desktop between two moves neither puts it back nor moves another window.
+        for step in [0.5, 1] {
+          desktop.daemon.followModDrag(at: (start.x + delta.x * step, start.y + delta.y * step))
+          desktop.sync(leftMouseButtonDown: true)
+          #expect(desktop.frame(of: id) == Rect(x: (from.x + delta.x * step).rounded(), y: from.y + delta.y * step,
+            width: from.width, height: from.height))
+        }
+        #expect(desktop.writes.map(\.windowID) == [id, id])
+        return CGPoint(x: start.x + delta.x, y: start.y + delta.y)
+      }
+
+      for (id, delta) in [(a, CGPoint(x: 200, y: 40)), (a, CGPoint(x: 1_500, y: 40)), (floating, CGPoint(x: 1_500, y: 40))] {
+        let place = desktop.frame(of: id)
+        _ = try follow(id, by: delta)
+        if id == floating {
+          // The simulated desktop never reports a window on another display.
+          var over = try #require(desktop.daemon.state.windows[id])
+          over.monitorID = right.id
+          #expect(desktop.daemon.updateFloatingWindowFrames(from: [over], externallyChangedFrames: [:],
+            displayGeometryChanged: false, mouseResizeGestureActive: true).isEmpty)
+        }
+        desktop.daemon.handleModDrag(.cancelled)
+        desktop.sync()
+        #expect(desktop.frame(of: id) == place && desktop.monitorID(containing: id) == left.id)
+        #expect(desktop.daemon.activeMonitorID == left.id)
+        #expect(desktop.columns(of: "a") == columns)
+      }
+
+      let bFrame = try #require(desktop.frame(of: b)), aFrame = try #require(desktop.frame(of: a))
+      let end = try follow(a, by: CGPoint(x: bFrame.maxX - 10 - aFrame.midX, y: 0))
+      desktop.daemon.handleModDrag(.ended(at: end))
+      desktop.sync()
+      #expect(desktop.columns(of: "a") == [[b], [a]])
+      #expect(desktop.frame(of: b)?.x == aFrame.x)
+      let dropped = try #require(desktop.frame(of: a))
+      #expect(dropped.y == aFrame.y && dropped.x > aFrame.x)
+    }
+  }
+
+  @Test @NavigationActor
   func `Dragging the edge of a background window gives it the keyboard once released`() async throws {
     try await withDesktop(config: "[layout]\ndefault_column_width = 0.3\n") { desktop in
       let a = desktop.openWindow(), b = desktop.openWindow()
