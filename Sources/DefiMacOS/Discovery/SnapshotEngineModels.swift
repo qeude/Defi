@@ -199,8 +199,6 @@ struct PreparedWindowReadRevisions: Sendable {
 // AX handles identify remote objects; only the serial snapshot queue reads their attributes.
 struct SnapshotObservations: Equatable, @unchecked Sendable {
   var createdElements: [pid_t: [AXUIElement]] = [:]
-  /// Processes an event named: read even while they back off.
-  var reportedProcessIDs = Set<pid_t>()
   var topologyPending = false
   var topologyProcessIDs = Set<pid_t>()
   var topologyRequiresFullSnapshot = false

@@ -371,7 +371,7 @@ extension SnapshotEngine {
               accessibilityReadTimeoutSeconds,
               elements: [appElement]
             ) {
-              copyAttribute(appElement, name: "AXEnhancedUserInterface", processID: processID).value as? Bool
+              copyAttribute(appElement, name: "AXEnhancedUserInterface", processID: processID) as? Bool
             }
           self.enhancedUIByProcess[processID] = observedEnhancedUI
         }
@@ -415,7 +415,6 @@ extension SnapshotEngine {
           let windowListStartedAt = ProcessInfo.processInfo.systemUptime
           let preparedWindows = preparedReadIsCurrent ? preparedApplicationWindows[processID] : nil
           let copiedWindows: [AXUIElement]? = preparedWindows != nil ? preparedWindows!.elements
-            : self.unresponsiveProcessIDs.contains(processID) ? nil
             : AXMessagingTimeoutAccess.shared.withTimeout(
               accessibilityReadTimeoutSeconds,
               elements: [appElement]
@@ -649,7 +648,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
               accessibilityReadTimeoutSeconds,
               elements: [element]
             ) {
-              self.nativeWindowHasTabs(in: element, processID: processID, windowFrame: tracked.frame)
+              self.nativeWindowHasTabs(in: element, windowFrame: tracked.frame)
             }
             if hasTabs == true { tabbedWindowIDs.insert(tracked.id) }
           }
@@ -728,9 +727,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
           previousDeadlines: self.retainedWindowDeadlines.filter {
             !confirmedWindowIDs.contains($0.key)
           },
-          now: discoveryNow,
-          // Counted from the next read, however far the app has backed off.
-          gracePeriod: 0.75 + unresponsiveRetryDelay(processID)
+          now: discoveryNow
         )
         let processRetainedWindowIDs = retention.windowIDs
         for windowID in previousWindows.map(\.id) {
@@ -953,7 +950,7 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
       if let prepared = preparedParents[childID] { parent = prepared }
       else {
         parent = AXMessagingTimeoutAccess.shared.withTimeout(accessibilityReadTimeoutSeconds, elements: [child]) {
-          processIDs[childID].flatMap { self.readDiscoveryParent(child, processID: $0) }
+          self.readDiscoveryParent(child)
         }
       }
       if let parent,

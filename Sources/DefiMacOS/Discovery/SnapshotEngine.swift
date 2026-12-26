@@ -153,10 +153,7 @@ final class SnapshotEngine: @unchecked Sendable {
         }
       default: break
       }
-      if let processID {
-        storage.unresponsiveRetries[processID] = nil
-        storage.pendingObservations.reportedProcessIDs.insert(processID)
-      }
+      if let processID { storage.unresponsiveRetries[processID] = nil }
       if let processID, kind == .applicationTerminated { storage.terminatedProcessIDs.insert(processID) }
       if let processID, kind == .application { storage.terminatedProcessIDs.remove(processID) }
       if kind == .applicationTerminated || (kind == .windows && windowID != nil) {
@@ -759,9 +756,6 @@ extension SnapshotEngine {
     reuseCachedCapabilities: Bool,
     preparedModalState: Bool? = nil
   ) -> WindowClassification {
-    func read(_ element: AXUIElement, _ name: String) -> (error: AXError, value: CFTypeRef?) {
-      window.processID.map { copyAttribute(element, name: name, processID: $0) } ?? (.invalidUIElement, nil)
-    }
     // Discovery already dropped windows whose layer is ineligible.
     var input = WindowClassificationInput(
       appID: window.appID, role: window.role, subrole: window.subrole, title: window.title,
@@ -773,8 +767,9 @@ extension SnapshotEngine {
       ) ? true : nil)
     if rule != nil || window.role != kAXWindowRole || window.subrole != kAXStandardWindowSubrole {
       if rule == nil, window.subrole == kAXDialogSubrole {
-        let modal = read(element, kAXModalAttribute).value
-        let closeButton = windowButtonState(kAXCloseButtonAttribute, of: element, read: read)
+        var modal: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
+        let closeButton = windowButtonState(element, kAXCloseButtonAttribute)
         if closeButton == .unavailable {
           return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
         }
@@ -782,7 +777,11 @@ extension SnapshotEngine {
         input.modal = modal as? Bool ?? false
       } else if rule == nil, isAppDrawnPopup(subrole: window.subrole, isModal: false) {
         // Only popup subroles hinge on modality: a modal one is a real dialog.
-        input.modal = preparedModalState ?? (read(element, kAXModalAttribute).value as? Bool ?? false)
+        input.modal = preparedModalState ?? {
+          var modal: CFTypeRef?
+          AXUIElementCopyAttributeValue(element, kAXModalAttribute as CFString, &modal)
+          return modal as? Bool ?? false
+        }()
       }
       return tracedClassification(window.id, input, rule: rule)
     }
@@ -794,7 +793,12 @@ extension SnapshotEngine {
       if let preparedModalState {
         refreshedModalState = preparedModalState
       } else {
-        let (modalError, modalValue) = read(element, kAXModalAttribute)
+        var modalValue: CFTypeRef?
+        let modalError = AXUIElementCopyAttributeValue(
+          element,
+          kAXModalAttribute as CFString,
+          &modalValue
+        )
         refreshedModalState = resolvedWindowModalState(
           error: modalError,
           observedValue: modalValue as? Bool,
@@ -809,12 +813,19 @@ extension SnapshotEngine {
       return tracedClassification(window.id, input, rule: nil)
     }
     self.windowManagementMetadataReadCount += 1
-    let closeButtonRead = windowButtonState(kAXCloseButtonAttribute, of: element, read: read)
+    let closeButtonRead = windowButtonState(element, kAXCloseButtonAttribute)
     var sizeSettable = DarwinBoolean(false)
-    let sizeSettableError = readUnlessUnresponsive(window.processID ?? 0) {
-      (AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &sizeSettable), ())
-    }.error
-    let (modalError, modalValue) = read(element, kAXModalAttribute)
+    let sizeSettableError = AXUIElementIsAttributeSettable(
+      element,
+      kAXSizeAttribute as CFString,
+      &sizeSettable
+    )
+    var modalValue: CFTypeRef?
+    let modalError = AXUIElementCopyAttributeValue(
+      element,
+      kAXModalAttribute as CFString,
+      &modalValue
+    )
     guard
       let isModal = resolvedWindowModalState(
         error: modalError,
@@ -833,12 +844,12 @@ extension SnapshotEngine {
     )
     // Only a window whose cached AX capabilities could tile needs the extra reads.
     let growable = closeButtonRead.value != nil && canResize
-    let fullScreenRead: WindowButtonRead = growable ? windowButtonState(kAXFullScreenButtonAttribute, of: element, read: read) : .absent
+    let fullScreenRead: WindowButtonRead = growable ? windowButtonState(element, kAXFullScreenButtonAttribute) : .absent
     if fullScreenRead == .unavailable {
       return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
     }
     let zoomRead: WindowButtonRead =
-      growable && fullScreenRead.value != true ? windowButtonState(kAXZoomButtonAttribute, of: element, read: read) : .absent
+      growable && fullScreenRead.value != true ? windowButtonState(element, kAXZoomButtonAttribute) : .absent
     if zoomRead == .unavailable {
       return WindowClassification(disposition: previousDisposition ?? .unavailable, reason: "AX-metadata-unavailable")
     }
@@ -941,12 +952,11 @@ extension SnapshotEngine {
       accessibilityReadTimeoutSeconds,
       elements: [focusedApplicationElement]
     ) {
-      copyAttribute(focusedApplicationElement, name: kAXFocusedWindowAttribute, processID: resolvedProcessID).value
+      copyAttribute(focusedApplicationElement, name: kAXFocusedWindowAttribute, processID: resolvedProcessID)
     }
     guard let focusedWindow else {
       return requiresConfirmedWindow ? nil : stableWindowID(processID: resolvedProcessID, in: windows)
     }
-    clearUnresponsiveRetry(resolvedProcessID)
     let focusedElement = focusedWindow as! AXUIElement
     if let exact = elements.first(where: { CFEqual($0.value, focusedElement) }) {
       return exact.key
@@ -964,7 +974,7 @@ extension SnapshotEngine {
       let focusedFrame = AXMessagingTimeoutAccess.shared.withTimeout(
         accessibilityReadTimeoutSeconds,
         elements: [focusedElement],
-        perform: { frame(of: focusedElement, processID: resolvedProcessID) }
+        perform: { frame(of: focusedElement) }
       )
     else {
       return requiresConfirmedWindow ? nil : stableWindowID(processID: resolvedProcessID, in: windows)
@@ -994,7 +1004,7 @@ extension SnapshotEngine {
       accessibilityReadTimeoutSeconds,
       elements: [appElement]
     ) {
-      copyAttribute(appElement, name: kAXWindowsAttribute, processID: frontmostProcessID).value as? [AXUIElement]
+      copyElements(appElement, attribute: kAXWindowsAttribute)
     }
     guard rawWindows?.count == 1,
       let rawWindow = rawWindows?.first,
@@ -1027,25 +1037,22 @@ extension SnapshotEngine {
     return candidates.count == 1 ? candidates[0].id : nil
   }
 
-  func frame(of element: AXUIElement, processID: pid_t) -> Rect? {
-    guard let positionValue = copyAttribute(element, name: kAXPositionAttribute, processID: processID).value,
-      let sizeValue = copyAttribute(element, name: kAXSizeAttribute, processID: processID).value
+  func frame(of element: AXUIElement) -> Rect? {
+    guard let positionValue = copyAttribute(element, name: kAXPositionAttribute),
+      let sizeValue = copyAttribute(element, name: kAXSizeAttribute)
     else { return nil }
     return frameFromAXValues(positionValue: positionValue, sizeValue: sizeValue)
   }
 
   /// Accessibility evidence that a window shows native tabs: an `AXTabGroup` with two or
   /// more tabs in its title bar.
-  func nativeWindowHasTabs(in element: AXUIElement, processID: pid_t, windowFrame: Rect) -> Bool {
-    func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-      copyAttribute(element, name: name, processID: processID).value
-    }
-    return (read(element, kAXChildrenAttribute) as? [AXUIElement])?.contains { child in
-      read(child, kAXRoleAttribute) as? String == kAXTabGroupRole
-        && frame(of: child, processID: processID).map {
+  func nativeWindowHasTabs(in element: AXUIElement, windowFrame: Rect) -> Bool {
+    copyElements(element, attribute: kAXChildrenAttribute)?.contains { child in
+      value(child, attribute: kAXRoleAttribute, as: String.self) == kAXTabGroupRole
+        && frame(of: child).map {
           nativeTabGroupFrameIsInWindowChrome($0, windowFrame: windowFrame)
         } == true
-        && ((read(child, kAXTabsAttribute) as? [AXUIElement])?.count ?? 0) > 1
+        && (copyElements(child, attribute: kAXTabsAttribute)?.count ?? 0) > 1
     } ?? false
   }
 
@@ -1061,7 +1068,10 @@ extension SnapshotEngine {
   ) -> (attributes: AXWindowAttributes, parent: AXUIElement?, sheets: [AXUIElement]?) {
     let access = self.discoveryMeasurementAccess
     if let access, access.batchedAttributeReadError == nil {
-      let attributes = access.windowAttributes(element, processID)
+      let attributes = readUnlessUnresponsive(processID) {
+        let attributes = access.windowAttributes(element, processID)
+        return (attributes.role == nil ? .cannotComplete : .success, attributes)
+      }.value ?? AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)
       let relation = includingRelationships ? access.relationships(element) : (parent: nil, sheets: [])
       return (attributes, relation.parent, relation.sheets)
     }
@@ -1077,7 +1087,7 @@ extension SnapshotEngine {
           ?? copyBatchedWindowAttributes(element, includingTransientRelationships: includingRelationships)
         return (copied.error, copied.attributes)
       }
-      // A timeout says nothing about support for batched reads.
+      // Neither a timeout nor a refusal says anything about support for batched reads.
       guard copied.error != .cannotComplete else {
         return (AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil), nil, nil)
       }
@@ -1107,33 +1117,51 @@ extension SnapshotEngine {
     withLockedStorage { $0.fallbackWindowAttributeReadCount += 1 }
     let attributes = fallbackWindowAttributes(
       minimized: {
-        copyAttribute(element, name: kAXMinimizedAttribute, processID: processID).value as? Bool
+        value(
+          element,
+          attribute: kAXMinimizedAttribute,
+          as: Bool.self
+        )
       },
-      frame: { self.frame(of: element, processID: processID) },
+      frame: { self.frame(of: element) },
       title: {
-        copyAttribute(element, name: kAXTitleAttribute, processID: processID).value as? String
+        value(
+          element,
+          attribute: kAXTitleAttribute,
+          as: String.self
+        )
       },
       role: {
-        copyAttribute(element, name: kAXRoleAttribute, processID: processID).value as? String
+        value(element, attribute: kAXRoleAttribute, as: String.self)
       },
       subrole: {
-        copyAttribute(element, name: kAXSubroleAttribute, processID: processID).value as? String
+        value(
+          element,
+          attribute: kAXSubroleAttribute,
+          as: String.self
+        )
       },
       modal: {
-        copyAttribute(element, name: kAXModalAttribute, processID: processID).value as? Bool
+        value(
+          element,
+          attribute: kAXModalAttribute,
+          as: Bool.self
+        )
       }
     )
     return (attributes, nil, nil)
   }
 
-  func copyAttribute(
-    _ element: AXUIElement, name: String, processID: pid_t
-  ) -> (error: AXError, value: CFTypeRef?) {
+  func copyAttribute(_ element: AXUIElement, name: String) -> CFTypeRef? {
+    copyAXAttribute(element, name: name)
+  }
+
+  func copyAttribute(_ element: AXUIElement, name: String, processID: pid_t) -> CFTypeRef? {
     readUnlessUnresponsive(processID) {
       var value: CFTypeRef?
       let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
       return (error, error == .success ? value : nil)
-    }
+    }.value
   }
 
   /// Every read of a hung app costs the whole timeout and holds up the other apps in the pass:
@@ -1142,31 +1170,30 @@ extension SnapshotEngine {
     _ processID: pid_t, _ read: () -> (error: AXError, value: Value?)
   ) -> (error: AXError, value: Value?) {
     guard !self.unresponsiveProcessIDs.contains(processID) else { return (.cannotComplete, nil) }
+    let askedAt = discoveryNow
     let result = read()
-    if result.error == .cannotComplete {
-      let now = discoveryNow
+    let now = discoveryNow
+    // A launching or quitting app refuses at once, which costs nothing: only a wait means a hang.
+    if result.error == .cannotComplete, now - askedAt >= TimeInterval(accessibilityReadTimeoutSeconds) / 2 {
       withLockedStorage { state in
         guard state.unresponsiveProcessIDs.insert(processID).inserted else { return }
         let passes = (state.unresponsiveRetries[processID]?.passes ?? 0) + 1
-        state.unresponsiveRetries[processID] = (passes, now + min(0.1 * pow(2, Double(passes - 1)), 2))
+        state.unresponsiveRetries[processID] = (passes, now + min(0.1 * pow(2, Double(passes - 1)), 0.5))
       }
     }
     return result
   }
 
-  /// The app answered: its next timeout starts over at the shortest delay, unless it timed out in this pass.
-  func clearUnresponsiveRetry(_ processID: pid_t) {
-    withLockedStorage { state in
-      if !state.unresponsiveProcessIDs.contains(processID) { state.unresponsiveRetries[processID] = nil }
-    }
+  func value<Value>(
+    _ element: AXUIElement,
+    attribute: String,
+    as type: Value.Type
+  ) -> Value? {
+    copyAttribute(element, name: attribute) as? Value
   }
 
-  func unresponsiveRetryDelay(_ processID: pid_t) -> TimeInterval {
-    let now = discoveryNow
-    return withLockedStorage { state in
-      guard state.unresponsiveProcessIDs.contains(processID) else { return 0 }
-      return max((state.unresponsiveRetries[processID]?.retryAt ?? now) - now, 0)
-    }
+  func copyElements(_ element: AXUIElement, attribute: String) -> [AXUIElement]? {
+    copyAttribute(element, name: attribute) as? [AXUIElement]
   }
 }
 

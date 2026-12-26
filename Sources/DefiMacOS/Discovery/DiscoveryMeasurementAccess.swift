@@ -21,23 +21,25 @@ extension SnapshotEngine {
   }
 
   func readDiscoveryApplicationWindows(_ element: AXUIElement, processID: pid_t) -> [AXUIElement]? {
-    if let access = self.discoveryMeasurementAccess { return access.applicationWindows(element, processID) }
-    return copyAttribute(element, name: kAXWindowsAttribute, processID: processID).value as? [AXUIElement]
+    if let access = self.discoveryMeasurementAccess {
+      return readUnlessUnresponsive(processID) {
+        let windows = access.applicationWindows(element, processID)
+        return (windows == nil ? .cannotComplete : .success, windows)
+      }.value
+    }
+    return copyAttribute(element, name: kAXWindowsAttribute, processID: processID) as? [AXUIElement]
   }
 
-  func readDiscoveryRelationships(
-    _ element: AXUIElement, processID: pid_t
-  ) -> (parent: AXUIElement?, sheets: [AXUIElement]) {
+  func readDiscoveryRelationships(_ element: AXUIElement) -> (parent: AXUIElement?, sheets: [AXUIElement]) {
     if let access = self.discoveryMeasurementAccess { return access.relationships(element) }
-    return (
-      axElementValue(copyAttribute(element, name: kAXParentAttribute, processID: processID).value),
-      copyAttribute(element, name: "AXSheets", processID: processID).value as? [AXUIElement] ?? []
-    )
+    return copyTransientOwnerRelationships(element)
   }
 
-  func readDiscoveryParent(_ element: AXUIElement, processID: pid_t) -> AXUIElement? {
+  func readDiscoveryParent(_ element: AXUIElement) -> AXUIElement? {
     if let access = self.discoveryMeasurementAccess { return access.relationships(element).parent }
-    return axElementValue(copyAttribute(element, name: kAXParentAttribute, processID: processID).value)
+    guard let parent = copyAttribute(element, name: kAXParentAttribute),
+      CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+    return (parent as! AXUIElement)
   }
 
 }

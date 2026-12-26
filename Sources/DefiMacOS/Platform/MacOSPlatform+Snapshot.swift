@@ -119,10 +119,6 @@ extension SnapshotEngine {
         self.unmatchedWindowRetryAttemptsByProcess[processID] = nil
       }
     }
-    // A process that timed out waits for its own retry or an event, not for every other app's pass.
-    let backingOffProcessIDs = Set(self.unresponsiveRetries.compactMap { processID, retry in
-      retry.retryAt > snapshotStartedAt ? processID : nil
-    }).subtracting(dueWindowRetryProcessIDs).subtracting(observations.reportedProcessIDs)
     var incrementalProcessIDs =
       forceFullWindowRefresh
       ? nil
@@ -146,7 +142,7 @@ extension SnapshotEngine {
       )
     if var requestedProcessIDs = incrementalProcessIDs {
       requestedProcessIDs.formUnion(dueWindowRetryProcessIDs)
-      incrementalProcessIDs = requestedProcessIDs.subtracting(backingOffProcessIDs)
+      incrementalProcessIDs = requestedProcessIDs
     }
     var effectiveIncrementalProcessIDs = incrementalProcessIDs
     let deferredAgeAtPartition = self.deferredFreshReadsStartedAt
@@ -164,9 +160,11 @@ extension SnapshotEngine {
         deferringUntil: overlayMoving() ? now + 0.5 : nil
       )
     }
+    // A hung app waits for its own retry or event, not for every other app's pass.
+    let backingOffProcessIDs = self.unresponsiveRetries.filter { $0.value.retryAt > snapshotStartedAt }.keys
     let urgentProcessIDs = eventProcessIDs.union(
-      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime)
-    ).subtracting(backingOffProcessIDs)
+      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime).subtracting(backingOffProcessIDs)
+    )
     let chunkedFullActive =
       !applications.isEmpty
       && (forceFullWindowRefresh
