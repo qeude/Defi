@@ -50,6 +50,8 @@ Where it says None, [give the command a shortcut](/docs/keyboard/#your-own-short
 
 ## yabai
 
+Still choosing? See [how the two differ](/docs/yabai-alternative/).
+
 | `yabai -m …` | In Defi | Shortcut |
 | --- | --- | --- |
 | `window --focus west` | `focus-column left` | {mod-left} |

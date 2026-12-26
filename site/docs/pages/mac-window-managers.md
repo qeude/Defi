@@ -42,4 +42,4 @@ With **scrolling**, each window keeps its width, and you see only a few at a tim
 
 Defi has its shortcuts, window borders, menu bar item and Settings in one app. It needs an Apple Silicon Mac with macOS 15.4 or later. It is in beta, and Apple has not notarized it: [Installation](/docs/installation/) explains the warning macOS shows.
 
-If you already use another one, see what changes from [AeroSpace](/docs/aerospace-alternative/), [yabai](/docs/switching/#yabai) or [Niri](/docs/niri-for-mac/).
+If you already use another one, see what changes from [AeroSpace](/docs/aerospace-alternative/), [yabai](/docs/yabai-alternative/) or [Niri](/docs/niri-for-mac/).
