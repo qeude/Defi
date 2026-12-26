@@ -24,8 +24,13 @@ struct SettingsSearchViewTests {
   }
 
   private func descendants(_ window: NSWindow) -> [NSView] {
-    func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
-    return window.contentView.map(views) ?? []
+    var views: [NSView] = []
+    func collect(_ view: NSView) {
+      views.append(view)
+      view.subviews.forEach(collect)
+    }
+    window.contentView.map(collect)
+    return views
   }
 
   // real-time: SwiftUI updates the hosted view on the main run loop, which async tests must turn.
