@@ -62,6 +62,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 
 ## Focused column centering
 
+| Value | Behavior |
+| --- | --- |
 | `"on-overflow"` | Center it only if it does not fit on screen together with the column you came from. Otherwise, act like `"never"`. |
 
 - `"on-overflow"` measures the span from the left edge of the leftmost of the two
@@ -325,6 +327,8 @@ is held or a press it took is still down, so other clicks never wait on Defi.
 
 ## Keyboard layouts
 
+| Key | What the shortcut follows |
+| --- | --- |
 | Digits, arrows, Tab, Space, and navigation keys | Always the same physical key. `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key printing that letter, such as `ctrl-alt-f` on Dvorak. A layout without the letter keeps the US position. |
 | Punctuation | The key printing the character, adding Shift or Option when it needs them: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
