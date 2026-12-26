@@ -58,6 +58,29 @@ struct ScriptingTests {
   }
 
   @Test
+  func `Doctor tells a daemon that does not answer from one that does not run`() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "defi-\(UUID().uuidString.prefix(8)).sock")
+    defer { unlink(url.path) }
+    let options = try Options(arguments: ["--socket", url.path, "doctor"], environment: [:])
+    func daemonCheck() throws -> Doctor.Check { try #require(Doctor.checks(options).first { $0.name == "daemon" }) }
+    #expect(try daemonCheck().detail == "Defi is not running")
+
+    // A listener that hangs up without a reply stands in for a stuck daemon.
+    let server = socket(AF_UNIX, SOCK_STREAM, 0)
+    defer { close(server) }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: url.path.utf8) }
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    try #require(bound == 0 && listen(server, 4) == 0)
+    Thread.detachNewThread { close(accept(server, nil, nil)) }
+    let check = try daemonCheck()
+    #expect(check.status == "fail" && check.detail == "Defi is running but does not answer")
+  }
+
+  @Test
   func `Doctor names what keeps Defi from arranging windows`() throws {
     let welcome = try #require(
       Doctor.windowManagementCheck(["windowManagement": false, "windowManagementBlockedBy": "welcome-window"]))
