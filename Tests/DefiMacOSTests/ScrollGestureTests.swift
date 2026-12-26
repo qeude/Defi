@@ -294,6 +294,63 @@ struct ScrollGestureTests {
     #expect(end()?.commit == true)
   }
 
+  /// As macOS sends a fast swipe up: its scroll ends with the first finger to leave, and the last two start another.
+  @Test(arguments: [true, false])
+  func `The scroll of the last fingers to leave an Overview swipe stays out of the Overview`(scrollEndsFirst: Bool) throws {
+    let clock = TouchClock()
+    let monitor = InputMonitor(
+      bindings: [:], userInputTracker: UserInputTracker(), pointerMotionTracker: PointerMotionTracker(),
+      tracksPointerWindowTransitions: false, systemSwipes: { _ in (false, false) }, overviewGestureFingers: 3,
+      deliverOverviewSwipe: { _ in },
+      deliver: { _ in }, deliverOverview: { _ in }, deliverPointerMotion: { _ in }, tapReenabled: { _ in },
+      uptime: { clock.uptime }, afterPendingTouches: clock.after)
+    func touch(_ fingers: Int, reports: Int, step: CGVector) throws {
+      for report in 1...reports {
+        clock.advance(by: 0.008)
+        let event = try #require(CGEvent(source: nil))
+        event.timestamp = clock.stamp
+        let position = CGPoint(x: 0.3 + step.dx * Double(report), y: 0.2 + step.dy * Double(report))
+        monitor.follow(event, touches: (0..<fingers).map { (id: $0, position: CGPoint(x: position.x + Double($0) * 0.1, y: position.y)) },
+          aspect: 1, modifierBits: nil, announcedModifierBits: 0)
+      }
+    }
+    func reachesOverview(_ phase: Int64, momentum: Int64 = 0) throws -> Bool {
+      clock.advance(by: 0.008)
+      let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 9, wheel2: 0, wheel3: 0))
+      event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+      event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+      event.timestamp = clock.stamp
+      return monitor.intercept(type: .scrollWheel, event: event) != nil
+    }
+    func reachingAfterLift() throws -> [Bool] {
+      if scrollEndsFirst { #expect(try !reachesOverview(4)) }
+      try touch(2, reports: 1, step: .zero)
+      if !scrollEndsFirst { #expect(try !reachesOverview(4)) }
+      return try [reachesOverview(1), reachesOverview(2), reachesOverview(4), reachesOverview(0, momentum: 1),
+        reachesOverview(0, momentum: 2), reachesOverview(0, momentum: 3)]
+    }
+    try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
+    #expect(try !reachesOverview(2))
+    #expect(try reachingAfterLift() == Array(repeating: false, count: 6))
+    // A wheel step and a scroll begun later are the user's.
+    #expect(try reachesOverview(0))
+    clock.advance(by: 0.3)
+    #expect(try reachesOverview(1))
+    #expect(try reachesOverview(2))
+    #expect(try reachesOverview(0, momentum: 2))
+    // Two fingers that stay past the slip scroll on with the scroll the swipe took.
+    clock.advance(by: 1)
+    try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
+    try touch(2, reports: 1, step: .zero)
+    #expect(try !reachesOverview(1))
+    clock.advance(by: 0.3)
+    #expect(try !reachesOverview(2))
+    // A sideways swipe is not the Overview's, nor is the scroll after it.
+    clock.advance(by: 1)
+    try touch(3, reports: 12, step: CGVector(dx: 0.02, dy: 0))
+    #expect(try reachingAfterLift().allSatisfy { $0 })
+  }
+
   @Test
   func `The Overview follows fingers up and down, and the release finishes their way`() {
     let at = { (y: Double, x: Double, count: Int) in

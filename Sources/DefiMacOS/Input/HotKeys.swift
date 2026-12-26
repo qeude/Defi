@@ -1223,7 +1223,8 @@ final class InputMonitor: @unchecked Sendable {
     let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
     let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
     if scrollPhase == 4 { scrollEnded() }
-    if overviewSwipe?.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) == true { return true }
+    if overviewSwipe?.takesScroll(
+      scrollPhase: scrollPhase, momentumPhase: momentumPhase, time: eventSeconds(event.timestamp)) == true { return true }
     guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits else { return false }
     // The modifier counts where the scroll begins, so its momentum stays with the swipe after a release.
     if bits != 0, [1, 128].contains(scrollPhase) {

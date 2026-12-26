@@ -478,6 +478,8 @@ struct OverviewSwipe {
   private var x = 0.0, y = 0.0
   private var history: [(time: TimeInterval, delta: Double)] = []
   private var stage = Stage.ignored
+  /// The latest swipe moved the Overview.
+  private var followed = false
   /// The fingers first went another way.
   private var turned = false
   /// The landing of a swipe that began over, without a contact that only rests, until its first step.
@@ -503,8 +505,11 @@ struct OverviewSwipe {
     return update([], time: time, overviewOpen: overviewOpen)
   }
 
-  mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
-    swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
+  /// The last fingers to leave a swipe the Overview followed can start a scroll of their own: it would move
+  /// the Overview they just opened.
+  mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64, time: TimeInterval) -> Bool {
+    let left = swipe.leftScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase, time: time)
+    return swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) || left && followed
   }
 
   /// Whether the Overview follows the fingers.
@@ -523,6 +528,7 @@ struct OverviewSwipe {
     guard let step = swipe.update(touches, time: time) else { return nil }
     guard step.phase == 2 else {
       if step.phase != 1 || time != restartedAt { restartedAt = nil }
+      if step.phase == 1 { followed = false }
       origins = Dictionary(touches.map { ($0.id, $0.position) }) { $1 }
       defer { (x, y, history, turned, stage) = (0, 0, [], false, step.phase == 1 ? .waiting : .ignored) }
       guard isActive else { return nil }
@@ -560,6 +566,7 @@ struct OverviewSwipe {
         return nil
       }
       stage = overviewOpen ? .closing : .opening
+      followed = true
       return .began(opening: !overviewOpen)
     case .opening, .closing: return .changed(progress: progress)
     case .ignored: return nil
