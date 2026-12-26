@@ -77,7 +77,7 @@ extension Daemon {
     if scheduledWidthRetry != nil || activeWidthRetry != nil || openingWidthWaits > 0 || openingWidthTask != nil {
       work.append("width-retry")
     }
-    if mouseGestureSettlement != nil || scrollPan != nil { work.append("gesture") }
+    if mouseGestureSettlement != nil || titleBarZoom?.settlement != nil || scrollPan != nil { work.append("gesture") }
     if !pendingDisplaySyncDeadlines.isEmpty || displayReconciliationInFlight { work.append("displays") }
     if platform.hasPendingTransientOwnerResolution { work.append("transient-windows") }
     return work

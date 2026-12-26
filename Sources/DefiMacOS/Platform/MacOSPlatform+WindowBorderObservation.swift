@@ -64,6 +64,7 @@ extension MacOSPlatform {
     desktopSessionHandler: @escaping @NavigationActor @Sendable (Bool) -> Void = { _ in },
     displayConfigurationHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseGestureStartedHandler: @escaping @NavigationActor @Sendable (WindowID?) -> Void = { _ in },
+    doubleClickHandler: @escaping @NavigationActor @Sendable (WindowID, CGPoint) -> Void = { _, _ in },
     mouseGestureHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseReleaseHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     activatedWindowHandler: @escaping @NavigationActor @Sendable (WindowID, TimeInterval) -> Void = { _, _ in },
@@ -436,7 +437,8 @@ extension MacOSPlatform {
       windowEventHandler: { kind, processID, element in
         handleEvent(kind, processID, element)
       },
-      mouseGestureStartedHandler: { windowID in NavigationActor.enqueue { mouseGestureStartedHandler(windowID) } }
+      mouseGestureStartedHandler: { windowID in NavigationActor.enqueue { mouseGestureStartedHandler(windowID) } },
+      doubleClickHandler: { windowID, pointer in NavigationActor.enqueue { doubleClickHandler(windowID, pointer) } }
     )
     monitor.start()
     eventMonitor = monitor
@@ -834,7 +836,8 @@ extension MacOSPlatform {
     handler: @escaping (PlatformEventKind, pid_t?) -> Void,
     desktopSessionHandler: @escaping (DesktopSessionActivityChange) -> Void = { _ in },
     windowEventHandler: ((PlatformEventKind, pid_t?, AXUIElement) -> Void)? = nil,
-    mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in }
+    mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in },
+    doubleClickHandler: @escaping (WindowID, CGPoint) -> Void = { _, _ in }
   ) -> PlatformEventMonitor {
     let monitor = PlatformEventMonitor(
       handler: handler, userInputTracker: userInputTracker,
@@ -865,7 +868,8 @@ extension MacOSPlatform {
         borderStackingSettle.trigger()
         publishPresentationStatus()
       },
-      mouseGestureStartedHandler: mouseGestureStartedHandler)
+      mouseGestureStartedHandler: mouseGestureStartedHandler,
+      doubleClickHandler: doubleClickHandler)
     monitor.leftPressMovesWindow = { [weak self] in
       leftPressMovesWindowFlag.load(ordering: .relaxed) || self?.leftPressChangedFrame.load(ordering: .relaxed) == true
     }

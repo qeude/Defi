@@ -224,7 +224,8 @@ final class Daemon {
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
-  /// The window released by a proxied drop, until its drop layout is applied.
+  /// The window released by a proxied drop, or zoomed by macOS, until its layout is applied:
+  /// the overlay moves it from its native frame, not from its ribbon place.
   var proxyDroppedWindowID: WindowID?
   /// Windows a command sent to another workspace of their display, until its layout is applied.
   var proxySentWindows: [WindowID: Double] = [:]
@@ -248,6 +249,7 @@ final class Daemon {
   var mouseGestureGeneration: UInt64 = 0
   var mouseGestureSettlement: MouseGestureSettlement?
   var mouseGesturePreempted = false
+  var titleBarZoom: TitleBarZoom?
   var floatingWindowFrames: [WindowID: Rect] = [:]
   var handedOffKeyedNativeFullscreenWindowID: WindowID?
   // A fullscreen Space keeps hidden windows; these closed while no daemon ran.
@@ -463,6 +465,10 @@ final class Daemon {
           self?.beginMouseGesture()
           if let clickedWindowID { self?.focusClickedWindow(clickedWindowID) }
         },
+        doubleClickHandler: { [weak self] windowID, pointer in
+          guard self?.desktopSessionActive == true else { return }
+          self?.beginTitleBarZoom(windowID, at: pointer)
+        },
         mouseGestureHandler: { [weak self] in
           guard self?.desktopSessionActive == true else { return }
           self?.needsDesktopSync = true
@@ -470,6 +476,7 @@ final class Daemon {
         mouseReleaseHandler: { [weak self] in
           guard self?.desktopSessionActive == true else { return }
           self?.dropPreviewedWindowOnRelease()
+          self?.releaseTitleBarZoomHold()
         },
         activatedWindowHandler: { [weak self] windowID, activatedAt in
           guard self?.desktopSessionActive == true else { return }

@@ -554,6 +554,17 @@ struct RibbonProxyTests {
     #expect(byID[c]?.to == Rect(x: 3064, y: -945, width: 488, height: 941))
   }
 
+  /// macOS zooms past the gaps: keeping that height landed the window too tall, then snapped it.
+  @Test func aWindowMacOSZoomedLandsAtTheLayoutHeight() {
+    let zoomed = WindowID(rawValue: 1)
+    let target = Rect(x: 12, y: 38, width: 1488, height: 975)
+    let plan = windowProxyMotion(
+      ribbonTargets: [zoomed: target], otherTargets: [:],
+      previousLogical: [zoomed: Rect(x: 12, y: 38, width: 1200, height: 975)],
+      observed: [zoomed: Rect(x: 0, y: 30, width: 1512, height: 999)], dropped: zoomed, zoomed: zoomed)
+    #expect(plan.first?.to == target)
+  }
+
   @Test func aLearnedPlacementSurvivesAColumnReflowedOnePointNarrower() {
     let dropped = WindowID(rawValue: 1)
     let settle = RibbonProxySettle(target: Rect(x: 3064, y: -932, width: 489, height: 915),

@@ -257,7 +257,8 @@ extension Daemon {
     platform.windowProxySpring = config.animation
     platform.windowProxyHaptics = config.input.haptics
     platform.windowProxyDroppedWindowID =
-      source == "mouse-drop-animation" ? proxyDroppedWindowID : nil
+      ["mouse-drop-animation", "command-layout-animation"].contains(source) ? proxyDroppedWindowID : nil
+    platform.windowProxyZoomedWindowID = source == "command-layout-animation" ? proxyDroppedWindowID : nil
     proxyDroppedWindowID = nil
     platform.windowProxySentWindows = proxySentWindows
     proxySentWindows = [:]

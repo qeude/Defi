@@ -188,6 +188,8 @@ public final class MacOSPlatform {
 
   /// The tiled window just released by the pointer; it starts from where it was dropped.
   public var windowProxyDroppedWindowID: WindowID?
+  /// The dropped window when macOS zoomed it, rather than the pointer placing it.
+  public var windowProxyZoomedWindowID: WindowID?
   /// Windows a command just sent to another workspace of their display, with the vertical
   /// travel that takes them out of view toward it.
   public var windowProxySentWindows: [WindowID: Double] = [:]
