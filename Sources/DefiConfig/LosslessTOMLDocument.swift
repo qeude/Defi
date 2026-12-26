@@ -416,7 +416,8 @@ package struct LosslessTOMLDocument {
       if let open = quote {
         if open.first == "\"", rest.first == "\\" {
           index = line.index(index, offsetBy: 2, limitedBy: line.endIndex) ?? line.endIndex
-        } else if rest.hasPrefix(open) {
+        } else if rest.hasPrefix(open), open.count == 1 || !rest.dropFirst().hasPrefix(open) {
+          // A multiline string may end with quotes of its own: the last three close it.
           quote = nil
           index = line.index(index, offsetBy: open.count)
         } else {

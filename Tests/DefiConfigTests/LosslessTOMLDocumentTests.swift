@@ -17,6 +17,10 @@ struct LosslessTOMLDocumentTests {
     var document = LosslessTOMLDocument("[[rules]]\ntitle = '''it's #1'''\n")
     document.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
     #expect(document.render() == "[[rules]]\ntitle = \"new\"\n")
+
+    var quoted = LosslessTOMLDocument("[[rules]]\ntitle = '''don't'''' # keep\n")
+    quoted.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(quoted.render() == "[[rules]]\ntitle = \"new\" # keep\n", "a quote may touch the closing delimiter")
   }
 
   @Test
