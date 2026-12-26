@@ -950,6 +950,29 @@ struct ModDragTapTests {
   }
 
   @Test
+  func `Only a modifier key arms a click without flags, never a shortcut another app posts`() throws {
+    let fixture = Fixture()
+    func key(_ type: CGEventType, _ flags: CGEventFlags) throws {
+      let event = try keyEvent(type == .flagsChanged ? 58 : 124, flags: flags)
+      event.type = type
+      _ = fixture.monitor.handle(type: type, event: event)
+    }
+    func takesClick() throws -> Bool {
+      let press = try fixture.takes(.leftMouseDown, flags: [])
+      #expect(try fixture.takes(.leftMouseUp, flags: []) == press)
+      return press
+    }
+    try key(.keyDown, Self.mod)
+    #expect(try !takesClick(), "No modifier release follows a posted shortcut")
+    try key(.flagsChanged, Self.mod)
+    #expect(try takesClick(), "A software Hyper leaves the flags out of clicks")
+    try key(.keyDown, Self.mod)
+    #expect(try takesClick(), "A shortcut keeps the held modifier")
+    try key(.keyDown, [])
+    #expect(try !takesClick(), "A plain key shows that the release was missed")
+  }
+
+  @Test
   func `A mod on one side leaves clicks with the other side to the app`() throws {
     let monitor = makeInputMonitor(modDragModifierBits: try Key(accelerator: "lalt-a", aliases: [:]).modifierBits, registered: true)
     func takes(_ side: UInt64, _ type: CGEventType = .leftMouseDown) throws -> Bool {
