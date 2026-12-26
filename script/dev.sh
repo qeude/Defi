@@ -9,10 +9,27 @@ command="${1:-help}"
 [[ $# -gt 0 ]] && shift
 script="$ROOT/script/${command//-/_}.sh"
 
+# SwiftPM takes about a second to find nothing to build, so skip it while the sources and Xcode are those of the
+# last build and nothing has replaced the binary since. The tools hold the path of their checkout, so a moved one builds again.
 build_tools() {
-  # set -e does not apply inside $(build_tools), so chain the build to the path. It takes no build slot:
-  # scripts call it while they hold the desktop.
-  swift build -c release --package-path "$TOOLS" -q >&2 && echo "$TOOLS/.build/release/defi-dev"
+  local key binary="$TOOLS/.build/release/defi-dev" stamp="$TOOLS/.build/defi-dev.key"
+  key="$(tools_key)" || return 1
+  if [[ ! -x "$binary" || "$binary" -nt "$stamp" || "$(cat "$stamp" 2>/dev/null)" != "$key" ]]; then
+    rm -f "$stamp"
+    # No build slot: scripts call this while they hold the desktop.
+    swift build -c release --package-path "$TOOLS" -q >&2 || return 1
+    # A source edited during the build leaves no stamp, so the next call builds again.
+    [[ "$(tools_key)" != "$key" ]] || echo "$key" > "$stamp"
+  fi
+  echo "$binary"
+}
+
+tools_key() {
+  local developer
+  developer="${DEVELOPER_DIR:-$(xcode-select -p)}"
+  { cat "$developer/../version.plist" 2>/dev/null || swift --version 2>/dev/null; uname -m; echo "$TOOLS"
+    cd "$TOOLS" && find . -name .build -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+  } | shasum -a 256 | cut -c1-64
 }
 
 case "$command" in
