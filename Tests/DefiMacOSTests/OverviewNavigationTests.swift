@@ -314,6 +314,11 @@ struct OverviewNavigationTests {
     field.insertText("é", replacementRange: NSRange(location: 3, length: 1))
     field.update(query: controller.filterQuery, matchCount: 0)
     #expect(controller.filterQuery == "café")
+    field.insertText("s", replacementRange: NSRange(location: 4, length: 0))
+    field.update(query: controller.filterQuery, matchCount: 0)
+    #expect(controller.filterQuery == "cafés", "a range at the end appends")
+    field.insertText("", replacementRange: NSRange(location: 4, length: 1))
+    field.update(query: controller.filterQuery, matchCount: 0)
 
     // Finalizing composition via unmarkText() commits the marked text to the filter.
     field.setMarkedText(" ok", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
