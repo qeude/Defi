@@ -14,7 +14,7 @@ struct KeyboardSettingsView: View {
   @State private var slotsCache = SettingsShortcutSlotsCache()
 
   var body: some View {
-    let commands = SettingsShortcutActions.commands(workspaces: model.config.workspaces.names, rows: model.shortcutRows)
+    let commands = SettingsShortcutActions.commands(workspaces: model.keyboard.shown.workspaceNames, rows: model.keyboard.shown.rows)
     let slots = slotsCache.slots(model: model, displayMod: displayMod)
     let active = search.active
 
@@ -53,13 +53,13 @@ struct KeyboardSettingsView: View {
     // Reads the filter only for a shortcut reveal, so typing a search leaves this page alone.
     if case .shortcut(let command) = request.destination {
       return search.filter == .command(command)
-        && SettingsShortcutActions.commands(workspaces: model.config.workspaces.names, rows: model.shortcutRows).contains(command)
+        && SettingsShortcutActions.commands(workspaces: model.keyboard.shown.workspaceNames, rows: model.keyboard.shown.rows).contains(command)
     }
     return true
   }
 
   private func prepareReveal() {
-    let commands = SettingsShortcutActions.commands(workspaces: model.config.workspaces.names, rows: model.shortcutRows)
+    let commands = SettingsShortcutActions.commands(workspaces: model.keyboard.shown.workspaceNames, rows: model.keyboard.shown.rows)
     if let filter = shortcutFilter(revealing: request.destination, from: search.filter, commands: commands) {
       search.set(filter)
     }
@@ -174,10 +174,10 @@ struct SettingsShortcutSlots: Equatable {
 
   private let byCommand: [String: [Slot]]
 
-  @MainActor init(model: DefiSettingsModel, displayMod: Bool) {
-    let aliases = model.config.modifierAliases
-    let resolution = model.shortcutResolution
-    byCommand = Dictionary(grouping: model.shortcutRows, by: \.command).mapValues { rows in
+  init(keyboard: SettingsKeyboardState, displayMod: Bool) {
+    let aliases = keyboard.shown.modifierAliases
+    let resolution = keyboard.resolution
+    byCommand = Dictionary(grouping: keyboard.shown.rows, by: \.command).mapValues { rows in
       rows.map { Slot(row: $0, label: shortcutKeyLabel($0.accelerator, aliases: aliases, displayMod: displayMod,
         resolved: resolution), pause: passwordFieldPause($0.accelerator, aliases: aliases, resolved: resolution)) }
     }
@@ -215,12 +215,12 @@ struct SettingsShortcutListForm: View, Equatable {
         ModKeySideRow(model: model)
           .settingsSearchTarget(.modKeySide)
         Toggle(
-          String(localized: "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.config.modifierAliases).dropLast())) as ✧"),
+          String(localized: "Show mod (\(shortcutKeyLabel("mod-a", aliases: model.keyboard.shown.modifierAliases).dropLast())) as ✧"),
           isOn: $displayMod
         )
           .settingsSearchTarget(.modSymbol)
         settingsToggle(model, title: SettingsOption.cheatsheet.title, table: "",
-          key: "show_cheatsheet_on_modifier_hold", value: model.config.showCheatsheetOnModifierHold)
+          key: "show_cheatsheet_on_modifier_hold", value: model.keyboard.shown.showsCheatsheetOnModifierHold)
         .settingsSearchTarget(.cheatsheet)
       }
       Section("Keyboard shortcuts", symbol: "keyboard", color: .indigo,
@@ -266,16 +266,14 @@ struct SettingsIsolatedHost<Content: View>: NSViewRepresentable {
 /// Keeps the slots between keystrokes of a search: labels are parsed once per change of the shortcuts.
 @MainActor
 final class SettingsShortcutSlotsCache {
-  private var key: (config: Config, rows: [SettingsShortcutRow], resolution: Int, displayMod: Bool)?
+  private var key: (version: Int, displayMod: Bool)?
   private var slots: SettingsShortcutSlots?
 
   func slots(model: DefiSettingsModel, displayMod: Bool) -> SettingsShortcutSlots {
-    if let key, let slots, key.config == model.config, key.rows == model.shortcutRows,
-      key.resolution == model.shortcutResolutionVersion, key.displayMod == displayMod {
-      return slots
-    }
-    let slots = SettingsShortcutSlots(model: model, displayMod: displayMod)
-    key = (model.config, model.shortcutRows, model.shortcutResolutionVersion, displayMod)
+    let keyboard = model.keyboard
+    if let key, let slots, key == (keyboard.version, displayMod) { return slots }
+    let slots = SettingsShortcutSlots(keyboard: keyboard, displayMod: displayMod)
+    key = (keyboard.version, displayMod)
     self.slots = slots
     return slots
   }
@@ -552,7 +550,7 @@ struct ModKeySelection {
 
   /// Names in `mod`, such as `alt` or `lalt`; the config already rejects anything else.
   private var names: Set<String> {
-    Set((normalizedAccelerator("mod-a", aliases: model.config.modifierAliases) ?? "").split(separator: "-").dropLast()
+    Set((normalizedAccelerator("mod-a", aliases: model.keyboard.shown.modifierAliases) ?? "").split(separator: "-").dropLast()
       .map(String.init))
   }
 
@@ -597,7 +595,7 @@ struct ModKeyRow: View {
         }
       }
       Button("Reset") { model.set(table: "", key: "mod", value: nil) }
-        .disabled(model.config.mod == Config.defaultMod)
+        .disabled(model.keyboard.shown.mod == Config.defaultMod)
         .help("Use Control–Option")
     }
   }
@@ -626,7 +624,7 @@ struct ModKeySideRow: View {
 
 extension DefiSettingsModel {
   private func modifierNames(of row: SettingsShortcutRow) -> (names: Set<String>, key: String)? {
-    var parts = normalizedAccelerator(row.accelerator, aliases: config.modifierAliases)?.split(separator: "-").map(String.init) ?? []
+    var parts = normalizedAccelerator(row.accelerator, aliases: keyboard.shown.modifierAliases)?.split(separator: "-").map(String.init) ?? []
     return parts.popLast().map { (Set(parts), $0) }
   }
 
