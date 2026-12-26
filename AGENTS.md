@@ -1,12 +1,28 @@
 # Defi Agent Notes
 
-Defi remains macOS-native, Niri-inspired, and scrolling-columns only. Before
-inventing a behavior Niri already has, check how Niri does it.
+Defi remains macOS-native, Niri-inspired, and scrolling-columns only. Before you
+propose, judge, or build a behavior, read how Niri does it in its wiki or source
+and link the page or file, never from memory.
 
 Prefer the smallest model that makes the correct behavior unsurprising. Remove
 complexity that no longer earns its place instead of preserving it. If a rule
 here fights the task in front of you, say so plainly and get the maintainer's
 sign-off before breaking it.
+
+## Answers to the maintainer
+
+- The first paragraph says what someone using Defi sees and the one thing you
+  recommend, in everyday words: no jargon, type, function, or file name.
+- Next, name what got worse, with before and after numbers, even when a report
+  says "no regression". Skip shifts inside the noise.
+- Close a gap you can close here before you answer. State any other next to the
+  claim it limits, not at the end.
+- Do what the request already covers without asking.
+- Embed a picture of any drawing you changed, taken from the real view, once you
+  looked at it: `script/dev.sh settings-picture PAGE OUT.png` for Settings, an
+  offscreen `cacheDisplay` or `film` for the rest.
+- Asked about an issue, to judge, answer, or fix it: first read
+  [issues](docs/agents/issues.md).
 
 ## Vocabulary
 
@@ -29,10 +45,10 @@ sign-off before breaking it.
    HID tap reach whatever app is frontmost, with any modifier still held: a
    stray Command once closed windows and quit T3 Code. Post keys to the target
    process, and load URLs with `open`.
-3. **Replacing someone else's build.** Before installing, state which commit you
-   install; afterwards report it and confirm exactly one `defi-daemon`. Install
-   with the identity the installed app already uses (see Runtime rules), or
-   macOS prompts again for Accessibility and Screen Recording.
+3. **Replacing someone else's build.** `install`, `run`, and `verify-desktop` all
+   do: when told not to install, run none. Before installing, state which commit
+   you install; afterwards report it and confirm exactly one `defi-daemon`. Keep
+   the installed app's signing identity (see Runtime rules).
 4. **Filling the disk.** Every `xctrace record` leaves a 3-7 GB
    `instruments*.ktrace` in `$TMPDIR`, even after the `.trace` is deleted. Delete
    traces and recordings as soon as you have read them.
@@ -124,9 +140,9 @@ this list and say which entries applied:
   Settings, cheatsheet, Overview, mouse, drag, and trackpad gestures. A command
   that works in the strip must also be handled, or deliberately refused, while
   the Overview is open.
-- **Settings and docs.** Every user-facing option is reachable in Settings, not
-  only in TOML, with its default in code and in `CONFIGURATION.md`. The README
-  explains why each permission is needed.
+- **Settings and docs.** Anything new on screen gets an option to turn it off.
+  Every option is in Settings, TOML, and `CONFIGURATION.md`, with its default in
+  code. The README explains why each permission is needed.
 - **Displays.** One and two displays, the display staircase, disconnection and
   reconnection, and moves across monitors. When the two-display lane did not
   run, say so.
@@ -287,12 +303,11 @@ Choose verification by the changed behavior:
 
 ### Tests
 
-- Fix a logic, state, or protocol bug with a test that fails on `main` first,
-  then the fix. A purely visual bug is proven by before and after recordings of
-  the installed build instead of a test.
-- Proof is observed behavior: a passing test that fails without the change, or
-  a recording of the installed build. "Verify passes" or "seen in the code" does
-  not show that a reported bug is fixed; reproduce it first.
+- Fix a logic, state, or protocol bug with a test that shows the reported
+  behavior and fails on `main`, then the fix; run it both times and say so. The
+  cause an issue gives is a lead, not a reproduction. A purely visual bug is
+  proven by before and after recordings of the installed build instead.
+- "Verify passes" or "seen in the code" does not show that a reported bug is fixed.
 - A reported glitch may already be filmed: check
   `~/Library/Logs/Defi/FlightRecorder` first (see `CONTRIBUTING.md`).
 - Extend before you add: when an existing test or table covers the behavior,
