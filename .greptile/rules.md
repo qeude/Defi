@@ -2,7 +2,9 @@
 Repository settings that live only in the Greptile dashboard (Settings → Code Review):
 - Default review tier: Auto, limited to Base and Plus. A fixed tier there overrides `effort` in config.json.
 - Run on: PR opened. Every push would spend the 500 monthly credits in about a week.
-- Risk definitions: the change types listed in .macroscope/approvability.md. Greptile ignores them in this folder.
+- Risk definitions, which Greptile ignores in this folder. High risk, even when the diff is small: a changed
+  default value or shortcut; a new or broader use of a private macOS API, or one moved outside DefiMacOS; a new
+  or broader directive that disables a diagnostic; a test that is skipped, disabled or removed.
 -->
 
 # Defi review rules

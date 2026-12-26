@@ -348,8 +348,8 @@ Write docs, comments, commits, and PR text in English.
 Preserve user changes. Never revert unrelated work.
 
 Greptile reviews a PR on open; after a rewrite, comment `@greptileai review`.
-Label it `macroscope-review` for a second opinion when a bug could lose data
-or break an install or release. CI adds it past 50 lines.
+Label it `macroscope-review` for a second opinion if it is complex, a bug would be
+costly, you are unsure, or Greptile is out of credits.
 
 ## Style
 
