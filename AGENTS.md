@@ -21,8 +21,8 @@ sign-off before breaking it.
 - Embed a picture of any drawing you changed, taken from the real view, once you
   looked at it: `script/dev.sh settings-picture PAGE OUT.png` for Settings, an
   offscreen `cacheDisplay` or `film` for the rest.
-- When a visible change is ready, offer to install it on the Mac in use (lowest
-  `HIDIdleTime`), with 2 or 3 gestures to try.
+- Offer to install a ready visible change on the Mac in use (lowest
+  `script/dev.sh desktop-presence`), with gestures to try.
 - Asked about an issue, to judge, answer, or fix it: first read
   [issues](docs/agents/issues.md).
 
