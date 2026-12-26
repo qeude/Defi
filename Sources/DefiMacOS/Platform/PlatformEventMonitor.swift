@@ -440,10 +440,13 @@ final class PlatformEventMonitor {
         markFrameObservation(of: window, processID: processID, uncertain: !removed && windowSet.contains(window))
       }
       observedWindows[processID] = known.filter { windowSet.contains($0) }
-      fullyCovered = fullyCovered && topologyObservedProcessIDs.contains(processID)
+      let covered = topologyObservedProcessIDs.contains(processID)
         && uncertainFrameWindows[processID] == nil
         && requiredTopology.allSatisfy(topologyObservedSet.contains)
         && (!frameNotificationsEnabled || requiredFrames.allSatisfy(frameObservedSet.contains))
+      // The app answered and nothing is left to ask: a later hang starts from the first retry.
+      if covered, unansweredProcesses[processID]?.endedEarly == true { unansweredProcesses[processID] = nil }
+      fullyCovered = fullyCovered && covered
       topologyRequiredWindows[processID] = requiredTopology
       frameRequiredWindows[processID] = requiredFrames
       topologyObservedWindows[processID] = topologyObserved.filter { windowSet.contains($0) }

@@ -1555,6 +1555,44 @@ struct PlatformEventTests {
   }
 
   @Test @MainActor
+  func aHangEndedWithoutANewSubscriptionLeavesTheNextOneItsShortRetries() throws {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let window = AXUIElementCreateApplication(-1), opened = AXUIElementCreateApplication(-2)
+    var time: TimeInterval = 0
+    var hung = false
+    var awaited: [@MainActor @Sendable () -> Void] = []
+    func answer() -> AXError {
+      if hung { time += TimeInterval(observerSubscriptionTimeoutSeconds) }
+      return hung ? .cannotComplete : .success
+    }
+    let monitor = PlatformEventMonitor(
+      handler: { _, _ in }, now: { time },
+      addNotification: { _, _, _, _ in answer() },
+      removeNotification: { _, _, _ in answer() },
+      awaitAnswer: { awaited.append($1) }
+    )
+    defer { monitor.stop() }
+    monitor.refresh(applications: [pid: [window]])
+    // The app hangs with nothing left to ask but an obsolete frame subscription to remove.
+    hung = true
+    for _ in 0..<100 where awaited.isEmpty {
+      time += 0.3
+      monitor.refresh(applications: [pid: [window]], requiredFrameWindows: [pid: []])
+    }
+    hung = false
+    let answered = try #require(awaited.first)
+    answered()
+    monitor.refresh(applications: [pid: [window]], requiredFrameWindows: [pid: []])
+
+    hung = true
+    monitor.refresh(applications: [pid: [window, opened]], requiredFrameWindows: [pid: []])
+    hung = false
+    time += 1
+    monitor.refresh(applications: [pid: [window, opened]], requiredFrameWindows: [pid: []])
+    #expect(monitor.observationCoverage.topologyWindows == 2)
+  }
+
+  @Test @MainActor
   func busyApplicationStillSubscribesWithinTheSubscriptionTimeout() {
     let pid = ProcessInfo.processInfo.processIdentifier
     var timeouts: [CFHashCode: Float] = [:]
