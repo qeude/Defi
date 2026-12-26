@@ -24,7 +24,7 @@ sign-off before breaking it.
 1. **Showing things on their desktop.** `script/dev.sh verify` must stay invisible: a
    test that orders a real window or panel on screen runs only in CI or with
    `DEFI_E2E=1`. Run repros, benches and films through the idle desktop
-   reservation described under Verification.
+   reservation (see Verification).
 2. **Typing into the frontmost app.** Synthetic key events posted to the global
    HID tap reach whatever app is frontmost, with any modifier still held: a
    stray Command once closed windows and quit T3 Code. Post keys to the target
@@ -267,14 +267,11 @@ Choose verification by the changed behavior:
 
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
-- Code, tests, or build configuration (including daemon journeys, drag/scroll,
-  focus, parking, pinned columns, scratchpad, and overview logic): run
-  `script/dev.sh verify`, also while iterating. It builds, then runs the
-  non-desktop Swift tests (including `SimulatedDaemonJourneyTests` against
-  `SimulatedDesktop`) and the workflow tests side by side under a 30-second
-  ceiling. Use `script/dev.sh build` and `test`, not bare `swift`: builds
-  share slots. Test daemon or layout behavior in `DefiRuntimeTests` or
-  `SimulatedDaemonJourneyTests`, not desktop E2E tests.
+- Code, tests, or build configuration: run `script/dev.sh verify`, also while
+  iterating. It builds, then runs the non-desktop Swift tests and the workflow
+  tests under a 30-second ceiling. Use `script/dev.sh build` and `test`, not
+  bare `swift`: builds share slots. Test daemon or layout behavior in
+  `DefiRuntimeTests` or `SimulatedDaemonJourneyTests`, not desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
   hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
   signing, or packaging) and release tagging: run scoped
@@ -286,7 +283,7 @@ Choose verification by the changed behavior:
   perf lane (`DEFI_E2E_PERF=1`), outside pass/fail. Also run
   `script/dev.sh perf-release` on the version bump and commit
   `perf/releases/v<version>.*`. Inspect progress with
-  `script/dev.sh verify-status` or `script/verify.sh status [run-directory]`.
+  `script/dev.sh verify-status`.
 
 ### Tests
 
@@ -309,18 +306,15 @@ Choose verification by the changed behavior:
 Complete the applicable checks and fix failures caused by the requested change
 before handoff. Report any check that could not run and why.
 
-Use a separate worktree per concurrent code writer. Prepared bundles and results
-live under the ignored `dist/verification/`; source drift invalidates a run.
-Local verification never enables desktop E2E tests or installs the app.
-Desktop verification checkpoints the running daemon's session stores and restores
-them afterward, checking all monitor workspaces, logical focus, widths, scroll,
-and managed-frame convergence. An incomplete restoration fails the run; inspect
-the checkpoint artifacts before further desktop work.
+Use a separate worktree per concurrent code writer. Bundles and results live
+under `dist/verification/`; source drift invalidates a run.
+Desktop verification checkpoints the running session and restores it afterward.
+An incomplete restoration fails the run; inspect the checkpoint artifacts before
+further desktop work.
 
 All installation and real-desktop tests share the per-user desktop reservation.
-Scripts acquire it automatically and exit 75 when busy. Other agents can
-continue local work. Do not take over the maintainer's desktop with Computer Use
-unless the maintainer explicitly asks for it.
+Scripts acquire it automatically and exit 75 when busy. Do not take over the
+maintainer's desktop with Computer Use unless the maintainer explicitly asks for it.
 
 Desktop tests, benches and repros run on this Mac only while nobody uses it: no
 human input for 30 seconds and an unlocked screen. Input during a run stops it
@@ -331,14 +325,12 @@ first needs their answer, each time. Build first, and run only the tests or
 scenarios the change reaches.
 
 Platform smoke tests must report whether Accessibility permission was available.
-Run real-desktop tests with `./script/test_desktop.sh`; it temporarily stops the
-installed app so no second daemon can fight test frame writes, then restores it.
 
 ## Git
 
 Use conventional branch names in `type/short-kebab-description` form. Prefer
 `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, or `chore` as type.
-Write repository documentation, comments, commit messages, and PR text in English.
+Write documentation, comments, commit messages, and PR text in English.
 Preserve user changes. Never revert unrelated work.
 
 ## Style
@@ -347,25 +339,13 @@ Default to no comment. Write one only for a constraint, a platform quirk, or an
 invariant the code cannot show, in one line where you can. Leave history and
 the fix you just made to the commit message.
 
-Write developer scripts in bash, or as a `defi-dev` command in Swift: a module
-under `script/tools/`, run with `script/dev.sh COMMAND`. Never Python: CI
-rejects any `.py` file.
+Write developer scripts in bash, or in Swift under `script/tools/`, run with
+`script/dev.sh COMMAND`. Never Python: CI rejects any `.py` file.
 
 ## Agent skills
 
-### Visual proof
-
-Before calling an animation, overlay, parking, gesture or glitch fix smooth,
-or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
-
-### Issue tracker
-
-Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Use the default canonical triage labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-This is a single-context repo using root `CONTEXT.md` and `docs/internals/`. See `docs/agents/domain.md`.
+- Before calling an animation, overlay, parking, gesture or glitch fix smooth,
+  or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
+- Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`
+  and, for labels, `docs/agents/triage-labels.md`.
+- Domain docs: see `docs/agents/domain.md`.
