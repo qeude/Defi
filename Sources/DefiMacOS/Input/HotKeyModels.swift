@@ -136,12 +136,12 @@ func overviewKeyAction(
     case .moveWindow(.down): return .moveDown
     case .moveWindow(.up): return .moveUp
     // Letter aliases such as mod-h navigate like the arrows.
-    case .focusColumn(.left): return .left
-    case .focusColumn(.right): return .right
+    case .focusColumn(.left), .focusColumnOrMonitor(.left): return .left
+    case .focusColumn(.right), .focusColumnOrMonitor(.right): return .right
     case .focusColumn(.first): return .firstColumn
     case .focusColumn(.last): return .lastColumn
-    case .focusWindow(.up): return .up
-    case .focusWindow(.down): return .down
+    case .focusWindow(.up), .focusWindowOrWorkspace(.up): return .up
+    case .focusWindow(.down), .focusWindowOrWorkspace(.down): return .down
     case .focusMonitor(let direction): return .monitor(direction)
     case .activateWindow: return .select
     case .closeWindow(nil): return .layout(command)

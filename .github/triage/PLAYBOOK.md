@@ -129,8 +129,9 @@ the list below. In rough order of value:
    `displayArrangement=` is `native` (the arrangement from System Settings),
    `isolated` (Defi's temporary display staircase is applied while it runs),
    `ambiguous` (Defi cannot tell the intended desk, so it keeps the displays as they
-   are until the user rearranges them in System Settings), `observation-mismatch` or
-   `failed:*` (macOS did not accept the staircase). Ask for the display layout
+   are until the user rearranges them in System Settings), `suspended` (the
+   staircase is lifted while the Displays settings are in front),
+   `observation-mismatch` or `failed:*` (macOS did not accept the staircase). Ask for the display layout
    and scaling when the symptom involves a second monitor.
 6. **Hotkeys.** `hotkeys=enabled|disabled`, `bindings=` and `captured=`. A high
    `tapReenables=` means macOS disabled the keyboard event tap repeatedly and Defi
@@ -179,7 +180,7 @@ The records have these kinds:
 
 - `command`: one per command, with its `outcome` (`completed`, `superseded`,
   `stopped` or `no-op`) and timings in milliseconds (`planMS`, `firstWriteMS`,
-  `firstObservationMS`, `convergenceMS`, `focusMS`). To place a slow focus:
+  `firstObservationMS`, `snapshotConvergenceMS`, `focusMS`). To place a slow focus:
   `focusFrameAcceptedMS` is when the application accepted the window's move,
   `focusSubmitMS` when Defi asked for the focus, `focusStartMS` when the write
   began, all from the input. Defi asks only after the move: a late acceptance is

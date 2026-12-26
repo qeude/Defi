@@ -7,6 +7,8 @@ import DefiMacOS
 @MainActor
 protocol OverviewViewDelegate: AnyObject {
   func overviewView(_ view: OverviewView, clickedAt point: NSPoint)
+  /// Accessibility pressed this card, which another card may cover.
+  func overviewView(_ view: OverviewView, pressed windowID: WindowID)
   func overviewView(_ view: OverviewView, movedPointerTo point: NSPoint)
   func overviewView(_ view: OverviewView, beganDragging windowID: WindowID, at: NSPoint)
   func overviewView(_ view: OverviewView, draggedTo: NSPoint)

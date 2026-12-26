@@ -57,6 +57,8 @@ struct DefiCLI {
       try ConfigCommand.run(arguments, json: options.json)
     case subscribeCommand:
       try subscribe(arguments, options: options)
+    case "uninstall":
+      throw CLIFailure(code: "usage", message: "uninstall needs --purge", remedy: "defi uninstall --purge")
     default:
       try send(options)
     }

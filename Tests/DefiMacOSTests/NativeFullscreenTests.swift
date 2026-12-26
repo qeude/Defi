@@ -246,7 +246,7 @@ struct NativeFullscreenTests {
     #expect(sublayer("card") == nil && sublayer("badge") == nil && sublayer("content")?.isHidden == false)
   }
 
-  @MainActor @Test
+  @MainActor @Test(.enabled(if: desktopVisibleTestsRun, "Shows real placeholder panels on screen"))
   func `Placeholder manager tracks only current fullscreen slots`() {
     var reads = 0
     let manager = NativeFullscreenPlaceholderManager(readWindows: { reads += 1; return [] })

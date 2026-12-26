@@ -454,12 +454,12 @@ struct DefiSettingsModelTests {
     let original = "# Keep my settings\n"
     try withConfig(original) { url, model in
       let first = try #require(model.shortcutRows.first), other = try #require(model.shortcutRows.dropFirst().first)
-      model.saveShortcut(first, accelerator: other.accelerator, command: first.command)
+      #expect(!model.saveShortcut(first, accelerator: other.accelerator, command: first.command))
       try #expect(Data(contentsOf: url) == Data(original.utf8))
       #expect(model.message?.contains("already used") == true)
 
       let recorded = try #require(recordedAccelerator(keyCode: 7, modifiers: [.control, .option]))
-      model.saveShortcut(first, accelerator: recorded, command: first.command)
+      #expect(model.saveShortcut(first, accelerator: recorded, command: first.command))
       #expect(model.config.keys[recorded] == first.command && model.config.keys[first.accelerator] == nil)
       let moved = try #require(model.shortcutRows.first { $0.accelerator == recorded })
       model.restoreShortcut(moved)

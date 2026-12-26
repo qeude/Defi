@@ -757,16 +757,18 @@ public final class DefiSettingsModel {
     if !accelerator.isEmpty { saveShortcut(row, accelerator: accelerator, command: row.command) }
   }
 
-  public func saveShortcut(_ row: SettingsShortcutRow?, accelerator rawAccelerator: String, command rawCommand: String) {
+  /// False when the shortcut was refused; `message` says why.
+  @discardableResult
+  public func saveShortcut(_ row: SettingsShortcutRow?, accelerator rawAccelerator: String, command rawCommand: String) -> Bool {
     let accelerator = normalizedAccelerator(rawAccelerator.lowercased(), aliases: config.modifierAliases)
       ?? rawAccelerator.lowercased()
     let command = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !command.isEmpty else { message = String(localized: "Choose a command for this shortcut."); return }
+    guard !command.isEmpty else { message = String(localized: "Choose a command for this shortcut."); return false }
     if let conflict = config.keys.first(where: {
       sameAccelerator($0.key, accelerator) && $0.key != row?.accelerator
     })?.value ?? chordConflict(accelerator, excluding: row?.accelerator) {
       message = String(localized: "This shortcut is already used by ‘\(conflict)’. Choose another combination.")
-      return
+      return false
     }
     var disabled = config.disabledKeys
     var operations: [SettingsTOMLOperation] = []
@@ -785,6 +787,7 @@ public final class DefiSettingsModel {
     }
     operations.append(disabledKeysOperation(disabled))
     save(operations)
+    return message == nil
   }
 
   public func removeShortcut(_ row: SettingsShortcutRow) {

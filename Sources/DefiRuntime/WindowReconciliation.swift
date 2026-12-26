@@ -550,6 +550,7 @@ private func applyWindowIDReplacements(
         }
       }
     }
+    state.recentWindowIDs = state.recentWindowIDs.map { $0 == previousID ? replacementID : $0 }
     state.scratchpadWindowIDs = state.scratchpadWindowIDs.map { $0 == previousID ? replacementID : $0 }
     if let memory = state.displayRuleMemories.removeValue(forKey: previousID) {
       state.displayRuleMemories[replacementID] = memory
