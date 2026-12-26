@@ -2,6 +2,8 @@ import AppKit
 import DefiConfig
 import DefiModel
 import Foundation
+import Observation
+import os
 import SwiftUI
 import Testing
 
@@ -618,6 +620,138 @@ struct DefiSettingsModelTests {
     }
   }
 
+  /// How many of the Keyboard page's views `change` makes SwiftUI evaluate again.
+  private func keyboardViewsInvalidated(_ model: DefiSettingsModel, by change: () throws -> Void) rethrows -> Set<String> {
+    let request = SettingsRevealRequest(destination: .page(.keyboard))
+    let slots = SettingsShortcutSlotsCache().slots(model: model, displayMod: false)
+    let row = model.shortcutRows.first { $0.isEnabled }!
+    let views: [(String, () -> Void)] = [
+      ("page", { _ = KeyboardSettingsView(model: model, request: request).body }),
+      ("list", { _ = SettingsShortcutListForm(model: model, commands: [row.command], slots: slots, request: request, onAdd: {}).body }),
+      ("mod", { _ = ModKeyRow(model: model).body }),
+      ("mod side", { _ = ModKeySideRow(model: model).body }),
+      ("shortcut menu", { _ = model.modifiers(of: row).map { model.side(of: $0.name, in: row) } }),
+    ]
+    let invalidated = OSAllocatedUnfairLock(initialState: Set<String>())
+    for (name, body) in views {
+      withObservationTracking(body) { invalidated.withLock { _ = $0.insert(name) } }
+    }
+    try change()
+    return invalidated.withLock { $0 }
+  }
+
+  @Test
+  func anEditElsewhereLeavesTheHiddenKeyboardPageAlone() throws {
+    let workspaces = "[workspaces]\nnames = [\"code\"]\n"
+    try withConfig(workspaces) { url, model in
+      let edits: [(name: String, change: () throws -> Void)] = [
+        ("gap", { model.setWindowGap(20) }),
+        ("border color", { model.setBorderColor("color", hex: "#FF112233"); model.savePendingBorderColors() }),
+        ("rule", { model.saveRules([SettingsRuleEdit(rule: Rule(appID: "com.example.app", workspace: "code"))]) }),
+        ("file", {
+          try Data((workspaces + "[layout]\ngaps = 31\n").utf8).write(to: url, options: .atomic)
+          model.refreshExternalChanges()
+        }),
+      ]
+      for edit in edits {
+        let config = model.config
+        let invalidated = try keyboardViewsInvalidated(model, by: edit.change)
+        #expect(model.config != config, "\(edit.name)")
+        #expect(invalidated.isEmpty, "\(edit.name)")
+      }
+      #expect(keyboardViewsInvalidated(model) { model.set(table: "", key: "mod", value: "\"ctrl+cmd\"") }.count == 5)
+    }
+  }
+
+  /// What the Keyboard page shows, computed from the configuration as it is now.
+  private func expectKeyboardPageIsFresh(
+    _ model: DefiSettingsModel, _ cache: SettingsShortcutSlotsCache, displayMod: Bool, _ name: String
+  ) {
+    let config = model.config, shown = model.keyboard.shown
+    let resolution = ShortcutResolution(config: config, layout: model.keyboardLayout,
+      heldByAnotherApp: DefiSettingsRuntimeStatus.shared.heldShortcuts)
+    #expect(shown.mod == config.mod, "\(name)")
+    #expect(shown.modifierAliases == config.modifierAliases, "\(name)")
+    #expect(shown.showsCheatsheetOnModifierHold == config.showCheatsheetOnModifierHold, "\(name)")
+    #expect(shown.workspaceNames == config.workspaces.names, "\(name)")
+    #expect(shown.rows == model.shortcutRows, "\(name)")
+    let slots = cache.slots(model: model, displayMod: displayMod)
+    for (command, rows) in Dictionary(grouping: model.shortcutRows, by: \.command) {
+      let fresh = rows.map {
+        SettingsShortcutSlots.Slot(row: $0,
+          label: shortcutKeyLabel($0.accelerator, aliases: config.modifierAliases, displayMod: displayMod, resolved: resolution),
+          pause: passwordFieldPause($0.accelerator, aliases: config.modifierAliases, resolved: resolution))
+      }
+      #expect(slots[command] == fresh, "\(name): \(command)")
+    }
+  }
+
+  @Test
+  func theKeyboardPageFollowsEverythingItShows() throws {
+    let held = DefiSettingsRuntimeStatus.shared.heldShortcuts
+    defer { DefiSettingsRuntimeStatus.shared.updateHeldShortcuts(held.sorted()) }
+    try withConfig { url, model in
+      let french = try #require(keyboardLayout(inputSourceID: "com.apple.keylayout.French", keyboardType: 91))
+      let row = try #require(model.shortcutRows.first { $0.accelerator == "mod-f" })
+      @MainActor func write(_ toml: String) throws {
+        try Data(toml.utf8).write(to: url, options: .atomic)
+        model.refreshExternalChanges()
+      }
+      let steps: [(name: String, change: () throws -> Void)] = [
+        ("cheatsheet", { model.set(table: "", key: "show_cheatsheet_on_modifier_hold", value: "\(!model.config.showCheatsheetOnModifierHold)") }),
+        ("mod", { model.set(table: "", key: "mod", value: "\"ctrl+cmd\"") }),
+        ("one side of mod", { model.set(table: "", key: "mod", value: "\"lalt\"") }),
+        ("reset mod", { model.reset(table: "", key: "mod") }),
+        ("record", { model.saveShortcut(row, accelerator: "ctrl-shift-y", command: row.command) }),
+        ("reset a shortcut", { model.restoreShortcut(try #require(model.shortcutRows.first { $0.command == row.command && $0.canRestore && $0.isEnabled })) }),
+        ("disable", { model.removeShortcut(row) }),
+        ("enable", { model.restoreShortcut(try #require(model.shortcutRows.first { !$0.isEnabled })) }),
+        ("add a workspace", { model.addWorkspace("design") }),
+        ("rename a workspace", { model.renameWorkspace("design", to: "code") }),
+        ("keyboard layout", { model.followKeyboardLayout { french } }),
+        ("two names for one key", { try write("[keys]\n\"ctrl-alt-^\" = \"focus-column left\"\n\"ctrl-alt-leftbracket\" = \"focus-column right\"\n") }),
+        ("a default written out", { try write("[keys]\n\"mod-f\" = \"\(row.command)\"\n") }),
+        ("file edited", { try write("mod = \"cmd+alt\"\n[keys]\n\"mod-shift-y\" = \"spawn-sh open x\"\n") }),
+        ("file deleted", { try FileManager.default.removeItem(at: url); model.refreshExternalChanges() }),
+        // Read the next time the configuration is applied, whatever the edit.
+        ("held by another app", {
+          DefiSettingsRuntimeStatus.shared.updateHeldShortcuts(["mod-f"])
+          model.setWindowGap(21)
+        }),
+      ]
+      let cache = SettingsShortcutSlotsCache()
+      for (index, step) in steps.enumerated() {
+        let invalidated = try keyboardViewsInvalidated(model, by: step.change)
+        #expect(invalidated.isSuperset(of: ["page", "list"]), "\(step.name)")
+        expectKeyboardPageIsFresh(model, cache, displayMod: index % 2 == 1, step.name)
+      }
+      let keyboard = model.keyboard.version
+      try write("mod = 3\n")
+      #expect(model.message != nil && model.keyboard.version == keyboard, "An invalid file keeps the last valid page")
+    }
+  }
+
+  @Test
+  func theKeyboardPageStaysFreshThroughRandomEdits() throws {
+    try withConfig { _, model in
+      var random = SeededGenerator()
+      let cache = SettingsShortcutSlotsCache()
+      for step in 0..<8 {
+        let row = model.shortcutRows.randomElement(using: &random)!
+        switch Int.random(in: 0..<7, using: &random) {
+        case 0: model.setWindowGap(Double(step + 30))
+        case 1: model.set(table: "", key: "mod", value: ["\"ctrl+cmd\"", "\"ralt\"", nil].randomElement(using: &random)!)
+        case 2: model.saveShortcut(row, accelerator: "ctrl-shift-\(["a", "y", "7"].randomElement(using: &random)!)", command: row.command)
+        case 3: model.removeShortcut(row)
+        case 4: model.restoreShortcut(row)
+        case 5: model.addWorkspace("w\(step)")
+        default: model.set(table: "", key: "show_cheatsheet_on_modifier_hold", value: "\(Bool.random(using: &random))")
+        }
+        expectKeyboardPageIsFresh(model, cache, displayMod: Bool.random(using: &random), "step \(step)")
+      }
+    }
+  }
+
   @Test
   func mouseBindingsSaveEditRejectConflictsAndRemoveWithoutChangingKeyboard() throws {
     try withConfig("# keep\n[layout]\ngaps = 8\n") { url, model in
@@ -806,5 +940,14 @@ struct DefiSettingsModelTests {
       #expect(saved.isEmpty)
     }
     #expect(wholeNumber(119.6) == "120")
+  }
+}
+
+private struct SeededGenerator: RandomNumberGenerator {
+  private var state: UInt64 = 7
+
+  mutating func next() -> UInt64 {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return state ^ (state >> 32)
   }
 }

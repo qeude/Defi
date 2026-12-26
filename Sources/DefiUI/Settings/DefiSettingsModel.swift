@@ -66,6 +66,40 @@ public final class DefiSettingsRuntimeStatus {
   public func updateConfiguration(_ config: Config) { lastValidConfig = config }
 }
 
+/// What the Keyboard page reads instead of the configuration. The page stays built while hidden, so it must
+/// change only when something the page shows does.
+struct SettingsKeyboardState {
+  struct Shown: Equatable {
+    let mod: String
+    let modifierAliases: [String: String]
+    let showsCheatsheetOnModifierHold: Bool
+    let workspaceNames: [String]
+    let rows: [SettingsShortcutRow]
+    // The rest decides the resolution, which is not Equatable.
+    private let keys: [String: String]
+    private let writtenKeys: Set<String>
+    private let layout: KeyboardLayout?
+    private let heldByAnotherApp: Set<String>
+
+    init(config: Config, rows: [SettingsShortcutRow], layout: KeyboardLayout?, heldByAnotherApp: Set<String>) {
+      mod = config.mod
+      modifierAliases = config.modifierAliases
+      showsCheatsheetOnModifierHold = config.showCheatsheetOnModifierHold
+      workspaceNames = config.workspaces.names
+      self.rows = rows
+      keys = config.keys
+      writtenKeys = Set(config.keyOverrides.keys)
+      self.layout = layout
+      self.heldByAnotherApp = heldByAnotherApp
+    }
+  }
+
+  var shown = Shown(config: Config(), rows: [], layout: nil, heldByAnotherApp: [])
+  var resolution = ShortcutResolution(config: Config(), layout: nil)
+  /// Tells two states apart without comparing them.
+  var version = 0
+}
+
 @MainActor
 @Observable
 public final class DefiSettingsModel {
@@ -84,6 +118,7 @@ public final class DefiSettingsModel {
   }
   /// Bumped with each resolution, which is not Equatable, so caches can tell it changed.
   private(set) var shortcutResolutionVersion = 0
+  private(set) var keyboard = SettingsKeyboardState()
   public private(set) var ruleRows: [SettingsRuleRow] = []
   /// Cached: every shortcut row in Settings reads it on each render.
   public private(set) var shortcutRows: [SettingsShortcutRow] = []
@@ -145,8 +180,14 @@ public final class DefiSettingsModel {
   }
 
   private func refreshShortcutResolution() {
-    shortcutResolution = ShortcutResolution(
-      config: config, layout: keyboardLayout, heldByAnotherApp: DefiSettingsRuntimeStatus.shared.heldShortcuts)
+    let held = DefiSettingsRuntimeStatus.shared.heldShortcuts
+    shortcutResolution = ShortcutResolution(config: config, layout: keyboardLayout, heldByAnotherApp: held)
+    let shown = SettingsKeyboardState.Shown(
+      config: config, rows: shortcutRows, layout: keyboardLayout, heldByAnotherApp: held)
+    if keyboard.shown != shown {
+      keyboard = SettingsKeyboardState(
+        shown: shown, resolution: shortcutResolution, version: shortcutResolutionVersion)
+    }
   }
 
   /// The command already on the chord this accelerator would press, which string comparison cannot
