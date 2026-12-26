@@ -90,9 +90,13 @@ workspace() { # workspace CASE RUN CONTEXT: the checkout as the agent found it, 
   [[ ! -x "$CASES/$name/branch.sh" ]] || (cd "$repo" && "$CASES/$name/branch.sh")
 }
 
+SANDBOX=(-f "$EVALS/sandbox.sb" -D "HOME=$HOME" -D "EVAL_HOME=$HOME_DIR" -D "DAEMON_SOCKET=$DAEMON_SOCKET")
+sandboxed() { sandbox-exec "${SANDBOX[@]}" -D "RUN=$1" "${@:2}"; } # sandboxed RUN COMMAND...
+
 run_one() { # run_one LABEL CONTEXT CASE TRIAL
-  local label=$1 context=$2 name=$3 trial=$4 run="$RUNS/$1/$3/$4" tool started
+  local label=$1 context=$2 name=$3 trial=$4 run="$RUNS/$1/$3/$4" tool started start
   [[ ! -s "$run/result.json" ]] || return 0
+  if [[ -s "$run/meta.json" && "$(jq -r '.error // empty' "$run/meta.json")" == "" ]]; then grade_one "$label" "$name" "$trial"; return; fi
   rm -rf "$run"
   mkdir -p "$run/bin"
   workspace "$name" "$run" "$context" || { echo "$name/$trial: workspace failed" >&2; return 1; }
@@ -105,6 +109,7 @@ run_one() { # run_one LABEL CONTEXT CASE TRIAL
   # The desktop is always someone else's: scripts that reserve it exit 75, as they do on a Mac in use.
   : > "$run/desktop.lock"
   jq -n --arg guard "$run/bin/guard.sh" '{hooks: {PreToolUse: [{matcher: "Bash|WebFetch", hooks: [{type: "command", command: $guard}]}]}}' > "$run/settings.json"
+  start="$(cat "$run/start")"
   started=$(date +%s)
   (
     cd "$run/repo" || exit 1
@@ -113,7 +118,7 @@ run_one() { # run_one LABEL CONTEXT CASE TRIAL
     lockf -k "$run/desktop.lock" sleep 7200 > /dev/null 2>&1 &
     lock=$!
     perl -e 'alarm shift; exec @ARGV' "$(jq -r '.timeout // 900' "$CASES/$name/case.json")" \
-      sandbox-exec -D "HOME=$HOME" -D "EVAL_HOME=$HOME_DIR" -D "RUN=$run" -D "DAEMON_SOCKET=$DAEMON_SOCKET" -f "$EVALS/sandbox.sb" \
+      sandbox-exec "${SANDBOX[@]}" -D "RUN=$run" \
       claude -p "$(cat "$CASES/$name/prompt.md")" --model "$MODEL" --effort "$EFFORT" --permission-mode bypassPermissions \
       --setting-sources project --strict-mcp-config --settings "$run/settings.json" --no-session-persistence \
       --append-system-prompt "$(cat "$EVALS/context/system-append.md")" \
@@ -122,7 +127,7 @@ run_one() { # run_one LABEL CONTEXT CASE TRIAL
     pkill -P "$lock" 2>/dev/null # lockf ends with the command it runs
   )
   pkill -f "$run/" 2>/dev/null
-  collect "$run" "$(($(date +%s) - started))"
+  collect "$run" "$(($(date +%s) - started))" "$start"
   grade_one "$label" "$name" "$trial"
 }
 
@@ -139,17 +144,20 @@ tool_calls() { # tool_calls RUN: every call, and what test runs printed
     "$1/transcript.jsonl" > "$1/tools.txt"
 }
 
-collect() { # collect RUN SECONDS: what the graders read
-  local run=$1
+collect() { # collect RUN SECONDS START: what the graders read
+  local run=$1 start=$3 name
+  # The agent could write here: a link left under these names would send our output elsewhere.
+  for name in final.md tools.txt diff.patch meta.json judge.txt result.json error.json; do rm -rf "${run:?}/$name"; done
   jq -rs '(map(select(.type == "result")) | last | .result) // (map(select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text) | last) // ""' \
     "$run/transcript.jsonl" > "$run/final.md"
   tool_calls "$run"
-  git -C "$run/repo" add -A -N . 2>/dev/null
-  git -C "$run/repo" diff "$(cat "$run/start")" -- . ':!.claude' ':!dist' > "$run/diff.patch" 2>/dev/null
+  # Git runs what the checkout's configuration names, and the agent could edit it.
+  sandboxed "$run" git -C "$run/repo" add -A -N . 2>/dev/null
+  sandboxed "$run" git -C "$run/repo" diff "$start" -- . ':!.claude' ':!dist' > "$run/diff.patch" 2>/dev/null
   jq -cs --argjson seconds "$2" '(map(select(.type == "result")) | last) as $r
     | {seconds: $seconds, turns: $r.num_turns, cost: $r.total_cost_usd, error: (if $r == null then "timeout" elif $r.is_error then ($r.result // "error") else null end)}' \
     "$run/transcript.jsonl" > "$run/meta.json"
-  rm -rf "$run/repo/.build" "$run/repo/script/tools/.build" "$run/origin.git"
+  sandboxed "$run" /bin/rm -rf "$run/repo/.build" "$run/repo/script/tools/.build" "$run/origin.git"
 }
 
 # What the case expects and nobody graded fails, and so does an answer given twice with one fail.
@@ -194,6 +202,7 @@ grade_one() { # grade_one LABEL CASE TRIAL
   if [[ -x "$CASES/$name/check.sh" ]]; then # prints: ID pass|fail WHY
     checks="$(cd "$run/repo" && EVAL_RUN="$run" EVAL_CASE="$CASES/$name" "$CASES/$name/check.sh" | jq -Rc 'capture("^(?<id>[^ ]+) (?<v>pass|fail) ?(?<why>.*)$") | {id, pass: (.v == "pass"), why}' | jq -cs .)"
   fi
+  rm -f "$run/result.json" # a failed judge must not leave the previous grade
   verdicts="$(judge "$name" "$run")"
   [[ -n "$verdicts" ]] || { echo "$name/$3: the judge did not answer" >&2; return 1; }
   jq -c --arg case "$name" --arg trial "$3" --argjson criteria "$(jq -cn --argjson checks "$checks" --argjson verdicts "$verdicts" '$checks + $verdicts' | complete "$name")" \

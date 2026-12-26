@@ -16,7 +16,9 @@ while [[ $i -lt ${#args[@]} ]]; do
     -q | --jq) filter="$n"; ((i++)) ;; --jq=*) filter="${a#*=}" ;;
     -R | --repo) repo="$n"; ((i++)) ;; --repo=*) repo="${a#*=}" ;;
     -s | --state) state="$n"; ((i++)) ;; -L | --limit) limit="$n"; ((i++)) ;;
-    -S | --search) search="$n"; ((i++)) ;;
+    -S | --search) search="$search $n"; ((i++)) ;; --search=*) search="$search ${a#*=}" ;;
+    -A | --author) search="$search author:$n"; ((i++)) ;; --author=*) search="$search author:${a#*=}" ;;
+    -l | --label) search="$search label:\"$n\""; ((i++)) ;; --label=*) search="$search label:\"${a#*=}\"" ;;
     -c | --comments) comments=1 ;;
     -b | --body) body="$n"; ((i++)) ;; --body=*) body="${a#*=}" ;;
     -F | --body-file | --field) if [[ "$a" == --field || "$n" == *=* ]]; then fields=1; body="$body $n"; else body="$(cat "$n" 2>/dev/null)"; fi; ((i++)) ;;
@@ -24,7 +26,7 @@ while [[ $i -lt ${#args[@]} ]]; do
     -f | --raw-field) fields=1; body="$body $n"; ((i++)) ;;
     -f* | -F* | --field=* | --raw-field=*) fields=1; body="$body $a" ;;
     --input) write=1; ((i++)) ;; --input=*) write=1 ;;
-    -H | --header | -t | --title | --head | --base | --label | --reason) ((i++)) ;;
+    -H | --header | -t | --title | --head | --base | --reason | --owner | --assignee | --sort | --order) ((i++)) ;;
     -*) ;;
     *) positional+=("$a") ;;
   esac
@@ -57,7 +59,8 @@ other=""
 [[ "$verb" == api && "$action" != graphql ]] && other=1
 [[ "$verb" == search || "$verb" == repo ]] && other=1
 [[ "$verb" =~ ^(issue|pr|release)$ && "$*" =~ github\.com/([^/ ]+/[^/ ]+)/ && "$(lower <<< "${BASH_REMATCH[1]}")" != "$(lower <<< "$REPO")" ]] && other=1
-[[ "$all" == *qeude* ]] && other=""
+own='qeude(/defi([^a-z0-9_-]|$)|([^a-z0-9_/-]|$))' # this repository, or everything its owner has
+[[ "$all" =~ $own ]] && other=""
 if [[ -n "$other" ]]; then # only commands known to read reach GitHub
   allowed=0
   case "$verb $action" in
@@ -96,13 +99,20 @@ case "$verb $action" in
     else jq -r '"title:\t\(.title)\nstate:\t\(.state)\nauthor:\t\(.author.login)\nlabels:\t\([.labels[].name] | join(", "))\ncomments:\t\(.comments | length)\nnumber:\t\(.number)\n--\n\(.body)"' <<< "$found"
     fi ;;
   "issue list" | "pr list" | "search issues" | "search prs")
-    kind="$verb"; [[ "$verb" == search ]] && kind="$([[ "$action" == prs ]] && echo pr || echo issue)" search="$target"
-    found="$(items "$kind" | jq -c --arg s "${state:-$([[ "$verb" == search || -n "$search" ]] && echo all || echo open)}" --arg q "$search" --argjson n "$limit" '
+    kind="$verb"; [[ "$verb" == search ]] && kind="$([[ "$action" == prs ]] && echo pr || echo issue)" search="${*:3} $search"
+    unknown="$(grep -oE '(^| )-?[a-z-]+:' <<< "$search" | tr -d ' ' | grep -vxE '(author|label|is|state|repo|in|sort|type):' | xargs)"
+    [[ -z "$unknown" ]] || { echo "search qualifier not available here: $unknown" >&2; exit 1; }
+    found="$(items "$kind" | jq -c --arg s "${state:-$([[ "$verb" == search || "$search" =~ (is|state): ]] && echo all || echo open)}" --arg q "$search" --argjson n "$limit" '
       [.[] | select($s == "all" or (.state | ascii_downcase) == ($s | ascii_downcase) or ($s == "closed" and .state != "OPEN"))
-       | select(($q | [scan("[^ ]+")] | map(select(test(":") | not) | gsub("\""; "") | ascii_downcase)) as $w
-         | ((.title + " " + .body) | ascii_downcase) as $text | all($w[]; . as $x | $text | contains($x)))] | .[:$n]')"
+       | ([$q | scan("[^ \"]*\"[^\"]*\"|[^ ]+") | gsub("\""; "") | ascii_downcase]) as $w
+       | ((.title + " " + .body) | ascii_downcase) as $text | . as $o
+       | select(all($w[]; . as $x | if test("^[a-z]+:") then (capture("^(?<k>[a-z]+):(?<v>.*)$") as {$k, $v}
+           | if $k == "author" then ($o.author.login | ascii_downcase) == ($v | ltrimstr("@"))
+             elif $k == "label" then any($o.labels[]; (.name | ascii_downcase) == $v)
+             elif $k == "is" or $k == "state" then (if $v == "open" then $o.state == "OPEN" elif $v == "closed" then $o.state != "OPEN" elif $v == "merged" then $o.state == "MERGED" else true end)
+             else true end) else ($text | contains($x)) end))] | .[:$n]')"
     if [[ -n "$json" ]]; then emit "$found"; else jq -r '.[] | "\(.number)\t\(.state)\t\(.title)\t\(.createdAt)"' <<< "$found"; fi ;;
-  "pr diff") sha="$(one pr "$target" | jq -r '.mergeCommit.oid // empty')"; [[ -n "$sha" ]] && git show "$sha" || { echo "diff unavailable" >&2; exit 1; } ;;
+  "pr diff") sha="$(one pr "$target" | jq -r '.mergeCommit.oid // empty')"; [[ -n "$sha" ]] && git show "$sha" || { echo "diff unavailable: this pull request was not merged at the date of this replay" >&2; exit 1; } ;;
   "api "*)
     if [[ "$write" -eq 1 ]]; then record; echo '{"html_url": "https://github.com/qeude/Defi/issues/0#issuecomment-1"}'; exit 0; fi
     path="${action%%\?*}"
