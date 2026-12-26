@@ -473,7 +473,7 @@ final class InputMonitor: @unchecked Sendable {
   /// Main-thread state for filtering single- and two-finger touches before waking this thread.
   private var multiFingerGestureActive = false
   private var cachedTrackpadAspect = 1.0
-  /// Modifiers the latest key or flags event announced. A Hyper key remapped in software
+  /// Modifiers the latest flags event announced. A Hyper key remapped in software
   /// announces them only there: the trackpad's scroll events never carry them.
   private var announcedModifierBits: UInt64 = 0
   private let textInputFocused: @Sendable () -> Bool
@@ -771,7 +771,8 @@ final class InputMonitor: @unchecked Sendable {
     if isKeyDown { noteKeyboardType(of: event) }
     if isKeyDown || type == .flagsChanged {
       let bits = sidedModifierBits(event.flags)
-      lock.withLock { announcedModifierBits = bits }
+      // No release follows a shortcut another app posts: a key only shows modifiers that are up.
+      lock.withLock { announcedModifierBits = isKeyDown ? announcedModifierBits & bits : bits }
       updateModDragTap()
       // Like Command-Tab: releasing the shortcut's modifier confirms the selection.
       if type == .flagsChanged, let held = recentWindowsHoldBits, bits & held != held {
