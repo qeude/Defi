@@ -9,7 +9,11 @@ package struct LosslessTOMLDocument {
   package init(_ source: String) {
     newline = source.contains("\r\n") ? "\r\n" : "\n"
     hasFinalNewline = source.hasSuffix("\n")
-    lines = source.components(separatedBy: newline)
+    // A mixed file splits at every newline and is written back with one style.
+    let normalized = newline == "\r\n"
+      ? source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+      : source
+    lines = normalized.components(separatedBy: newline)
     if hasFinalNewline { lines.removeLast() }
     if lines == [""] { lines.removeAll() }
   }
