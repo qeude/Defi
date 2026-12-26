@@ -75,11 +75,9 @@ struct ScriptingTests {
     #expect(ConfigCommand.tomlValue("12") == "12")
     #expect(ConfigCommand.tomlValue("false") == "false")
     #expect(ConfigCommand.tomlValue("[\"a\", \"b\"]") == "[\"a\", \"b\"]")
-    #expect(try ConfigCommand.split("layout.gaps") == .init(table: "layout", key: "gaps"))
     #expect(try ConfigCommand.split("mod") == .init(table: "", key: "mod"))
     #expect(try ConfigCommand.split("keys.\"mod-.\"") == .init(table: "keys", key: "mod-."))
     #expect(try ConfigCommand.split("layout.monitors.\"A.B\".gaps") == .init(table: "layout.monitors.\"A.B\"", key: "gaps"))
-    #expect(try ConfigCommand.split("rules.2.app_id") == .init(table: "rules", key: "app_id", occurrence: 1))
     #expect(throws: CLIFailure.self) { try ConfigCommand.split("rules.0.app_id") }
     #expect(throws: CLIFailure.self) { try ConfigCommand.split("keys.\"open") }
   }

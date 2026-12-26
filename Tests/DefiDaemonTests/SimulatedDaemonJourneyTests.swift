@@ -1,4 +1,4 @@
-import CoreGraphics
+import ApplicationServices
 import DefiConfig
 import DefiCore
 import DefiIPC
@@ -9,6 +9,7 @@ import Testing
 @testable import DefiDaemon
 @testable import DefiMacOS
 @testable import DefiRuntime
+@testable import DefiUI
 
 /// Headless end-to-end journeys exercising the real `Daemon`, `RuntimeState`, layout engine,
 /// parking, focus, drag preview, scroll gestures, and overview against `SimulatedDesktop`.
@@ -260,6 +261,27 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.focusRequests.map(\.windowID) == [a])
       #expect(desktop.selectedWindowID() == a)
       #expect(desktop.frame(of: a)?.width == wider.width)
+    }
+  }
+
+  @Test(arguments: [false, true]) @NavigationActor
+  func `A held window that moves or changes height lifts the idle drag limit`(floating: Bool) async throws {
+    try await withDesktop { desktop in
+      let id = desktop.openWindow()
+      if floating { try desktop.run("toggle-floating") }
+      let platform = desktop.daemon.platform
+      func lifted() -> Bool { platform.leftPressChangedFrame.load(ordering: .relaxed) }
+      desktop.daemon.beginMouseGesture()
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      #expect(!lifted(), "A selection moves no window")
+
+      let start = try #require(desktop.frame(of: id))
+      desktop.windows[id]?.frame = floating
+        ? Rect(x: start.x + 1, y: start.y, width: start.width, height: start.height)
+        : Rect(x: start.x, y: start.y, width: start.width, height: start.height - 40)
+      desktop.sync(leftMouseButtonDown: true, mouseFocusIntentWindowID: id)
+      #expect(lifted())
     }
   }
 
@@ -1712,6 +1734,163 @@ struct SimulatedDaemonJourneyTests {
 
   // MARK: Deterministic anti-glitch regressions
 
+  @Test(arguments: [false, true], [10, 30, 100, 300]) @NavigationActor
+  func `A closed window's gap closes at once although its focus event never resolves`(
+    animated: Bool, windowCount: Int
+  ) async throws {
+    let config = "[layout]\ndefault_column_width = 0.4\ngaps = 0\n[animation]\nenabled = \(animated)\n"
+    try await withDesktop(config: config) { desktop in
+      let windows = (1...windowCount).map { WindowID(rawValue: UInt64($0)) }
+      for id in windows {
+        desktop.windows[id] = SimulatedWindow(id: id, appID: "app", processID: pid_t(900_000 + id.rawValue),
+          title: "Window \(id.rawValue)", frame: Rect(x: 40, y: 65, width: 576, height: 875), refusesClose: false)
+      }
+      desktop.windowOrder = windows
+      desktop.sync()
+      try desktop.run("focus-window-id \(windows[1].rawValue)")
+      desktop.syncNative(focused: windows[1], focusEvent: false)
+      let gap = try #require(desktop.frame(of: windows[2]))
+      let start = desktop.writes.count
+      desktop.syncNative(focused: nil, removing: [windows[2]], focusPending: true, focusEvent: false)
+      #expect(desktop.frame(of: windows[3]) == gap)
+      let written = desktop.writes.count
+      #expect(Set(desktop.writes.dropFirst(start).map(\.windowID)).count == written - start)
+      for _ in 0..<5 { desktop.syncNative(focused: nil, focusPending: true, focusEvent: false) }
+      desktop.syncNative(focused: nil, focusEvent: false)
+      #expect(desktop.writes.count == written && desktop.selectedWindowID() == windows[1])
+    }
+  }
+
+  enum LifecycleJourney: CaseIterable {
+    case neighbor, workspace, display, lastWindowOfApp, staleFocusOfClosedWindow, several
+    case focusAskedForAfterClose, focusAskedForByShortcut, focusAskedForByClick, sameAppFocusAfterPress
+    case opening, mouseHeld, workspaceSwitch, fullscreenExit
+  }
+
+  /// Between macOS announcing a focus change and naming the window, no window may move twice.
+  @Test(arguments: [false, true], LifecycleJourney.allCases) @NavigationActor
+  func `Windows move once while native focus is pending`(animated: Bool, journey: LifecycleJourney) async throws {
+    let config = """
+      [layout]
+      default_column_width = 0.4
+      gaps = 0
+      [workspaces]
+      names = ["a", "b"]
+      [animation]
+      enabled = \(animated)
+      """
+    let monitors = [monitor(1, name: "main"), monitor(2, x: 1_440, name: "side")]
+    try await withDesktop(config: config, monitors: monitors) { desktop in
+      try desktop.run("workspace b")
+      let far = desktop.openWindow()
+      try desktop.run("focus-monitor right")
+      let side = (0..<3).map { _ in desktop.openWindow() }
+      try desktop.run("focus-monitor left")
+      try desktop.run("workspace a")
+      let windows = (0..<6).map { _ in
+        desktop.openWindow(processID: journey == .sameAppFocusAfterPress ? 4_242 : nil)
+      }
+      let selected = windows[1]
+      try desktop.run("focus-window-id \(selected.rawValue)")
+      desktop.syncNative(focused: selected, focusEvent: false)
+      desktop.daemon.suppressNativeFocusUntil = 0
+      let tracker = desktop.daemon.platform.userInputTracker
+      let sideFrames = side.map { desktop.frame(of: $0) }
+      let gap = desktop.frame(of: windows[2])
+      var start = desktop.writes.count
+
+      @NavigationActor func pend(removing removed: Set<WindowID> = [], mouseDown: Bool = false, input: Bool = false) {
+        desktop.syncNative(focused: nil, removing: removed, focusPending: true, leftMouseButtonDown: mouseDown,
+          inputAfterRemoval: input, focusEvent: false)
+      }
+      @NavigationActor func finish(focused: WindowID?, selects expected: WindowID, workspace: String = "a") {
+        for _ in 0..<3 { pend() }  // A slow app answers snapshots later.
+        desktop.syncNative(focused: focused, focusEvent: focused != nil)
+        desktop.syncNative(focused: desktop.focusedWindowID, focusEvent: false)
+        let written = desktop.writes.count
+        for (windowID, writes) in Dictionary(grouping: desktop.writes.dropFirst(start), by: \.windowID) {
+          #expect(writes.count == 1, "\(windowID) moved to \(writes.map(\.actual.x))")
+        }
+        #expect(desktop.selectedWindowID() == expected && desktop.activeWorkspaceID() == workspace)
+        #expect(side.map { desktop.frame(of: $0) } == sideFrames)
+        desktop.sync()
+        #expect(desktop.writes.count == written, "Nothing was left to repair")
+        expectNoLeak(desktop, "\(journey)")
+      }
+
+      switch journey {
+      case .neighbor:
+        pend(removing: [selected])
+        finish(focused: windows[2], selects: windows[2])
+      case .workspace:
+        pend(removing: [selected])
+        finish(focused: far, selects: windows[2])
+      case .display:
+        pend(removing: [selected])
+        finish(focused: side[0], selects: windows[2])
+      case .lastWindowOfApp:
+        pend(removing: [windows[2]])
+        #expect(desktop.frame(of: windows[3]) == gap)
+        finish(focused: nil, selects: selected)
+      case .staleFocusOfClosedWindow:
+        pend(removing: [windows[2]])
+        finish(focused: windows[2], selects: selected)
+      case .several:
+        pend(removing: [windows[2], windows[3]])
+        #expect(desktop.frame(of: windows[4]) == gap)
+        finish(focused: selected, selects: selected)
+      case .focusAskedForAfterClose:
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, focusIntent: .keyboard, press: true)
+        pend(removing: [selected], input: true)
+        if !animated { finish(focused: windows[5], selects: windows[5]) }
+      case .focusAskedForByShortcut:
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, focusIntent: .keyboard, press: true)
+        pend(removing: [windows[2]])
+        if !animated { finish(focused: windows[5], selects: windows[5]) }
+      case .focusAskedForByClick:
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime,
+          focusIntent: .mouse(windowID: windows[3]), press: true)
+        pend(removing: [windows[2]])
+        if !animated { #expect(desktop.writes.count == start, "The click decides where the strip goes") }
+      case .sameAppFocusAfterPress:
+        tracker.record(timestamp: ProcessInfo.processInfo.systemUptime, press: true)
+        pend(removing: [windows[2]])
+        if !animated { finish(focused: windows[5], selects: windows[5]) }
+      case .opening:
+        let id = WindowID(rawValue: 900)
+        desktop.windows[id] = SimulatedWindow(id: id, appID: "new", processID: 900, title: "New",
+          frame: Rect(x: 60, y: 60, width: 500, height: 500), refusesClose: false)
+        desktop.windowOrder.append(id)
+        pend()
+        #expect(desktop.writeCount(to: id, since: start) == 1)
+        finish(focused: selected, selects: selected)
+      case .mouseHeld:
+        pend(removing: [windows[2]], mouseDown: true)
+        #expect(desktop.writes.count == start, "Nothing moves under a held button")
+        pend()
+        finish(focused: selected, selects: selected)
+      case .workspaceSwitch:
+        desktop.defersFocus = true
+        try desktop.run("workspace b")
+        start = desktop.writes.count
+        pend(removing: [windows[2]])
+        desktop.syncNative(focused: selected)
+        while !desktop.pendingFocusCompletions.isEmpty { desktop.resolvePendingFocus() }
+        finish(focused: far, selects: far, workspace: "b")
+      case .fullscreenExit:
+        desktop.nativeFullscreenWindowIDs = [selected]
+        desktop.syncNative(focused: selected, focusEvent: false)
+        let slot = desktop.frame(of: selected)
+        desktop.nativeFullscreenWindowIDs = []
+        desktop.windows[selected]?.frame = monitors[0].frame
+        start = desktop.writes.count
+        pend()
+        #expect(desktop.frame(of: selected) == slot)
+        finish(focused: selected, selects: selected)
+      }
+    }
+  }
+
   @Test @NavigationActor
   func `Stale delayed focus completion never rolls back newer navigation or workspace switch`() async throws {
     try await withDesktop(config: "[workspaces]\nnames = [\"a\", \"b\"]\n") { desktop in
@@ -1736,6 +1915,150 @@ struct SimulatedDaemonJourneyTests {
 
       #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == w3)
       #expect(!desktop.isParked(w3) && desktop.isParked(w1) && desktop.isParked(w2))
+    }
+  }
+
+  @NavigationActor
+  private func withApps(columns: Int, width: Double = 0.8, layout: String = "", monitors: [MonitorSnapshot]? = nil,
+    _ body: (SimulatedDesktop, SimulatedApps, [WindowID]) async throws -> Void) async throws {
+    let apps = SimulatedApps(), platform = apps.makePlatform()
+    let config = "[input]\nmouse_follows_focus = false\n[layout]\ndefault_column_width = \(width)\n\(layout)\n"
+    let desktop = if let monitors {
+      try await SimulatedDesktop.make(config: config, monitors: monitors, platform: platform)
+    } else { try await SimulatedDesktop.make(config: config, platform: platform) }
+    defer { desktop.cleanup() }
+    let ids = (0..<columns).map { _ in desktop.openWindow() }
+    try desktop.run("focus-column first")
+    apps.attach(to: desktop)
+    try await body(desktop, apps, ids)
+    // From another thread, SkyLight can stop it and the main thread for half a second.
+    #expect(!apps.with { $0.readQueues }.contains(NavigationActor.shared.queue.label))
+  }
+
+  /// Goes past a window and back while its app still answers, so its frame debt outlives its last write.
+  @NavigationActor
+  private func returnToSecondColumn(_ desktop: SimulatedDesktop, _ apps: SimulatedApps, _ ids: [WindowID]) {
+    for id in ids { apps.hold(id) }
+    for key in ["right", "right", "left"] { desktop.daemon.handle("focus-column \(key)") }
+    #expect(desktop.selectedWindowID() == ids[1])
+    #expect(desktop.daemon.platform.pendingFrameWindowIDs.contains(ids[1]))
+    #expect(apps.with { $0.focused.isEmpty })
+  }
+
+  @Test(arguments: [
+    ("never", ["focus-column right", "focus-column right", "focus-column left"]),
+    ("never", ["focus-column right", "focus-workspace down", "focus-workspace up"]),
+    ("always", ["focus-column right", "focus-column right"]),
+    ("always", Array(repeating: "focus-column right", count: 5) + ["focus-column left"]),
+  ]) @NavigationActor
+  func `Focus follows the window's own write while the overlay still moves`(center: String, keys: [String]) async throws {
+    try await withApps(columns: 8, layout: "center_focused_column = \"\(center)\"") { desktop, apps, ids in
+      for id in ids { apps.hold(id) }
+      for key in keys { desktop.daemon.handle(key) }
+      let target = try #require(desktop.selectedWindowID())
+      #expect(apps.with { $0.focused.isEmpty })
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      // Never a window an earlier key selected.
+      #expect(apps.with { $0.focused } == [target])
+      #expect(apps.with { $0.readQueues }.contains(DispatchQueue.main.label))
+      // Only the keyboard stops waiting: the layout keeps the debt until it sees the window.
+      #expect(desktop.daemon.platform.pendingFrameWindowIDs.contains(target))
+    }
+  }
+
+  @Test @NavigationActor
+  func `A neighbour that never answers does not hold the keyboard, the target does`() async throws {
+    let monitors = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withApps(columns: 4, monitors: monitors) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      apps.release(ids[0], ids[3])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused.isEmpty })
+      apps.release(ids[1])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+      apps.release(ids[2])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+    }
+  }
+
+  @Test(arguments: ["write failed", "pulled back", "unreadable"]) @NavigationActor
+  func `A window whose write failed, or that is not seen in place, does not take the keyboard`(reason: String) async throws {
+    try await withApps(columns: 4) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      apps.with {
+        switch reason {
+        case "write failed": $0.refusing.insert(ids[1])
+        case "pulled back": $0.native[ids[1]] = CGPoint(x: 3_000, y: 25)
+        default: $0.windowServerUnreadable = true
+        }
+      }
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused.isEmpty })
+      guard reason != "write failed" else { return }
+      apps.with { $0.native = [:]; $0.windowServerUnreadable = false }
+      desktop.daemon.tick()
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+    }
+  }
+
+  @Test(arguments: ["focus-column last", "focus-workspace down"]) @NavigationActor
+  func `A newer command takes the keyboard from a focus still waiting for its window`(command: String) async throws {
+    try await withApps(columns: 5) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      desktop.daemon.handle(command)
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      // The workspace below is empty: no window takes the keyboard.
+      #expect(apps.with { $0.focused } == (command.hasSuffix("last") ? [ids[4]] : []))
+    }
+  }
+
+  @Test @NavigationActor
+  func `An accepted write stops counting once anything contradicts it`() async throws {
+    try await withApps(columns: 4) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      let platform = desktop.daemon.platform, coordinator = platform.frameCoordinator, id = ids[1]
+      let target = try #require(platform.targetFrames[id])
+      #expect(platform.pendingFrameWindowIDs.contains(id) && platform.focusFrameIsReady(id))
+      let away = Rect(x: target.x + 400, y: target.y, width: target.width, height: target.height)
+      let write = AsyncPositionWrite(
+        element: AXUIElementCreateApplication(-70_001), application: AXUIElementCreateApplication(-70_001),
+        processID: -70_001, fromPoint: .zero, point: .zero, fromSize: .zero, size: .zero, positionChanged: true,
+        sizeChanged: false, synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false, timeoutSeconds: 0.05,
+        isParked: true, requiresVerifiedOffscreenWrite: false, binding: nil)
+
+      @NavigationActor func blocks(_ reason: String, _ contradict: () -> Void, undo: () -> Void) {
+        contradict()
+        #expect(!platform.focusFrameIsReady(id), "\(reason)")
+        undo()
+        #expect(platform.focusFrameIsReady(id), "\(reason), undone")
+      }
+      // No sample may land between a contradiction and its check.
+      apps.with { $0.windowServerUnreadable = true }
+      blocks("a newer target", { platform.targetFrames[id] = away }, undo: { platform.targetFrames[id] = target })
+      blocks("hidden", { platform.lastHiddenWindowIDs.insert(id) }, undo: { platform.lastHiddenWindowIDs.remove(id) })
+      blocks("parked", { coordinator.parkingTargets[id] = write }, undo: { coordinator.parkingTargets[id] = nil })
+      blocks("a write in flight", { coordinator.inFlightWrites[id] = write }, undo: { coordinator.inFlightWrites[id] = nil })
+      blocks("an unanswered write", { coordinator.unconfirmedPositions[id] = .zero },
+        undo: { coordinator.unconfirmedPositions[id] = nil })
+      blocks("a failed frame", { coordinator.latestWriteSucceededByWindowID[id] = false },
+        undo: { coordinator.latestWriteSucceededByWindowID[id] = true })
+      blocks("a known rollback", { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = away } },
+        undo: { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = nil } })
+      let sample = coordinator.borderGeometries[id], writtenAt = try #require(coordinator.borderGeometryWrittenAt[id])
+      for (reason, contradiction) in [("not seen", nil), ("seen before the write only", (target, writtenAt)),
+        ("seen elsewhere since", (away, .infinity))] {
+        blocks(reason, { coordinator.borderGeometries[id] = contradiction }, undo: { coordinator.borderGeometries[id] = sample })
+      }
+      coordinator.invalidate(reason: "display-change")
+      #expect(!platform.focusFrameIsReady(id))
     }
   }
 
@@ -1996,6 +2319,76 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.columns(of: "code") == [[a], [b]])
       try desktop.run("workspace notes")
       #expect(desktop.activeWorkspaceID() == "notes")
+    }
+  }
+
+  /// Settings on a simulated desktop, with the throttle's timers fired by hand.
+  @MainActor
+  private final class SettingsHand {
+    let model: DefiSettingsModel
+    private let timers: Timers
+    private final class Timers { var due: [@MainActor () -> Void] = [] }
+
+    init(_ daemon: Daemon, configURL: URL, buttonIsDown: Bool = false) {
+      let timers = Timers()
+      let saves = settingsSaveThrottle(
+        for: daemon, buttonIsDown: { buttonIsDown }, schedule: { _, fire in timers.due.append(fire) })
+      self.timers = timers
+      model = DefiSettingsModel(configURL: configURL, onSave: { saves.submit($0) })
+    }
+
+    func fireTimer() { timers.due.removeFirst()() }
+  }
+
+  @Test @NavigationActor
+  func `Settings saves reach the windows without the file watcher, first and last of a burst`() async throws {
+    let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withDesktop(config: "[layout]\ngaps = 0\n", monitors: displays) { desktop in
+      for index in 0..<6 { desktop.openWindow(on: displays[index % 2].id) }
+      let daemon = desktop.daemon
+      let settings = await SettingsHand(daemon, configURL: desktop.configURL)
+      let layouts = { desktop.applyLog.count { $0.source == "config-reload" } }
+      for gap in 1...20 { await settings.model.setWindowGap(Double(gap)) }
+      await daemon.configReloadTask?.value
+      try #require(layouts() == 1)
+      await settings.fireTimer()
+      await daemon.configReloadTask?.value
+      #expect(layouts() == 2 && daemon.config.layout.gaps == 20)
+
+      // The watcher's own reload of the same file changes nothing.
+      let writes = desktop.writes.count, generation = daemon.configGeneration
+      daemon.reloadConfiguration()
+      await daemon.configReloadTask?.value
+      #expect(layouts() == 2 && desktop.writes.count == writes && daemon.configGeneration == generation)
+
+      // An edit made elsewhere before a pending save is applied is read, not overwritten.
+      await settings.model.setWindowGap(24)
+      try desktop.updateConfig("[layout]\ngaps = \"wide\"\n")
+      await settings.fireTimer()
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.layout.gaps == 20 && daemon.configError != nil)
+      try desktop.updateConfig("[layout]\ngaps = 30\n")
+      await desktop.reloadConfig()
+      #expect(daemon.config.layout.gaps == 30 && daemon.configError == nil)
+    }
+  }
+
+  @Test @NavigationActor
+  func `With the button held, Settings changes colors at once but leaves a reflow to the watcher`() async throws {
+    try await withDesktop(config: "[layout]\ngaps = 8\n") { desktop in
+      desktop.openWindow()
+      let daemon = desktop.daemon
+      let settings = await SettingsHand(daemon, configURL: desktop.configURL, buttonIsDown: true)
+      await settings.model.set(table: "decorations.borders", key: "inactive_dim", value: "0.4")
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.decorations.borders.inactiveDim == 0.4)
+      await settings.fireTimer()
+
+      await settings.model.setWindowGap(20)
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.layout.gaps == 8)
+      await desktop.reloadConfig()
+      #expect(daemon.config.layout.gaps == 20)
     }
   }
 

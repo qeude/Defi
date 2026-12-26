@@ -32,7 +32,7 @@ func cursorWarpIsCurrent(
     && latestUserInputTimestamp <= maximumInputTimestamp
 }
 
-func leftMouseButtonIsDown() -> Bool {
+package func leftMouseButtonIsDown() -> Bool {
   modDragHoldsLeftButton.load(ordering: .relaxed) || CGEventSource.buttonState(.combinedSessionState, button: .left)
 }
 

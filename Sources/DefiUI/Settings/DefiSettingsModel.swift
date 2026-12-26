@@ -58,12 +58,48 @@ public final class DefiSettingsRuntimeStatus {
   /// Accelerators another app reserves. Their rows read "Held by another app" the next time Settings refreshes.
   public private(set) var heldShortcuts: Set<String> = []
   var requestedSettingsPage: SettingsPage?
+  /// Told of each configuration Settings has just written to the file.
+  @ObservationIgnored public var onSave: ((Config) -> Void)?
 
   private init() {}
 
   public func updateHeldShortcuts(_ accelerators: [String]) { heldShortcuts = Set(accelerators) }
   public func updateKeyboardStatus(_ message: String?) { keyboardMessage = message }
   public func updateConfiguration(_ config: Config) { lastValidConfig = config }
+}
+
+/// What the Keyboard page reads instead of the configuration. The page stays built while hidden, so it must
+/// change only when something the page shows does.
+struct SettingsKeyboardState {
+  struct Shown: Equatable {
+    let mod: String
+    let modifierAliases: [String: String]
+    let showsCheatsheetOnModifierHold: Bool
+    let workspaceNames: [String]
+    let rows: [SettingsShortcutRow]
+    // The rest decides the resolution, which is not Equatable.
+    private let keys: [String: String]
+    private let writtenKeys: Set<String>
+    private let layout: KeyboardLayout?
+    private let heldByAnotherApp: Set<String>
+
+    init(config: Config, rows: [SettingsShortcutRow], layout: KeyboardLayout?, heldByAnotherApp: Set<String>) {
+      mod = config.mod
+      modifierAliases = config.modifierAliases
+      showsCheatsheetOnModifierHold = config.showCheatsheetOnModifierHold
+      workspaceNames = config.workspaces.names
+      self.rows = rows
+      keys = config.keys
+      writtenKeys = Set(config.keyOverrides.keys)
+      self.layout = layout
+      self.heldByAnotherApp = heldByAnotherApp
+    }
+  }
+
+  var shown = Shown(config: Config(), rows: [], layout: nil, heldByAnotherApp: [])
+  var resolution = ShortcutResolution(config: Config(), layout: nil)
+  /// Tells two states apart without comparing them.
+  var version = 0
 }
 
 @MainActor
@@ -84,6 +120,7 @@ public final class DefiSettingsModel {
   }
   /// Bumped with each resolution, which is not Equatable, so caches can tell it changed.
   private(set) var shortcutResolutionVersion = 0
+  private(set) var keyboard = SettingsKeyboardState()
   public private(set) var ruleRows: [SettingsRuleRow] = []
   /// Cached: every shortcut row in Settings reads it on each render.
   public private(set) var shortcutRows: [SettingsShortcutRow] = []
@@ -102,6 +139,7 @@ public final class DefiSettingsModel {
   private(set) var pendingBorderColors: [String: String] = [:]
   @ObservationIgnored private var borderColorSave: Task<Void, Never>?
   @ObservationIgnored private let configURL: URL
+  @ObservationIgnored private let onSave: ((Config) -> Void)?
   @ObservationIgnored private var lastWrittenData: Data? {
     didSet { unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? [] }
   }
@@ -111,8 +149,9 @@ public final class DefiSettingsModel {
   @ObservationIgnored private var systemStatusGeneration = 0
   @ObservationIgnored private var applicationsGeneration = 0
 
-  public init(configURL: URL = Config.defaultURL) {
+  public init(configURL: URL = Config.defaultURL, onSave: ((Config) -> Void)? = nil) {
     self.configURL = configURL
+    self.onSave = onSave ?? DefiSettingsRuntimeStatus.shared.onSave
     do {
       lastWrittenData = try Self.read(configURL)
       unknownKeys = lastWrittenData.map(Config.unknownKeys(in:)) ?? []
@@ -145,8 +184,14 @@ public final class DefiSettingsModel {
   }
 
   private func refreshShortcutResolution() {
-    shortcutResolution = ShortcutResolution(
-      config: config, layout: keyboardLayout, heldByAnotherApp: DefiSettingsRuntimeStatus.shared.heldShortcuts)
+    let held = DefiSettingsRuntimeStatus.shared.heldShortcuts
+    shortcutResolution = ShortcutResolution(config: config, layout: keyboardLayout, heldByAnotherApp: held)
+    let shown = SettingsKeyboardState.Shown(
+      config: config, rows: shortcutRows, layout: keyboardLayout, heldByAnotherApp: held)
+    if keyboard.shown != shown {
+      keyboard = SettingsKeyboardState(
+        shown: shown, resolution: shortcutResolution, version: shortcutResolutionVersion)
+    }
   }
 
   /// The command already on the chord this accelerator would press, which string comparison cannot
@@ -224,10 +269,11 @@ public final class DefiSettingsModel {
 
   private func makeShortcutRows() -> [SettingsShortcutRow] {
     let inherited = inheritedBindings
+    let defaultsByCommand = Dictionary(grouping: inherited.keys.sorted()) { inherited[$0] }
     var rows = config.keys.filter { normalizedMouseAccelerator($0.key, aliases: config.modifierAliases) == nil }
       .sorted { $0.key < $1.key }.map { accelerator, command in
       // A command can have two defaults, such as `mod-h` and `mod-left`: a moved one came from the disabled one.
-      let defaults = inherited.keys.sorted().filter { inherited[$0] == command }
+      let defaults = defaultsByCommand[command] ?? []
       let defaultAccelerator = defaults.first { sameAccelerator($0, accelerator) }
         ?? defaults.first(where: isDisabledKey) ?? defaults.first
       let isOverride = config.keyOverrides[accelerator] != nil
@@ -934,6 +980,7 @@ public final class DefiSettingsModel {
       lastWrittenData = updatedData
       config = updatedConfig
       message = nil
+      onSave?(updatedConfig)
       return
     } catch {
       message = String(localized: "Settings could not be saved: \(String(describing: error))")

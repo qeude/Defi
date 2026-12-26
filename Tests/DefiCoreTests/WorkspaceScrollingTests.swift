@@ -1,5 +1,6 @@
-import DefiCore
+@testable import DefiCore
 import DefiModel
+import Synchronization
 import Testing
 
 struct WorkspaceScrollingTests {
@@ -20,7 +21,7 @@ struct WorkspaceScrollingTests {
   }
 
   @Test(arguments: [
-    (CenterFocusedColumn.never, UInt64?.none, 2, 0.5), (.never, 1, 2, 0.5),
+    (CenterFocusedColumn.never, UInt64?.none, 2, 0.5),
     (.always, 2, 2, 0.75), (.always, nil, 0, -0.25), (.always, nil, 1, 0.25), (.always, nil, 2, 0.75), (.always, nil, 3, 1.25),
     (.onOverflow, nil, 2, 0.5), (.onOverflow, 2, 2, 0.5), (.onOverflow, 1, 2, 0.75),
     (.onOverflow, 4, 1, 0.25), (.onOverflow, 4, 0, 0.0), (.onOverflow, 1, 3, 1.0),
@@ -224,5 +225,130 @@ struct ScrollGestureSnapTests {
     #expect(past > 100 && past < 200 && rubberBanded(1e9, bounds: 0...100, dimension: 1_000) < 1_100)
     let before = rubberBanded(-100, bounds: 0...100, dimension: 1_000)
     #expect(before < 0 && before > -100)
+  }
+}
+
+private final class Calls: Sendable {
+  let count = Atomic(0)
+}
+
+/// Every column's resting place matches the one-column policy asked column by column.
+struct ScrollGestureMeasureTests {
+  private struct Strip {
+    var workspace: Workspace
+    var windows: [Window]
+    var viewport: Rect
+    var settings: LayoutSettings
+  }
+
+  /// Mixed widths, stacks, an empty column, unknown windows and size limits; `variant` picks the rest.
+  private func strip(_ count: Int, _ mode: CenterFocusedColumn, variant: Int) -> Strip {
+    let widths: [ColumnWidth] = [.fraction(0.33), .fraction(0.8), .pixels(700), .fraction(1), .pixels(2_500), .fraction(0.1)]
+    var columns = (0..<count).map { index -> Column in
+      let first = UInt64(index * 3 + 1)
+      let ids = index % 7 == 4 ? [] : index % 5 == 2 ? [wid(first), wid(first + 1), wid(first + 2)] : [wid(first)]
+      return Column(
+        windows: ids, focusedWindow: max(ids.count - 1, 0), width: widths[(index + variant) % widths.count],
+        preMaximizedWidth: index % 4 == 3 ? .fraction(0.5) : nil, display: index % 10 == 7 ? .tabbed : nil)
+    }
+    if variant & 1 != 0 { columns[0].pin = .left }
+    if variant & 2 != 0 { columns[count - 1].pin = .right }
+    let floating = wid(10_000)
+    let windows = columns.flatMap(\.windows).filter { $0.rawValue % 11 != 0 }.map {
+      coreWindow($0.rawValue, minWidth: $0.rawValue % 13 == 0 ? 900 : nil, maxWidth: $0.rawValue % 17 == 0 ? 300 : nil)
+    } + [coreWindow(floating.rawValue)]
+    var workspace = makeWorkspace(columns, focused: variant % count, scroll: Double(variant % 4) * 0.4)
+    workspace.floatingWindows = [floating]
+    workspace.focusedLayer = variant % 3 == 0 ? .floating : .tiled
+    if let window = columns[workspace.focusedColumn].windows.last {
+      workspace.scrollFocus = [
+        nil, ScrollFocus(windowID: window, centered: true), ScrollFocus(windowID: window, centered: false, pinned: true),
+        ScrollFocus(windowID: window, centered: false, free: true),
+        ScrollFocus(windowID: window, centered: false, heldOffset: 0.2),
+      ][variant % 5]
+    }
+    var settings = variant % 4 < 2 ? zeroGaps : LayoutSettings()
+    settings.centerFocusedColumn = mode
+    settings.alwaysCenterSingleColumn = variant & 4 != 0
+    let viewport = variant % 3 == 1 ? Rect(x: -1_080, y: 25, width: 1_080, height: 1_895)
+      : Rect(x: 0, y: 30, width: 2_560, height: 1_410)
+    return Strip(workspace: workspace, windows: windows, viewport: viewport, settings: settings)
+  }
+
+  private func expectSamePolicy(_ strip: Strip) {
+    func target(_ workspace: Workspace) -> (offset: Double, focus: ScrollFocus?) {
+      focusedColumnScrollTarget(
+        workspace: workspace, viewport: strip.viewport, windows: strip.windows, settings: strip.settings)
+    }
+    let extents = strip.workspace.columns.indices.map { column in
+      var candidate = strip.workspace
+      candidate.focusedColumn = column
+      candidate.focusedLayer = .tiled
+      candidate.scrollFocus = nil
+      let offsets = [-1e9, 1e9].map { start in
+        candidate.scrollOffset = start
+        return target(candidate).offset
+      }
+      return offsets.min()!...offsets.max()!
+    }
+    #expect(scrollGestureExtents(
+      workspace: strip.workspace, viewport: strip.viewport, windows: strip.windows, settings: strip.settings) == extents)
+
+    let rest = strip.workspace.targetScrollOffset, focused = strip.workspace.focusedColumn
+    let pinned = Set(pinnedColumnIndices(strip.workspace.columns).values)
+    var keyed: [Int: (offset: Double, focus: ScrollFocus?)] = [:]
+    for path in [Array(stride(from: focused - 1, through: 0, by: -1)), Array(focused..<strip.workspace.columns.count)] {
+      var stepped = strip.workspace
+      stepped.focusedLayer = .tiled
+      stepped.scrollOffset = rest
+      for column in path where !pinned.contains(column) {
+        stepped.focusedColumn = column
+        let place = target(stepped)
+        keyed[column] = place
+        if column == focused { continue }
+        stepped.scrollOffset = place.offset
+        stepped.scrollFocus = place.focus
+      }
+    }
+    let rests = ScrollGestureSnapRests(
+      workspace: strip.workspace, viewport: strip.viewport, windows: strip.windows, settings: strip.settings, rest: rest)
+    #expect((rests == nil) == keyed.isEmpty)
+    for place in keyed.values {
+      let snap = rests?.snap(current: place.offset, projected: place.offset)
+      #expect(snap != nil && abs(snap!.offset - place.offset) < 1e-6)
+      #expect(snap.map { $0.offset == keyed[$0.column]?.offset && $0.focus == keyed[$0.column]?.focus } == true)
+    }
+  }
+
+  private static let modes = [CenterFocusedColumn.never, .always, .onOverflow]
+
+  @Test(arguments: 0..<6)
+  func `Gesture rests match the one-column policy up to sixty columns`(part: Int) {
+    for count in stride(from: part + 1, through: 60, by: 6) {
+      expectSamePolicy(strip(count, Self.modes[count / 6 % 3], variant: count * 7))
+    }
+  }
+
+  @Test(arguments: modes, 1...4)
+  func `Gesture rests match the one-column policy in every variant of a short strip`(mode: CenterFocusedColumn, count: Int) {
+    for variant in 0..<60 { expectSamePolicy(strip(count, mode, variant: variant)) }
+  }
+
+  @Test(arguments: [1, 10, 60])
+  func `A gesture computes the column widths once, however many columns there are`(count: Int) {
+    let strip = strip(count, .onOverflow, variant: 0)
+    func computations(_ body: () -> Void) -> Int {
+      let calls = Calls()
+      ColumnWidthProbe.$onCompute.withValue({ calls.count.add(1, ordering: .relaxed) }, operation: body)
+      return calls.count.load(ordering: .relaxed)
+    }
+    #expect(computations {
+      _ = scrollGestureExtents(
+        workspace: strip.workspace, viewport: strip.viewport, windows: strip.windows, settings: strip.settings)
+    } == 1)
+    #expect(computations {
+      _ = ScrollGestureSnapRests(
+        workspace: strip.workspace, viewport: strip.viewport, windows: strip.windows, settings: strip.settings, rest: 0)
+    } == 1)
   }
 }

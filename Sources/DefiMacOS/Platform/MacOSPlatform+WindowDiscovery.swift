@@ -82,7 +82,7 @@ extension SnapshotEngine {
               parent = read.parent
               sheets = read.sheets
             }
-            if parent == nil || sheets == nil {
+            if parent == nil || sheets == nil, !self.unresponsiveProcessIDs.contains(candidate.processID) {
               let fallback = self.readDiscoveryRelationships(candidate.element)
               parent = parent ?? fallback.parent
               sheets = sheets ?? fallback.sheets

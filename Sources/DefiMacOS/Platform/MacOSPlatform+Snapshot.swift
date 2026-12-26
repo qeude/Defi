@@ -64,6 +64,7 @@ extension SnapshotEngine {
     let signpost = MotionSignpost.beginCause("snapshot")
     defer { MotionSignpost.endCause("snapshot", signpost) }
     let snapshotStartedAt = discoveryNow
+    self.unresponsiveProcessIDs = []
     let focusEventGeneration = self.nativeFocusEventGeneration
     requestDueFrameCommitVerification(now: snapshotStartedAt)
     let frameCommitReads = captureFrameCommitReads()
@@ -159,8 +160,10 @@ extension SnapshotEngine {
         deferringUntil: overlayMoving() ? now + 0.5 : nil
       )
     }
+    // A hung app waits for its own retry or event, not for every other app's pass.
+    let backingOffProcessIDs = self.unresponsiveRetries.filter { $0.value.retryAt > snapshotStartedAt }.keys
     let urgentProcessIDs = eventProcessIDs.union(
-      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime)
+      urgentRetentionProcessIDs(at: ProcessInfo.processInfo.systemUptime).subtracting(backingOffProcessIDs)
     )
     let chunkedFullActive =
       !applications.isEmpty

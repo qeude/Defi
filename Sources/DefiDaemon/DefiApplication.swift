@@ -32,6 +32,8 @@ struct DefiDaemonMain: App {
       )
       DefiSettingsRuntimeStatus.shared.updateConfiguration(config)
       let showingOnboarding = MainActor.assumeIsolated {
+        let saves = settingsSaveThrottle(for: daemon)
+        DefiSettingsRuntimeStatus.shared.onSave = { saves.submit($0) }
         OnboardingController.onVisibilityChanged = { visible in
           NavigationActor.enqueue { daemon.setOnboardingVisible(visible) }
         }

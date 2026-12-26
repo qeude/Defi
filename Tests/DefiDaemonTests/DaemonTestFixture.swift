@@ -14,6 +14,7 @@ func makeTestDaemon(
   lockName: String = "daemon.lock",
   topologyStore: WorkspaceTopologyStore? = nil,
   menuBar: MenuBarState,
+  platform: MacOSPlatform = MacOSPlatform(),
   workspaceStatePublisher: @escaping @Sendable (Data) -> Void = { _ in },
   desktopSnapshotOverviewUpdater: @escaping @NavigationActor @Sendable (Daemon) -> Void = { _ in }
 ) throws -> Daemon {
@@ -24,6 +25,7 @@ func makeTestDaemon(
       "--socket", directory.appending(path: socketName).path,
     ]),
     menuBar: menuBar,
+    platform: platform,
     instanceLockURL: directory.appending(path: lockName),
     topologyStore: topologyStore ?? WorkspaceTopologyStore(url: directory.appending(path: "topology.json")),
     diagnosticsDirectoryURL: directory.appending(path: "Diagnostics", directoryHint: .isDirectory),

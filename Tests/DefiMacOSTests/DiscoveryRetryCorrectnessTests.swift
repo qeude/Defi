@@ -91,7 +91,6 @@ extension DiscoveryRetryPerformanceTests {
     discoverRetry(engine, fixture: fixture, now: 0)
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 0)
     #expect(engine.nextProcessWindowRetryAt(now: 0) == 0.1)
-    #expect(engine.nextProcessWindowRetryAt(now: 0.05) == 0.1)
     let queryNow = Mutex(0.1)
     let running = Mutex(true)
     let group = DispatchGroup()

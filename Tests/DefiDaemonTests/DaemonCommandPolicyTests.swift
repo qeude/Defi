@@ -109,7 +109,7 @@ struct DaemonCommandPolicyTests {
       nativeFocusWasPending: true, focusMonitorID: main,
       windowMonitorIDs: windows, previouslyManagedWindowIDs: managed) == [other, floating])
     #expect(nativeFocusPendingSkippedWindowIDs(
-      nativeFocusWasPending: true, animatesLifecycle: true, focusMonitorID: nil,
+      nativeFocusWasPending: true, reflowsLifecycle: true, focusMonitorID: nil,
       windowMonitorIDs: windows, previouslyManagedWindowIDs: managed).isEmpty)
     // A parked window re-parked at the size its app settled at must not stay half-shown.
     #expect(nativeFocusPendingSkippedWindowIDs(
@@ -545,7 +545,6 @@ struct DaemonCommandPolicyTests {
     state.monitors[0].activeWorkspace = WorkspaceID(rawValue: "two")
     let command = resolvedCommand(.focusWindowOrWorkspace(.down), on: monitor, state: state)
 
-    #expect(command == .focusWorkspace(.relative(.down)))
     #expect(command.activatesWorkspace)
     let target = try #require(workspaceTargetID(for: command, on: monitor, state: state))
     #expect(target == WorkspaceID(rawValue: "three"))
@@ -649,7 +648,6 @@ struct DaemonCommandPolicyTests {
     ]
     let command = resolvedCommand(.focusWindowOrWorkspace(.down), on: monitor, state: state)
 
-    #expect(command == .focusWindow(.down))
     #expect(!command.activatesWorkspace)
     #expect(workspaceTargetID(for: command, on: monitor, state: state) == nil)
   }

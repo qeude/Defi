@@ -342,6 +342,7 @@ private struct ShortcutBinding {
       localized: "\(familyLabel) \(argument)", comment: "A shortcut action and its argument or keys, such as Workspace 3")
   }
   var familyLabel: String {
+    let verb = verb  // Split once, not for each label compared.
     if let family = shortcutLabels.first(where: { $0.command == verb }) { return family.label }
     let name = verb.replacingOccurrences(of: "-", with: " ")
     return name.prefix(1).uppercased() + name.dropFirst()
