@@ -584,6 +584,9 @@ test_workflow_tests_rerun_only_for_their_own_files() {
   check "build products do not run them again" equal "$(run | grep -c "fixture workflow check")" 0
   echo "# changed" >> "$dir/script/verify.sh"
   check "a changed script does" contains "$(run)" "fixture workflow check"
+  check "a run within its target does not warn" equal "$(DEFI_TEST_TARGET=30 run | grep -c ::warning::)" 0
+  check "a slow run passes with a warning" contains "$(DEFI_TEST_TARGET=0 run && echo passed)" "over their 0s target; find the slow one with swift test --no-parallel
+passed"
 }
 
 test_test_waits_need_a_reason() {

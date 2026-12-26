@@ -12,7 +12,7 @@ extension Daemon {
   }
 
   func mousePointer() -> (x: Double, y: Double)? {
-    CGEvent(source: nil).map { (Double($0.location.x), Double($0.location.y)) }
+    mousePointerLocation().map { (Double($0.x), Double($0.y)) }
   }
 
   /// Once ever, after a drop released where macOS tiles too: it resizes the window before Defi

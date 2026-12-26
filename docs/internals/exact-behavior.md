@@ -324,6 +324,9 @@ keyboard. A separate filtering tap handles one-sided chords, Overview
 navigation, shortcut recording, help dismissal, and pointer routing. A second one
 takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
 is held or a press it took is still down, so other clicks never wait on Defi.
+macOS does not move the pointer it reports for a mouse drag a tap takes, so read it with
+`mousePointerLocation`. Drags posted with `CGEvent` do move it: a film cannot show this
+failure, only a hand on the mouse, or `IOHIDPostEvent`, can.
 
 ## Keyboard layouts
 
@@ -721,7 +724,8 @@ add `overview_gesture_focuses_hovered = true`.
   stays still while Defi tells a click from a drag.
 - A drag with `mod` takes the press, the drag, and the release from the app. macOS
   moves nothing, so the overlay carries the picture and the window gets one
-  Accessibility move, on the drop. Defi never replays a taken click, because that
+  Accessibility move, on the drop. Without the overlay, Defi moves the window itself
+  under the pointer, and a cancelled drag puts it back. Defi never replays a taken click, because that
   would post synthetic input.
 
 - Scrolling starts after a quarter second within 48 points of the left or right

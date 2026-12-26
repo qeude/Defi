@@ -10,6 +10,30 @@ package let settingsTextInputFocused = Mutex(false)
 public let modDraggableWindowIDs = Mutex<Set<WindowID>>([])
 /// macOS reports the button up while a tap keeps its press from the app.
 let modDragHoldsLeftButton = Atomic<Bool>(false)
+/// macOS keeps the pointer where it was while a tap keeps a mouse's drags from the app, and until the
+/// next event after the release. Synthetic events move it all the same. Global top-left coordinates.
+struct ModDragPointer {
+  var location: CGPoint
+  /// Where macOS left the pointer at the release or the cancel; nil while the press is held.
+  var frozen: CGPoint?
+}
+let modDragPointer = Mutex<ModDragPointer?>(nil)
+
+/// `system` is what macOS reports.
+func mousePointerLocation(system: CGPoint) -> CGPoint {
+  modDragPointer.withLock { held in
+    guard let pointer = held else { return system }
+    if let frozen = pointer.frozen, hypot(system.x - frozen.x, system.y - frozen.y) >= 0.5 {
+      held = nil
+      return system
+    }
+    return pointer.location
+  }
+}
+
+package func mousePointerLocation() -> CGPoint? {
+  (CGEvent(source: nil)?.location).map(mousePointerLocation(system:))
+}
 package let overviewTextInputFocused = Mutex(false)
 /// A display shows a native fullscreen Space, where activating Defi would switch to the desktop.
 package let nativeFullscreenSpaceShown = Mutex(false)

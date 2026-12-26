@@ -999,8 +999,8 @@ display, and the strip scrolls.
 - You can release the modifier once the drag has started. Escape cancels it.
 - A click with the modifier and no drag focuses the window. The app never sees it.
 - The app keeps its clicks in native full screen. The Overview has its own drag.
-- Without Screen Recording, or with animations off, the window moves when you
-  release the button.
+- Without Screen Recording, or with animations off, the window follows the pointer
+  too, but no band shows where it will land.
 
 If your `mod` is Option or Command alone, apps lose Option-click or Command-click.
 To give it back to them, turn off **Drag windows with the modifier** in Settings ›

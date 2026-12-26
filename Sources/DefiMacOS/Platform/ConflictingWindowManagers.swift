@@ -131,9 +131,12 @@ public struct ConflictingWindowManager: Equatable, Hashable, Identifiable, Senda
   }
 
   public static func running() -> [ConflictingWindowManager] {
-    let candidates = NSWorkspace.shared.runningApplications.map { app in
-      RunningAppCandidate(
-        bundleIdentifier: app.bundleIdentifier,
+    // Each app's name is a slow request to Launch Services: ask only for the window managers.
+    let candidates = NSWorkspace.shared.runningApplications.compactMap { app -> RunningAppCandidate? in
+      guard let bundleIdentifier = app.bundleIdentifier, knownBundleIdentifiers[bundleIdentifier.lowercased()] != nil
+      else { return nil }
+      return RunningAppCandidate(
+        bundleIdentifier: bundleIdentifier,
         localizedName: app.localizedName,
         processID: app.processIdentifier,
         isTerminated: app.isTerminated

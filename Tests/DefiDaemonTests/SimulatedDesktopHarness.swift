@@ -219,7 +219,7 @@ final class SimulatedDesktop: SimulatedPlatformBackend {
     ],
     platform: MacOSPlatform = MacOSPlatform()
   ) async throws -> SimulatedDesktop {
-    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .granted }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .granted }, detectConflictingWindowManagers: { [] }) }
     return try SimulatedDesktop(config: config, monitors: monitors, menuBar: menuBar, platform: platform)
   }
 
