@@ -80,8 +80,9 @@ GitHub Pages by `.github/workflows/site.yml`.
   line on adding it to the terminal.
 - `docs/build.js` is the Vite plugin that renders the pages, the search index, a
   Markdown copy of each page, `sitemap.xml` and `llms.txt`. An optional `seo` line under a page's
-  title is its title in search results. The page order is `NAV`, at its
-  top. The build fails when a section of `CONFIGURATION.md` is on no page, or a
+  title is its title in search results. The sitemap dates a page from its own
+  file's history. After a deployment, `site.yml` sends the pages dated today to
+  IndexNow, with the key in `public/`. The page order is `NAV`, at its top. The build fails when a section of `CONFIGURATION.md` is on no page, or a
   link leads nowhere, so a new section needs a place in `docs/pages/`.
 - `docs/page.html` is the template, `docs/docs.js` and `docs/docs.css` the search,
   outline, copy buttons and styles, on top of `style.css`. `SAME`, in `docs.js`, lists the

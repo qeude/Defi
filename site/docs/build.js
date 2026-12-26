@@ -1,6 +1,7 @@
 // Builds the documentation: each page in pages/ is short Markdown that pulls its reference sections from
 // CONFIGURATION.md, README.md and contrib/, so every option is described once. An unused section, a broken link
 // or an unknown page fails the build.
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Marked } from 'marked';
@@ -15,7 +16,7 @@ export const NAV = [
   ['Using Defi', ['columns', 'workspaces', 'overview', 'floating', 'mouse-and-trackpad', 'displays']],
   ['Configuration', ['config-file', 'layout', 'app-rules', 'keyboard', 'appearance', 'menu-bar', 'defaults']],
   ['Automation', ['commands', 'cli', 'event-stream', 'sketchybar']],
-  ['Compare', ['mac-window-managers', 'scrolling-window-managers', 'niri-for-mac', 'aerospace-alternative']],
+  ['Compare', ['mac-window-managers', 'scrolling-window-managers', 'niri-for-mac', 'aerospace-alternative', 'yabai-alternative']],
   ['Help', ['troubleshooting', 'legal']],
 ];
 const slugs = NAV.flatMap(([, pages]) => pages);
@@ -125,7 +126,7 @@ export function buildDocs() {
     // `seo` replaces the title in search results, where the page stands without the site around it.
     const [, title, seo, description, body] = source.match(/^---\ntitle: (.+)\n(?:seo: (.+)\n)?description: (.+)\n---\n([\s\S]*)$/) ?? [];
     if (!body) throw new Error(`docs: ${slug}.md needs a title and a description`);
-    return { slug, title, seo, description, path: pathOf(slug), markdown: body.replace(INCLUDE, include).trim() };
+    return { slug, title, seo, description, path: pathOf(slug), file: body.match(INCLUDE) ? '' : `site/docs/pages/${slug}.md`, markdown: body.replace(INCLUDE, include).trim() };
   });
 
   // First pass: render, collecting each page's outline, search entries and the place of every included section.
@@ -298,6 +299,15 @@ export function renderPage(page, pages) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
 }
 
+// The day a page last changed, in UTC. None in a shallow clone, which would date every page from its only commit,
+// and none for a page that pulls in other files: most of their changes land on another page.
+const git = (...args) => { try { return execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+const changed = file => (file && git('rev-parse', '--is-shallow-repository') === 'false' ? git('log', '-1', '--format=%cd', '--date=format-local:%Y-%m-%d', '--', file) : '');
+const sitemap = pages => `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[['/', 'site/index.html'], ...pages.map(p => [p.path, p.file])].map(([path, file]) => {
+  const day = changed(file);
+  return `  <url><loc>${origin}${path}</loc>${day && `<lastmod>${day}</lastmod>`}</url>`;
+}).join('\n')}\n</urlset>\n`;
+
 // https://llmstxt.org: an index of the Markdown copies, for language models.
 const llms = pages => `# Defi
 
@@ -323,7 +333,7 @@ export default function docs() {
       this.emitFile({ type: 'asset', fileName: 'docs/search.json', source: JSON.stringify(built.index) });
       for (const p of built.pages) this.emitFile({ type: 'asset', fileName: `${p.path.slice(1)}index.md`, source: p.md });
       this.emitFile({ type: 'asset', fileName: 'llms.txt', source: llms(built.pages) });
-      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['/', ...built.pages.map(p => p.path)].map(p => `  <url><loc>${origin}${p}</loc></url>`).join('\n')}\n</urlset>\n` });
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap(built.pages) });
     },
     configureServer(server) {
       server.watcher.add([resolve(repo, 'CONFIGURATION.md'), resolve(repo, 'README.md'), resolve(site, 'docs/pages')]);

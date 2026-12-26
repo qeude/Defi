@@ -20,6 +20,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      urls: ${{ steps.changed.outputs.urls }}
     defaults:
       run:
         working-directory: site
@@ -27,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # The sitemap dates each page from its history.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -36,6 +40,8 @@ jobs:
       # Builds with relative asset paths
       # so the site works from a repository subpath such as /Defi/.
       - run: npm run build
+      - id: changed
+        run: echo "urls=$(sed -n "s|.*<loc>\(.*\)</loc><lastmod>$(date -u +%F)</lastmod>.*|\1|p" dist/sitemap.xml | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.ref == 'refs/heads/main'
         with:
@@ -55,3 +61,12 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # Tells Bing and the other IndexNow engines which pages changed today.
+      - if: needs.build.outputs.urls != '[]'
+        continue-on-error: true
+        env:
+          KEY: 7c171513bb9f99d8dbbda74857684cb3
+          URLS: ${{ needs.build.outputs.urls }}
+        run: |
+          jq -n --arg key "$KEY" --argjson urls "$URLS" '{host: "getdefi.app", key: $key, urlList: $urls}' |
+            curl -fsS --retry 3 -H 'Content-Type: application/json; charset=utf-8' --data @- https://api.indexnow.org/indexnow
