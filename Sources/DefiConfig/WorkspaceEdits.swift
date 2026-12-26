@@ -53,7 +53,6 @@ extension LosslessTOMLDocument {
     var names = config.workspaces.names
     guard let index = names.firstIndex(of: oldName) else { throw .unknown(oldName) }
     let name = try config.validatedWorkspaceName(rawName, renaming: oldName)
-    let hasExplicitDefault = defines(table: "workspaces", key: "default")
     names[index] = name
     var ids = config.workspaces.monitorIDs
     if let value = ids.removeValue(forKey: oldName) { ids[name] = value }
@@ -65,7 +64,7 @@ extension LosslessTOMLDocument {
     set(table: "workspaces", key: "names", value: tomlStrings(names))
     setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(ids))
     setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init))
-    if hasExplicitDefault, config.workspaces.defaultName == oldName {
+    if config.workspaces.defaultName == oldName {
       set(table: "workspaces", key: "default", value: tomlString(name))
     }
     for (ruleIndex, rule) in config.rules.enumerated() where rule.workspace == oldName {
@@ -96,11 +95,10 @@ extension LosslessTOMLDocument {
     monitorIDs.removeValue(forKey: name)
     positions.removeValue(forKey: name)
     icons.removeValue(forKey: name)
+    let nextDefault = config.workspaces.defaultName == name ? names.first : config.workspaces.defaultName
     setMap(table: "workspaces", key: "icons", values: icons.mapValues(tomlString))
     set(table: "workspaces", key: "names", value: tomlStrings(names))
-    if config.workspaces.defaultName == name, defines(table: "workspaces", key: "default") {
-      set(table: "workspaces", key: "default", value: names.first.map(tomlString))
-    }
+    set(table: "workspaces", key: "default", value: nextDefault.map(tomlString))
     setMap(table: "workspaces", key: "monitor_ids", values: tomlMonitorIDs(monitorIDs))
     setMap(table: "workspaces", key: "monitors", values: positions.mapValues(String.init))
     for index in rules.reversed() {
