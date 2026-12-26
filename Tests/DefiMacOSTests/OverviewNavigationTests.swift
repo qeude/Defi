@@ -491,7 +491,7 @@ struct OverviewNavigationTests {
   /// An Overview with one window in each of its workspaces, laid out off screen, whose frames the test draws one by one.
   @MainActor
   private final class OffscreenOverview {
-    enum Carried { case pinnedColumn, scratchpad }
+    enum Carried { case pinnedColumn, scratchpad, coveringWindow }
 
     private(set) var time = 0.0
     private(set) var focused: [WindowID] = []
@@ -590,8 +590,9 @@ struct OverviewNavigationTests {
           column.pin = .left
           workspaces[active].columns.insert(column, at: 0)
           workspaces[active].focusedColumn = 1
-        case .scratchpad:
+        case .scratchpad, .coveringWindow:
           window.floating = true
+          if carried == .coveringWindow { window.frame = Rect(x: 0, y: 0, width: 1_200, height: 800) }
           workspaces[active].floatingWindows = [window.id]
         }
         windows.append(window)
@@ -616,6 +617,15 @@ struct OverviewNavigationTests {
     overview.play(1)
     let stride = overviewWorkspaceStride(boundsHeight: view.projectionBounds.height, zoom: 0.5)
     #expect(abs(try overview.minY(1) - before - stride) <= 1, "A workspace of travel must scroll one workspace")
+  }
+
+  @Test func pressingACardThroughAccessibilityChoosesItsWindowUnderAFloatingOne() throws {
+    let overview = try OffscreenOverview(windowCount: 1, on: try #require(NSScreen.main)), controller = overview.controller!
+    overview.open(active: 0, carrying: .coveringWindow)
+    defer { controller.close(); controller.close() }
+    let card = try #require(overview.cards(try overview.view()).first { $0.accessibilityLabel() == "Offscreen window 0" })
+    try #require(card as? OverviewAccessibilityElement).press()
+    #expect(overview.focused == [WindowID(rawValue: 1)])
   }
 
   @Test func aDropLandsUnderThePointerAfterTheOverviewScrolled() throws {

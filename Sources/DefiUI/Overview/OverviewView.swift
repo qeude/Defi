@@ -717,10 +717,7 @@ final class OverviewView: NSView {
         cards[card.windowID] = element
         element.press = { [weak self] in
           guard let self else { return }
-          self.delegate?.overviewView(
-            self,
-            clickedAt: NSPoint(x: visibleFrame.midX, y: visibleFrame.midY)
-          )
+          self.delegate?.overviewView(self, pressed: card.windowID)
         }
         element.setAccessibilityParent(self)
         element.setAccessibilityRole(.button)
@@ -1045,7 +1042,7 @@ func overviewWindowTitleLayout(
 }
 
 @MainActor
-private final class OverviewAccessibilityElement: NSAccessibilityElement {
+final class OverviewAccessibilityElement: NSAccessibilityElement {
   // Written on the main thread only; Accessibility reads it there too.
   nonisolated(unsafe) var press: @MainActor @Sendable () -> Void = {}
 
