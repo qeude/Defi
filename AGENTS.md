@@ -347,9 +347,9 @@ Name branches `type/short-kebab-description` (conventional types).
 Write docs, comments, commits, and PR text in English.
 Preserve user changes. Never revert unrelated work.
 
-Greptile reviews a PR on open; after a rewrite, comment `@greptileai review`.
-If it is complex, risky, or you are unsure, also label it `macroscope-review`.
-If one is out of quota, ask the other: that label, or `@greptileai tier: plus`.
+Greptile reviews each new PR; after a rewrite, comment `@greptileai review`.
+If complex, risky, or unsure, also label it `macroscope-review`.
+If one is out of quota, ask the other: label or `@greptileai tier: plus`.
 
 ## Style
 
