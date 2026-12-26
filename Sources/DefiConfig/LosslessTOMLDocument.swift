@@ -9,7 +9,11 @@ package struct LosslessTOMLDocument {
   package init(_ source: String) {
     newline = source.contains("\r\n") ? "\r\n" : "\n"
     hasFinalNewline = source.hasSuffix("\n")
-    lines = source.components(separatedBy: newline)
+    // A mixed file splits at every newline and is written back with one style.
+    let normalized = newline == "\r\n"
+      ? source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+      : source
+    lines = normalized.components(separatedBy: newline)
     if hasFinalNewline { lines.removeLast() }
     if lines == [""] { lines.removeAll() }
   }
@@ -405,20 +409,26 @@ package struct LosslessTOMLDocument {
   }
 
   private func commentStart(in line: String) -> String.Index? {
-    var quote: Character?
-    var escaped = false
-    for index in line.indices {
-      let character = line[index]
-      if escaped {
-        escaped = false
-      } else if character == "\\", quote == "\"" {
-        escaped = true
-      } else if let currentQuote = quote, character == currentQuote {
-        quote = nil
-      } else if quote == nil, character == "\"" || character == "'" {
-        quote = character
-      } else if character == "#", quote == nil {
+    var quote: String?
+    var index = line.startIndex
+    while index < line.endIndex {
+      let rest = line[index...]
+      if let open = quote {
+        if open.first == "\"", rest.first == "\\" {
+          index = line.index(index, offsetBy: 2, limitedBy: line.endIndex) ?? line.endIndex
+        } else if rest.hasPrefix(open) {
+          quote = nil
+          index = line.index(index, offsetBy: open.count)
+        } else {
+          index = line.index(after: index)
+        }
+      } else if rest.first == "#" {
         return index
+      } else if let open = ["\"\"\"", "'''", "\"", "'"].first(where: rest.hasPrefix) {
+        quote = open
+        index = line.index(index, offsetBy: open.count)
+      } else {
+        index = line.index(after: index)
       }
     }
     return nil

@@ -6,6 +6,20 @@ import TOMLDecoder
 
 struct LosslessTOMLDocumentTests {
   @Test
+  func editingAFileWithMixedLineEndingsKeepsTheNextKey() {
+    var document = LosslessTOMLDocument("[layout]\r\ngaps = 8\nreserved_top = 10\r\n")
+    document.set(table: "layout", key: "gaps", value: "12")
+    #expect(document.render() == "[layout]\r\ngaps = 12\r\nreserved_top = 10\r\n")
+  }
+
+  @Test
+  func replacingAOneLineMultilineStringKeepsOnlyTheNewValue() {
+    var document = LosslessTOMLDocument("[[rules]]\ntitle = '''it's #1'''\n")
+    document.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(document.render() == "[[rules]]\ntitle = \"new\"\n")
+  }
+
+  @Test
   func targetedUpdatesKeepCommentsAndUnknownTables() {
     let source =
       "# config comment\n[layout]\ngaps = 8 # keep this\nunknown_option = 4\n[custom]\nvalue = \"keep\"\n[[rules]]\napp_id = \"example\"\n"
