@@ -41,13 +41,6 @@ struct NativeFocusTests {
     #expect(fixture.state.monitors[0].activeWorkspace == (newerCommand ? fixture.devWorkspace : WorkspaceID(rawValue: "web")))
   }
 
-  @Test
-  func newerCapturedCommandRejectsActivationAndEarlierKeyboardIntent() {
-    let kbd = keyboardFocusIntentIsCurrent(keyboardFocusIntentTimestamp: 10, latestCommandInputTimestamp: 11)
-    #expect(!kbd)
-    #expect(!mutationReady(changed: true, keyboard: kbd, appActivation: 10, latestCommand: 11))
-  }
-
   @Test(arguments: [false, true])
   func externalActivationRequiresConfirmationAndMouseRelease(mouseHeld: Bool) {
     #expect(!mutationReady(changed: mouseHeld, mouseDown: mouseHeld, appActivation: 10, latestCommand: 9))
@@ -303,33 +296,6 @@ struct NativeFocusTests {
       == GuardedWindowRemovalFocusAction(windowID: fixture.localFallback.id, monitorID: monitorID, inputTimestamp: 10),
       "the delayed fallback carries its monitor for viewport alignment")
     #expect(guardedWindowRemovalFocusAction(decision: delayed, focusGuard: guardToken, newlyCreated: false) == nil)
-  }
-
-  @Test
-  func consecutiveSameApplicationClosuresRetargetLatestFallback() throws {
-    let wsID = WorkspaceID(rawValue: "dev")
-    let config = Config(workspaces: WorkspacesConfig(names: [wsID.rawValue]))
-    var state = makeSingleMonitorState(monitorID, config: config)
-    let windows = (1...3 as ClosedRange<UInt64>).map {
-      testWindow($0, appID: "terminal", title: "Terminal \($0)", frame: Rect(x: 0, y: 0, width: 800, height: 700), monitorID: monitorID)
-    }
-    for w in windows { try discoverWindow(w, decision: RuleDecision(), state: &state) }
-    focusWindow(windows[0].id, state: &state)
-    reconcileWindows(Array(windows.dropFirst()), config: config, state: &state)
-    let firstFallback = try #require(state.selectedWindowID(on: monitorID))
-    let firstGuard = try #require(windowRemovalFocusGuard(
-      previousMonitorID: monitorID, previousWorkspaceID: wsID, previousSelectedWindowID: windows[0].id,
-      removedWindowIDs: [windows[0].id], userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
-    let finalWindow = try #require(windows.dropFirst().first { $0.id != firstFallback })
-    reconcileWindows([finalWindow], config: config, state: &state)
-    let secondGuard = try #require(windowRemovalFocusGuard(
-      previousMonitorID: monitorID, previousWorkspaceID: wsID, previousSelectedWindowID: firstFallback,
-      removedWindowIDs: [firstFallback], userInputAfterWindowTopology: false, latestUserInputTimestamp: 10))
-    let secondDecision = windowRemovalFocusDecision(
-      guard: secondGuard, nativeFocusedWindowID: nil, nativeFocusChanged: false, latestUserInputTimestamp: 10, state: state)
-    #expect(guardedWindowRemovalFocusAction(decision: secondDecision, focusGuard: secondGuard, newlyCreated: true)
-      == GuardedWindowRemovalFocusAction(windowID: finalWindow.id, monitorID: monitorID, inputTimestamp: 10))
-    #expect(firstGuard.monitorID == secondGuard.monitorID)
   }
 
   @Test

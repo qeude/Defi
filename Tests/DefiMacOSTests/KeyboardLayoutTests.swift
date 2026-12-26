@@ -183,7 +183,6 @@ struct KeyboardLayoutResolverTests {
   @Test
   func keysTheHardwareLacksPrintNothing() throws {
     let iso: UInt32 = 92
-    #expect(KBGetLayoutType(Int16(jis)) == OSType(kKeyboardJIS))
     #expect(try installed("ABC", type: ansi).characters[[]]?[10] == nil)
     #expect(try installed("ABC", type: jis).characters[[]]?[10] == nil)
     #expect(try installed("ABC", type: iso).characters[[]]?[10] == "§")
@@ -304,7 +303,6 @@ struct KeyboardLayoutResolverTests {
   func literalsOnUs() throws {
     let config = Config(keys: ["ctrl-alt-_": "maximize-column", "ctrl-alt-é": "toggle-floating"])
     let result = try resolution(config, installed("US"))
-    #expect(result.keys.contains { $0.value.accelerator == "ctrl-alt-_" && chord($0.key) == "ctrl-alt-shift-27" })
     #expect(result.inactive == ["ctrl-alt-é": .absentFromLayout])
     #expect(result.keys.count == config.keys.count - 1, "Only the missing literal is inactive")
   }

@@ -139,6 +139,7 @@ public final class OverviewController: NSObject {
   }
   /// Set by a test before opening: panels stay off screen, the application inactive, and `renderFrame` draws at this time.
   var offscreenClock: (() -> TimeInterval)?
+  var mouseLocation = { NSEvent.mouseLocation }
   private var now: TimeInterval { offscreenClock?() ?? CACurrentMediaTime() }
   nonisolated(unsafe) private var viewportDisplayLinks: [MonitorID: CADisplayLink] = [:]
   private var pendingViewportFrames = Set<MonitorID>()
@@ -728,6 +729,10 @@ public final class OverviewController: NSObject {
       isOpen, selectionCommitPending else { return }
     selectionNativeReady = true
     nativeExitCanZoom = nativeExitCanZoom && nativeFramesReady
+    // The daemon sends its snapshot first: cards it left in place have nothing to wait for.
+    if nativeExitCanZoom, projectionAnimations.isEmpty, !selectionNeedsAlignment {
+      selectionAlignmentFinished = true
+    }
     finishSelectionCloseIfReady()
   }
 
@@ -755,8 +760,8 @@ public final class OverviewController: NSObject {
   public func handleSwipe(_ event: OverviewSwipeEvent) {
     switch event {
     case .scrolled(let dx, let dy):
-      let mouse = NSEvent.mouseLocation
-      guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return }
+      let mouse = mouseLocation()
+      guard let panel = panels.values.first(where: { NSMouseInRect(mouse, $0.window.frame, false) }) else { return }
       let view = panel.view
       overviewView(view,
         scrolled: overviewScrollDelta(travelX: dx, travelY: dy, viewSize: view.projectionBounds.size, zoom: overviewZoom),
@@ -764,8 +769,8 @@ public final class OverviewController: NSObject {
         scrollsStrip: true,
         at: view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
     case .magnified(let magnification):
-      let mouse = NSEvent.mouseLocation
-      guard let panel = panels.values.first(where: { $0.window.frame.contains(mouse) }) else { return }
+      let mouse = mouseLocation()
+      guard let panel = panels.values.first(where: { NSMouseInRect(mouse, $0.window.frame, false) }) else { return }
       pinch(panel.view, by: magnification, at: panel.view.convert(panel.window.convertPoint(fromScreen: mouse), from: nil))
     case .began(let opening):
       for monitorID in panels.keys { recordOpeningTransition("swipe(\(opening ? "open" : "close"))", monitorID: monitorID) }

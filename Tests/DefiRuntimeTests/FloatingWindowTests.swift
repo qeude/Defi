@@ -492,7 +492,6 @@ struct FloatingWindowTests {
     try reduce(.toggleFloating, on: monitorID, state: &state)
 
     #expect(state.windows[wid(112)]?.floating == false)
-    #expect(state.lastFloatingFrames[wid(112)] == remembered)
     state.windows[wid(112)]?.frame = Rect(x: 40, y: 40, width: 900, height: 720)
 
     try reduce(

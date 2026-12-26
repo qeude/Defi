@@ -10,20 +10,25 @@ command="${1:-help}"
 script="$ROOT/script/${command//-/_}.sh"
 
 build_tools() {
-  # set -e does not apply inside $(build_tools), so chain the build to the path.
+  # set -e does not apply inside $(build_tools), so chain the build to the path. It takes no build slot:
+  # scripts call it while they hold the desktop.
   swift build -c release --package-path "$TOOLS" -q >&2 && echo "$TOOLS/.build/release/defi-dev"
 }
 
 case "$command" in
-  build) cd "$ROOT" && exec swift build "$@" ;;
+  build) cd "$ROOT" && exec "$ROOT/script/build_slot.sh" swift build "$@" ;;
   # Desktop tests skip themselves unless DEFI_E2E=1; this never touches the desktop.
-  test) cd "$ROOT" && exec swift test "$@" ;;
+  test)
+    cd "$ROOT"
+    [[ " $* " != *" --skip-build "* ]] || exec swift test "$@"
+    exec "$ROOT/script/build_slot.sh" swift test "$@" ;;
   run) exec "$ROOT/script/build_and_run.sh" "$@" ;;
   # Build, sign, install to ~/Applications, and check the installed daemon starts.
   install) exec "$ROOT/script/build_and_run.sh" --verify "$@" ;;
   verify) [[ $# -gt 0 ]] || set -- local; exec "$ROOT/script/verify.sh" "$@" ;;
   verify-desktop) exec "$ROOT/script/verify.sh" full --filter "${1:-DesktopE2ETests}" "${@:2}" ;;
   verify-status) exec "$ROOT/script/verify.sh" status "$@" ;;
+  strings) exec "$ROOT/script/build_slot.sh" "$script" "$@" ;;
   --build) build_tools ;;
   help | -h | --help)
     echo "usage: script/dev.sh COMMAND [ARGS...]"

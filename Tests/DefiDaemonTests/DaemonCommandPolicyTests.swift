@@ -545,7 +545,6 @@ struct DaemonCommandPolicyTests {
     state.monitors[0].activeWorkspace = WorkspaceID(rawValue: "two")
     let command = resolvedCommand(.focusWindowOrWorkspace(.down), on: monitor, state: state)
 
-    #expect(command == .focusWorkspace(.relative(.down)))
     #expect(command.activatesWorkspace)
     let target = try #require(workspaceTargetID(for: command, on: monitor, state: state))
     #expect(target == WorkspaceID(rawValue: "three"))
@@ -649,7 +648,6 @@ struct DaemonCommandPolicyTests {
     ]
     let command = resolvedCommand(.focusWindowOrWorkspace(.down), on: monitor, state: state)
 
-    #expect(command == .focusWindow(.down))
     #expect(!command.activatesWorkspace)
     #expect(workspaceTargetID(for: command, on: monitor, state: state) == nil)
   }

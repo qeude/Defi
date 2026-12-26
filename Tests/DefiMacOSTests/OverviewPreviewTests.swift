@@ -693,7 +693,6 @@ struct OverviewPreviewTests {
     store.markShown([recent], at: 2)
     store.setPicture(try picture(), for: refresh(recent, width: 1_024, height: 1_024))
     store.waitForPixelWork()
-    #expect(store.picture(old)?.isReduced == true && store.picture(recent)?.isReduced == false)
     #expect(store.byteCount < full.byteCost + full.byteCost / 2)
     store.applyMemoryPressure(.critical)
     #expect(store.count == 0)

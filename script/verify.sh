@@ -278,7 +278,7 @@ report '.source = $source | .swift = $swift' --argjson source "$(source_identity
 
 if [[ "$MODE" == local || "$MODE" == full ]]; then
   export DEFI_E2E=0
-  step build swift build --build-tests
+  step build "$SCRIPT/build_slot.sh" swift build --build-tests
   step tests "$SCRIPT/unit_tests.sh"
   report '.desktop = "not-run"'
   if [[ "$STAGE" -eq 1 ]]; then

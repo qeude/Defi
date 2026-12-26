@@ -25,7 +25,7 @@ since() { perl -e "printf '%.1f', $(now) - $1"; }
 
 build_app() { # build_app SRC DEST: stage SRC's signed Defi.app as DEST
   local stage="$DEST_TMP"
-  DEFI_CODESIGN_IDENTITY="Defi Release" DEFI_STAGING_ROOT="$stage" "$1/script/build_and_run.sh" --stage &&
+  DEFI_CODESIGN_IDENTITY="Defi Release" DEFI_STAGING_ROOT="$stage" "$ROOT/script/build_slot.sh" "$1/script/build_and_run.sh" --stage &&
     mv "$stage/Defi.app" "$2" && rm -rf "$stage"
 }
 
@@ -33,7 +33,7 @@ build_tests() { # build_tests SRC DEST: the products script/test_desktop.sh runs
   # Chained: set -e does not apply inside a function called with ||.
   mkdir -p "$2" && (
     cd "$1" &&
-    swift build --build-tests &&
+    "$ROOT/script/build_slot.sh" swift build --build-tests &&
     swiftc -swift-version 6 -parse-as-library Tests/Fixtures/DesktopFocusFixture.swift -o "$2/DefiDesktopFocusFixture" &&
     cp -cR .build/debug/DefiMacOSTests.xctest $(ls -d .build/debug/*.bundle 2>/dev/null) "$2/"
   )

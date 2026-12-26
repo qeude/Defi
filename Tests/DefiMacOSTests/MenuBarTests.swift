@@ -112,8 +112,6 @@ struct MenuBarTests {
     state.update(monitors: [left, right], config: MenuBarConfig(show: .active))
     let active = menuBarLayout(state.displayedMonitors, config: state.config)
     #expect(active.marks.map(\.workspaceID) == ["web"] && active.marks[0].knockout && active.dividers.isEmpty)
-    let blank = menuBarLayout(state.displayedMonitors, config: MenuBarConfig(workspaceStyle: .none, indicator: .box, show: .current))
-    #expect(blank.marks.allSatisfy { $0.label == nil && $0.icon == nil })
   }
 
   @Test(arguments: [

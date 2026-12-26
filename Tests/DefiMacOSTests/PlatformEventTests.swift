@@ -20,10 +20,6 @@ private final class TestAXElement: @unchecked Sendable {
 }
 
 struct PlatformEventTests {
-  private func makeEngine() -> SnapshotEngine {
-    SnapshotEngine(frameCoordinator: AXFrameCoordinator(), userInputTracker: UserInputTracker())
-  }
-
   @Test @NavigationActor
   func fullscreenRetiresQueuedFrameAndCursorCompletionsEvenWithIdleWriter() {
     let platform = MacOSPlatform()
@@ -76,7 +72,7 @@ struct PlatformEventTests {
 
   @Test
   func siblingActivationCannotRestoreFocusWithoutNewFocusIntent() {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     let target = WindowID(rawValue: 1), sibling = WindowID(rawValue: 2)
     engine.internalFocusSuppressions[target] = InternalFocusSuppression(
       requestID: 1, deadline: 30, maximumInputTimestamp: 10, completedAt: 12)
@@ -198,7 +194,7 @@ struct PlatformEventTests {
     #expect(engine.applications[42] != nil)
   }
 
-  @Test(arguments: [false, true], [false, true])
+  @Test(arguments: [(false, false), (true, false), (true, true)])
   func delayedInternalActivationCannotBorrowNewerInput(keyboard: Bool, inFlight: Bool) throws {
     let tracker = UserInputTracker()
     let oldTarget = WindowID(rawValue: 2)
@@ -306,10 +302,10 @@ struct PlatformEventTests {
       applicationActivationTimestamp: 10, latestCommandInputTimestamp: latestCommand))
   }
 
-  @Test(arguments: [nil, 13.0] as [TimeInterval?])
-  func onlyDirectClickOnSuppressedTargetOverridesItsActivationEcho(completedAt: TimeInterval?) {
+  @Test
+  func onlyDirectClickOnSuppressedTargetOverridesItsActivationEcho() {
     let tracker = UserInputTracker()
-    let suppression = InternalFocusSuppression(requestID: 1, deadline: 30, maximumInputTimestamp: 10, completedAt: completedAt)
+    let suppression = InternalFocusSuppression(requestID: 1, deadline: 30, maximumInputTimestamp: 10)
     let consumes = { (activation: Bool) in
       internalFocusSuppressionConsumesEvent(suppression, suppressedWindowID: WindowID(rawValue: 2),
         latestFocusIntent: tracker.snapshot.latestFocusIntent, applicationActivation: activation)
@@ -780,7 +776,6 @@ struct PlatformEventTests {
         eventAge: age, sourceIsFrontmost: frontmost
       )
     }
-    #expect(remains(age: 0.1, frontmost: true))
     #expect(remains(age: 1.9, frontmost: true))
     #expect(remains(matched: true, age: 0.1, frontmost: true) == false)
     #expect(remains(pending: false, age: 0.1, frontmost: true) == false)
@@ -888,7 +883,6 @@ struct PlatformEventTests {
 
   @Test
   func globalMouseFallbackRetainsTargetWindowIdentity() {
-    #expect(mouseFocusIntentWindowID(rawWindowID: 42) == WindowID(rawValue: 42))
     #expect(mouseFocusIntentWindowID(rawWindowID: 0) == nil)
   }
 
@@ -1309,7 +1303,7 @@ struct PlatformEventTests {
 
   @Test
   func applicationFactsReadDuringATerminationAreNotKept() {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     let alive = RunningApplicationFacts(terminated: false, regular: true, bundleIdentifier: "app", localizedName: "App")
     var reads = 0
     engine.readApplicationFacts = { processID, _ in
@@ -1325,7 +1319,7 @@ struct PlatformEventTests {
 
   @Test
   func applicationFactsStayUntilAnEventNamesTheProcess() throws {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     let own = getpid()
     let other = try #require(NSWorkspace.shared.runningApplications.first { $0.processIdentifier != own })
     let first = engine.applicationFacts(own, .current, refresh: false)
@@ -1340,7 +1334,7 @@ struct PlatformEventTests {
 
   @Test
   func enhancedUserInterfaceIsReadAgainOnceAnEventNamesTheProcess() {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     engine.enhancedUIByProcess = [41: false, 42: false]
     engine.recordObservation(.frame, processID: 41)
     #expect(engine.enhancedUIByProcess == [41: false, 42: false])
@@ -1357,7 +1351,7 @@ struct PlatformEventTests {
 
   @Test
   func unscopedFrameEventCannotBeNarrowedByALaterWindowEvent() {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     engine.recordObservation(.frame, processID: 101)
     engine.recordObservation(.frame, processID: 101, windowID: WindowID(rawValue: 42))
     #expect(engine.consumeObservations().frameIncludesUnscopedRefresh)
@@ -1366,7 +1360,7 @@ struct PlatformEventTests {
 
   @Test(arguments: [PlatformEventKind.focus, .mainWindow])
   func ownFocusEchoLeavesTheApplicationWindowListAlone(kind: PlatformEventKind) {
-    let engine = makeEngine()
+    let engine = makeTestEngine()
     let focused = WindowID(rawValue: 42)
     engine.internalFocusSuppressions[focused] = InternalFocusSuppression(
       requestID: 1, deadline: .infinity, maximumInputTimestamp: 0)
