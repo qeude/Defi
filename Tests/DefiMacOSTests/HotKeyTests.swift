@@ -319,6 +319,8 @@ struct OverviewHotKeyTests {
     (50, hyper, "focus-workspace-previous", .workspace(.lastActive)),
     (125, hyper, "focus-window-or-workspace down", .down),
     (126, hyper, "focus-window-or-workspace up", .up),
+    (4, hyper, "focus-column-or-monitor left", .left), (37, hyper, "focus-column-or-monitor right", .right),
+    (38, hyper, "focus-window-or-workspace down", .down), (40, hyper, "focus-window-or-workspace up", .up),
     (123, hyperShift, "move-column left", .layout(.moveColumn(.left))),
     (126, hyperShift, "move-window up", .moveUp), (125, hyperShift, "move-window down", .moveDown),
     (40, hyper, "move-window up", .moveUp), (38, hyper, "move-window down", .moveDown),
