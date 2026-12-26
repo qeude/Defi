@@ -60,8 +60,28 @@ logs="$(mktemp -d)"
 trap 'rm -rf "$logs" "$PASSED"/*.next.$$' EXIT
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 lanes=()
+# `swift test` plans the whole build again before the first test, 3 to 14 s on a hosted runner: start its
+# helper on each bundle instead, as it would. A toolchain without the helper goes through `swift test`.
+developer="$(xcode-select -p)"
+helper="$developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
+platform="$developer/Platforms/MacOSX.platform/Developer"
+run_bundles() { # run_bundles ARGUMENTS...: every bundle in turn; a bundle the filters leave empty exits with 69
+  local bundle binary code=0 ran=0
+  for bundle in "${all[@]}"; do
+    binary="$ROOT/$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"
+    DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks" DYLD_LIBRARY_PATH="$platform/usr/lib" \
+      "$helper" --test-bundle-path "$binary" "$@" "$binary" --testing-library swift-testing
+    case $? in 0) ran=1 ;; 69) ;; *) code=1 ;; esac
+  done
+  [[ "$ran" -eq 1 ]] || { echo "no test matched: $*"; code=1; }
+  return "$code"
+}
 lane() { # lane NAME ARGUMENTS...: a test process of its own; none writes to the build, so none waits for SwiftPM's lock
-  DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --skip DesktopE2ETests "${@:2}" > "$logs/$1" 2>&1 &
+  if [[ -x "$helper" ]]; then
+    DEFI_E2E=0 run_bundles --skip DesktopE2ETests "${@:2}" > "$logs/$1" 2>&1 &
+  else
+    DEFI_E2E=0 swift test --skip-build --ignore-lock --disable-xctest --skip DesktopE2ETests "${@:2}" > "$logs/$1" 2>&1 &
+  fi
   lanes+=($!)
 }
 # AppKit tests queue for their process's main thread, so the slowest of DefiMacOSTests get processes of their own.

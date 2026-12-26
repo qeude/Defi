@@ -27,7 +27,7 @@ if [[ "${1:-}" != --locked ]]; then
     label="$(git describe --tags --always "$ref")"
     source="$run/src/$label"
     git worktree add -q --detach "$source" "$ref"
-    DEFI_STAGING_ROOT="$run/$label" "$source/script/build_and_run.sh" --stage
+    DEFI_STAGING_ROOT="$run/$label" "$ROOT_DIR/script/build_slot.sh" "$source/script/build_and_run.sh" --stage
     git worktree remove --force "$source"
     version="$(plutil -extract CFBundleShortVersionString raw -o - "$run/$label/Defi.app/Contents/Info.plist")"
     builds="$(jq --arg l "$label" --arg r "$ref" --arg c "$(git rev-parse "$ref^{commit}")" --arg v "$version" \

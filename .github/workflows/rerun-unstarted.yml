@@ -1,0 +1,45 @@
+name: Rerun unstarted jobs
+
+# GitHub cancels a macOS job that no runner picked up within 15 minutes, and the run counts as failed.
+# Nothing ran, so nothing is hidden by trying again. A job that started and failed is never rerun here.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # A job cancelled by a person or by a newer push has no such annotation.
+          unstarted=0
+          for job in $(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0) | .id'); do
+            if gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
+              unstarted=1
+            fi
+          done
+          [[ "$unstarted" == 1 ]] || { echo "Every job started, or was cancelled on purpose."; exit 0; }
+          # Rerunning an outdated pull request commit would cancel the run of the current one.
+          if [[ "$EVENT" == pull_request ]]; then
+            current="$(gh api "repos/$HEAD_REPO/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null || true)"
+            [[ "$current" == "$SHA" ]] || { echo "$BRANCH moved on from $SHA."; exit 0; }
+          fi
+          gh run rerun "$RUN" --failed

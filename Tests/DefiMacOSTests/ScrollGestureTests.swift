@@ -1000,7 +1000,7 @@ struct ScrollGestureTests {
   }
 
   @Test
-  func `A software Hyper announced by key events arms a trackpad swipe without flags`() throws {
+  func `A software Hyper announced by flags events arms a trackpad swipe without flags`() throws {
     let hyper = CGEventFlags([.maskControl, .maskAlternate, .maskCommand]).rawValue
     let event = try #require(CGEvent(
       scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -4, wheel3: 0))
