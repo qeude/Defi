@@ -1682,8 +1682,10 @@ struct SimulatedDaemonJourneyTests {
       _ = desktop.openWindow()
       let status = try JSONSerialization.jsonObject(with: Data(try desktop.run("status --json").utf8)) as? [String: Any]
       #expect(status?["windows"] as? Int == 1)
+      #expect(status?["pending"] is [String])
       #expect((status?["metrics"] as? [String: String])?["hotkeys"] != nil)
-      _ = try JSONDecoder().decode(VersionInfo.self, from: Data(try desktop.run("version").utf8))
+      let version = try JSONDecoder().decode(VersionInfo.self, from: Data(try desktop.run("version").utf8))
+      #expect(version.protocolVersion == ipcProtocolVersion)
     }
   }
 
