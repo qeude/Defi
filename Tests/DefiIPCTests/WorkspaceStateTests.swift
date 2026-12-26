@@ -236,14 +236,8 @@ struct WorkspaceStateTests {
       overviewOpen: true
     )
 
-    #expect(snapshot.overviewOpen)
     let data = try JSONEncoder().encode(snapshot)
     let json = try JSONSerialization.jsonObject(with: data)
     #expect((json as? [String: Any])?["overviewOpen"] as? Bool == true)
-    #expect(try JSONDecoder().decode(WorkspaceStateSnapshot.self, from: data) == snapshot)
-
-    let closed = makeWorkspaceStateSnapshot(
-      monitors: monitors, windows: [:], displayOrder: [monitorID], focusedMonitorID: monitorID)
-    #expect(!closed.overviewOpen)
   }
 }

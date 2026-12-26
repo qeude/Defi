@@ -213,9 +213,19 @@ extension Daemon {
       nativeFullscreenRibbonFrames.append(contentsOf: plan.nativeFullscreenRibbonFrames)
       hiddenWindowIDs.formUnion(plan.hiddenWindowIDs)
     }
+    let followed = modDrag.flatMap { drag in
+      drag.followedFrame.map { FrameAssignment(windowID: drag.windowID, frame: $0) }
+    }
+    if let followed {
+      assignments = assignments.filter { $0.windowID != followed.windowID } + [followed]
+      borderAssignments = borderAssignments.filter { $0.windowID != followed.windowID } + [followed]
+      hiddenWindowIDs.remove(followed.windowID)
+      slideHiddenWindowIDs.remove(followed.windowID)
+      outOfScopeWindowIDs.remove(followed.windowID)
+    }
     let skipped = additionalSkippedWindowIDs.union(outOfScopeWindowIDs)
       .union(state.nativeFullscreenWindowIDs)
-      .union(activelyResizedWindowID.map { Set([$0]) } ?? [])
+      .union(activelyResizedWindowID.map { $0 == followed?.windowID ? [] : Set([$0]) } ?? [])
       // Its app is choosing a width: writing the column's back would undo the answer.
       .union(activeWidthRetry.map { Set([$0.retry.windowID]) } ?? [])
     // A tab switch, from a command or from Command-Tab: the new tab lands before the old one parks.
@@ -239,7 +249,8 @@ extension Daemon {
       }
     }
     let raise = scratchpadRaise(shown: shownScratchpad, selected: selectedWindowID,
-      raised: shownScratchpadWindowIDs)
+      raised: shownScratchpadWindowIDs,
+      selectedIsInFront: selectedWindowID.map(platform.isWindowNativelyFocused) ?? false, windows: state.windows)
     if !raise.order.isEmpty { platform.raiseWindows(raise.order) }
     shownScratchpadWindowIDs = raise.raised
     raisePinnedWindows(selected: selectedWindowID, focusFollows: postCommitFocus.windowID != nil)
@@ -257,7 +268,8 @@ extension Daemon {
     platform.windowProxySpring = config.animation
     platform.windowProxyHaptics = config.input.haptics
     platform.windowProxyDroppedWindowID =
-      source == "mouse-drop-animation" ? proxyDroppedWindowID : nil
+      ["mouse-drop-animation", "command-layout-animation"].contains(source) ? proxyDroppedWindowID : nil
+    platform.windowProxyZoomedWindowID = source == "command-layout-animation" ? proxyDroppedWindowID : nil
     proxyDroppedWindowID = nil
     platform.windowProxySentWindows = proxySentWindows
     proxySentWindows = [:]
@@ -499,12 +511,20 @@ func borderAssignmentsOutsideFullscreen(
 
 /// Raises a shown scratchpad once as it comes forward with the focus, the focused window last.
 /// Raised again while another window has the focus, its windows swapped places at every layout.
-func scratchpadRaise(shown: [WindowID], selected: WindowID?, raised: Set<WindowID>)
-  -> (order: [WindowID], raised: Set<WindowID>)
-{
+/// A click already brought the focused window forward: a window of its app raised then would flash
+/// over it, so one that overlaps it stays where it is. Other apps' windows land behind it.
+func scratchpadRaise(
+  shown: [WindowID], selected: WindowID?, raised: Set<WindowID>, selectedIsInFront: Bool,
+  windows: [WindowID: Window]
+) -> (order: [WindowID], raised: Set<WindowID>) {
   guard let selected, shown.contains(selected) else { return ([], []) }
   let focused = Set(shown)
-  return (focused.isSubset(of: raised) ? [] : shown.filter { $0 != selected } + [selected], focused)
+  guard !focused.isSubset(of: raised) else { return ([], focused) }
+  let others = shown.filter { $0 != selected }
+  guard selectedIsInFront, let front = windows[selected] else { return (others + [selected], focused) }
+  return (others.filter { id in
+    windows[id].map { $0.processID != front.processID || !targetIntersects($0.frame, monitor: front.frame) } ?? false
+  }, focused)
 }
 
 extension Daemon {

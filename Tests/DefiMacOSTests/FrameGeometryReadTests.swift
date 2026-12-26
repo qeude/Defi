@@ -44,7 +44,7 @@ struct FrameGeometryReadTests {
 
   private func bind(_ coordinator: AXFrameCoordinator, writes: [WindowID: AsyncPositionWrite])
     -> (SnapshotEngine, QueuedPositionFrame) {
-    let engine = SnapshotEngine(frameCoordinator: coordinator, userInputTracker: UserInputTracker())
+    let engine = makeTestEngine(frameCoordinator: coordinator)
     populate(engine, writes: writes)
     return (engine, boundFrame(engine, writes: writes))
   }

@@ -198,6 +198,7 @@ enum Completions {
       }
       lines.append("complete -c defi -n '__fish_seen_subcommand_from completions' -a 'zsh bash fish'")
       lines.append("complete -c defi -n '__fish_seen_subcommand_from config' -a 'path check get set unset edit workspace'")
+      lines.append("complete -c defi -n '__fish_seen_subcommand_from service' -a 'enable disable start stop restart status'")
       return lines.joined(separator: "\n")
     default:
       throw CLIFailure.usage("expected completions zsh|bash|fish")

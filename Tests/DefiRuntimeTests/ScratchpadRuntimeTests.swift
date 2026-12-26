@@ -147,6 +147,39 @@ struct ScratchpadRuntimeTests {
   }
 
   @Test
+  func `A focused floating window is the selection when the layer still says tiled and no column exists`()
+    throws
+  {
+    var state = try makeState(windowCount: 1)
+    let floating = testWindow(terminal.rawValue, monitorID: monitorID, floating: true)
+    state.windows[terminal] = floating
+    var workspace = state.monitors[0].workspaces[0]
+    workspace.columns.removeAll()
+    workspace.floatingWindows = [terminal]
+    workspace.focusedFloatingWindow = 0
+    workspace.focusedLayer = .tiled
+    state.monitors[0].workspaces[0] = workspace
+    #expect(state.monitors[0].workspaces[0].selectedWindowID == nil)
+    #expect(state.selectedWindowID(on: monitorID) == terminal)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    #expect(state.scratchpadWindowIDs == [terminal])
+  }
+
+  @Test
+  func `Toggling a shown scratchpad whose only window remains parks it on the first press`() throws {
+    var state = try makeState(windowCount: 1)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    try reduce(.toggleScratchpad, on: monitorID, state: &state)
+    #expect(state.scratchpadWindowIDs == [tiled])
+    #expect(state.monitors[0].workspaces[0].focusedLayer == .floating)
+    // Simulate the stale tiled layer left by closing the last tiled window.
+    state.monitors[0].workspaces[0].focusedLayer = .tiled
+    try reduce(.toggleScratchpad, on: monitorID, state: &state)
+    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(state.monitors[0].workspaces[0].scratchpadWindows == [tiled])
+  }
+
+  @Test
   func `A window taken out of the scratchpad stays floating in view, and moving one in it is refused`()
     throws
   {

@@ -40,7 +40,8 @@ the Dock, and Command-Tab work as usual.
 Inspired by [Niri](https://github.com/niri-wm/niri), built for native macOS windows.
 System Integrity Protection stays on. If you know another window manager, see what
 changes [from Niri](https://getdefi.app/docs/niri-for-mac/) or
-[from AeroSpace](https://getdefi.app/docs/aerospace-alternative/).
+[from AeroSpace](https://getdefi.app/docs/aerospace-alternative/), or compare
+[scrolling window managers for macOS](https://getdefi.app/docs/scrolling-window-managers/).
 
 Defi is in beta. Behavior and configuration may still change before 1.0, and
 the release notes list every configuration change.

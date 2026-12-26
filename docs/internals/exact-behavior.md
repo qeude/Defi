@@ -62,6 +62,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 
 ## Focused column centering
 
+| Value | Behavior |
+| --- | --- |
 | `"on-overflow"` | Center it only if it does not fit on screen together with the column you came from. Otherwise, act like `"never"`. |
 
 - `"on-overflow"` measures the span from the left edge of the leftmost of the two
@@ -322,9 +324,14 @@ keyboard. A separate filtering tap handles one-sided chords, Overview
 navigation, shortcut recording, help dismissal, and pointer routing. A second one
 takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
 is held or a press it took is still down, so other clicks never wait on Defi.
+macOS does not move the pointer it reports for a mouse drag a tap takes, so read it with
+`mousePointerLocation`. Drags posted with `CGEvent` do move it: a film cannot show this
+failure, only a hand on the mouse, or `IOHIDPostEvent`, can.
 
 ## Keyboard layouts
 
+| Key | What the shortcut follows |
+| --- | --- |
 | Digits, arrows, Tab, Space, and navigation keys | Always the same physical key. `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key printing that letter, such as `ctrl-alt-f` on Dvorak. A layout without the letter keeps the US position. |
 | Punctuation | The key printing the character, adding Shift or Option when it needs them: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
@@ -473,6 +480,15 @@ empty workspace, and that display keeps its remembered selection.
 `move-column-or-to-monitor` lands the column after the other display's focused
 column and keeps the focus. With no display in that direction, both behave
 exactly like `focus-column` and `move-column`.
+
+**Title bar double-click.** Defi does not look for title bars or read the macOS
+setting. A resize that follows a plain double-click inside a tiled window is a
+zoom: at the first change of size, Defi runs `maximize-column` in place of the size
+macOS chose. An app animating its zoom answers no Accessibility read, so the
+WindowServer frame tells the change. A press in the top 52 points draws the display
+still first, so that macOS's own resize never shows; without a resize, the still
+picture lifts 250 ms after the release. A double-click on an edge is no zoom, and a
+floating window keeps the size macOS gives it.
 
 **Widths.** `expand-column-to-available-width` fills the space beside the other
 fully visible columns. Width commands respect the usable width and each window's verified
@@ -644,7 +660,9 @@ More Gestures.
   three-finger drag), read again at the start of each swipe. Three- and
   four-finger swipes follow the scrolling direction too. macOS also scrolls with fingers its swipes leave free;
   Defi keeps that scroll, momentum included, so the app under the pointer does
-  not scroll during the swipe. The same holds for the Overview swipe.
+  not scroll during the swipe. The same holds for the Overview swipe. As the last
+  fingers leave, macOS announces another scroll in the middle of that momentum: after an Overview swipe, Defi
+  keeps whatever scroll begins within 0.25 s of the lift, so the Overview stays still.
   A scroll the strip's swipe leaves as the fingers lift, begun during it or within 0.25 s, does not
   cancel the focus the swipe asked for.
 - Moving the pointer uses a CoreGraphics API that emits no mouse-moved event.
@@ -706,7 +724,8 @@ add `overview_gesture_focuses_hovered = true`.
   stays still while Defi tells a click from a drag.
 - A drag with `mod` takes the press, the drag, and the release from the app. macOS
   moves nothing, so the overlay carries the picture and the window gets one
-  Accessibility move, on the drop. Defi never replays a taken click, because that
+  Accessibility move, on the drop. Without the overlay, Defi moves the window itself
+  under the pointer, and a cancelled drag puts it back. Defi never replays a taken click, because that
   would post synthetic input.
 
 - Scrolling starts after a quarter second within 48 points of the left or right

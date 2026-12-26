@@ -27,6 +27,8 @@ func updateFloatingWindowFrames(
     for window in windows where trackedFloatingIDs.contains(window.id) {
       if !displayGeometryChanged,
         mouseResizeGestureActive,
+        // The drop decides, and Escape changes nothing.
+        window.id != modDrag?.windowID,
         !platform.isWindowHidden(window.id),
         let targetMonitorID = window.monitorID,
         moveFloatingWindow(window.id, to: targetMonitorID, state: &state)

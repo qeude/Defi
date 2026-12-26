@@ -4,6 +4,7 @@
 //        defi-dev film-kit mark TEXT           shows TEXT above the picture from now on
 //        defi-dev film-kit key mod-right       presses a shortcut as a person would
 //        defi-dev film-kit click X Y           clicks; X and Y are fractions of the main display
+//        defi-dev film-kit doubleclick X Y
 //        defi-dev film-kit drag X Y X2 Y2 [MODIFIERS]
 //        defi-dev film-kit montage BASE_DIR HEAD_DIR OUT_DIR
 // Events go to $DEFI_FILM_EVENTS as "UPTIME<tab>KIND<tab>TEXT". Input is refused unless a window of a process
@@ -138,20 +139,27 @@ private func press(_ chord: Chord) throws {
   }
 }
 
-private func drag(_ points: [Double], _ chord: Chord) throws {
+private func drag(_ points: [Double], _ chord: Chord, clicks: Int64 = 1) throws {
   let screen = CGDisplayBounds(CGMainDisplayID())
   func at(_ i: Int) -> CGPoint { CGPoint(x: screen.width * points[i], y: screen.height * points[i + 1]) }
   let from = at(0), to = points.count == 4 ? at(2) : from
   try requireOwn(owner(at: from))
-  func post(_ type: CGEventType, _ point: CGPoint) {
+  func post(_ type: CGEventType, _ point: CGPoint, click: Int64 = 1) {
     let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+    event?.setIntegerValueField(.mouseEventClickState, value: click)
     event?.flags = chord.flags
     event?.post(tap: .cghidEventTap)
   }
   post(.mouseMoved, from)
   usleep(200_000)
   holding(chord) {
-    post(.leftMouseDown, from)
+    for click in 1..<clicks {
+      post(.leftMouseDown, from, click: click)
+      usleep(50_000)
+      post(.leftMouseUp, from, click: click)
+      usleep(80_000)
+    }
+    post(.leftMouseDown, from, click: clicks)
     usleep(80_000)
     if to != from {
       for step in 1...72 {
@@ -161,7 +169,7 @@ private func drag(_ points: [Double], _ chord: Chord) throws {
       }
       usleep(300_000)
     }
-    post(.leftMouseUp, to)
+    post(.leftMouseUp, to, click: clicks)
     usleep(50_000)
   }
 }
@@ -445,12 +453,12 @@ public enum FilmKit {
       let chord = try Chord(rest[0])
       try log("action", rest[0])
       try press(chord)
-    case ("click", 2), ("drag", 4), ("drag", 5):
+    case ("click", 2), ("doubleclick", 2), ("drag", 4), ("drag", 5):
       let points = rest.prefix(4).compactMap(Double.init).filter { (0...1).contains($0) }
       guard points.count == min(rest.count, 4) else { throw FilmError("points are fractions of the display, from 0 to 1") }
       let chord = try Chord(rest.count == 5 ? rest[4] : "")
       try log("action", (rest.count == 5 ? "\(rest[4])-" : "") + arguments[0])
-      try drag(points, chord)
+      try drag(points, chord, clicks: arguments[0] == "doubleclick" ? 2 : 1)
     case ("montage", 3):
       let sides = try zip(["Avant", "Après"], rest).map { label, path in
         let directory = URL(fileURLWithPath: path)
@@ -467,7 +475,7 @@ public enum FilmKit {
         } catch { fail(error) }
       }
       dispatchMain()
-    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|drag|montage ...; see script/dev.sh film")
+    default: throw FilmError("usage: defi-dev film-kit record|rate|mark|key|click|doubleclick|drag|montage ...; see script/dev.sh film")
     }
   }
 }

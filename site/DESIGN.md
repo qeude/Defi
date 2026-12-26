@@ -18,6 +18,7 @@ are secondary.
    over a progressive blur, strongest at the top and fading out under the bar.
 2. Hero: “Endless screens / On the one you have”, the app icon closing the
    second line, slightly askew; it turns a little towards the pointer.
+   One sentence under it says what Defi is, in the words people search for.
    Download for Mac and the Homebrew command with
    its copy button, then the interactive desk in a rounded frame (see
    README.md), then five tabs that drive it: scrolling, Overview, widths,

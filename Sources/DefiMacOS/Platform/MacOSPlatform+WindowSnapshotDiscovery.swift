@@ -371,11 +371,7 @@ extension SnapshotEngine {
               accessibilityReadTimeoutSeconds,
               elements: [appElement]
             ) {
-              value(
-                appElement,
-                attribute: "AXEnhancedUserInterface",
-                as: Bool.self
-              )
+              copyAttribute(appElement, name: "AXEnhancedUserInterface", processID: processID) as? Bool
             }
           self.enhancedUIByProcess[processID] = observedEnhancedUI
         }
@@ -674,17 +670,23 @@ onMain { $0.eventMonitor?.prepareForWindowDiscovery(
         } else {
           cachedWindowState = { windowID in
             guard let element = previousElements[windowID] else { return (.invalidUIElement, nil) }
-            if let read = self.discoveryMeasurementAccess?.cachedWindowState { return read(element) }
-            return AXMessagingTimeoutAccess.shared.withTimeout(
-              accessibilityReadTimeoutSeconds,
-              elements: [element]
-            ) {
-              var minimized: CFTypeRef?
-              let error = AXUIElementCopyAttributeValue(
-                element, kAXMinimizedAttribute as CFString, &minimized
-              )
-              return (error, minimized as? Bool)
+            let state = self.readUnlessUnresponsive(processID) {
+              if let read = self.discoveryMeasurementAccess?.cachedWindowState {
+                let state = read(element)
+                return (state.error, state.minimized)
+              }
+              return AXMessagingTimeoutAccess.shared.withTimeout(
+                accessibilityReadTimeoutSeconds,
+                elements: [element]
+              ) {
+                var minimized: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(
+                  element, kAXMinimizedAttribute as CFString, &minimized
+                )
+                return (error, minimized as? Bool)
+              }
             }
+            return (state.error, state.value)
           }
         }
         let retentionCGWindows = needsCachedWindowValidation ? publicCGWindows() : []

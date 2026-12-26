@@ -378,7 +378,7 @@ extension MacOSPlatform {
           NavigationActor.enqueue {
             guard let self, self.frameCoordinator.isCurrent(generation: generation),
               self.frameSubmissionGeneration == submissionGeneration,
-              deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs),
+              self.focusFrameIsReady(focusID),
               focusInputCurrent(self, focusID), claimFocus()
             else { return }
             focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
@@ -420,7 +420,7 @@ extension MacOSPlatform {
           }
           if let focusID = focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
-              targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: focusID, pendingFrameWindowIDs: self.focusFrameIsReady(focusID) ? [] : [focusID],
               successfulWindowIDs: result.successfulWindowIDs,
               observedFrame: self.latestObservedFrames[focusID], targetFrame: self.targetFrames[focusID]
             ) else {
@@ -458,7 +458,7 @@ extension MacOSPlatform {
     // A target this frame does not move is ready now; the other windows' writes need not hold it.
     if !asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit,
       asynchronousWrites[focusID] == nil,
-      deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs),
+      focusFrameIsReady(focusID),
       focusInputCurrent(self, focusID), claimFocus()
     {
       focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
@@ -469,7 +469,7 @@ extension MacOSPlatform {
       )
     }
     if asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit {
-      let frameReady = deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs)
+      let frameReady = focusFrameIsReady(focusID)
       if frameReady, focusInputCurrent(self, focusID) {
         focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
       } else {
@@ -609,8 +609,8 @@ func windowProxyScratchpadSlide(shows: Bool, shown: Rect, viewport: Rect) -> (fr
 /// known start (entering from parking) travel with the shared motion.
 func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID: Rect],
   previousLogical: [WindowID: Rect], observed: [WindowID: Rect], verticalShift: Double? = nil,
-  settled: [WindowID: RibbonProxySettle] = [:], dropped: WindowID? = nil, opened: Set<WindowID> = [],
-  movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
+  settled: [WindowID: RibbonProxySettle] = [:], dropped: WindowID? = nil, zoomed: WindowID? = nil,
+  opened: Set<WindowID> = [], movedFloats: Set<WindowID> = [], sent: [WindowID: Double] = [:],
   viewport: Rect? = nil) -> [(id: WindowID, from: Rect, to: Rect)] {
   let targets = otherTargets.merging(ribbonTargets) { _, ribbon in ribbon }
   let shared = verticalShift.map { CGPoint(x: 0, y: $0) } ?? targets.lazy.compactMap { id, to in
@@ -654,7 +654,8 @@ func windowProxyMotion(ribbonTargets: [WindowID: Rect], otherTargets: [WindowID:
     // like stacking into a column, takes the layout's.
     // A window just opened is as tall as macOS spawned it (Ghostty: 12 pt under the window
     // it opened over), which says nothing of the app's clamp.
-    let clamped = !opened.contains(id) && abs(native.height - logicalTo.height) < 40
+    // Nor does the height macOS zoomed a window to: it must not be carried to the landing.
+    let clamped = !opened.contains(id) && id != zoomed && abs(native.height - logicalTo.height) < 40
     // Only a small offset is an app's own clamp; a large one is where the pointer
     // dropped the window.
     let offset = id == dropped ? siblingClamp : previousLogical[id].map { native.y - $0.y } ?? 0
@@ -825,8 +826,8 @@ extension MacOSPlatform {
     let planned = windowProxyMotion(ribbonTargets: ribbonTargets, otherTargets: otherTargets,
       previousLogical: previousRibbonFrames, observed: observed,
       verticalShift: workspaceShift, settled: RibbonProxyStore.shared.settled,
-      dropped: windowProxyDroppedWindowID, opened: opened, movedFloats: movedFloats,
-      sent: windowProxySentWindows, viewport: viewport)
+      dropped: windowProxyDroppedWindowID, zoomed: windowProxyZoomedWindowID,
+      opened: opened, movedFloats: movedFloats, sent: windowProxySentWindows, viewport: viewport)
     if let shift = workspaceShift {
       ribbonProxyLogger.notice("workspace-switch shift=\(Int(shift))")
     }
@@ -1060,6 +1061,18 @@ extension MacOSPlatform {
       }
     }
   }
+
+  /// Draws the display of `windowID` still, for at most half a second.
+  public func holdDisplay(around windowID: WindowID) { holdWindowProxies(asking: windowID) }
+
+  /// The next layout writes the position and size of `windowID` in full: macOS is moving it, so an
+  /// edge that seems in place leaves it a moment later.
+  public func distrustObservedFrame(of windowID: WindowID) {
+    pendingFrameCorrections[windowID] = Rect(x: -100_000, y: -100_000, width: 0, height: 0)
+  }
+
+  /// Does nothing once a layout took the hold over.
+  public func releaseDisplayHold() { RibbonProxyPresenter.releaseHolds() }
 
   /// Draws the display still while an app answers: a width it takes shows only once its
   /// neighbours move with it. An answer after the hold ends shows at once.

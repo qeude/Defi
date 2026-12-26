@@ -49,7 +49,7 @@ struct DaemonDesktopSynchronizationTests {
       [animation]
       enabled = false
       """.write(to: configURL, atomically: true, encoding: .utf8)
-    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }, detectConflictingWindowManagers: { [] }) }
     let publications = Mutex<[Data]>([])
 
     func exerciseSnapshot() throws {
@@ -240,7 +240,7 @@ struct DaemonDesktopSynchronizationTests {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     try "[animation]\nenabled = false\n".write(to: directory.appending(path: "config.toml"), atomically: true, encoding: .utf8)
-    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }) }
+    let menuBar = await MainActor.run { MenuBarState(accessibilityState: { .denied }, detectConflictingWindowManagers: { [] }) }
     let frame = Rect(x: 300, y: 200, width: 400, height: 300)
     let monitor = MonitorSnapshot(id: MonitorID(rawValue: 1), frame: Rect(x: 0, y: 0, width: 1_000, height: 700))
     // Parked at the screen edge, as on an inactive workspace.
@@ -376,14 +376,15 @@ struct DaemonDesktopSynchronizationTests {
       daemon.state.monitors[0].workspaces[0].targetScrollOffset = 0
       @NavigationActor func sync(_ windows: [Window], focusPending: Bool) {
         daemon.applySnapshot(DesktopSnapshot(monitors: [monitor], windows: windows,
-          focusedWindowID: windows[0].id, nativeFocusChanged: focusPending), nativeFocusWasPending: focusPending)
+          focusedWindowID: windows[0].id, nativeFocusChanged: focusPending,
+          userInputAfterWindowTopology: focusPending), nativeFocusWasPending: focusPending)
       }
       sync(windows, focusPending: false)
       let third = windows[2].id
       #expect(daemon.platform.lastHiddenWindowIDs == [third, windows[3].id])
       daemon.needsDesktopSync = false
       sync([windows[0], windows[2], windows[3]], focusPending: true)
-      #expect(daemon.platform.lastHiddenWindowIDs.contains(third), "Held back while native focus resolves")
+      #expect(daemon.platform.lastHiddenWindowIDs.contains(third), "Held back while the focus the user asked for resolves")
       #expect(daemon.needsDesktopSync, "Nothing else is coming to write the window that should now show")
       sync([windows[0], windows[2], windows[3]], focusPending: false)
       #expect(daemon.platform.lastHiddenWindowIDs == [windows[3].id])

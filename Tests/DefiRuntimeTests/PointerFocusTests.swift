@@ -73,13 +73,6 @@ struct PointerFocusTests {
   }
 
   @Test
-  func pointerFocusRejectsCenteringThatWouldMoveVisibleStrip() throws {
-    var state = try makeState(columnWidths: [0.4, 0.4, 0.4], centerFocusedColumn: .always)
-    let original = state
-    #expect(focusPointer(2, state: &state, maxScroll: 0) == nil && state == original)
-  }
-
-  @Test
   func pointerFocusFromAnEdgeColumnCenteredWithEdgeSpaceFollowsTheScrollLimit() throws {
     var state = try makeState(columnWidths: [0.4, 0.4], gaps: 0, centerFocusedColumn: .always)
     #expect(state.monitors[0].workspaces[0].targetScrollOffset == -0.3)

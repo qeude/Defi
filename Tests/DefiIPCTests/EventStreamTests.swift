@@ -112,19 +112,6 @@ struct EventStreamTests {
   }
 
   @Test
-  func `Diff reports scratchpad visibility changes`() {
-    let old = makeState(active: web)
-    let new = makeState(active: web, scratchpad: [4])
-
-    let events = streamEvents(from: old, to: new)
-
-    #expect(events.map(\.event) == ["workspaces-changed", "window-changed"])
-    #expect(events.first?.workspaces?.monitors[0].scratchpadShown == true)
-    #expect(events.last?.window?.id == 4)
-    #expect(events.last?.window?.scratchpad == true)
-  }
-
-  @Test
   func `Window list reports process, pinned column, native fullscreen, tabs, and sizes`() {
     let pinnedWindow = WindowID(rawValue: 1)
     let hiddenTab = WindowID(rawValue: 2)

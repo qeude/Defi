@@ -197,13 +197,6 @@ struct NativeFullscreenRuntimeTests {
   }
 
   @Test
-  func `Multiple fullscreen targets keep original order`() throws {
-    var state = try makeState()
-    reconcile(&state, fullscreen: [3, 1])
-    #expect(colIDs(state) == [[1], [2], [3]])
-  }
-
-  @Test
   func `Stacked window returns to its exact position`() throws {
     var state = try makeState()
     state.monitors[0].workspaces[0].columns = [

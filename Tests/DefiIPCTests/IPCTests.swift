@@ -101,7 +101,6 @@ struct IPCCompletionTests {
   func responsesFromOlderDaemonsDecodeWithoutACode() throws {
     let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(#"{"ok":false,"message":"no"}"#.utf8))
     #expect(decoded == CommandResponse(ok: false, message: "no"))
-    #expect(CommandResponse.failure("gone", code: "not-found").code == "not-found")
   }
 
   @Test

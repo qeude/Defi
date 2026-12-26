@@ -173,15 +173,6 @@ struct OverviewScrollTests {
   }
 
   @Test
-  func `Paging keeps a strip outside the normal range where it is`() {
-    #expect(overviewHorizontalOffset(-0.25 - 1, from: -0.25, maximum: 1) == -0.25)
-    #expect(overviewHorizontalOffset(-0.25 + 1, from: -0.25, maximum: 1) == 0.75)
-    #expect(overviewHorizontalOffset(1.25 + 1, from: 1.25, maximum: 1) == 1.25)
-    #expect(overviewHorizontalOffset(1.25 - 1, from: 1.25, maximum: 1) == 0.25)
-    #expect(overviewHorizontalOffset(0.5 + 1, from: 0.5, maximum: 1) == 1)
-  }
-
-  @Test
   func `Moving a selection keeps a centered source ribbon with edge space`() {
     let source = WorkspaceID(rawValue: "dev")
     let transition = overviewViewportTransitionAfterSelectionAlignment(

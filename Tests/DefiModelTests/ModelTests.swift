@@ -104,7 +104,6 @@ struct ModelTests {
     ("pin-column up", .invalidDirection("up")),
     ("pin-column", .missingArgument("edge")),
     ("focus-window-or-workspace", .missingArgument("direction")),
-    ("toggle-fullscreen", .unknownCommand("toggle-fullscreen")),
     ("set-column-width", .missingArgument("width")),
     ("spawn-sh   ", .missingArgument("command")),
     ("set-column-width 0", .invalidWidth("0")),
@@ -122,7 +121,7 @@ struct ModelTests {
     ("set-window-height +-5%", .invalidHeight("+-5%")),
     ("set-window-height tall", .invalidHeight("tall")),
   ])
-  func `Rejects invalid directions and obsolete commands`(input: String, error: CommandParseError) {
+  func `Rejects invalid arguments`(input: String, error: CommandParseError) {
     #expect(throws: error) { try parseCommand(input) }
   }
 

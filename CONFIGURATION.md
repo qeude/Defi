@@ -239,9 +239,9 @@ monitors = { tools = 2 }
 icons = { dev = "terminal", web = "globe" }
 ```
 
-Numbers count the workspaces of the display you are on, named ones first. Here,
-`mod-1` and `mod-2` go to `dev` and `web`. `tools` is on your second display, where
-`mod-1` goes to it.
+The first number shortcuts go to these workspaces in `names` order, on any display:
+here `mod-1`, `mod-2` and `mod-3` go to `dev`, `web` and `tools`. Later numbers go to
+a position on the display you are on.
 
 | Setting | Default | Values | Description |
 | --- | --- | --- | --- |
@@ -722,7 +722,7 @@ A floating window has no column. While one is focused:
 | Command | Description | Built-in shortcut |
 | --- | --- | --- |
 | `cycle-width previous\|next` | Go to the previous or next width in the [list](#layout): a third, half, two thirds, or 80%. | `mod-minus` / `mod-equal`; `mod-r` also steps forward |
-| `maximize-column` | Make the column full width, or give its old width back. | `mod-f` |
+| `maximize-column` | Make the column full width, or give its old width back. Double-clicking a title bar that macOS zooms or fills does the same. | `mod-f` |
 | `set-column-width <width>` | Set the width: `60%` of the usable width, `960` points, or a change such as `+5%` or `-40`. | unset |
 | `expand-column-to-available-width` | Widen the column into the free space on screen. | unset |
 | `set-window-height <N%\|+N%\|-N%\|points>` | Set the height of a stacked window: `50%` of the column, `400` points, or a change such as `+10%`. | unset |
@@ -999,8 +999,8 @@ display, and the strip scrolls.
 - You can release the modifier once the drag has started. Escape cancels it.
 - A click with the modifier and no drag focuses the window. The app never sees it.
 - The app keeps its clicks in native full screen. The Overview has its own drag.
-- Without Screen Recording, or with animations off, the window moves when you
-  release the button.
+- Without Screen Recording, or with animations off, the window follows the pointer
+  too, but no band shows where it will land.
 
 If your `mod` is Option or Command alone, apps lose Option-click or Command-click.
 To give it back to them, turn off **Drag windows with the modifier** in Settings ›

@@ -94,7 +94,7 @@ final class Daemon {
   let instanceLock: DaemonInstanceLock
   let configURL: URL
   var config: Config
-  let platform = MacOSPlatform()
+  let platform: MacOSPlatform
   nonisolated let displayPointerRouter = DisplayPointerRouter()
   @MainActor lazy var displayArrangement = DisplayArrangementController(
     pointerRouter: displayPointerRouter, sessionID: topologySessionID
@@ -224,7 +224,8 @@ final class Daemon {
   /// Active workspace per monitor at the last layout, to give every switch its direction.
   var proxyActiveWorkspaces: [MonitorID: WorkspaceID] = [:]
   var proxyWorkspaceOrders: [MonitorID: [WorkspaceID]] = [:]
-  /// The window released by a proxied drop, until its drop layout is applied.
+  /// The window released by a proxied drop, or zoomed by macOS, until its layout is applied:
+  /// the overlay moves it from its native frame, not from its ribbon place.
   var proxyDroppedWindowID: WindowID?
   /// Windows a command sent to another workspace of their display, until its layout is applied.
   var proxySentWindows: [WindowID: Double] = [:]
@@ -248,6 +249,7 @@ final class Daemon {
   var mouseGestureGeneration: UInt64 = 0
   var mouseGestureSettlement: MouseGestureSettlement?
   var mouseGesturePreempted = false
+  var titleBarZoom: TitleBarZoom?
   var floatingWindowFrames: [WindowID: Rect] = [:]
   var handedOffKeyedNativeFullscreenWindowID: WindowID?
   // A fullscreen Space keeps hidden windows; these closed while no daemon ran.
@@ -298,6 +300,7 @@ final class Daemon {
   init(
     options: DaemonOptions,
     menuBar: MenuBarState,
+    platform: MacOSPlatform = MacOSPlatform(),
     instanceLockURL: URL = DaemonLockPath.defaultURL,
     topologyStore: WorkspaceTopologyStore = WorkspaceTopologyStore(),
     diagnosticsDirectoryURL: URL = DiagnosticRecorder.defaultDirectoryURL,
@@ -307,6 +310,7 @@ final class Daemon {
     }
   ) throws {
     self.menuBar = menuBar
+    self.platform = platform
     self.workspaceStatePublisher = workspaceStatePublisher
     self.desktopSnapshotOverviewUpdater = desktopSnapshotOverviewUpdater
     instanceLock = try DaemonInstanceLock(url: instanceLockURL)
@@ -392,7 +396,7 @@ final class Daemon {
         NavigationActor.enqueue { self?.handleAccessibilityGranted() }
       }
     }
-    if !windowManagementStarted {
+    if !AccessibilityPermission.isTrusted() {
       log("\(AccessibilityPermission.displayName) permission pending. Grant Defi access in System Settings.")
     }
     log("running; socket=\(server.url.path)")
@@ -461,6 +465,10 @@ final class Daemon {
           self?.beginMouseGesture()
           if let clickedWindowID { self?.focusClickedWindow(clickedWindowID) }
         },
+        doubleClickHandler: { [weak self] windowID, pointer in
+          guard self?.desktopSessionActive == true else { return }
+          self?.beginTitleBarZoom(windowID, at: pointer)
+        },
         mouseGestureHandler: { [weak self] in
           guard self?.desktopSessionActive == true else { return }
           self?.needsDesktopSync = true
@@ -468,6 +476,7 @@ final class Daemon {
         mouseReleaseHandler: { [weak self] in
           guard self?.desktopSessionActive == true else { return }
           self?.dropPreviewedWindowOnRelease()
+          self?.releaseTitleBarZoomHold()
         },
         activatedWindowHandler: { [weak self] windowID, activatedAt in
           guard self?.desktopSessionActive == true else { return }
@@ -659,10 +668,16 @@ final class Daemon {
     }
     // The overlay carries the window and previews its drop from the pointer alone, so a desktop
     // read per moved frame only costs frames; four a second still see a window closing meanwhile.
-    if liveBorderGesture, modDrag == nil, dragEdgeScroll != nil, platform.windowProxyCarrying,
+    // The same goes for a window Defi itself moves under the pointer.
+    let followsModDrag = modDrag?.followedFrame != nil
+    if liveBorderGesture,
+      followsModDrag || modDrag == nil && dragEdgeScroll != nil && platform.windowProxyCarrying,
       !platform.hasPendingWindowTopologyEvent
     {
-      guard now - carriedDragReadAt >= 0.25 else { return }
+      guard now - carriedDragReadAt >= 0.25 else {
+        if followsModDrag { platform.enqueuePresentation { $0.presentRefreshWindowBorders() } }
+        return
+      }
       carriedDragReadAt = now
     }
     let latestInputAt = platform.userInputTracker.latestEventTimestamp

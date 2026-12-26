@@ -120,6 +120,10 @@ public final class MacOSPlatform {
   /// The pointer travelled past a click's jitter since the last left press.
   public var leftPressPointerDragged: Bool { leftPressPointerTravelled.load(ordering: .relaxed) }
   public var leftPressMovesWindow: Bool { leftPressMovesWindowFlag.load(ordering: .relaxed) }
+  /// A sync during the press found the window under it moved or resized, in ways the flag above
+  /// does not cover: a floating window, a height.
+  nonisolated let leftPressChangedFrame = Atomic<Bool>(false)
+  public func noteLeftPressChangedFrame() { leftPressChangedFrame.store(true, ordering: .relaxed) }
   /// A light trackpad tap as a dragged window's drop slot moves, for a trackpad drag
   /// only: macOS plays it on a Force Touch trackpad even while a mouse drags.
   public func playDropSlotHaptic() {
@@ -184,6 +188,8 @@ public final class MacOSPlatform {
 
   /// The tiled window just released by the pointer; it starts from where it was dropped.
   public var windowProxyDroppedWindowID: WindowID?
+  /// The dropped window when macOS zoomed it, rather than the pointer placing it.
+  public var windowProxyZoomedWindowID: WindowID?
   /// Windows a command just sent to another workspace of their display, with the vertical
   /// travel that takes them out of view toward it.
   public var windowProxySentWindows: [WindowID: Double] = [:]
@@ -492,13 +498,15 @@ public final class MacOSPlatform {
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
   nonisolated let statusAccessibilityState = Atomic<UInt8>(AccessibilityPermission.state().rawValue)
-  nonisolated let focusWriter = AXFocusWriter()
+  nonisolated let focusWriter: AXFocusWriter
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
   nonisolated let windowIDProvider = AXWindowIDProvider()
 
 
   @MainActor lazy var borderManager = WindowBorderManager()
   @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
+  /// The floating window whose ring already shows in front, until macOS raises it or the wait ends.
+  @MainActor var expectedBorderRaise: (windowID: WindowID, deadline: TimeInterval)?
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider
@@ -653,6 +661,8 @@ public final class MacOSPlatform {
   @MainActor var presentedNativeFullscreenWindowIDs = Set<WindowID>()
   @MainActor var presentedSelectedWindowID: WindowID?
 
+  /// Windows a focus waits on whose WindowServer sample is on its way.
+  var focusFrameSamples: Set<WindowID> = []
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
@@ -666,7 +676,8 @@ public final class MacOSPlatform {
     self.init(frameCoordinator: nil)
   }
 
-  init(frameCoordinator suppliedCoordinator: AXFrameCoordinator?) {
+  init(frameCoordinator suppliedCoordinator: AXFrameCoordinator?, focusWriter: AXFocusWriter = AXFocusWriter()) {
+    self.focusWriter = focusWriter
     let boundsProvider = WindowServerBoundsProvider()
     borderBoundsProvider = boundsProvider
     frameCoordinator = suppliedCoordinator ?? AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
@@ -690,7 +701,7 @@ public final class MacOSPlatform {
 
   /// Windows restored from the session store that closed while no daemon ran.
   public func closedWindowIDs(among windowIDs: Set<WindowID>) -> Set<WindowID> {
-    missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
+    windowIDs.isEmpty ? [] : missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
   }
 
   /// Hidden windows the session store knew: the next snapshot drops those that closed.

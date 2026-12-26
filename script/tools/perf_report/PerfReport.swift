@@ -237,6 +237,22 @@ func workRows(_ builds: [String: [Round]], _ base: String, _ candidate: String) 
   return rows
 }
 
+/// What no rule gates but still rose by more than workRelative: a "no regression" verdict must not hide it.
+func ungatedRises(_ base: [Round], _ candidate: [Round]) -> [String] {
+  var rows: [(label: String, base: [Double], candidate: [Double], unit: String)] = [
+    ("Idle CPU", base.compactMap(\.idleCPUPercent), candidate.compactMap(\.idleCPUPercent), " %")
+  ]
+  for item in work where !item.gated {
+    rows.append((item.label, base.compactMap { $0.work[item.key].map(Double.init) },
+                 candidate.compactMap { $0.work[item.key].map(Double.init) }, ""))
+  }
+  return rows.compactMap { row in
+    guard !row.base.isEmpty, !row.candidate.isEmpty, median(row.candidate) > median(row.base) * (1 + workRelative) else { return nil }
+    let apart = row.candidate.min()! > row.base.max()! ? "every candidate round is above every base round" : "rounds overlap"
+    return "- \(row.label): \(g(median(row.base))) → \(g(median(row.candidate)))\(row.unit) (\(apart))"
+  }
+}
+
 func report(
   _ meta: [(String, JSON)], _ builds: [String: [Round]], _ base: String, _ candidate: String, empty: [String]
 ) throws -> (
@@ -307,6 +323,10 @@ func report(
   if !workShift.isEmpty {
     lines += ["", "**More Accessibility work per round than the base** (blocks promotion until explained):"]
       + workShift.map { "- \($0.label): \(g(median($0.base.map(Double.init)))) → \(g(median($0.candidate.map(Double.init))))" }
+  }
+  let rises = ungatedRises(bRounds, cRounds)
+  if !rises.isEmpty {
+    lines += ["", "**Higher than the base, and not covered by the verdict** (report them first):"] + rises
   }
   lines += ["", "Noise rule: a P50 or P95 shift counts only when the median moves by more than "
     + "\(String(format: "%.0f%%", relative * 100)) and \(g(absoluteMs)) ms and every candidate round is worse than every base round. "

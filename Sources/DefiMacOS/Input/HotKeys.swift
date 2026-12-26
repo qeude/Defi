@@ -1144,7 +1144,9 @@ final class InputMonitor: @unchecked Sendable {
       return handle(type: type, event: event)
     case .leftMouseDown:
       lock.withLock { modDrag = nil }
+      modDragPointer.withLock { $0 = nil }
       guard let windowID = modDragWindowID(event) else { break }
+      holdPointer(at: event.location, pressed: true)
       lock.withLock { modDrag = (event.location, false, false) }
       // The passive tap and the mouse monitor never see this press: what they record happens here.
       wakeKeepWarmOnInput()
@@ -1158,6 +1160,7 @@ final class InputMonitor: @unchecked Sendable {
       return nil
     case .leftMouseDragged:
       guard let drag = lock.withLock({ modDrag }) else { break }
+      holdPointer(at: event.location, pressed: !drag.cancelled)
       pointerMotionTracker.record(timestamp: timestamp)
       if !drag.moving, !drag.cancelled,
         hypot(event.location.x - drag.start.x, event.location.y - drag.start.y) > leftPressDragThreshold
@@ -1171,6 +1174,7 @@ final class InputMonitor: @unchecked Sendable {
         defer { modDrag = nil }
         return modDrag
       }) else { break }
+      holdPointer(at: event.location, pressed: false)
       updateModDragTap()
       if !drag.cancelled { deliverModDrag(.ended(at: event.location)) }
       return nil
@@ -1192,7 +1196,15 @@ final class InputMonitor: @unchecked Sendable {
       defer { modDrag?.cancelled = true }
       return modDrag?.cancelled == false
     }
-    if running { deliverModDrag(.cancelled) }
+    guard running else { return }
+    // Its release may never come: the tap can be off by then.
+    if let location = modDragPointer.withLock({ $0?.location }) { holdPointer(at: location, pressed: false) }
+    deliverModDrag(.cancelled)
+  }
+
+  private func holdPointer(at location: CGPoint, pressed: Bool) {
+    let frozen = pressed ? nil : CGEvent(source: nil)?.location
+    modDragPointer.withLock { $0 = pressed || frozen != nil ? ModDragPointer(location: location, frozen: frozen) : nil }
   }
 
   /// Call with `lock` held.
@@ -1223,7 +1235,8 @@ final class InputMonitor: @unchecked Sendable {
     let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
     let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
     if scrollPhase == 4 { scrollEnded() }
-    if overviewSwipe?.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) == true { return true }
+    if overviewSwipe?.takesScroll(
+      scrollPhase: scrollPhase, momentumPhase: momentumPhase, time: eventSeconds(event.timestamp)) == true { return true }
     guard scrollGestureFingers >= 3, let bits = scrollGestureModifierBits else { return false }
     // The modifier counts where the scroll begins, so its momentum stays with the swipe after a release.
     if bits != 0, [1, 128].contains(scrollPhase) {
@@ -1501,6 +1514,7 @@ final class InputMonitor: @unchecked Sendable {
       self.taps = []
       pointerTap = nil
       modDragTap = nil
+      if modDrag != nil { modDragPointer.withLock { $0 = nil } }
       modDrag = nil
       registeredHotKeys = false
       return (taps, self.runLoop)

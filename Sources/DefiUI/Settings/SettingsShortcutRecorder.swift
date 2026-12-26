@@ -51,7 +51,8 @@ struct SettingsShortcutField: View {
   var unset = false
   /// Shown as a lock beside the pill, with the reason in its tooltip.
   var pause: PasswordFieldPause?
-  let onRecord: (String) -> Void
+  /// False when the shortcut was refused, so the pill does not claim it was saved.
+  let onRecord: (String) -> Bool
   @State private var recording = false
   /// Keys were pressed and saved; the capsule stays lit until the new label arrives, then folds onto it.
   @State private var saving = false
@@ -90,8 +91,8 @@ struct SettingsShortcutField: View {
           SettingsShortcutRecorder(
             label: label, command: command, startsRecording: recording, transparent: true,
             onRecord: { accelerator in
+              guard onRecord(accelerator) else { return }
               withAnimation(Self.morph) { saving = true }
-              onRecord(accelerator)
               // The label may not change, such as for the same keys; never stay lit.
               Task { @MainActor in
                 try? await Task.sleep(for: .seconds(0.9))

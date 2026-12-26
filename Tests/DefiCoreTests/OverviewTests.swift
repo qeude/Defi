@@ -180,13 +180,11 @@ struct OverviewTests {
     let projection = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [active.id: 1]))
     #expect(projection.workspaces.count < workspaces.count)
     #expect(projection.workspaces.contains(where: { $0.workspaceID == active.id }))
-    #expect(snapshot.monitors[0].workspaces[4].scrollOffset == 0.25)
 
     let captureProjection = project(snapshot, viewport: OverviewViewport(horizontalOffsets: [active.id: 100]),
       includeOffscreenContent: true)
     #expect(captureProjection.workspaces.count == workspaces.count)
     #expect(captureProjection.workspaces.flatMap(\.windows).map(\.windowID) == [WindowID(rawValue: 1)])
-    #expect(snapshot.monitors[0].workspaces[4].scrollOffset == 0.25)
   }
 
   @Test

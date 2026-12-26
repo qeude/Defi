@@ -319,3 +319,11 @@ struct FocusMutationTests {
   #expect(frontmostWindowProcessID(windows, on: right, excluding: 9) == 20)
   #expect(frontmostWindowProcessID(windows, on: nil, excluding: 9) == 20)
 }
+
+@Test func aFocusedTileIsNotCoveredByItsAppsScratchpad() {
+  let tile = WindowID(rawValue: 1), sameApp = WindowID(rawValue: 2), otherApp = WindowID(rawValue: 3)
+  let palette = WindowID(rawValue: 4)
+  let raised = floatingWindowIDsRaised(over: tile, floating: [sameApp, otherApp, palette],
+    scratchpad: [sameApp, otherApp], processIDs: [tile: 7, sameApp: 7, otherApp: 8, palette: 7])
+  #expect(raised == [otherApp, palette])
+}

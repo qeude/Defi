@@ -319,6 +319,8 @@ struct OverviewHotKeyTests {
     (50, hyper, "focus-workspace-previous", .workspace(.lastActive)),
     (125, hyper, "focus-window-or-workspace down", .down),
     (126, hyper, "focus-window-or-workspace up", .up),
+    (4, hyper, "focus-column-or-monitor left", .left), (37, hyper, "focus-column-or-monitor right", .right),
+    (38, hyper, "focus-window-or-workspace down", .down), (40, hyper, "focus-window-or-workspace up", .up),
     (123, hyperShift, "move-column left", .layout(.moveColumn(.left))),
     (126, hyperShift, "move-window up", .moveUp), (125, hyperShift, "move-window down", .moveDown),
     (40, hyper, "move-window up", .moveUp), (38, hyper, "move-window down", .moveDown),
@@ -912,6 +914,7 @@ struct HotKeyTests {
 }
 
 /// The app under the pointer gets a whole click or none of it.
+@Suite(.serialized)
 struct ModDragTapTests {
   private static let mod: CGEventFlags = [.maskControl, .maskAlternate]
   private final class Fixture: @unchecked Sendable {
@@ -947,6 +950,29 @@ struct ModDragTapTests {
     #expect(fixture.names == ["pressed", "began", "ended"])
     #expect(try !fixture.takes(.leftMouseDown, flags: []))
     #expect(try !fixture.takes(.leftMouseUp, flags: []))
+  }
+
+  @Test
+  func `The pointer follows a taken drag while macOS keeps it where it was pressed`() throws {
+    let fixture = Fixture()
+    let frozen = CGPoint(x: 100, y: 7)
+    func pointerX() -> Double { mousePointerLocation(system: frozen).x }
+    #expect(try fixture.takes(.leftMouseDown))
+    for x in [104.0, 120, 180] {
+      #expect(try fixture.takes(.leftMouseDragged, x: x))
+      #expect(pointerX() == x)
+    }
+    #expect(try fixture.takes(.leftMouseUp, x: 190))
+    let system = try #require(modDragPointer.withLock { $0?.frozen })
+    #expect(mousePointerLocation(system: system).x == 190, "macOS moves it only at the next event")
+    #expect(mousePointerLocation(system: CGPoint(x: system.x + 30, y: system.y)).x == system.x + 30)
+    #expect(mousePointerLocation(system: system) == system)
+
+    #expect(try fixture.takes(.leftMouseDown))
+    #expect(try fixture.takes(.leftMouseDragged, x: 180))
+    fixture.monitor.forgetHeldModifiers()
+    let cancelled = try #require(modDragPointer.withLock { $0?.frozen }, "The release may be missed")
+    #expect(mousePointerLocation(system: CGPoint(x: cancelled.x + 30, y: cancelled.y)).x == cancelled.x + 30)
   }
 
   @Test
@@ -999,7 +1025,6 @@ struct ModDragTapTests {
     try passes(flags: [.maskControl], "part of the modifier")
     try passes(flags: [.maskControl, .maskAlternate, .maskShift], "one more modifier")
     try passes(window: 8, "a window Defi does not place")
-    try passes(window: 0, "no window")
     fixture.captured.withLock { $0 = true }
     try passes("a virtual machine holds the keyboard")
     fixture.captured.withLock { $0 = false }

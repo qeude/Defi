@@ -58,6 +58,14 @@ final class OverviewTitleCache {
     }
   }
 
+  /// Drops titles out of view until the rest fit. Those in view stay past the limit: their layers
+  /// hold the same images, so dropping them would free nothing and draw them again on every frame.
+  func trim(keeping visible: Set<WindowID> = []) {
+    while byteCount > maximumBytes, let id = entries.keys.first(where: { !visible.contains($0) }) {
+      byteCount -= entries.removeValue(forKey: id)?.bytes ?? 0
+    }
+  }
+
   func label(for id: WindowID, text: String, fontSize: CGFloat,
     maximumWidth: CGFloat, scale: CGFloat) -> Label? {
     let factor = fontSize / Self.canonicalFontSize
@@ -77,8 +85,6 @@ final class OverviewTitleCache {
     let label = Label(image: image, intrinsicSize: intrinsic, drawnWidth: size.width)
     let bytes = Int(ceil(size.width * scale)) * Int(ceil(size.height * scale)) * 4
     byteCount -= entries.removeValue(forKey: id)?.bytes ?? 0
-    guard bytes <= maximumBytes else { return label.scaled(factor) }
-    if byteCount + bytes > maximumBytes { entries.removeAll(); byteCount = 0 }
     entries[id] = Entry(text: text, maximumWidth: maximumWidth, scale: scale, label: label, bytes: bytes)
     byteCount += bytes
     return label.scaled(factor)

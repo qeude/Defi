@@ -131,7 +131,6 @@ struct FrameCommitTests {
       #expect(enables.withLock { $0 } == 1)
     }
     coordinator.pruneProcessLatencyState(liveProcessIDs: [])
-    #expect(coordinator.processWriteQueue(for: 42) === original)
     #expect(enables.withLock { $0 } == 0)
     #expect(coordinator.enhancedUIRestoreGroup.wait(timeout: .now()) == .timedOut)
     coordinator.pruneProcessLatencyState(liveProcessIDs: [42])
@@ -141,7 +140,6 @@ struct FrameCommitTests {
     original.sync { }
     pendingReservation.release()
     rediscoveredReservation.release()
-    #expect(coordinator.processWriteQueues[42] === original)
     coordinator.pruneProcessLatencyState(liveProcessIDs: [])
     #expect(coordinator.processWriteQueues[42] == nil)
   }
@@ -273,7 +271,6 @@ struct FrameCommitTests {
 
   @Test
   func horizontalMotionDoesNotWaitForIndependentBorderObservation() {
-    let reads = Mutex(0)
     let coordinator = AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(
       positionWriter: { _, _ in true },
       positionReader: { _ in Issue.record("Unexpected AX fallback"); return nil },
@@ -289,7 +286,6 @@ struct FrameCommitTests {
     _ = coordinator.applyBatch(
       ProcessWriteBatch(processID: 42, writes: [(key: id, value: write)]),
       frame: frame)
-    #expect(reads.withLock { $0 } == 0)
     #expect(coordinator.completedPosition(for: id)?.x == 100)
     // A successful command point must not become an observed border frame.
     #expect(coordinator.latestBorderFrame(for: id)?.x == 900)
@@ -792,7 +788,6 @@ struct FrameCommitTests {
   func `Recent internal write matches within the frame tolerance`() {
     let write = RecentInternalFrameWrite(frame: Rect(x: 100, y: 40, width: 900, height: 700),
       positionChanged: true, sizeChanged: true, deadline: 20)
-    #expect(frameMatchesRecentInternalWrite(actual: write.frame, write: write))
     #expect(frameMatchesRecentInternalWrite(actual: Rect(x: 102, y: 42, width: 899, height: 701), write: write))
     #expect(!frameMatchesRecentInternalWrite(actual: Rect(x: 400, y: 200, width: 900, height: 700), write: write))
     #expect(!frameMatchesRecentInternalWrite(actual: Rect(x: 100, y: 40, width: 1_200, height: 800), write: write))

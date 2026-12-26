@@ -263,33 +263,64 @@ func windowPictureResized(_ source: CVPixelBuffer, width: Int, height: Int,
   return colorSpace.flatMap { image.copy(colorSpace: $0) } ?? image
 }
 
+/// Positions sampled along each border. Prime, so it rarely falls in step with text lines.
+private let ribbonProxyEdgeSampleCount = 251
+
 /// Average colour of the picture's right and bottom borders, without the rounded corners:
 /// their transparency would let the desktop show faintly through an opaque window's fill.
 func ribbonProxyEdgeColor(_ image: CGImage) -> CGColor? {
-  let strip = max(image.width / 50, 2), corner = min(80, image.width / 4, image.height / 4)
-  // The context writes through this pointer after its initializer returns.
-  let pixel = UnsafeMutablePointer<UInt8>.allocate(capacity: 4)
-  pixel.initialize(repeating: 0, count: 4)
-  defer { pixel.deallocate() }
-  guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-    let context = CGContext(data: pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-    let right = image.cropping(to: CGRect(x: image.width - strip, y: corner, width: strip,
-      height: image.height - 2 * corner)),
-    let bottom = image.cropping(to: CGRect(x: corner, y: image.height - strip, width: image.width - 2 * corner,
-      height: strip))
-  else { return nil }
-  context.interpolationQuality = .medium
-  // Opaque, then half over it: both borders weigh the same.
-  context.draw(right, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-  context.setAlpha(0.5)
-  context.draw(bottom, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+  guard let borders = ribbonProxyEdgeSamples(image), let right = ribbonProxyMeanColor(borders.right),
+    let bottom = ribbonProxyMeanColor(borders.bottom) else { return nil }
+  // The bottom half over the right: both borders weigh the same.
+  let mean = bottom * 0.5 + right * (1 - 0.5 * bottom.w)
+  guard mean.w * 255 >= 0.5 else { return nil }
   // Premultiplied.
-  guard pixel[3] > 0 else { return nil }
-  let alpha = CGFloat(pixel[3]) / 255
-  return CGColor(srgbRed: CGFloat(pixel[0]) / CGFloat(pixel[3]),
-    green: CGFloat(pixel[1]) / CGFloat(pixel[3]),
-    blue: CGFloat(pixel[2]) / CGFloat(pixel[3]), alpha: alpha)
+  return CGColor(srgbRed: mean.x / mean.w, green: mean.y / mean.w, blue: mean.z / mean.w, alpha: mean.w)
+}
+
+/// Pixels of the right and bottom borders, still in the picture's own space: Core Graphics
+/// converts every pixel of what it draws into another space, even those it then skips. Across a
+/// border every pixel is kept, or a one-pixel frame line would weigh several times its share.
+func ribbonProxyEdgeSamples(_ image: CGImage) -> (right: CGImage, bottom: CGImage)? {
+  let strip = max(image.width / 50, 2), corner = min(80, image.width / 4, image.height / 4)
+  guard let right = image.cropping(to: CGRect(x: image.width - strip, y: corner, width: strip,
+      height: image.height - 2 * corner)),
+    let bottom = image.cropping(to: CGRect(x: corner, y: image.height - strip,
+      width: image.width - 2 * corner, height: strip))
+  else { return nil }
+  func sampled(_ border: CGImage, width: Int, height: Int) -> CGImage {
+    // Eight bits lose too much of a deeper picture, and some spaces have no context.
+    guard border.bitsPerComponent == 8, let space = border.colorSpace, space.model == .rgb, space.supportsOutput
+    else { return border }
+    return ribbonProxyDrawnPixels(border, width: width, height: height, space: space)?.makeImage() ?? border
+  }
+  return (sampled(right, width: right.width, height: min(right.height, ribbonProxyEdgeSampleCount)),
+    sampled(bottom, width: min(bottom.width, ribbonProxyEdgeSampleCount), height: bottom.height))
+}
+
+/// Premultiplied BGRA, nearest pixels.
+private func ribbonProxyDrawnPixels(_ image: CGImage, width: Int, height: Int, space: CGColorSpace) -> CGContext? {
+  guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+      | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+  context.interpolationQuality = .none
+  context.setBlendMode(.copy)
+  context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+  return context
+}
+
+/// Mean premultiplied sRGB and alpha, from 0 to 1.
+private func ribbonProxyMeanColor(_ image: CGImage) -> SIMD4<Double>? {
+  let width = image.width, height = image.height
+  guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let context = ribbonProxyDrawnPixels(image, width: width, height: height, space: space),
+    let data = context.data else { return nil }
+  var sum = SIMD4<UInt32>.zero
+  for row in 0..<height {
+    let pixels = (data + row * context.bytesPerRow).assumingMemoryBound(to: SIMD4<UInt8>.self)
+    for column in 0..<width { sum &+= SIMD4<UInt32>(truncatingIfNeeded: pixels[column]) }
+  }
+  return SIMD4(Double(sum.z), Double(sum.y), Double(sum.x), Double(sum.w)) / Double(255 * width * height)
 }
 
 /// Transparent pictures must not receive the filled card shadow.

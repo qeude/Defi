@@ -260,6 +260,9 @@ func reclassifyAutomaticWindow(
         windowID,
         at: insertionIndex
       )
+      if let height = placement.column.windowHeights?[windowID] {
+        workspace.columns[columnIndex].windowHeights?[windowID] = height
+      }
       if let currentFocusedWindowID,
         let currentFocusedWindow = workspace.columns[columnIndex].windows.firstIndex(
           of: currentFocusedWindowID

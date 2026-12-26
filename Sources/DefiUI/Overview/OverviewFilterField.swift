@@ -247,7 +247,9 @@ extension OverviewFilterField: @MainActor NSTextInputClient {
     guard printable else { return }
     if replacementRange.location != NSNotFound {
       let current = committedQuery as NSString
-      let clamped = NSIntersectionRange(replacementRange, NSRange(location: 0, length: current.length))
+      // NSIntersectionRange turns an empty range at the end into one at the start.
+      let location = min(replacementRange.location, current.length)
+      let clamped = NSRange(location: location, length: min(replacementRange.length, current.length - location))
       let updated = current.replacingCharacters(in: clamped, with: text)
       onAction?(.filter(.set(updated)))
     } else if !text.isEmpty {

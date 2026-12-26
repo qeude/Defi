@@ -13,11 +13,17 @@ func onNavigationActor<T>(_ operation: @NavigationActor () throws -> T) rethrows
 
 func makeTestPlatform(frameCoordinator: AXFrameCoordinator? = nil) -> MacOSPlatform {
   onNavigationActor {
-    let platform = frameCoordinator.map(MacOSPlatform.init(frameCoordinator:)) ?? MacOSPlatform()
+    let platform = frameCoordinator.map { MacOSPlatform(frameCoordinator: $0) } ?? MacOSPlatform()
     // Read from the process-wide overlay otherwise, which tests running alongside set in motion.
     platform.snapshotEngine.overlayMoving = { false }
     return platform
   }
+}
+
+func makeTestEngine(frameCoordinator: AXFrameCoordinator = AXFrameCoordinator()) -> SnapshotEngine {
+  let engine = SnapshotEngine(frameCoordinator: frameCoordinator, userInputTracker: UserInputTracker())
+  engine.overlayMoving = { false }
+  return engine
 }
 
 func withTemporaryDirectory<T>(_ body: (URL) throws -> T) throws -> T {
@@ -46,7 +52,8 @@ extension SnapshotEngine {
     shouldReadProcess: (pid_t) -> Bool = { _ in true },
     publicCGWindows: () -> [CGWindowRecord]? = { [] }
   ) -> SnapshotWindowDiscoveryResult {
-    discoverSnapshotWindows(
+    self.unresponsiveProcessIDs = []
+    return discoverSnapshotWindows(
       monitors: monitors,
       config: config,
       incrementalProcessIDs: incrementalProcessIDs,

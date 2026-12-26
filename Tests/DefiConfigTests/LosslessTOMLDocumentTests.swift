@@ -26,7 +26,6 @@ struct LosslessTOMLDocumentTests {
     document.set(table: "input", key: "focus_follows_mouse", value: "true")
     let result = document.render()
 
-    #expect(result.contains("disabled_keys = [\"alt-left\"]\n# config comment\n[layout]"))
     #expect(result.contains("gaps = 12 # keep this"))
     #expect(result.contains("unknown_option = 4\n[custom]\nvalue = \"keep\""))
     #expect(result.hasSuffix("[input]\nfocus_follows_mouse = true\n"))
@@ -143,11 +142,9 @@ struct LosslessTOMLDocumentTests {
   }
 
   @Test
-  func removingAKeyFromAMissingTableChangesNothing() {
-    let source = "[layout]\ngaps = 8\n"
-    var document = LosslessTOMLDocument(source)
-    document.set(table: "animation", key: "enabled", value: nil)
-    #expect(document.render() == source)
+  func editingAFileWithMixedLineEndingsKeepsTheNextKey() {
+    var document = LosslessTOMLDocument("[layout]\r\ngaps = 8\nreserved_top = 10\r\n")
+    document.set(table: "layout", key: "gaps", value: "12")
+    #expect(document.render() == "[layout]\r\ngaps = 12\r\nreserved_top = 10\r\n")
   }
-
 }

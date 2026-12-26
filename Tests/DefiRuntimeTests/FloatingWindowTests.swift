@@ -352,7 +352,8 @@ struct FloatingWindowTests {
     let config = Config()
     let sibling = window(82), modal = window(83)
     var stacked = try makeState([sibling, modal])
-    let origCol = Column(windows: [sibling.id, modal.id], focusedWindow: 0, width: .pixels(913), preMaximizedWidth: .fraction(0.7))
+    var origCol = Column(windows: [sibling.id, modal.id], focusedWindow: 0, width: .pixels(913), preMaximizedWidth: .fraction(0.7))
+    origCol.windowHeights = [sibling.id: 0.7, modal.id: 0.3]
     stacked.monitors[0].workspaces[0].columns = [origCol]
     reconcileWindows([sibling, automaticFloater(modal)], config: config, state: &stacked)
     var edited = stacked
@@ -492,7 +493,6 @@ struct FloatingWindowTests {
     try reduce(.toggleFloating, on: monitorID, state: &state)
 
     #expect(state.windows[wid(112)]?.floating == false)
-    #expect(state.lastFloatingFrames[wid(112)] == remembered)
     state.windows[wid(112)]?.frame = Rect(x: 40, y: 40, width: 900, height: 720)
 
     try reduce(

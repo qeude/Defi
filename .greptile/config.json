@@ -1,0 +1,14 @@
+{
+  "effort": "auto",
+  "autoReview": ["open"],
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax"],
+  "autoApprove": {
+    "enabled": true,
+    "riskCeiling": "low",
+    "filters": {
+      "includeAuthors": ["qeude"],
+      "excludePaths": [".github/**", ".greptile/**", ".macroscope/**", "AGENTS.md"]
+    }
+  }
+}

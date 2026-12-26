@@ -8,7 +8,9 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct SettingsSearchViewTests {
-  private func hostSettings() throws -> (NSWindow, URL) {
+  // Prebuilding all pages takes most of a test's time, and views to search grow with every page.
+  private func hostSettings(prebuildPause: Duration = .seconds(3600)) throws -> (NSWindow, URL) {
+    SettingsPageStack.Coordinator.prebuildPauses = (prebuildPause, prebuildPause)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let configURL = directory.appendingPathComponent("config.toml")
@@ -22,8 +24,13 @@ struct SettingsSearchViewTests {
   }
 
   private func descendants(_ window: NSWindow) -> [NSView] {
-    func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
-    return window.contentView.map(views) ?? []
+    var views: [NSView] = []
+    func collect(_ view: NSView) {
+      views.append(view)
+      view.subviews.forEach(collect)
+    }
+    window.contentView.map(collect)
+    return views
   }
 
   // real-time: SwiftUI updates the hosted view on the main run loop, which async tests must turn.
@@ -132,13 +139,11 @@ struct SettingsSearchViewTests {
   }
 
   @Test func closingTheWindowFreesTheHiddenPages() async throws {
-    let delay = SettingsPageStack.Coordinator.releaseDelay, pauses = SettingsPageStack.Coordinator.prebuildPauses
+    let delay = SettingsPageStack.Coordinator.releaseDelay
     SettingsPageStack.Coordinator.releaseDelay = .zero
-    SettingsPageStack.Coordinator.prebuildPauses = (.zero, .zero)
-    let (window, directory) = try hostSettings()
+    let (window, directory) = try hostSettings(prebuildPause: .zero)
     defer {
       SettingsPageStack.Coordinator.releaseDelay = delay
-      SettingsPageStack.Coordinator.prebuildPauses = pauses
       window.close()
       try? FileManager.default.removeItem(at: directory)
     }

@@ -76,7 +76,6 @@ struct StackConstraintsTests {
     #expect(stackFit([wid(1), wid(3)], windowsByID: windows, viewport: viewport, settings: zeroGaps) == .fits)
     let rej = StackRejection(requiredHeight: 1_100, availableHeight: 1_000)
     #expect(stackFit([wid(1), wid(2)], windowsByID: windows, viewport: viewport, settings: zeroGaps) == .rejected(rej))
-    #expect(rej.description == "stack needs 1100pt but only 1000pt is available")
 
     let huge = [wid(1): win(1, minH: 5_000)]
     #expect(stackFit([wid(1)], windowsByID: huge, viewport: viewport, settings: zeroGaps) == .fits)

@@ -24,6 +24,20 @@ func windowCloseRetryIsCurrent(
     && latestInputTimestamp <= intentTimestamp
 }
 
+/// Applies what Settings saves at most five times a second: each layout writes to every visible window.
+@MainActor
+func settingsSaveThrottle(
+  for daemon: Daemon,
+  buttonIsDown: @escaping @Sendable () -> Bool = { leftMouseButtonIsDown() },
+  schedule: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = {
+    DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+  }
+) -> LatestWinsThrottle<Config> {
+  LatestWinsThrottle(interval: 0.2, schedule: schedule) { saved in
+    NavigationActor.enqueue { daemon.reloadAfterSettingsSave(saved, buttonIsDown: buttonIsDown()) }
+  }
+}
+
 @NavigationActor
 extension Daemon {
   func startConfigWatcher() {
@@ -36,6 +50,19 @@ extension Daemon {
     } catch {
       log("config watcher unavailable for \(configURL.path): \(error)")
     }
+  }
+
+  /// Applies a Settings save without waiting for the watcher, which still reads the file afterwards.
+  /// It leaves two kinds of save to the watcher: new event taps, since a recorded shortcut is still held
+  /// when it is saved, and a reflow while a button is held, which would move the tiled Settings window
+  /// under the pointer and look like a resize by hand.
+  func reloadAfterSettingsSave(_ saved: Config, buttonIsDown: Bool) {
+    guard !hotKeyConfigurationChanged(from: config, to: saved) else { return }
+    if buttonIsDown {
+      var next = state
+      guard saved.layout == config.layout, !next.applyConfiguration(saved) else { return }
+    }
+    reloadConfiguration()
   }
 
   func reloadConfiguration() {

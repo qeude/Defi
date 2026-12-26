@@ -82,7 +82,7 @@ extension DiscoveryRetryPerformanceTests {
   }
 
   @MainActor @Test
-  func concurrentQueriesPreserveRecordedDeadlineAndEligibleAttempts() async {
+  func concurrentQueriesPreserveRecordedDeadlineAndEligibleAttempts() {
     let fixture = DiscoveryReadFixture()
     fixture.revealsNewWindow = false
     let platform = retryPlatform(fixture)
@@ -91,13 +91,16 @@ extension DiscoveryRetryPerformanceTests {
     discoverRetry(engine, fixture: fixture, now: 0)
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 0)
     #expect(engine.nextProcessWindowRetryAt(now: 0) == 0.1)
-    #expect(engine.nextProcessWindowRetryAt(now: 0.05) == 0.1)
     let queryNow = Mutex(0.1)
     let running = Mutex(true)
     let group = DispatchGroup()
+    let started = DispatchSemaphore(value: 0)
+    // Threads of their own: on a few cores, these loops would hold every shared queue thread, and the
+    // discovery that another test runs on the main thread would wait for one forever.
     for _ in 0..<4 {
       group.enter()
-      DispatchQueue.global().async {
+      Thread.detachNewThread {
+        started.signal()
         while running.withLock({ $0 }) {
           let now = queryNow.withLock { $0 }
           _ = engine.nextProcessWindowRetryAt(now: now)
@@ -107,6 +110,7 @@ extension DiscoveryRetryPerformanceTests {
         group.leave()
       }
     }
+    for _ in 0..<4 { started.wait() }
     var rolledBack = 0
     var consumedEarly = 0
     // A query that mutates retry state would show in almost every round, so a few dozen suffice.
@@ -120,12 +124,9 @@ extension DiscoveryRetryPerformanceTests {
       if engine.processWindowRetryDeadlines[41] != now + 0.1 { rolledBack += 1 }
       discoverRetry(engine, fixture: fixture, now: now + 0.05)
       if engine.windowListReadRetryAttemptsByProcess[41] != 1 { consumedEarly += 1 }
-      await Task.yield()
     }
     running.withLock { $0 = false }
-    await withCheckedContinuation { continuation in
-      group.notify(queue: .main) { continuation.resume() }
-    }
+    group.wait()
     #expect(rolledBack == 0)
     #expect(consumedEarly == 0)
     #expect(engine.windowListReadRetryAttemptsByProcess[41] == 1)

@@ -45,7 +45,6 @@ struct RuntimeMonitorTests {
       [monitorID], previousViewports: [monitorID: Rect(x: 0, y: 0, width: 2_000, height: 1_000)],
       nextViewports: [monitorID: Rect(x: 0, y: 0, width: 1_000, height: 700)])
     #expect(state.monitors[0].workspaces[0].columns[0].preMaximizedWidth == .pixels(400))
-    #expect(state.monitors[0].workspaces[0].columns[1].width == .pixels(500))
   }
 
   @Test

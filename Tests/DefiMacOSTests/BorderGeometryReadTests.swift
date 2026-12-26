@@ -31,7 +31,7 @@ struct BorderGeometryReadTests {
 
   private func engine(_ coordinator: AXFrameCoordinator, ids: [WindowID] = [WindowID(rawValue: 1)],
     processIDs: [pid_t] = [-41]) -> SnapshotEngine {
-    let engine = SnapshotEngine(frameCoordinator: coordinator, userInputTracker: UserInputTracker())
+    let engine = makeTestEngine(frameCoordinator: coordinator)
     bind(engine, ids: ids, processIDs: processIDs)
     coordinator.borderBindingIsCurrent = { [weak engine] in engine?.borderBindingIsCurrent($0) == true }
     return engine
@@ -166,6 +166,22 @@ struct BorderGeometryReadTests {
     }
     #expect(pendingSnapshotEvents.withLock { $0 } == [.mouse, .mouse, .mouseRelease])
     #expect(reads.withLock { $0 } == 2 && coordinator.processWriteQueueReservations.isEmpty)
+
+    // A held floating window or height change lifts the idle drag limit until the next press.
+    func send(_ type: NSEvent.EventType) throws {
+      monitor.handleMouseEvent(try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+    }
+    try send(.leftMouseDown)
+    platform.leftPressChangedFrame.store(true, ordering: .relaxed)
+    pendingSnapshotEvents.withLock { $0 = [] }
+    for _ in 0..<5 { try send(.leftMouseDragged) }
+    #expect(pendingSnapshotEvents.withLock { $0 } == Array(repeating: .mouse, count: 5))
+    try send(.leftMouseUp)
+    try send(.leftMouseDown)
+    let stillLifted = platform.leftPressChangedFrame.load(ordering: .relaxed)
+    #expect(!stillLifted, "The next press starts limited again")
+    try send(.leftMouseUp)
   }
 
   @Test @MainActor func burstKeepsOneSuccessorAndYieldsToPIDWritesAndOtherDirtyWindows() {

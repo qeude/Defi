@@ -42,6 +42,7 @@ private struct DefiSettingsPane: View {
   @State private var sidebarQuery = ""
   /// What the results show; follows the field a beat later, so a keystroke draws before the list changes.
   @State private var appliedQuery = ""
+  @State private var searchCache = SettingsSearchCache()
   @FocusState private var resultsFocused: Bool
 
   init(model: DefiSettingsModel, managesActivationPolicy: Bool) {
@@ -51,8 +52,7 @@ private struct DefiSettingsPane: View {
 
   var body: some View {
     let query = appliedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    let results = query.isEmpty ? [] : SettingsSearchCatalog.results(
-      matching: query, config: model.config, shortcuts: model.shortcutRows, resolution: model.shortcutResolution)
+    let results = query.isEmpty ? [] : searchCache.results(matching: query, model: model)
 
     NavigationSplitView(columnVisibility: .constant(.all)) {
       List(selection: Binding<SettingsDestination?>(

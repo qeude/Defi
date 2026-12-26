@@ -344,7 +344,7 @@ extension Daemon {
 
   /// Frame debt from sibling windows must not block keyboard focus on the selected window.
   func focusIsReady(_ windowID: WindowID) -> Bool {
-    !platform.pendingFrameWindowIDs.contains(windowID)
+    platform.focusFrameIsReady(windowID)
   }
 
   func isSpeculativeRibbonNavigation(_ command: Command) -> Bool {

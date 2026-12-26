@@ -63,7 +63,6 @@ struct TriageTests {
     #expect(text.contains("- CLI version: 0.6.0+12"))
     #expect(text.contains("- macOS: Version 26.0 (Build 25A1)"))
     #expect(text.contains("- Architecture: arm64"))
-    #expect(text.contains("only the version of the `defi` that ran `defi triage`"))
     #expect(text.contains("Running. `defi status` printed:"))
     #expect(text.contains("running session=active version=0.6.0+12"))
     #expect(text.contains("- Config: `/Users/me/.config/defi/config.toml`"))

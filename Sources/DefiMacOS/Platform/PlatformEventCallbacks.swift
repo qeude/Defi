@@ -60,6 +60,18 @@ func observedWindowCount(
   }
 }
 
+/// Leaves one request with an app that stopped answering, off the main thread: it returns when the app runs again.
+func awaitApplicationAnswer(processID: pid_t, answered: @escaping @MainActor @Sendable () -> Void) {
+  DispatchQueue.global(qos: .utility).async {
+    let application = AXUIElementCreateApplication(processID)
+    AXUIElementSetMessagingTimeout(application, Float(reliableObservationWatchdogInterval))
+    var role: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(application, kAXRoleAttribute as CFString, &role) != .cannotComplete
+    else { return }
+    DispatchQueue.main.async { answered() }
+  }
+}
+
 func displayReconfigurationCallback(
   _: CGDirectDisplayID,
   _ flags: CGDisplayChangeSummaryFlags,

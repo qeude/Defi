@@ -153,6 +153,7 @@ final class SnapshotEngine: @unchecked Sendable {
         }
       default: break
       }
+      if let processID { storage.unresponsiveRetries[processID] = nil }
       if let processID, kind == .applicationTerminated { storage.terminatedProcessIDs.insert(processID) }
       if let processID, kind == .application { storage.terminatedProcessIDs.remove(processID) }
       if kind == .applicationTerminated || (kind == .windows && windowID != nil) {
@@ -247,6 +248,7 @@ final class SnapshotEngine: @unchecked Sendable {
         $0.unmatchedWindowElementsByProcess.removeAll(keepingCapacity: true)
         $0.unmatchedWindowRetryAttemptsByProcess.removeAll(keepingCapacity: true)
         $0.windowListReadRetryAttemptsByProcess.removeAll(keepingCapacity: true)
+        $0.unresponsiveRetries.removeAll(keepingCapacity: true)
         $0.fallbackFreshReadDeadlines.removeAll(keepingCapacity: true)
         $0.enhancedUIByProcess.removeAll(keepingCapacity: true)
         $0.multipleAttributeReadsSupportedByProcess.removeAll(keepingCapacity: true)
@@ -422,6 +424,7 @@ final class SnapshotEngine: @unchecked Sendable {
         storage.processWindowRetryDeadlines = storage.processWindowRetryDeadlines.filter {
           newValue[$0.key] != nil
         }
+        storage.unresponsiveRetries = storage.unresponsiveRetries.filter { newValue[$0.key] != nil }
         // An empty inventory cannot leave a full-refresh continuation pending.
         if newValue.isEmpty { storage.chunkedFullRefreshRemainingProcessIDs = nil }
       }
@@ -944,21 +947,12 @@ extension SnapshotEngine {
         in: windows
       ) { return stable }
     }
-    let focusedWindow: CFTypeRef? = AXMessagingTimeoutAccess.shared.withTimeout(
+    let backsOff = self.unresponsiveRetries[resolvedProcessID].map { $0.retryAt > discoveryNow } ?? false
+    let focusedWindow: CFTypeRef? = backsOff ? nil : AXMessagingTimeoutAccess.shared.withTimeout(
       accessibilityReadTimeoutSeconds,
       elements: [focusedApplicationElement]
     ) {
-      var value: CFTypeRef?
-      guard
-        AXUIElementCopyAttributeValue(
-          focusedApplicationElement,
-          kAXFocusedWindowAttribute as CFString,
-          &value
-        ) == .success
-      else {
-        return nil
-      }
-      return value
+      copyAttribute(focusedApplicationElement, name: kAXFocusedWindowAttribute, processID: resolvedProcessID)
     }
     guard let focusedWindow else {
       return requiresConfirmedWindow ? nil : stableWindowID(processID: resolvedProcessID, in: windows)
@@ -1072,8 +1066,12 @@ extension SnapshotEngine {
   func windowAttributeDiscoveryRead(
     _ element: AXUIElement, processID: pid_t, includingRelationships: Bool
   ) -> (attributes: AXWindowAttributes, parent: AXUIElement?, sheets: [AXUIElement]?) {
-    if let access = self.discoveryMeasurementAccess {
-      let attributes = access.windowAttributes(element, processID)
+    let access = self.discoveryMeasurementAccess
+    if let access, access.batchedAttributeReadError == nil {
+      let attributes = readUnlessUnresponsive(processID) {
+        let attributes = access.windowAttributes(element, processID)
+        return (attributes.role == nil ? .cannotComplete : .success, attributes)
+      }.value ?? AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil)
       let relation = includingRelationships ? access.relationships(element) : (parent: nil, sheets: [])
       return (attributes, relation.parent, relation.sheets)
     }
@@ -1082,7 +1080,17 @@ extension SnapshotEngine {
       element: element
     )
     if self.multipleAttributeReadsSupportedByProcess[processID] != false {
-      let copied = copyBatchedWindowAttributes(element, includingTransientRelationships: includingRelationships)
+      var copied: (error: AXError, attributes: AXWindowAttributes?, parent: AXUIElement?, sheets: [AXUIElement]?)
+        = (.cannotComplete, nil, nil, nil)
+      _ = readUnlessUnresponsive(processID) {
+        copied = access?.batchedAttributeReadError.map { ($0(element), nil, nil, nil) }
+          ?? copyBatchedWindowAttributes(element, includingTransientRelationships: includingRelationships)
+        return (copied.error, copied.attributes)
+      }
+      // Neither a timeout nor a refusal says anything about support for batched reads.
+      guard copied.error != .cannotComplete else {
+        return (AXWindowAttributes(minimized: nil, frame: nil, title: "", role: nil, subrole: nil), nil, nil)
+      }
       let fallBack = withLockedStorage { storage in
         if copied.attributes != nil {
           storage.multipleAttributeReadsSupportedByProcess[processID] = true
@@ -1107,45 +1115,52 @@ extension SnapshotEngine {
       }
     }
     withLockedStorage { $0.fallbackWindowAttributeReadCount += 1 }
+    // Read one by one through the same guard: a hung app costs one timeout here too.
+    func read(_ name: String) -> CFTypeRef? { copyAttribute(element, name: name, processID: processID) }
     let attributes = fallbackWindowAttributes(
-      minimized: {
-        value(
-          element,
-          attribute: kAXMinimizedAttribute,
-          as: Bool.self
-        )
+      minimized: { read(kAXMinimizedAttribute) as? Bool },
+      frame: {
+        guard let position = read(kAXPositionAttribute), let size = read(kAXSizeAttribute) else { return nil }
+        return frameFromAXValues(positionValue: position, sizeValue: size)
       },
-      frame: { self.frame(of: element) },
-      title: {
-        value(
-          element,
-          attribute: kAXTitleAttribute,
-          as: String.self
-        )
-      },
-      role: {
-        value(element, attribute: kAXRoleAttribute, as: String.self)
-      },
-      subrole: {
-        value(
-          element,
-          attribute: kAXSubroleAttribute,
-          as: String.self
-        )
-      },
-      modal: {
-        value(
-          element,
-          attribute: kAXModalAttribute,
-          as: Bool.self
-        )
-      }
+      title: { read(kAXTitleAttribute) as? String },
+      role: { read(kAXRoleAttribute) as? String },
+      subrole: { read(kAXSubroleAttribute) as? String },
+      modal: { read(kAXModalAttribute) as? Bool }
     )
     return (attributes, nil, nil)
   }
 
   func copyAttribute(_ element: AXUIElement, name: String) -> CFTypeRef? {
     copyAXAttribute(element, name: name)
+  }
+
+  func copyAttribute(_ element: AXUIElement, name: String, processID: pid_t) -> CFTypeRef? {
+    readUnlessUnresponsive(processID) {
+      var value: CFTypeRef?
+      let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+      return (error, error == .success ? value : nil)
+    }.value
+  }
+
+  /// Every read of a hung app costs the whole timeout and holds up the other apps in the pass:
+  /// after the first one, the rest of the pass answers for it.
+  func readUnlessUnresponsive<Value>(
+    _ processID: pid_t, _ read: () -> (error: AXError, value: Value?)
+  ) -> (error: AXError, value: Value?) {
+    guard !self.unresponsiveProcessIDs.contains(processID) else { return (.cannotComplete, nil) }
+    let askedAt = discoveryNow
+    let result = read()
+    let now = discoveryNow
+    // A launching or quitting app refuses at once, which costs nothing: only a wait means a hang.
+    if result.error == .cannotComplete, now - askedAt >= TimeInterval(accessibilityReadTimeoutSeconds) / 2 {
+      withLockedStorage { state in
+        guard state.unresponsiveProcessIDs.insert(processID).inserted else { return }
+        let passes = (state.unresponsiveRetries[processID]?.passes ?? 0) + 1
+        state.unresponsiveRetries[processID] = (passes, now + min(0.1 * pow(2, Double(passes - 1)), 0.5))
+      }
+    }
+    return result
   }
 
   func value<Value>(
@@ -1194,6 +1209,12 @@ extension SnapshotEngine {
         && unmatchedWindowRetryIsPending(attempts: state.unmatchedWindowRetryAttemptsByProcess[processID] ?? 0)
         || state.windowListReadRetryAttemptsByProcess[processID].map { unmatchedWindowRetryIsPending(attempts: $0) } == true
         || !retained.isEmpty
+      if !state.unresponsiveProcessIDs.contains(processID) {
+        state.unresponsiveRetries[processID] = nil
+      } else if pending, let retry = state.unresponsiveRetries[processID] {
+        state.processWindowRetryDeadlines[processID] = retry.retryAt
+        return
+      }
       let previous = state.processWindowRetryDeadlines[processID]
       state.processWindowRetryDeadlines[processID] = pending
         ? (previous.map { $0 > now + 0.000001 ? min($0, now + 0.1) : now + 0.1 } ?? now + 0.1)

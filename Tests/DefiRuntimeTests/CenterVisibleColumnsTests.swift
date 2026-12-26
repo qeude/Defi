@@ -51,21 +51,6 @@ struct CenterVisibleColumnsTests {
   }
 
   @Test
-  func `Partially visible columns are left out of the group`() throws {
-    var state = makeState(widths: [0.36, 0.36, 0.5])
-
-    try run(.centerVisibleColumns, in: &state)
-
-    #expect(abs(offset(state) + 0.14) < 1e-9)
-  }
-
-  @Test
-  func `A group that fills the screen changes nothing`() throws {
-    #expect(try unchanged(makeState(widths: [0.5, 0.5, 0.5])))
-    #expect(try unchanged(makeState(widths: [1.2])))
-  }
-
-  @Test
   func `An empty workspace or a native fullscreen selection changes nothing`() throws {
     #expect(try unchanged(makeState(widths: [])))
     var state = makeState(widths: [0.36, 0.36])

@@ -89,6 +89,7 @@ final class OverviewView: NSView {
   /// Resolved once per render for the tabbed cards.
   private var tabColors = TabIndicatorColors(appearance: NSAppearance(named: .aqua)!)
   var titleRasterizationCount: Int { titleCache.rasterizationCount }
+  var titleByteCount: Int { titleCache.byteCount }
   private var labelImages: [String: NSImage] = [:]
   private(set) var presentationUpdateCount = 0
   private(set) var renderCount = 0
@@ -185,6 +186,7 @@ final class OverviewView: NSView {
     revealing.removeAll()
     // Titles and icons stay: bounded (4 MB, current windows only), and drawing them again cost
     // every opening ~15 ms.
+    titleCache.trim()
     // Layers retain their textures; dropping them releases the images with the caches.
     for card in cardLayers.values { card.root.removeFromSuperlayer() }
     cardLayers.removeAll()
@@ -323,6 +325,7 @@ final class OverviewView: NSView {
       borderLayers[id] = nil
       ringStates[id] = nil
     }
+    titleCache.trim(keeping: liveWindows)
     setSublayers(overlayLayer, overlay)
     setFrame(overlayLayer, bounds)
     renderDraggedCard(snapshot: snapshot, colors: colors)
@@ -717,10 +720,7 @@ final class OverviewView: NSView {
         cards[card.windowID] = element
         element.press = { [weak self] in
           guard let self else { return }
-          self.delegate?.overviewView(
-            self,
-            clickedAt: NSPoint(x: visibleFrame.midX, y: visibleFrame.midY)
-          )
+          self.delegate?.overviewView(self, pressed: card.windowID)
         }
         element.setAccessibilityParent(self)
         element.setAccessibilityRole(.button)
@@ -1045,7 +1045,7 @@ func overviewWindowTitleLayout(
 }
 
 @MainActor
-private final class OverviewAccessibilityElement: NSAccessibilityElement {
+final class OverviewAccessibilityElement: NSAccessibilityElement {
   // Written on the main thread only; Accessibility reads it there too.
   nonisolated(unsafe) var press: @MainActor @Sendable () -> Void = {}
 

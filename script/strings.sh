@@ -12,9 +12,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 extracted="${2:-}"
 if [[ -z "$extracted" ]]; then
-  extracted="$work/strings"
-  # A fresh scratch path makes every file compile, so every file emits its strings.
-  swift build -q --package-path "$ROOT" --product defi-daemon --scratch-path "$work/build" \
+  # A build of its own, kept between runs: a file emits its strings when it compiles, so the strings and the
+  # build that wrote them stay together. Delete .build/catalog to extract everything again.
+  extracted="$ROOT/.build/catalog/strings"
+  mkdir -p "$extracted"
+  swift build -q --package-path "$ROOT" --product defi-daemon --scratch-path "$ROOT/.build/catalog/build" \
     -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$extracted"
 fi
 

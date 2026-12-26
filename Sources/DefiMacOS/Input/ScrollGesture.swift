@@ -478,6 +478,8 @@ struct OverviewSwipe {
   private var x = 0.0, y = 0.0
   private var history: [(time: TimeInterval, delta: Double)] = []
   private var stage = Stage.ignored
+  /// The latest swipe went up or down, even with nothing to open or close.
+  private var isVertical = false
   /// The fingers first went another way.
   private var turned = false
   /// The landing of a swipe that began over, without a contact that only rests, until its first step.
@@ -503,8 +505,11 @@ struct OverviewSwipe {
     return update([], time: time, overviewOpen: overviewOpen)
   }
 
-  mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64) -> Bool {
-    swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase)
+  /// As the last fingers leave a swipe up or down they announce a scroll: the momentum of the swipe goes on
+  /// after it, and would move the open Overview.
+  mutating func takesScroll(scrollPhase: Int64, momentumPhase: Int64, time: TimeInterval) -> Bool {
+    let left = swipe.leftScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase, time: time)
+    return swipe.takesScroll(scrollPhase: scrollPhase, momentumPhase: momentumPhase) || left && isVertical
   }
 
   /// Whether the Overview follows the fingers.
@@ -523,6 +528,7 @@ struct OverviewSwipe {
     guard let step = swipe.update(touches, time: time) else { return nil }
     guard step.phase == 2 else {
       if step.phase != 1 || time != restartedAt { restartedAt = nil }
+      if step.phase == 1 { isVertical = false }
       origins = Dictionary(touches.map { ($0.id, $0.position) }) { $1 }
       defer { (x, y, history, turned, stage) = (0, 0, [], false, step.phase == 1 ? .waiting : .ignored) }
       guard isActive else { return nil }
@@ -542,6 +548,7 @@ struct OverviewSwipe {
     switch stage {
     case .waiting:
       guard x * x + y * y >= Self.start * Self.start else { return nil }
+      if abs(y) > abs(x) { isVertical = true }
       // Up opens, down closes. Landing fingers may lean or dip a little first: the Overview then opens from rest.
       guard abs(y) > abs(x), (y < 0) != overviewOpen else {
         if x * x + y * y >= Self.otherWay * Self.otherWay { stage = .ignored }

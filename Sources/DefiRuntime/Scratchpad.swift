@@ -18,7 +18,9 @@ func toggleScratchpadWindow(monitorIndex: Int, state: inout RuntimeState) throws
     throw ReducerError.noMonitor
   }
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-  guard let windowID = workspace.selectedWindowID else { throw ReducerError.noFocusedWindow }
+  guard let windowID = state.selectedWindowID(on: state.monitors[monitorIndex].id) else {
+    throw ReducerError.noFocusedWindow
+  }
   if let index = state.scratchpadWindowIDs.firstIndex(of: windowID) {
     state.scratchpadWindowIDs.remove(at: index)
     return
@@ -52,7 +54,7 @@ func toggleScratchpad(monitorIndex: Int, state: inout RuntimeState) throws {
   let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let settings = state.layout(on: state.monitors[monitorIndex].id)
   if state.scratchpadWindowIDs.allSatisfy(workspace.floatingWindows.contains),
-    workspace.selectedWindowID.map(state.scratchpadWindowIDs.contains) == true
+    state.selectedWindowID(on: state.monitors[monitorIndex].id).map(state.scratchpadWindowIDs.contains) == true
   {
     hideScratchpadWindows(
       state.scratchpadWindowIDs, in: &state.monitors[monitorIndex].workspaces[workspaceIndex],

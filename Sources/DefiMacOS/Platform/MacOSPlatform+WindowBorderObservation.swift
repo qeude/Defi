@@ -64,6 +64,7 @@ extension MacOSPlatform {
     desktopSessionHandler: @escaping @NavigationActor @Sendable (Bool) -> Void = { _ in },
     displayConfigurationHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseGestureStartedHandler: @escaping @NavigationActor @Sendable (WindowID?) -> Void = { _ in },
+    doubleClickHandler: @escaping @NavigationActor @Sendable (WindowID, CGPoint) -> Void = { _, _ in },
     mouseGestureHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     mouseReleaseHandler: @escaping @NavigationActor @Sendable () -> Void = {},
     activatedWindowHandler: @escaping @NavigationActor @Sendable (WindowID, TimeInterval) -> Void = { _, _ in },
@@ -436,7 +437,8 @@ extension MacOSPlatform {
       windowEventHandler: { kind, processID, element in
         handleEvent(kind, processID, element)
       },
-      mouseGestureStartedHandler: { windowID in NavigationActor.enqueue { mouseGestureStartedHandler(windowID) } }
+      mouseGestureStartedHandler: { windowID in NavigationActor.enqueue { mouseGestureStartedHandler(windowID) } },
+      doubleClickHandler: { windowID, pointer in NavigationActor.enqueue { doubleClickHandler(windowID, pointer) } }
     )
     monitor.start()
     eventMonitor = monitor
@@ -552,6 +554,13 @@ extension MacOSPlatform {
     else {
       return
     }
+    if !stacking.activeWindowIsFrontmost, let raise = expectedBorderRaise, raise.windowID == request.windowID,
+      ProcessInfo.processInfo.systemUptime < raise.deadline
+    {
+      borderStackingSettle.trigger()
+      return
+    }
+    expectedBorderRaise = nil
     windowBorderStacking = stacking
     borderManager.updateActiveStacking(
       for: request.windowID,
@@ -616,16 +625,27 @@ extension MacOSPlatform {
     let previousActiveIsHidden = previousActiveWindowID.map {
       lastHiddenWindowIDs.contains($0) || borderHiddenWindowIDs.contains($0)
     } ?? false
+    // The old window still covers the new one until macOS raises it: a ring stacked by what is on
+    // screen would blink off meanwhile.
+    let raisesOverFloating = selectedFrame != nil && previousActiveWindowID != selectedWindowID
+      && !previousActiveIsHidden
+      && [previousActiveWindowID, selectedWindowID].allSatisfy { $0.map(borderFloatingWindowIDs.contains) == true }
+      && previousActiveWindowID.map(borderManager.showsActiveRing) == true
     let keptVisible = borderManager.prepareForSelection(
       selectedWindowID,
       displayedFrame: selectedFrame,
       plannedFrame: plannedFrame,
       previousActiveIsHidden: previousActiveIsHidden,
+      raisesOverFloating: raisesOverFloating,
       previousActiveStaysLit: selectionLeavesMonitor(
         from: borderFrames.first { $0.windowID == previousActiveWindowID }?.frame, to: plannedFrame,
         monitorFrames: lastMonitorFrames)
     )
-    if keptVisible, let selectedWindowID,
+    if previousActiveWindowID != selectedWindowID { expectedBorderRaise = nil }
+    if raisesOverFloating, keptVisible, let selectedWindowID {
+      windowBorderStacking = .frontmost(selectedWindowID)
+      expectedBorderRaise = (selectedWindowID, ProcessInfo.processInfo.systemUptime + 0.15)
+    } else if keptVisible, let selectedWindowID,
       windowBorderStacking.targetWindowID == previousActiveWindowID
     {
       windowBorderStacking = WindowBorderStacking(
@@ -834,19 +854,22 @@ extension MacOSPlatform {
     handler: @escaping (PlatformEventKind, pid_t?) -> Void,
     desktopSessionHandler: @escaping (DesktopSessionActivityChange) -> Void = { _ in },
     windowEventHandler: ((PlatformEventKind, pid_t?, AXUIElement) -> Void)? = nil,
-    mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in }
+    mouseGestureStartedHandler: @escaping (WindowID?) -> Void = { _ in },
+    doubleClickHandler: @escaping (WindowID, CGPoint) -> Void = { _, _ in }
   ) -> PlatformEventMonitor {
-    PlatformEventMonitor(
+    let monitor = PlatformEventMonitor(
       handler: handler, userInputTracker: userInputTracker,
       desktopSessionHandler: desktopSessionHandler, windowEventHandler: windowEventHandler,
       liveFrameHandler: { [weak self] pressedWindowID, type, eventPointer in
         guard let self else { return }
         if type != .leftMouseDown {
           self.enqueueBorderGeometry(self.borderManager.liveGeometryWindowIDs, requiresNativeRead: true)
+        } else {
+          self.leftPressChangedFrame.store(false, ordering: .relaxed)
         }
         // The event's own location: the queue may run after the pointer left the edge.
         if let pressedWindowID, type != .leftMouseUp,
-          let pointer = eventPointer ?? CGEvent(source: nil)?.location
+          let pointer = eventPointer ?? mousePointerLocation()
         {
           NavigationActor.enqueue {
             self.stretchWindowProxyEarly(pressedWindowID, pressing: type == .leftMouseDown, pointer: pointer)
@@ -863,7 +886,12 @@ extension MacOSPlatform {
         borderStackingSettle.trigger()
         publishPresentationStatus()
       },
-      mouseGestureStartedHandler: mouseGestureStartedHandler)
+      mouseGestureStartedHandler: mouseGestureStartedHandler,
+      doubleClickHandler: doubleClickHandler)
+    monitor.leftPressMovesWindow = { [weak self] in
+      leftPressMovesWindowFlag.load(ordering: .relaxed) || self?.leftPressChangedFrame.load(ordering: .relaxed) == true
+    }
+    return monitor
   }
 
   private func resolvedWindowBorderStacking(

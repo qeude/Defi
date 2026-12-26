@@ -141,7 +141,8 @@ touch \"\$5\"; kill -TERM \"\$4\""
   rm "$dir/started"
   fake "$dir/slow" pgrep "/usr/bin/pgrep \"\$@\"; code=\$?; sleep 0.3; exit \$code"
   PATH="$dir/slow:$PATH" idle bash -c "touch \"$dir/started\"; sleep 0.5; sleep 21 & echo \$! > \"$dir/child\"; wait" > /dev/null
-  check "a child started during the stop stops too" not kill -0 "$(cat "$dir/child" 2>/dev/null || echo none)" 2>/dev/null
+  kill -0 "$(cat "$dir/child" 2>/dev/null || echo none)" 2>/dev/null; code=$?
+  check "a child started during the stop stops too" test "$code" -ne 0
   rm "$dir/started"
   out="$(idle --retry bash -c "[ ! -e \"$dir/again\" ] || exit 0; touch \"$dir/again\"; trap 'rm \"$dir/returns\"; exit 143' TERM; touch \"$dir/started\"; sleep 20 & wait")"
   check "a retried run starts over and finishes" equal "$?" 0
@@ -186,7 +187,7 @@ test_local_never_enables_desktop_and_reports_failure_or_drift() {
     fixture_root "$dir"
     case "$behavior" in
       pass) expected=passed; body="exit 0" ;;
-      fail) expected=failed; body="exit 3" ;;
+      fail) expected=failed; body='echo "Broken.swift:3: error: no such type"; seq 100; exit 3' ;;
       drift) expected=invalidated; body='echo changed >> input.txt' ;;
     esac
     fake "$dir/bin" swift "[ \"\$1\" = --version ] && { echo Fixture; exit 0; }
@@ -202,6 +203,7 @@ $body"
       "$([[ $expected == passed ]] && echo passed || echo other)"
     check "every step has a log" bash -c "jq -r '.steps[].log' '$report' | while read -r log; do [ -f \"\$log\" ] || exit 1; done"
     [[ "$behavior" != fail ]] || check "a failed build stops the run" equal "$(jq '.steps | length' "$report")" 1
+    [[ "$behavior" != fail ]] || check "it prints the error above the log's end" contains "$(cat "$dir/run.out")" "1:Broken.swift:3: error: no such type"
   done
 }
 
@@ -537,12 +539,38 @@ certificate-A requirement-B 1
 CASES
 }
 
+test_unlisted_installed_certificate_names_the_identity() {
+  local dir out
+  case_dir signing-identity
+  mkdir -p "$dir/script" "$dir/Applications/Defi.app"
+  cp "$ROOT/script/resolve_signing_identity.sh" "$dir/script/"
+  fake "$dir/bin" codesign 'for a in "$@"; do case "$a" in --extract-certificates=*) touch "${a#*=}0" ;; esac; done'
+  fake "$dir/bin" openssl 'echo "sha1 Fingerprint=AB:CD"'
+  fake "$dir/bin" security 'case " $* " in *" -v "*) ;; *) echo "  1) ABCD \"Defi Release\" (CSSMERR_TP_NOT_TRUSTED)" ;; esac'
+  out="$(env -u DEFI_CODESIGN_IDENTITY -u DEFI_DEVELOPMENT_TEAM HOME="$dir" PATH="$dir/bin:$PATH" "$dir/script/resolve_signing_identity.sh" 2>&1)"
+  check "it still refuses to choose" equal "$?" 1
+  check "it says how to sign with the same identity" contains "$out" "DEFI_CODESIGN_IDENTITY='Defi Release'"
+}
+
 test_invalid_build_mode_fails_before_build_or_install() {
   local out
   CURRENT=build-mode
   out="$("$ROOT/script/build_and_run.sh" --typo 2>&1)"
   check "exits 2" equal "$?" 2
   check "prints usage" contains "$out" "usage:"
+}
+
+test_stage_without_an_identity_fails_before_the_build() {
+  case_dir stage-identity
+  mkdir -p "$dir/script" # a copy: the checkout's own .env.local may name an identity
+  cp "$ROOT/script/build_and_run.sh" "$ROOT/script/resolve_signing_identity.sh" "$dir/script/"
+  fake "$dir/bin" security 'echo "     0 valid identities found"'
+  fake "$dir/bin" swift "echo built >> '$dir/swift'"
+  env -u DEFI_CODESIGN_IDENTITY -u DEFI_DEVELOPMENT_TEAM HOME="$dir" PATH="$dir/bin:$PATH" DEFI_STAGING_ROOT="$dir/stage" \
+    "$dir/script/build_and_run.sh" --stage > "$dir/out" 2>&1
+  check "exits 1" equal "$?" 1
+  check "names the missing identity" contains "$(cat "$dir/out")" "No Apple Development signing identity found."
+  check "never builds" test ! -e "$dir/swift"
 }
 
 test_workflow_tests_rerun_only_for_their_own_files() {
@@ -556,6 +584,9 @@ test_workflow_tests_rerun_only_for_their_own_files() {
   check "build products do not run them again" equal "$(run | grep -c "fixture workflow check")" 0
   echo "# changed" >> "$dir/script/verify.sh"
   check "a changed script does" contains "$(run)" "fixture workflow check"
+  check "a run within its target does not warn" equal "$(DEFI_TEST_TARGET=30 run | grep -c ::warning::)" 0
+  check "a slow run passes with a warning" contains "$(DEFI_TEST_TARGET=0 run && echo passed)" "over their 0s target; find the slow one with swift test --no-parallel
+passed"
 }
 
 test_test_waits_need_a_reason() {
@@ -570,6 +601,32 @@ test_agent_context_budget_is_current() {
   CURRENT=agent-context
   # A change to AGENTS.md or a skill updates the budget in the same commit, so review sees the cost.
   check "budget matches script/agent_context.sh" equal "$("$ROOT/script/agent_context.sh")" "$(cat "$ROOT/.agents/context-budget.txt")"
+}
+
+test_the_tools_build_only_when_their_sources_change() {
+  local tools
+  case_dir tools-build
+  tools="$dir/checkout/script/tools"
+  fake "$dir/bin" swift "echo built >> '$dir/builds'
+[ ! -e '$dir/broken' ] || exit 1
+mkdir -p '$tools/.build/release' && printf '#!/bin/bash\n' > '$tools/.build/release/defi-dev' && chmod +x '$tools/.build/release/defi-dev'"
+  mkdir -p "$tools/film_kit"
+  cp "$ROOT/script/dev.sh" "$dir/checkout/script/"
+  echo source > "$tools/film_kit/Film.swift"
+  build() { PATH="$dir/bin:$PATH" "$dir/checkout/script/dev.sh" --build; }
+  builds() { wc -l < "$dir/builds" | tr -d ' '; }
+  build > /dev/null
+  check "prints the binary" equal "$(build)" "$tools/.build/release/defi-dev"
+  check "unchanged sources build once" equal "$(builds)" 1
+  echo changed > "$tools/film_kit/Film.swift"
+  touch "$dir/broken"
+  check "a failed build fails the command" not build
+  rm "$dir/broken"
+  build > /dev/null
+  check "changed sources build until one succeeds" equal "$(builds)" 3
+  mv "$dir/checkout" "$dir/moved"
+  PATH="$dir/bin:$PATH" "$dir/moved/script/dev.sh" --build > /dev/null
+  check "a moved checkout builds again" equal "$(builds)" 4
 }
 
 test_prove_verdicts_and_exit_codes() {

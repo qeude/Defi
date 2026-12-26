@@ -53,7 +53,7 @@ macOS ships, such as `jq` and `lockf`.
 | Command | What it does | Touches your desktop |
 | --- | --- | --- |
 | `script/dev.sh test` | Swift tests; desktop tests skip themselves. | No |
-| `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests (`DEFI_TEST_CEILING`). Recorded under `dist/verification/`. | No |
+| `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests, more when the Mac is busy (`DEFI_TEST_CEILING` sets a fixed ceiling). Recorded under `dist/verification/`. | No |
 | `script/dev.sh verify-desktop '…'` | `script/dev.sh verify`, then installs the signed build and runs the selected desktop tests. | Yes |
 | `script/dev.sh verify-status` | Shows the progress of a running verification. | No |
 | `script/dev.sh install` | Builds, installs, and checks the installed daemon starts. | Yes |
@@ -268,6 +268,7 @@ may only live in a protected GitHub Actions secret for automated signing.
    `perf/releases/v<version>.json` and `.md` it writes (see
    [Release performance check](PERFORMANCE.md#release-performance-check)), and
    write `release-notes/v<version>.md` (see [Release highlights](#release-highlights)).
+   For a stable release, also set the version beside the wordmark in `site/index.html`.
    The Release workflow refuses a tag without them.
 2. After merging, push a matching tag from `main`, such as `v0.2.2`. The workflow
    checks the version and ancestry, builds, runs the tests, and waits for
@@ -275,8 +276,8 @@ may only live in a protected GitHub Actions secret for automated signing.
 3. Inspect the tagged commit, then approve.
 
 The signing job uses a temporary keychain, checks the certificate fingerprint,
-packages the app, removes the signing files, and publishes only the ZIP and
-checksum. Stable tags then open a PR in `qeude/homebrew-tap` to review and merge
+packages the app, removes the signing files, and publishes the ZIP, the
+DMG and their checksums. Stable tags then open a PR in `qeude/homebrew-tap` to review and merge
 separately; prerelease tags do not update the Cask.
 
 To check signing and packaging without publishing, use **Actions › Release ›
@@ -396,6 +397,7 @@ dashes, such as `script/dev.sh with-build`, and each Swift tool in `script/tools
 | `perf_release.sh` | Release performance check: previous release against the candidate, on this Mac. |
 | `glitch.sh` | Optional: count visible glitches, focus errors, incoherent states and daemon counters (AX writes, snapshots, parking repairs) per scenario for one or more staged bundles, on this Mac. `script/dev.sh glitch-table` compares runs side by side and judges each against the first, from one trial each, beyond the per-machine noise floors that `glitch-table noise` derives once from A/A runs. `DEFI_GLITCH_CACHE=main:COMMIT` keeps that label's results in `~/Library/Caches/defi-dev/glitch/` and reuses them, so `main` runs once per commit. |
 | `script/tools` | Swift tools, built into one `defi-dev` binary: `fluidity-probe` is an optional A/B of two builds per user action on the real display (render cadence inside motion signposts, hitches, daemon CPU, wakeups and AX writes, idle cost), `fluidity-report` tables a run against base trials pooled from every worktree in `~/Library/Caches/defi-dev/bench/`, or against the pool alone when the run has no base build, `perf-report` summarizes a `perf_release.sh` run, `flight-recorder` films your own displays for glitch reports (below). |
+| `settings_picture.sh` | Draw a Settings page of this checkout into a PNG, off screen: `settings-picture keyboard out.png [--dark]`. |
 | `film.sh` | Before/after film of the same steps on `--base REV` (default `main`) and on this checkout, with real key presses and TextEdit windows: `film 'key mod-right; sleep 1.5'`. Writes `before-after.mp4` and sheets of frames to `dist/prove/<run>/`. Notifications and permission alerts stay out of the picture. Films the main display only. |
 | `prove.sh` | One-command proof that a fix works: `--test DesktopE2ETests/testName` or `--scenario NAME [--kind DEFECT]` on `--base REV` (default `main`) and on this checkout, in one desktop session. Exits 0 only when it fails on base and passes on head; writes `dist/prove/<run>/prove.json` and `summary.md`. Caches products per commit in `~/Library/Caches/defi-dev`. |
 

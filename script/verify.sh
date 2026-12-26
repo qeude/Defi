@@ -89,6 +89,14 @@ wait_for() { # wait_for PID: wait through signal interruptions, then return its 
   done
 }
 
+# The end of a log rarely names the failure: other lanes and tests write after it.
+failure_lines() {
+  local log=$1 found
+  found="$(grep -nE '(^|[^a-z])error: |✘|􀢄|recorded an issue|^FAIL|Fatal error|unexpected signal|stopped at the .* ceiling' "$log" | cut -c1-400 | awk '!seen[substr($0, index($0, ":") + 1)]++' | head -n 40)"
+  if [[ -n "$found" ]]; then echo "Failures, with their line in $log:"; echo "$found"; echo "End of the log:"; tail -n 5 "$log"
+  else tail -n 25 "$log"; fi
+}
+
 run_step() { # run_step NAME COMMAND...: log the command to RUN/NAME.log and fail when it fails
   local name=$1 log="$RUN/$1.log" code
   shift
@@ -108,7 +116,7 @@ run_step() { # run_step NAME COMMAND...: log the command to RUN/NAME.log and fai
     --argjson code "$code" --arg status "$(if [[ "$code" -eq 0 ]]; then echo passed
       elif [[ "$INTERRUPTED" -eq 1 ]]; then echo interrupted; else echo failed; fi)"
   [[ "$code" -eq 0 ]] && return 0
-  tail -n 25 "$log" >&2
+  failure_lines "$log" >&2
   return 1
 }
 
@@ -156,9 +164,9 @@ locked() { # The desktop phase, run by desktop_lock.sh with the reservation held
   checkpoint="$RUN/checkpoint"
   report '.desktop_wait_seconds = ((now - .phase_started_at) * 1000 | round / 1000)'
   # Another writer may have changed this worktree while we waited.
-  same_source || die "Source changed before desktop reservation; rerun local --stage" invalidated
+  same_source || die "Source changed before desktop reservation; rerun script/verify.sh local --stage" invalidated
   [[ -d "$bundle" && "$(bundle_digest "$bundle")" == "$sha" ]] \
-    || die "Prepared bundle changed before desktop reservation; rerun local --stage" invalidated
+    || die "Prepared bundle changed before desktop reservation; rerun script/verify.sh local --stage" invalidated
   if ! run_step checkpoint "$SCRIPT/desktop_session.sh" checkpoint "$checkpoint"; then
     error="checkpoint failed"
   elif ! run_step install "$SCRIPT/build_and_run.sh" --install-staged "$bundle" --verify; then
@@ -286,26 +294,27 @@ if [[ "$MODE" == local || "$MODE" == full ]]; then
     report '.bundle = $bundle | .bundle_sha256 = $sha' \
       --arg bundle "$RUN/staged/Defi.app" --arg sha "$(bundle_digest "$RUN/staged/Defi.app")"
   fi
-  same_source || die "Source changed during preparation; rerun local --stage" invalidated
+  same_source || die "Source changed during preparation; rerun script/verify.sh local --stage" invalidated
   report '.preparation = "passed"'
   unset DEFI_E2E
   [[ "$MODE" == full ]] || conclude
 fi
 
 PREPARED="${PREPARED:-$RUN}"
-prepared="$(cat "$PREPARED/result.json")" || die "A successful local --stage run is required"
+prepared="$(cat "$PREPARED/result.json")" || die "A successful run of script/verify.sh local --stage is required"
 jq -e '((.mode == "local" and .status == "passed") or (.mode == "full" and .preparation == "passed")) and .bundle != null' \
-  <<< "$prepared" >/dev/null || die "A successful local --stage run is required"
+  <<< "$prepared" >/dev/null || die "A successful run of script/verify.sh local --stage is required"
 jq -e --arg root "$ROOT" --argjson source "$(value -c .source)" '.root == $root and .source == $source' <<< "$prepared" >/dev/null \
-  || die "Source changed or belongs to another worktree; rerun local --stage"
+  || die "Source changed or belongs to another worktree; rerun script/verify.sh local --stage"
 BUNDLE="$(jq -r .bundle <<< "$prepared")"
 SHA="$(jq -r .bundle_sha256 <<< "$prepared")"
-[[ -d "$BUNDLE" && "$(bundle_digest "$BUNDLE")" == "$SHA" ]] || die "Prepared bundle changed; rerun local --stage"
+[[ -d "$BUNDLE" && "$(bundle_digest "$BUNDLE")" == "$SHA" ]] || die "Prepared bundle changed; rerun script/verify.sh local --stage"
 [[ "$FILTER" == DesktopE2ETests* ]] || die "Desktop filter must start with DesktopE2ETests"
 report '.prepared_run = $run | .bundle = $bundle | .bundle_sha256 = $sha | .filter = $filter' \
   --arg run "$PREPARED" --arg bundle "$BUNDLE" --arg sha "$SHA" --arg filter "$FILTER"
+echo "The desktop phase replaces ~/Applications/Defi.app with this build, and leaves it installed."
 step prepare-tests "$SCRIPT/test_desktop.sh" --build-tests
-same_source || die "Source changed during preparation; rerun local --stage"
+same_source || die "Source changed during preparation; rerun script/verify.sh local --stage"
 [[ "$WAIT" -eq 0 ]] || echo "Waiting for desktop reservation…"
 report '.phase = "waiting-desktop" | .phase_started_at = now'
 export DEFI_VERIFICATION_REPORT="$REPORT"

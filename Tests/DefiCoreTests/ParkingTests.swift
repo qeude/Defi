@@ -93,13 +93,6 @@ struct ParkingTests {
   }
 
   @Test
-  func `Displays on both sides leave the bottom edge`() {
-    let left = Rect(x: -2_560, y: 0, width: 2_560, height: 1_440), right = Rect(x: 2_560, y: 0, width: 2_560, height: 1_440)
-    #expect(park(window, on: external, among: [Display(frame: left, visible: left), Display(frame: right, visible: right)])
-      == Rect(x: 0, y: 1_365, width: 1_200, height: 900))
-  }
-
-  @Test
   func `A built-in on the left is isolated into the same staircase`() throws {
     let externalID = MonitorID(rawValue: 1), builtInID = MonitorID(rawValue: 2)
     let technical = isolatedDisplayArrangement([

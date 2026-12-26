@@ -173,6 +173,16 @@ rounds b posWrites=315 posWrites=320
 report
 check "no work shift" equal "$(json '.work_shifts')" '[]'
 
+run_dir ungated-rises-are-named-beside-a-clean-verdict
+rounds a axReads=300/0 axReads=310/0
+rounds b axReads=450/0 axReads=460/0
+echo '1.00 1.01 20480' > "$dir/out/a-1.idle"
+echo '1.00 1.05 20480' > "$dir/out/b-1.idle"
+report
+check "clean verdict" contains "$(cat "$dir/report.md")" 'No regression beyond noise.'
+check "idle CPU" contains "$(cat "$dir/report.md")" '- Idle CPU: 0.1 → 0.5 % (every candidate round is above every base round)'
+check "reads" contains "$(cat "$dir/report.md")" '- AX attribute reads: 305 → 455 (every candidate round is above every base round)'
+
 run_dir budgets
 rounds a last=20
 rounds b 'last=50.125 first=16.7'

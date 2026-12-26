@@ -37,12 +37,16 @@ function desk(root, { onYours }) {
 }
 
 function copyButtons(root = document) {
-  root.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
+  root.querySelectorAll('[data-copy]').forEach(btn => {
     const label = btn.querySelector('.copy-label') || btn;
-    const was = label.textContent;
-    try { await navigator.clipboard.writeText(btn.dataset.copy); label.textContent = 'Copied'; } catch { label.textContent = 'Select it'; }
-    setTimeout(() => { label.textContent = was; }, 1600);
-  }));
+    const original = label.textContent;
+    let timer;
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(btn.dataset.copy); label.textContent = 'Copied'; } catch { label.textContent = 'Select it'; }
+      clearTimeout(timer);
+      timer = setTimeout(() => { label.textContent = original; }, 1600);
+    });
+  });
 }
 
 // The landing page: the real desk driven by feature tabs, a bento grid of features, the FAQ and the closing.

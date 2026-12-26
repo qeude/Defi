@@ -40,19 +40,48 @@ public func focusedColumnScrollTarget(
   windows: [Window] = [],
   settings: LayoutSettings
 ) -> (offset: Double, focus: ScrollFocus?) {
+  focusedColumnScrollTarget(
+    workspace: workspace,
+    strip: StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: settings),
+    settings: settings)
+}
+
+/// What the scroll policy reads of the columns, whichever is selected: a gesture measures
+/// them once for all its resting places.
+private struct StripMeasures {
+  /// In strip widths.
+  let widths: [Double]
+  /// Where each column starts, then where the last one ends.
+  let lefts: [Double]
+  let pinned: Set<Int>
+
+  init(_ columns: [Column], viewport: Rect, windows: [Window], settings: LayoutSettings) {
+    widths = columnWidthsInViewports(
+      columns, viewport: viewport,
+      windowsByID: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) }), settings: settings)
+    var lefts = [0.0]
+    lefts.reserveCapacity(widths.count + 1)
+    for width in widths { lefts.append(lefts[lefts.count - 1] + width) }
+    self.lefts = lefts
+    pinned = Set(pinnedColumnIndices(columns).values)
+  }
+}
+
+private func focusedColumnScrollTarget(
+  workspace: Workspace,
+  strip: StripMeasures,
+  settings: LayoutSettings
+) -> (offset: Double, focus: ScrollFocus?) {
   let selectedColumn = workspace.columns.indices.contains(workspace.focusedColumn)
     ? workspace.columns[workspace.focusedColumn] : nil
   let selectedWindowID = selectedColumn.flatMap {
     $0.windows.indices.contains($0.focusedWindow) ? $0.windows[$0.focusedWindow] : nil
   }
   let recordedFocus = workspace.scrollFocus
-  let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-  let widths = columnWidthsInViewports(
-    workspace.columns, viewport: viewport, windowsByID: windowsByID, settings: settings
-  )
-  let left = { (index: Int) in widths.prefix(index).reduce(0, +) }
-  let maxContentScroll = max(widths.reduce(0, +) - 1, 0)
-  let pinnedColumns = Set(pinnedColumnIndices(workspace.columns).values)
+  let widths = strip.widths
+  let left = { (index: Int) in strip.lefts[min(index, widths.count)] }
+  let maxContentScroll = max(left(widths.count) - 1, 0)
+  let pinnedColumns = strip.pinned
   // A pinned column is always in view, so selecting it leaves the strip where it is heading.
   if pinnedColumns.contains(workspace.focusedColumn) {
     return (min(max(workspace.targetScrollOffset, 0), maxContentScroll), recordedFocus)
@@ -210,6 +239,13 @@ public func visibleColumnsCenteredOffset(
   return abs(centered - offset) > 1e-9 ? centered : nil
 }
 
+#if DEBUG
+/// Lets a test count how often column widths are computed.
+enum ColumnWidthProbe {
+  @TaskLocal static var onCompute: (@Sendable () -> Void)?
+}
+#endif
+
 /// Column widths in scrolling strip widths. Pinned columns take no room in the strip.
 func columnWidthsInViewports(
   _ columns: [Column],
@@ -217,6 +253,9 @@ func columnWidthsInViewports(
   windowsByID: [WindowID: Window],
   settings: LayoutSettings
 ) -> [Double] {
+  #if DEBUG
+  ColumnWidthProbe.onCompute?()
+  #endif
   let pinned = Set(pinnedColumnIndices(columns).values)
   let stripWidth = scrollingStripWidth(
     columns, viewport: viewport, windowsByID: windowsByID, settings: settings)
@@ -277,7 +316,8 @@ public struct ScrollGestureSnapRests: Sendable {
     // from the released view instead would leave any column already fully in view where the
     // fingers stopped, half-cut neighbours included.
     guard workspace.columns.indices.contains(workspace.focusedColumn) else { return nil }
-    let pinned = Set(pinnedColumnIndices(workspace.columns).values)
+    let strip = StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: settings)
+    let pinned = strip.pinned
     var rests: [(column: Int, offset: Double, focus: ScrollFocus?)] = []
     for direction in [-1, 1] {
       var stepped = workspace
@@ -285,18 +325,14 @@ public struct ScrollGestureSnapRests: Sendable {
       stepped.scrollOffset = rest
       var column = workspace.focusedColumn
       if direction == 1, !pinned.contains(column) {
-        let target = focusedColumnScrollTarget(
-          workspace: stepped, viewport: viewport, windows: windows,
-          settings: settings)
+        let target = focusedColumnScrollTarget(workspace: stepped, strip: strip, settings: settings)
         rests.append((column, target.offset, target.focus))
       }
       while workspace.columns.indices.contains(column + direction) {
         column += direction
         stepped.focusedColumn = column
         guard !pinned.contains(column) else { continue }
-        let target = focusedColumnScrollTarget(
-          workspace: stepped, viewport: viewport, windows: windows,
-          settings: settings)
+        let target = focusedColumnScrollTarget(workspace: stepped, strip: strip, settings: settings)
         stepped.scrollOffset = target.offset
         stepped.scrollFocus = target.focus
         rests.append((column, target.offset, target.focus))
@@ -451,17 +487,15 @@ public func scrollGestureExtents(
   windows: [Window] = [],
   settings: LayoutSettings
 ) -> [ClosedRange<Double>] {
-  workspace.columns.indices.map { column in
+  let strip = StripMeasures(workspace.columns, viewport: viewport, windows: windows, settings: settings)
+  return workspace.columns.indices.map { column in
     var candidate = workspace
     candidate.focusedColumn = column
     candidate.focusedLayer = .tiled
     candidate.scrollFocus = nil
     let offsets = [-1e9, 1e9].map { start in
       candidate.scrollOffset = start
-      return focusedColumnScrollTarget(
-        workspace: candidate, viewport: viewport, windows: windows,
-        settings: settings
-      ).offset
+      return focusedColumnScrollTarget(workspace: candidate, strip: strip, settings: settings).offset
     }
     return min(offsets[0], offsets[1])...max(offsets[0], offsets[1])
   }

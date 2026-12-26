@@ -28,7 +28,7 @@ struct WorkspaceTopologyStore {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     try encoder.encode(
-      StoredWorkspaceTopology(sessionID: sessionID, topology: topology)
+      StoredWorkspaceTopology(version: 1, sessionID: sessionID, topology: topology)
     ).write(to: url, options: .atomic)
   }
 
@@ -55,7 +55,7 @@ struct WorkspaceTopologyStore {
 }
 
 private struct StoredWorkspaceTopology: Codable {
-  let version = 1
+  let version: Int
   let sessionID: String
   let topology: WorkspaceTopology
 
