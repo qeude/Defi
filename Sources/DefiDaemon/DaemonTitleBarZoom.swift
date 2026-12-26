@@ -11,7 +11,7 @@ struct TitleBarZoom {
   let initialFrame: Rect
   /// The display is drawn still, so that macOS's own resize never shows.
   let holdsDisplay: Bool
-  var commandGeneration: UInt64
+  let commandGeneration: UInt64
   let expiresAt: TimeInterval
   /// Set once the app starts resizing the window, which it animates.
   var settlement: MouseGestureSettlement?
@@ -60,8 +60,9 @@ extension Daemon {
   }
 
   func cancelTitleBarZoom() {
-    if let zoom = titleBarZoom, zoom.holdsDisplay, zoom.settlement == nil { platform.releaseDisplayHold() }
+    guard let zoom = titleBarZoom else { return }
     titleBarZoom = nil
+    if zoom.settlement != nil { finishTitleBarZoom(zoom.windowID) } else if zoom.holdsDisplay { platform.releaseDisplayHold() }
   }
 
   func applyTitleBarZoom(_ step: TitleBarZoomStep) {
@@ -72,7 +73,7 @@ extension Daemon {
 
   func advanceTitleBarZoom(now: TimeInterval) -> TitleBarZoomStep {
     guard var zoom = titleBarZoom else { return (nil, false, false) }
-    guard zoom.commandGeneration == commandGeneration, !platform.leftPressPointerDragged, !overviewState.isOpen,
+    guard zoom.settlement != nil || zoom.commandGeneration == commandGeneration, !platform.leftPressPointerDragged, !overviewState.isOpen,
       !state.nativeFullscreenWindowIDs.contains(zoom.windowID), state.windows[zoom.windowID]?.floating == false,
       let actual = platform.windowServerFrame(zoom.windowID)
     else {
@@ -111,7 +112,6 @@ extension Daemon {
     }
     // Without a layout to take the hold over (a pinned column, another selection), nothing else lifts it.
     platform.releaseDisplayHold()
-    titleBarZoom?.commandGeneration = commandGeneration
   }
 
   /// The app may have applied its own size after Defi's: the next sync writes the layout's back.

@@ -305,6 +305,18 @@ struct SimulatedDaemonJourneyTests {
       try doubleClick(zoomingTo: [zoomed])
       #expect(desktop.frame(of: id) == start && desktop.frame(of: other) == neighbour)
 
+      // A command during the zoom takes over, and the size the app still applies is corrected after it.
+      desktop.daemon.beginTitleBarZoom(id, at: CGPoint(x: start.midX, y: start.y + 10))
+      desktop.windows[id]?.frame = halfway
+      desktop.sync(externallyChangedFrames: [id: halfway])
+      try desktop.run("maximize-column")
+      desktop.sync()
+      #expect(desktop.daemon.titleBarZoom?.settlement != nil)
+      desktop.daemon.titleBarZoom?.settlement?.stableSince = 0
+      desktop.sync()
+      desktop.sync()
+      #expect(desktop.daemon.titleBarZoom == nil && desktop.frame(of: id) == start)
+
       // Selecting a word resizes nothing, and an edge only extends itself.
       try doubleClick(yOffset: 300, zoomingTo: [])
       #expect(desktop.frame(of: id) == start)
