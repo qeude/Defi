@@ -61,6 +61,10 @@ struct WindowBorderStacking: Equatable, Sendable {
   let upperBoundWindowID: WindowID?
   let upperBoundLevel: Int?
 
+  static func frontmost(_ windowID: WindowID) -> Self {
+    Self(targetWindowID: windowID, activeWindowIsFrontmost: true, upperBoundWindowID: nil, upperBoundLevel: nil)
+  }
+
   static func inactive(for targetWindowID: WindowID?) -> Self {
     Self(
       targetWindowID: targetWindowID,
