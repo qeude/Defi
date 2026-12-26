@@ -342,6 +342,8 @@ body.vw{background:var(--w-bg);color:var(--w-ink);font:500 17px/1.5 var(--displa
 .w-hero{width:min(1180px,100% - 48px);margin:0 auto;padding-top:72px}
 .w-hero h1{font-size:clamp(52px,8vw,124px);line-height:.98}
 .w-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:40px}
+.w-lead{margin-top:28px;font-size:clamp(17px,1.6vw,21px);line-height:1.4;color:var(--w-muted);text-wrap:balance}
+.w-lead+.w-actions{margin-top:28px}
 .w-frame{position:relative;margin-top:64px;border-radius:30px;overflow:hidden;background:var(--wallpaper);box-shadow:var(--w-shadow)}
 .vw .w-frame .desk{width:100%;max-height:none;border-radius:0;box-shadow:none;transform:none}
 
