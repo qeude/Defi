@@ -1,12 +1,28 @@
 # Defi Agent Notes
 
-Defi remains macOS-native, Niri-inspired, and scrolling-columns only. Before
-inventing a behavior Niri already has, check how Niri does it.
+Defi remains macOS-native, Niri-inspired, and scrolling-columns only. Before you
+propose, judge, or build a behavior, read how Niri does it in its wiki or source
+and link the page or file, never from memory.
 
 Prefer the smallest model that makes the correct behavior unsurprising. Remove
 complexity that no longer earns its place instead of preserving it. If a rule
 here fights the task in front of you, say so plainly and get the maintainer's
 sign-off before breaking it.
+
+## Answers to the maintainer
+
+- The first paragraph says what someone using Defi sees and the one thing you
+  recommend, in everyday words: no jargon, type, function, or file name.
+- Next, name what got worse, with before and after numbers, even when a report
+  says "no regression". Skip shifts inside the noise.
+- Close a gap you can close here before you answer. State any other next to the
+  claim it limits, not at the end.
+- Do what the request already covers without asking.
+- Embed a picture of any drawing you changed, taken from the real view, once you
+  looked at it: `script/dev.sh settings-picture PAGE OUT.png` for Settings, an
+  offscreen `cacheDisplay` or `film` for the rest.
+- Asked about an issue, to judge, answer, or fix it: first read
+  [issues](docs/agents/issues.md).
 
 ## Vocabulary
 
@@ -24,15 +40,15 @@ sign-off before breaking it.
 1. **Showing things on their desktop.** `script/dev.sh verify` must stay invisible: a
    test that orders a real window or panel on screen runs only in CI or with
    `DEFI_E2E=1`. Run repros, benches and films through the idle desktop
-   reservation described under Verification.
+   reservation (see Verification).
 2. **Typing into the frontmost app.** Synthetic key events posted to the global
    HID tap reach whatever app is frontmost, with any modifier still held: a
    stray Command once closed windows and quit T3 Code. Post keys to the target
    process, and load URLs with `open`.
-3. **Replacing someone else's build.** Before installing, state which commit you
-   install; afterwards report it and confirm exactly one `defi-daemon`. Install
-   with the identity the installed app already uses (see Runtime rules), or
-   macOS prompts again for Accessibility and Screen Recording.
+3. **Replacing someone else's build.** `install`, `run`, and `verify-desktop` all
+   do: when told not to install, run none. Before installing, state which commit
+   you install; afterwards report it and confirm exactly one `defi-daemon`. Keep
+   the installed app's signing identity (see Runtime rules).
 4. **Filling the disk.** Every `xctrace record` leaves a 3-7 GB
    `instruments*.ktrace` in `$TMPDIR`, even after the `.trace` is deleted. Delete
    traces and recordings as soon as you have read them.
@@ -124,9 +140,9 @@ this list and say which entries applied:
   Settings, cheatsheet, Overview, mouse, drag, and trackpad gestures. A command
   that works in the strip must also be handled, or deliberately refused, while
   the Overview is open.
-- **Settings and docs.** Every user-facing option is reachable in Settings, not
-  only in TOML, with its default in code and in `CONFIGURATION.md`. The README
-  explains why each permission is needed.
+- **Settings and docs.** Anything new on screen gets an option to turn it off.
+  Every option is in Settings, TOML, and `CONFIGURATION.md`, with its default in
+  code. The README explains why each permission is needed.
 - **Displays.** One and two displays, the display staircase, disconnection and
   reconnection, and moves across monitors. When the two-display lane did not
   run, say so.
@@ -267,14 +283,11 @@ Choose verification by the changed behavior:
 
 - Documentation-only changes: check the diff and any changed links or commands;
   no build, app launch, or desktop validation is needed.
-- Code, tests, or build configuration (including daemon journeys, drag/scroll,
-  focus, parking, pinned columns, scratchpad, and overview logic): run
-  `script/dev.sh verify`, also while iterating. It builds, then runs the
-  non-desktop Swift tests (including `SimulatedDaemonJourneyTests` against
-  `SimulatedDesktop`) and the workflow tests side by side under a 30-second
-  ceiling. Use `script/dev.sh build` and `test`, not bare `swift`: builds
-  share slots. Test daemon or layout behavior in `DefiRuntimeTests` or
-  `SimulatedDaemonJourneyTests`, not desktop E2E tests.
+- Code, tests, or build configuration: run `script/dev.sh verify`, also while
+  iterating. It builds, then runs the non-desktop Swift tests and the workflow
+  tests under a 30-second ceiling. Use `script/dev.sh build` and `test`, not
+  bare `swift`: builds share slots. Test daemon or layout behavior in
+  `DefiRuntimeTests` or `SimulatedDaemonJourneyTests`, not desktop E2E tests.
 - Raw macOS OS-contract changes (Accessibility writes, `CGEventTap`, Carbon
   hotkeys, native fullscreen Spaces, WindowServer capture, display staircase,
   signing, or packaging) and release tagging: run scoped
@@ -286,16 +299,15 @@ Choose verification by the changed behavior:
   perf lane (`DEFI_E2E_PERF=1`), outside pass/fail. Also run
   `script/dev.sh perf-release` on the version bump and commit
   `perf/releases/v<version>.*`. Inspect progress with
-  `script/dev.sh verify-status` or `script/verify.sh status [run-directory]`.
+  `script/dev.sh verify-status`.
 
 ### Tests
 
-- Fix a logic, state, or protocol bug with a test that fails on `main` first,
-  then the fix. A purely visual bug is proven by before and after recordings of
-  the installed build instead of a test.
-- Proof is observed behavior: a passing test that fails without the change, or
-  a recording of the installed build. "Verify passes" or "seen in the code" does
-  not show that a reported bug is fixed; reproduce it first.
+- Fix a logic, state, or protocol bug with a test that shows the reported
+  behavior and fails on `main`, then the fix; run it both times and say so. The
+  cause an issue gives is a lead, not a reproduction. A purely visual bug is
+  proven by before and after recordings of the installed build instead.
+- "Verify passes" or "seen in the code" does not show that a reported bug is fixed.
 - A reported glitch may already be filmed: check
   `~/Library/Logs/Defi/FlightRecorder` first (see `CONTRIBUTING.md`).
 - Extend before you add: when an existing test or table covers the behavior,
@@ -309,18 +321,15 @@ Choose verification by the changed behavior:
 Complete the applicable checks and fix failures caused by the requested change
 before handoff. Report any check that could not run and why.
 
-Use a separate worktree per concurrent code writer. Prepared bundles and results
-live under the ignored `dist/verification/`; source drift invalidates a run.
-Local verification never enables desktop E2E tests or installs the app.
-Desktop verification checkpoints the running daemon's session stores and restores
-them afterward, checking all monitor workspaces, logical focus, widths, scroll,
-and managed-frame convergence. An incomplete restoration fails the run; inspect
-the checkpoint artifacts before further desktop work.
+Use a separate worktree per concurrent code writer. Bundles and results live
+under `dist/verification/`; source drift invalidates a run.
+Desktop verification checkpoints the running session and restores it afterward.
+An incomplete restoration fails the run; inspect the checkpoint artifacts before
+further desktop work.
 
 All installation and real-desktop tests share the per-user desktop reservation.
-Scripts acquire it automatically and exit 75 when busy. Other agents can
-continue local work. Do not take over the maintainer's desktop with Computer Use
-unless the maintainer explicitly asks for it.
+Scripts acquire it automatically and exit 75 when busy. Do not take over the
+maintainer's desktop with Computer Use unless the maintainer explicitly asks for it.
 
 Desktop tests, benches and repros run on this Mac only while nobody uses it: no
 human input for 30 seconds and an unlocked screen. Input during a run stops it
@@ -331,14 +340,12 @@ first needs their answer, each time. Build first, and run only the tests or
 scenarios the change reaches.
 
 Platform smoke tests must report whether Accessibility permission was available.
-Run real-desktop tests with `./script/test_desktop.sh`; it temporarily stops the
-installed app so no second daemon can fight test frame writes, then restores it.
 
 ## Git
 
 Use conventional branch names in `type/short-kebab-description` form. Prefer
 `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, or `chore` as type.
-Write repository documentation, comments, commit messages, and PR text in English.
+Write documentation, comments, commit messages, and PR text in English.
 Preserve user changes. Never revert unrelated work.
 
 ## Style
@@ -347,25 +354,13 @@ Default to no comment. Write one only for a constraint, a platform quirk, or an
 invariant the code cannot show, in one line where you can. Leave history and
 the fix you just made to the commit message.
 
-Write developer scripts in bash, or as a `defi-dev` command in Swift: a module
-under `script/tools/`, run with `script/dev.sh COMMAND`. Never Python: CI
-rejects any `.py` file.
+Write developer scripts in bash, or in Swift under `script/tools/`, run with
+`script/dev.sh COMMAND`. Never Python: CI rejects any `.py` file.
 
 ## Agent skills
 
-### Visual proof
-
-Before calling an animation, overlay, parking, gesture or glitch fix smooth,
-or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
-
-### Issue tracker
-
-Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Use the default canonical triage labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-This is a single-context repo using root `CONTEXT.md` and `docs/internals/`. See `docs/agents/domain.md`.
+- Before calling an animation, overlay, parking, gesture or glitch fix smooth,
+  or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
+- Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`
+  and, for labels, `docs/agents/triage-labels.md`.
+- Domain docs: see `docs/agents/domain.md`.
