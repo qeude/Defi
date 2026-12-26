@@ -264,7 +264,7 @@ No compatibility aliases before first stable release. Ask before preserving obso
 
 ## Documentation
 
-Most code changes need no documentation change; agents can read the code.
+Most code changes need no documentation change.
 
 - `docs/internals/` holds architectural decisions and their reasons,
   constraints that span modules, and traps the source does not reveal. Before
@@ -344,10 +344,13 @@ Platform smoke tests must report whether Accessibility permission was available.
 
 ## Git
 
-Use conventional branch names in `type/short-kebab-description` form. Prefer
-`feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, or `chore` as type.
-Write documentation, comments, commit messages, and PR text in English.
+Name branches `type/short-kebab` (conventional types).
+Write docs, comments, commits and PRs in English.
 Preserve user changes. Never revert unrelated work.
+
+Greptile reviews new PRs; after a rewrite, comment `@greptileai review`.
+If complex, risky, or unsure, label it `macroscope-review`.
+If one is out of quota, ask the other: label or `@greptileai tier: plus`.
 
 ## Style
 
@@ -362,6 +365,5 @@ Write developer scripts in bash, or in Swift under `script/tools/`, run with
 
 - Before calling an animation, overlay, parking, gesture or glitch fix smooth,
   or showing a before/after video, follow `.agents/skills/defi-visual-proof/SKILL.md`.
-- Issues live in GitHub Issues; use the `gh` CLI. See `docs/agents/issue-tracker.md`
-  and, for labels, `docs/agents/triage-labels.md`.
-- Domain docs: see `docs/agents/domain.md`.
+- Issues: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`;
+  domain: `docs/agents/domain.md`.
