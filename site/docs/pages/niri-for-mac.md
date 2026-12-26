@@ -1,5 +1,6 @@
 ---
-title: Niri for Mac
+title: Niri for macOS
+seo: Niri for macOS: scrolling columns on a Mac
 description: Niri does not run on macOS. Defi is a free Mac app that brings over its scrolling columns, workspaces and Overview, with most of the same keys.
 ---
 <!-- search: niri macos, niri on mac, scrolling window manager, scrollable tiling, paperwm, paperwm mac, wayland -->
@@ -63,13 +64,9 @@ Defi also has things of its own to try: a [scratchpad](/docs/floating/#scratchpa
 
 ## Other ways to get scrolling columns on a Mac
 
-<!-- search: omniwm, paneru, paperwm.spoon, hammerspoon, alternatives -->
+<!-- search: niri alternatives -->
 
-Defi is not the only one. These three are free too, as of December 2026:
-
-- [OmniWM](https://github.com/OmniNull/OmniWM) needs macOS 26 or later. It also has a layout that splits the screen, as Hyprland does, and Apple has notarized it.
-- [Paneru](https://github.com/karinushka/paneru) works with macOS Spaces instead of replacing them, and you can script it in Lua.
-- [PaperWM.spoon](https://github.com/mogenson/PaperWM.spoon) is a plugin for Hammerspoon. It suits you if you already use Hammerspoon.
+OmniWM, Paneru, PaperWM.spoon and Rift are free too. [Scrolling window managers](/docs/scrolling-window-managers/) compares them with Defi.
 
 Choose Defi if you want Niri's workspaces and command names on macOS 15.4 or later. It is in beta, needs an Apple Silicon Mac, and is not notarized: [Installation](/docs/installation/) explains the warning macOS shows.
 

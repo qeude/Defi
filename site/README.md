@@ -79,7 +79,8 @@ GitHub Pages by `.github/workflows/site.yml`.
   demos, left out where they do not show, and `<!-- names -->` lists the page's commands. A page that runs `defi` commands gets a
   line on adding it to the terminal.
 - `docs/build.js` is the Vite plugin that renders the pages, the search index, a
-  Markdown copy of each page and `sitemap.xml`. The page order is `NAV`, at its
+  Markdown copy of each page, `sitemap.xml` and `llms.txt`. An optional `seo` line under a page's
+  title is its title in search results. The page order is `NAV`, at its
   top. The build fails when a section of `CONFIGURATION.md` is on no page, or a
   link leads nowhere, so a new section needs a place in `docs/pages/`.
 - `docs/page.html` is the template, `docs/docs.js` and `docs/docs.css` the search,

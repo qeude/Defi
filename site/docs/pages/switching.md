@@ -12,6 +12,8 @@ Two window managers fight over the same windows. Defi's welcome offers to quit t
 
 If it comes back at login, turn it off in System Settings › General › Login Items. With yabai, stop skhd too.
 
+Not sure which kind of window manager you want? [Compare them](/docs/mac-window-managers/) first.
+
 ## What feels different
 
 <!-- search: sip, disable sip, need disable sip, system integrity protection, rectangle, magnet, amethyst -->
@@ -68,7 +70,7 @@ Defi has its own shortcuts, so you do not need skhd. To run a script from one, b
 
 <!-- search: hyprland, paperwm, linux -->
 
-You already know Defi, and [Niri for Mac](/docs/niri-for-mac/) lists what differs. Most commands have the same name, and most default keys match once you read `Mod` as {ctrl-alt} and `Ctrl` as {cmd}:
+You already know Defi, and [Niri for macOS](/docs/niri-for-mac/) lists what differs. Most commands have the same name, and most default keys match once you read `Mod` as {ctrl-alt} and `Ctrl` as {cmd}:
 
 | In Niri | In Defi | Shortcut |
 | --- | --- | --- |

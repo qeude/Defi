@@ -15,7 +15,7 @@ export const NAV = [
   ['Using Defi', ['columns', 'workspaces', 'overview', 'floating', 'mouse-and-trackpad', 'displays']],
   ['Configuration', ['config-file', 'layout', 'app-rules', 'keyboard', 'appearance', 'menu-bar', 'defaults']],
   ['Automation', ['commands', 'cli', 'event-stream', 'sketchybar']],
-  ['Compare', ['niri-for-mac', 'aerospace-alternative']],
+  ['Compare', ['mac-window-managers', 'scrolling-window-managers', 'niri-for-mac', 'aerospace-alternative']],
   ['Help', ['troubleshooting', 'legal']],
 ];
 const slugs = NAV.flatMap(([, pages]) => pages);
@@ -122,9 +122,10 @@ export function buildDocs() {
 
   const pages = slugs.map(slug => {
     const source = readFileSync(resolve(site, `docs/pages/${slug}.md`), 'utf8');
-    const [, title, description, body] = source.match(/^---\ntitle: (.+)\ndescription: (.+)\n---\n([\s\S]*)$/) ?? [];
+    // `seo` replaces the title in search results, where the page stands without the site around it.
+    const [, title, seo, description, body] = source.match(/^---\ntitle: (.+)\n(?:seo: (.+)\n)?description: (.+)\n---\n([\s\S]*)$/) ?? [];
     if (!body) throw new Error(`docs: ${slug}.md needs a title and a description`);
-    return { slug, title, description, path: pathOf(slug), markdown: body.replace(INCLUDE, include).trim() };
+    return { slug, title, seo, description, path: pathOf(slug), markdown: body.replace(INCLUDE, include).trim() };
   });
 
   // First pass: render, collecting each page's outline, search entries and the place of every included section.
@@ -276,7 +277,8 @@ export function renderPage(page, pages) {
   const to = p => `${root}${p.slug === 'index' ? '' : `${p.slug}/`}`;
   const outline = page.toc.map(({ id, html, depth }) => `<a class="l${depth}" href="#${id}">${html}</a>`).join('');
   const values = {
-    title: page.slug === 'index' ? 'Defi documentation' : `${page.title} | Defi documentation`,
+    title: escape(page.seo ? `${page.seo} | Defi` : page.slug === 'index' ? 'Defi documentation' : `${page.title} | Defi documentation`),
+    breadcrumbs: JSON.stringify({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [['Defi', '/'], ['Documentation', '/docs/'], ...(page.slug === 'index' ? [] : [[page.title, page.path]])].map(([name, path], i) => ({ '@type': 'ListItem', position: i + 1, name, item: origin + path })) }),
     description: escape(page.description),
     url: origin + page.path,
     root,
@@ -296,6 +298,16 @@ export function renderPage(page, pages) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
 }
 
+// https://llmstxt.org: an index of the Markdown copies, for language models.
+const llms = pages => `# Defi
+
+> Defi is a free, open-source scrolling tiling window manager for macOS, inspired by Niri. It lays windows out as columns on a strip that scrolls sideways, so opening a window never shrinks the others.
+
+Defi is a native Mac app and has nothing to do with decentralized finance. It needs macOS 15.4 or later on Apple Silicon, works with System Integrity Protection on, and is in beta. Install it with \`brew install --cask qeude/tap/defi\`. Source: https://github.com/qeude/Defi
+
+${NAV.map(([group, list]) => `## ${group}\n\n${list.map(slug => pages.find(p => p.slug === slug)).map(p => `- [${p.title}](${origin}${p.path}index.md): ${p.description}`).join('\n')}`).join('\n\n')}
+`;
+
 export default function docs() {
   const fileOf = page => resolve(site, `.${page.path}index.html`);
   let built;
@@ -310,6 +322,7 @@ export default function docs() {
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'docs/search.json', source: JSON.stringify(built.index) });
       for (const p of built.pages) this.emitFile({ type: 'asset', fileName: `${p.path.slice(1)}index.md`, source: p.md });
+      this.emitFile({ type: 'asset', fileName: 'llms.txt', source: llms(built.pages) });
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['/', ...built.pages.map(p => p.path)].map(p => `  <url><loc>${origin}${p}</loc></url>`).join('\n')}\n</urlset>\n` });
     },
     configureServer(server) {

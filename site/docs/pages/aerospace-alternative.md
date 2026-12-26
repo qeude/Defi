@@ -1,5 +1,6 @@
 ---
 title: An AeroSpace alternative
+seo: An AeroSpace alternative for macOS that scrolls
 description: AeroSpace divides the screen between your windows. Defi keeps each window's width and scrolls to the ones that do not fit. Here is how to choose, and how to switch.
 ---
 <!-- search: aerospace, aerospace alternative, aerospace vs defi, i3, i3 mac, windows too narrow, windows too small -->
