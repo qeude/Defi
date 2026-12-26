@@ -503,11 +503,14 @@ struct DefiSettingsModelTests {
     let keys = acceleratorKeyCodes.keys.sorted().map { "\"ctrl-shift-\($0)\" = \"spawn-sh open café-\($0)\"" }
     try withConfig("[workspaces]\nnames = [\(names)]\n[keys]\n\(keys.joined(separator: "\n"))\n") { _, model in
       let cache = SettingsSearchCache()
+      let entries = SettingsSearchCatalog.entries(
+        config: model.config, shortcuts: model.shortcutRows, resolution: model.shortcutResolution)
       for query in [
         "c", "co", "col", "column", "", " \n", "---", "café", "CAFÉ", "cafe\u{301}", "focus workspace name space3",
         "workspace icon space42", "layout.reserved_top", "unfindable-value", "⌃⇧A", "✧←", "mod-left", "control+option", "·",
       ] {
-        #expect(searchResults(cache.results(matching: query, model: model)) == uncachedResults(query, model), "\(query)")
+        let uncached = searchResults(SettingsSearchCatalog.filter(entries, matching: query))
+        #expect(searchResults(cache.results(matching: query, model: model)) == uncached, "\(query)")
       }
       #expect(!cache.results(matching: "café", model: model).isEmpty)
       #expect(cache.buildCount == 1)

@@ -699,7 +699,7 @@ public final class MacOSPlatform {
 
   /// Windows restored from the session store that closed while no daemon ran.
   public func closedWindowIDs(among windowIDs: Set<WindowID>) -> Set<WindowID> {
-    missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
+    windowIDs.isEmpty ? [] : missingWindowIDs(windowIDs, cgWindows: copyCGWindowsIfAvailable())
   }
 
   /// Hidden windows the session store knew: the next snapshot drops those that closed.
