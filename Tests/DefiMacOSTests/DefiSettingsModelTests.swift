@@ -917,6 +917,30 @@ struct DefiSettingsModelTests {
   }
 
   @Test
+  func `Only a save that reached the file is reported`() throws {
+    try withConfig("[layout]\ngaps = 8\n") { url, _ in
+      let directory = url.deletingLastPathComponent()
+      let link = directory.appending(path: "link.toml")
+      try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "config.toml")
+      var saved: [Double] = []
+      let model = DefiSettingsModel(configURL: link, onSave: { saved.append($0.layout.gaps) })
+      model.setWindowGap(20)
+      model.set(table: "layout", key: "gaps", value: "20.0")
+      model.set(table: "layout", key: "gaps", value: "\"wide\"")
+      #expect(saved == [20])
+
+      try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+      model.setWindowGap(24)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+      #expect(saved == [20] && model.message != nil && model.config.layout.gaps == 20)
+
+      try Data("[layout]\ngaps = 12\n".utf8).write(to: url, options: .atomic)
+      model.setWindowGap(28)
+      #expect(saved == [20], "An external edit wins over the save")
+    }
+  }
+
+  @Test
   func externalReplacementRefreshesAndWinsOverPendingWrite() throws {
     try withConfig("[layout]\ngaps = 8\n") { url, model in
       try Data("[layout]\ngaps = 10\n".utf8).write(to: url, options: .atomic)

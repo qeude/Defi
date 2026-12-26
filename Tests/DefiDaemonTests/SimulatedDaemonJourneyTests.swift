@@ -9,6 +9,7 @@ import Testing
 @testable import DefiDaemon
 @testable import DefiMacOS
 @testable import DefiRuntime
+@testable import DefiUI
 
 /// Headless end-to-end journeys exercising the real `Daemon`, `RuntimeState`, layout engine,
 /// parking, focus, drag preview, scroll gestures, and overview against `SimulatedDesktop`.
@@ -2318,6 +2319,76 @@ struct SimulatedDaemonJourneyTests {
       #expect(desktop.columns(of: "code") == [[a], [b]])
       try desktop.run("workspace notes")
       #expect(desktop.activeWorkspaceID() == "notes")
+    }
+  }
+
+  /// Settings on a simulated desktop, with the throttle's timers fired by hand.
+  @MainActor
+  private final class SettingsHand {
+    let model: DefiSettingsModel
+    private let timers: Timers
+    private final class Timers { var due: [@MainActor () -> Void] = [] }
+
+    init(_ daemon: Daemon, configURL: URL, buttonIsDown: Bool = false) {
+      let timers = Timers()
+      let saves = settingsSaveThrottle(
+        for: daemon, buttonIsDown: { buttonIsDown }, schedule: { _, fire in timers.due.append(fire) })
+      self.timers = timers
+      model = DefiSettingsModel(configURL: configURL, onSave: { saves.submit($0) })
+    }
+
+    func fireTimer() { timers.due.removeFirst()() }
+  }
+
+  @Test @NavigationActor
+  func `Settings saves reach the windows without the file watcher, first and last of a burst`() async throws {
+    let displays = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withDesktop(config: "[layout]\ngaps = 0\n", monitors: displays) { desktop in
+      for index in 0..<6 { desktop.openWindow(on: displays[index % 2].id) }
+      let daemon = desktop.daemon
+      let settings = await SettingsHand(daemon, configURL: desktop.configURL)
+      let layouts = { desktop.applyLog.count { $0.source == "config-reload" } }
+      for gap in 1...20 { await settings.model.setWindowGap(Double(gap)) }
+      await daemon.configReloadTask?.value
+      try #require(layouts() == 1)
+      await settings.fireTimer()
+      await daemon.configReloadTask?.value
+      #expect(layouts() == 2 && daemon.config.layout.gaps == 20)
+
+      // The watcher's own reload of the same file changes nothing.
+      let writes = desktop.writes.count, generation = daemon.configGeneration
+      daemon.reloadConfiguration()
+      await daemon.configReloadTask?.value
+      #expect(layouts() == 2 && desktop.writes.count == writes && daemon.configGeneration == generation)
+
+      // An edit made elsewhere before a pending save is applied is read, not overwritten.
+      await settings.model.setWindowGap(24)
+      try desktop.updateConfig("[layout]\ngaps = \"wide\"\n")
+      await settings.fireTimer()
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.layout.gaps == 20 && daemon.configError != nil)
+      try desktop.updateConfig("[layout]\ngaps = 30\n")
+      await desktop.reloadConfig()
+      #expect(daemon.config.layout.gaps == 30 && daemon.configError == nil)
+    }
+  }
+
+  @Test @NavigationActor
+  func `With the button held, Settings changes colors at once but leaves a reflow to the watcher`() async throws {
+    try await withDesktop(config: "[layout]\ngaps = 8\n") { desktop in
+      desktop.openWindow()
+      let daemon = desktop.daemon
+      let settings = await SettingsHand(daemon, configURL: desktop.configURL, buttonIsDown: true)
+      await settings.model.set(table: "decorations.borders", key: "inactive_dim", value: "0.4")
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.decorations.borders.inactiveDim == 0.4)
+      await settings.fireTimer()
+
+      await settings.model.setWindowGap(20)
+      await daemon.configReloadTask?.value
+      #expect(daemon.config.layout.gaps == 8)
+      await desktop.reloadConfig()
+      #expect(daemon.config.layout.gaps == 20)
     }
   }
 
