@@ -229,6 +229,7 @@ final class WindowBorderManager {
     displayedFrame: Rect?,
     plannedFrame: Rect? = nil,
     previousActiveIsHidden: Bool = false,
+    raisesOverFloating: Bool = false,
     previousActiveStaysLit: Bool = false
   ) -> Bool {
     guard !isSuppressed, activeWindowID != windowID else { return false }
@@ -246,12 +247,15 @@ final class WindowBorderManager {
       overlay.isVisible
     {
       let canReuseForActive = (!style.inactiveEnabled && style.inactiveDim == 0) || previousActiveIsHidden
+        || raisesOverFloating
       let handoffFrame = plannedFrame ?? displayedFrame
       if canReuseForActive, style.enabled, style.width > 0,
         windowBorderAlpha(of: targetColor) > 0,
-        let windowID, let handoffFrame, overlays[windowID]?.isVisible != true
+        let windowID, let handoffFrame, raisesOverFloating || overlays[windowID]?.isVisible != true
       {
-        if let dormant = overlays.removeValue(forKey: windowID) {
+        let replaced = overlays.removeValue(forKey: windowID)
+        let previousFrame = overlay.frame
+        if let dormant = replaced, !dormant.isVisible {
           dormant.setOrderingSuspended(false)
           dormant.spaceDidSettle()
           if spareOverlays.count < 4 { spareOverlays.append(dormant) } else { dormant.close() }
@@ -259,11 +263,23 @@ final class WindowBorderManager {
         // A tab switch keeps the active ring at the column's frame instead of blinking off.
         let sameFrame = previousActiveIsHidden && overlay.opacity > 0
           && (overlay.frame.map { framesMatch($0, handoffFrame) } ?? false)
-        overlay.retarget(to: windowID, preservingBacking: true, keepingVisible: sameFrame)
+        overlay.retarget(to: windowID, preservingBacking: true, keepingVisible: sameFrame || raisesOverFloating)
         if sameFrame { overlay.updateAppearance(to: targetColor) }
         overlay.setPresentationHidden(presentationHiddenWindowIDs.contains(windowID))
         overlay.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(windowID))
         overlays[previousActiveWindowID] = nil
+        // With a dim both windows keep an overlay: they trade, so the drawn ring moves to the new one.
+        if let replaced, replaced.isVisible, let previousFrame {
+          replaced.retarget(to: previousActiveWindowID, preservingBacking: true, keepingVisible: true)
+          replaced.setPresentationHidden(presentationHiddenWindowIDs.contains(previousActiveWindowID))
+          replaced.setOrderingSuspended(fullscreenSuspendedWindowIDs.contains(previousActiveWindowID))
+          replaced.setStacking(.inactive(for: previousActiveWindowID))
+          replaced.setDim(0, animated: false)
+          _ = replaced.syncGeometry(
+            frame: previousFrame, width: style.width, windowRadius: radius(for: previousActiveWindowID),
+            captureEnabled: style.captureEnabled, placement: style.placement)
+          overlays[previousActiveWindowID] = replaced
+        }
         overlays[windowID] = overlay
         handedOff = true
         keptVisible = sameFrame
@@ -297,7 +313,11 @@ final class WindowBorderManager {
       }
       // A ring handed off stays transparent until the new window's stacking is read:
       // restacking it in between cost every panel two WindowServer level changes and orders.
-      if !handedOff { overlay.setStacking(.inactive(for: windowID)) }
+      if raisesOverFloating {
+        overlay.setStacking(.frontmost(windowID))
+      } else if !handedOff {
+        overlay.setStacking(.inactive(for: windowID))
+      }
       _ = overlay.syncGeometry(
         frame: displayedFrame,
         width: style.width,
@@ -306,6 +326,10 @@ final class WindowBorderManager {
         placement: style.placement
       )
       overlay.prepareReveal(to: targetColor)
+      if raisesOverFloating {
+        revealPendingBorders()
+        keptVisible = true
+      }
     }
     compositorCommitPending = true
     return keptVisible

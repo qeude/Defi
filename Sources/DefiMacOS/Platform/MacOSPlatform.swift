@@ -505,6 +505,8 @@ public final class MacOSPlatform {
 
   @MainActor lazy var borderManager = WindowBorderManager()
   @MainActor lazy var tabIndicatorManager = TabIndicatorManager()
+  /// The floating window whose ring already shows in front, until macOS raises it or the wait ends.
+  @MainActor var expectedBorderRaise: (windowID: WindowID, deadline: TimeInterval)?
   @MainActor lazy var borderStackingSettle = makeWindowBorderStackingSettle()
   @MainActor lazy var nativeFullscreenPlaceholderManager = NativeFullscreenPlaceholderManager()
   nonisolated let borderBoundsProvider: WindowServerBoundsProvider

@@ -731,7 +731,8 @@ struct ScratchpadRaiseTests {
     let notes = WindowID(rawValue: 1), list = WindowID(rawValue: 2), tile = WindowID(rawValue: 3)
     var raised: Set<WindowID> = []
     func layout(_ selected: WindowID?) -> [WindowID] {
-      let raise = scratchpadRaise(shown: [notes, list], selected: selected, raised: raised)
+      let raise = scratchpadRaise(shown: [notes, list], selected: selected, raised: raised,
+        selectedIsInFront: false, windows: [:])
       raised = raise.raised
       return raise.order
     }
@@ -743,6 +744,22 @@ struct ScratchpadRaiseTests {
     #expect(layout(tile) == [])
     #expect(layout(nil) == [])
     #expect(layout(notes) == [list, notes])
+  }
+
+  @Test func `A clicked scratchpad window is never covered by its app's other windows`() {
+    func window(_ id: UInt64, pid: Int32, x: Double) -> Window {
+      Window(id: WindowID(rawValue: id), appID: "app", title: "", frame: Rect(x: x, y: 0, width: 400, height: 300),
+        processID: pid, floating: true)
+    }
+    let clicked = window(1, pid: 7, x: 0), beneath = window(2, pid: 7, x: 40)
+    let beside = window(3, pid: 7, x: 500), otherApp = window(4, pid: 8, x: 40)
+    let windows = Dictionary(uniqueKeysWithValues: [clicked, beneath, beside, otherApp].map { ($0.id, $0) })
+    func order(inFront: Bool) -> [WindowID] {
+      scratchpadRaise(shown: [clicked.id, beneath.id, beside.id, otherApp.id], selected: clicked.id, raised: [],
+        selectedIsInFront: inFront, windows: windows).order
+    }
+    #expect(order(inFront: true) == [beside.id, otherApp.id])
+    #expect(order(inFront: false) == [beneath.id, beside.id, otherApp.id, clicked.id])
   }
 }
 

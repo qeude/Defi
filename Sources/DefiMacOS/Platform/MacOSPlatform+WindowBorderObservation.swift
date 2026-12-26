@@ -554,6 +554,13 @@ extension MacOSPlatform {
     else {
       return
     }
+    if !stacking.activeWindowIsFrontmost, let raise = expectedBorderRaise, raise.windowID == request.windowID,
+      ProcessInfo.processInfo.systemUptime < raise.deadline
+    {
+      borderStackingSettle.trigger()
+      return
+    }
+    expectedBorderRaise = nil
     windowBorderStacking = stacking
     borderManager.updateActiveStacking(
       for: request.windowID,
@@ -618,16 +625,27 @@ extension MacOSPlatform {
     let previousActiveIsHidden = previousActiveWindowID.map {
       lastHiddenWindowIDs.contains($0) || borderHiddenWindowIDs.contains($0)
     } ?? false
+    // The old window still covers the new one until macOS raises it: a ring stacked by what is on
+    // screen would blink off meanwhile.
+    let raisesOverFloating = selectedFrame != nil && previousActiveWindowID != selectedWindowID
+      && !previousActiveIsHidden
+      && [previousActiveWindowID, selectedWindowID].allSatisfy { $0.map(borderFloatingWindowIDs.contains) == true }
+      && previousActiveWindowID.map(borderManager.showsActiveRing) == true
     let keptVisible = borderManager.prepareForSelection(
       selectedWindowID,
       displayedFrame: selectedFrame,
       plannedFrame: plannedFrame,
       previousActiveIsHidden: previousActiveIsHidden,
+      raisesOverFloating: raisesOverFloating,
       previousActiveStaysLit: selectionLeavesMonitor(
         from: borderFrames.first { $0.windowID == previousActiveWindowID }?.frame, to: plannedFrame,
         monitorFrames: lastMonitorFrames)
     )
-    if keptVisible, let selectedWindowID,
+    if previousActiveWindowID != selectedWindowID { expectedBorderRaise = nil }
+    if raisesOverFloating, keptVisible, let selectedWindowID {
+      windowBorderStacking = .frontmost(selectedWindowID)
+      expectedBorderRaise = (selectedWindowID, ProcessInfo.processInfo.systemUptime + 0.15)
+    } else if keptVisible, let selectedWindowID,
       windowBorderStacking.targetWindowID == previousActiveWindowID
     {
       windowBorderStacking = WindowBorderStacking(

@@ -998,7 +998,7 @@ func targetIntersectsAnyMonitor(
   monitors.contains { targetIntersects(frame, monitor: $0.frame) }
 }
 
-func targetIntersects(_ frame: Rect, monitor: Rect) -> Bool {
+public func targetIntersects(_ frame: Rect, monitor: Rect) -> Bool {
   frame.x + frame.width > monitor.x
     && frame.x < monitor.x + monitor.width
     && frame.y + frame.height > monitor.y
