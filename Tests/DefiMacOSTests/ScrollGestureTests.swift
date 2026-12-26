@@ -332,6 +332,12 @@ struct ScrollGestureTests {
     try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
     #expect(try !reachesOverview(2))
     #expect(try reachingAfterLift() == Array(repeating: false, count: 6))
+    // Nor does the scroll of another swipe up, which has nothing left to open.
+    monitor.setOverviewModeEnabled(true)
+    clock.advance(by: 1)
+    try touch(3, reports: 12, step: CGVector(dx: 0, dy: 0.01))
+    #expect(try reachingAfterLift() == Array(repeating: false, count: 6))
+    monitor.setOverviewModeEnabled(false)
     // A wheel step and a scroll begun later are the user's.
     #expect(try reachesOverview(0))
     clock.advance(by: 0.3)
