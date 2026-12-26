@@ -321,6 +321,7 @@ package struct LosslessTOMLDocument {
 
     for lineIndex in startLine..<lines.endIndex {
       let line = lines[lineIndex]
+      escaped = false
       var index = lineIndex == startLine ? line.index(after: equals) : line.startIndex
       while index < line.endIndex {
         let remainder = line[index...]

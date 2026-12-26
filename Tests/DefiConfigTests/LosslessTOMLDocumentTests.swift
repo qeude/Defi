@@ -17,6 +17,12 @@ struct LosslessTOMLDocumentTests {
     #expect(
       quoted.render() == "[[rules]]\ntitle = \"new\" # keep\n" + following,
       "a quote may touch the closing delimiter")
+
+    var continued = LosslessTOMLDocument("[[rules]]\ntitle = \"\"\"it \\\n\"\"\"\n" + following)
+    continued.set(table: "rules", key: "title", value: "\"new\"", occurrence: 0)
+    #expect(
+      continued.render() == "[[rules]]\ntitle = \"new\"\n" + following,
+      "a backslash that ends a line escapes nothing on the next one")
   }
 
   @Test
