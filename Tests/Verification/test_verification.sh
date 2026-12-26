@@ -186,7 +186,7 @@ test_local_never_enables_desktop_and_reports_failure_or_drift() {
     fixture_root "$dir"
     case "$behavior" in
       pass) expected=passed; body="exit 0" ;;
-      fail) expected=failed; body="exit 3" ;;
+      fail) expected=failed; body='echo "Broken.swift:3: error: no such type"; seq 100; exit 3' ;;
       drift) expected=invalidated; body='echo changed >> input.txt' ;;
     esac
     fake "$dir/bin" swift "[ \"\$1\" = --version ] && { echo Fixture; exit 0; }
@@ -202,6 +202,7 @@ $body"
       "$([[ $expected == passed ]] && echo passed || echo other)"
     check "every step has a log" bash -c "jq -r '.steps[].log' '$report' | while read -r log; do [ -f \"\$log\" ] || exit 1; done"
     [[ "$behavior" != fail ]] || check "a failed build stops the run" equal "$(jq '.steps | length' "$report")" 1
+    [[ "$behavior" != fail ]] || check "it prints the error above the log's end" contains "$(cat "$dir/run.out")" "1:Broken.swift:3: error: no such type"
   done
 }
 
@@ -535,6 +536,19 @@ certificate-A requirement-A 0
 certificate-B requirement-A 1
 certificate-A requirement-B 1
 CASES
+}
+
+test_unlisted_installed_certificate_names_the_identity() {
+  local dir out
+  case_dir signing-identity
+  mkdir -p "$dir/script" "$dir/Applications/Defi.app"
+  cp "$ROOT/script/resolve_signing_identity.sh" "$dir/script/"
+  fake "$dir/bin" codesign 'for a in "$@"; do case "$a" in --extract-certificates=*) touch "${a#*=}0" ;; esac; done'
+  fake "$dir/bin" openssl 'echo "sha1 Fingerprint=AB:CD"'
+  fake "$dir/bin" security 'case " $* " in *" -v "*) ;; *) echo "  1) ABCD \"Defi Release\" (CSSMERR_TP_NOT_TRUSTED)" ;; esac'
+  out="$(env -u DEFI_CODESIGN_IDENTITY -u DEFI_DEVELOPMENT_TEAM HOME="$dir" PATH="$dir/bin:$PATH" "$dir/script/resolve_signing_identity.sh" 2>&1)"
+  check "it still refuses to choose" equal "$?" 1
+  check "it says how to sign with the same identity" contains "$out" "DEFI_CODESIGN_IDENTITY='Defi Release'"
 }
 
 test_invalid_build_mode_fails_before_build_or_install() {

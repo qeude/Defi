@@ -71,6 +71,13 @@ if [[ -d "$INSTALLED_APP" && -z "${DEFI_DEVELOPMENT_TEAM:-}" ]]; then
   INSTALLED_IDENTITY="$(openssl x509 -inform DER -in "$CERTIFICATE_DIRECTORY/cert-0" -noout -fingerprint -sha1 | awk -F= '{ gsub(":", "", $2); print toupper($2) }')"
   if ! printf '%s\n' "$IDENTITY_OUTPUT" | awk '{ print $2 }' | grep -Fqx "$INSTALLED_IDENTITY"; then
     echo "Installed signing certificate is unavailable; refusing to choose a different identity" >&2
+    # A self-signed certificate signs, but is not among the valid (-v) identities.
+    NAME="$(security find-identity -p codesigning | awk -v id="$INSTALLED_IDENTITY" -F'"' '{ split($1, field, " "); if (field[2] == id) { print $2; exit } }' || true)"
+    if [[ -n "$NAME" ]]; then
+      echo "The installed app is signed by '$NAME', which is in the keychain. Run the command again with DEFI_CODESIGN_IDENTITY='$NAME'." >&2
+    else
+      echo "Its private key is not in this keychain: ask the maintainer which identity to use." >&2
+    fi
     exit 1
   fi
   printf '%s\n' "$INSTALLED_IDENTITY"
