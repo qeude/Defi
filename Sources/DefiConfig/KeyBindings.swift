@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public let acceleratorKeyCodes: [String: UInt16] = [
   "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5,
@@ -43,6 +44,20 @@ public func modifierParts(_ name: String) -> (base: String, side: Character?)? {
 /// Shared by default merging and native hotkey parsing so aliases collide consistently.
 /// The key is a mouse button, a table name or one other character, which the keyboard layout may or may not have.
 public func normalizedAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
+  if let known = normalizedAccelerators.withLock({ $0[aliases]?[accelerator] }) { return known }
+  let normalized = parseAccelerator(accelerator, aliases: aliases)
+  normalizedAccelerators.withLock {
+    // Every edited `mod` or alias adds a table, and a search field any text: start over past a few of each.
+    if $0.count > 16 || $0[aliases, default: [:]].count > 1_024 { $0.removeAll() }
+    $0[aliases, default: [:]][accelerator] = .some(normalized)
+  }
+  return normalized
+}
+
+/// Each configuration normalizes its hundred or so default shortcuts several times, always the same ones.
+private let normalizedAccelerators = Mutex<[[String: String]: [String: String?]]>([:])
+
+private func parseAccelerator(_ accelerator: String, aliases: [String: String]) -> String? {
   var parts = accelerator.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
   guard !parts.contains(where: \.isEmpty), var key = parts.popLast() else { return nil }
   key = canonicalKeyName(key.precomposedStringWithCanonicalMapping)
