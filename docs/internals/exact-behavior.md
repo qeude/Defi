@@ -62,6 +62,8 @@ every display. This works like Niri's per-output `layout` and `struts`.
 
 ## Focused column centering
 
+| Value | Behavior |
+| --- | --- |
 | `"on-overflow"` | Center it only if it does not fit on screen together with the column you came from. Otherwise, act like `"never"`. |
 
 - `"on-overflow"` measures the span from the left edge of the leftmost of the two
@@ -170,8 +172,9 @@ workspace.
   use `activate-floating` or `focus-monitor`, to leave without hiding it.
 - Focusing a hidden scratchpad window, with Command-Tab, the Dock, or
   `focus-window-previous`, shows the scratchpad.
-- A window you take out stays where it is as an ordinary floating window.
-  `toggle-floating` then tiles it.
+- A window you take out goes back to the strip if it was tiled when it joined, in a
+  column of its own beside the focused one, as with `toggle-floating`. One that
+  floated stays where it is as an ordinary floating window.
 - Defi refuses to move a scratchpad window to another workspace, and refuses both
   commands while the Overview is open.
 
@@ -326,9 +329,14 @@ keyboard. A separate filtering tap handles one-sided chords, Overview
 navigation, shortcut recording, help dismissal, and pointer routing. A second one
 takes left clicks for `mod_drag_moves_windows`. It is on only while exactly `mod`
 is held or a press it took is still down, so other clicks never wait on Defi.
+macOS does not move the pointer it reports for a mouse drag a tap takes, so read it with
+`mousePointerLocation`. Drags posted with `CGEvent` do move it: a film cannot show this
+failure, only a hand on the mouse, or `IOHIDPostEvent`, can.
 
 ## Keyboard layouts
 
+| Key | What the shortcut follows |
+| --- | --- |
 | Digits, arrows, Tab, Space, and navigation keys | Always the same physical key. `ctrl-alt-1` stays on the number row on AZERTY. |
 | Letters | The key printing that letter, such as `ctrl-alt-f` on Dvorak. A layout without the letter keeps the US position. |
 | Punctuation | The key printing the character, adding Shift or Option when it needs them: `ctrl-alt-period` is `⌃⌥⇧;` on French. |
@@ -721,7 +729,8 @@ add `overview_gesture_focuses_hovered = true`.
   stays still while Defi tells a click from a drag.
 - A drag with `mod` takes the press, the drag, and the release from the app. macOS
   moves nothing, so the overlay carries the picture and the window gets one
-  Accessibility move, on the drop. Defi never replays a taken click, because that
+  Accessibility move, on the drop. Without the overlay, Defi moves the window itself
+  under the pointer, and a cancelled drag puts it back. Defi never replays a taken click, because that
   would post synthetic input.
 
 - Scrolling starts after a quarter second within 48 points of the left or right

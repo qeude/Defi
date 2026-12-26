@@ -24,5 +24,11 @@ struct WorkspaceTopologyStoreTests {
 
     #expect(try store.load(sessionID: "session-a") == state.topology)
     #expect(try store.load(sessionID: "session-b") == nil)
+
+    var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any])
+    #expect(json["version"] as? Int == 1)
+    json["version"] = 2
+    try JSONSerialization.data(withJSONObject: json).write(to: store.url)
+    #expect(try store.load(sessionID: "session-a") == nil, "another version's file is not read")
   }
 }

@@ -983,15 +983,7 @@ private func toggleFocusedFloating(
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let settings = state.layout(on: state.monitors[monitorIndex].id)
   if let windowID = effectiveSelectedFloatingWindowID(in: workspace) {
-    if let frame = state.windows[windowID]?.frame {
-      state.lastFloatingFrames[windowID] = frame
-    }
-    state.suspendedTiledPlacements[windowID] = nil
-    removeWindow(windowID, from: &workspace, settings: settings)
-    insertNewWindow(windowID, into: &workspace, settings: settings)
-    state.windows[windowID]?.floating = false
-    state.windows[windowID]?.floatingOrigin = .user
-    workspace.focusedLayer = .tiled
+    tileFloatingWindow(windowID, in: &workspace, settings: settings, state: &state)
   } else if workspace.columns.indices.contains(workspace.focusedColumn) {
     let column = workspace.columns[workspace.focusedColumn]
     guard column.windows.indices.contains(column.focusedWindow) else {
@@ -1023,6 +1015,21 @@ private func toggleFocusedFloating(
     throw ReducerError.noFocusedWindow
   }
   state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
+}
+
+/// Puts a floating window in a column of its own beside the focused one, and selects it.
+func tileFloatingWindow(
+  _ windowID: WindowID, in workspace: inout Workspace, settings: LayoutSettings, state: inout RuntimeState
+) {
+  if let frame = state.windows[windowID]?.frame {
+    state.lastFloatingFrames[windowID] = frame
+  }
+  state.suspendedTiledPlacements[windowID] = nil
+  removeWindow(windowID, from: &workspace, settings: settings)
+  insertNewWindow(windowID, into: &workspace, settings: settings)
+  state.windows[windowID]?.floating = false
+  state.windows[windowID]?.floatingOrigin = .user
+  workspace.focusedLayer = .tiled
 }
 
 func effectiveSelectedFloatingWindowID(in workspace: Workspace) -> WindowID? {

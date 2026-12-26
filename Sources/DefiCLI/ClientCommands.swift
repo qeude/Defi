@@ -11,13 +11,22 @@ var cliVersion: VersionInfo {
 
 enum DaemonVersion {
   case notRunning
+  /// Something listens on the socket, but no usable reply came back.
+  case unresponsive
   /// A daemon from before `version` existed.
   case older
   case known(VersionInfo)
 }
 
 func daemonVersion(_ options: Options) -> DaemonVersion {
-  guard let response = try? sendCommand("version", to: options.socketURL) else { return .notRunning }
+  let response: CommandResponse
+  do {
+    response = try sendCommand("version", to: options.socketURL)
+  } catch IPCError.systemCall("connect", ENOENT), IPCError.systemCall("connect", ECONNREFUSED) {
+    return .notRunning
+  } catch {
+    return .unresponsive
+  }
   guard response.ok, let info = try? JSONDecoder().decode(VersionInfo.self, from: Data(response.message.utf8)) else {
     return .older
   }
@@ -38,6 +47,7 @@ enum Version {
     var daemon: VersionInfo?
     if case .known(let info) = state { daemon = info }
     let running = if case .notRunning = state { false } else { true }
+    let answers = if case .unresponsive = state { false } else { running }
     let matches = daemon == cli
     if options.json {
       Output.printEncoded(Report(cli: cli, daemon: daemon, running: running, matches: matches))
@@ -46,10 +56,11 @@ enum Version {
     print("defi \(cli.description)")
     switch state {
     case .notRunning: print("daemon not running")
+    case .unresponsive: print("daemon running but not answering; see defi doctor")
     case .older: print("daemon: an older build that cannot report its version")
     case .known(let info): print("daemon \(info.description)")
     }
-    if !matches, running { print("The daemon runs another build; restart it with: defi service restart") }
+    if !matches, answers { print("The daemon runs another build; restart it with: defi service restart") }
   }
 }
 
@@ -91,6 +102,13 @@ enum Doctor {
         name: "daemon", status: "fail", detail: "Defi is not running", remedy: "defi service start"))
       checks.append(configCheck(path: Config.defaultURL.path, daemonError: nil))
       return checks
+    case .unresponsive:
+      checks.append(Check(
+        name: "daemon", status: "fail", detail: "Defi is running but does not answer",
+        remedy: "killall -9 defi-daemon; defi service start"))
+      checks.append(instancesCheck(processes))
+      checks.append(configCheck(path: Config.defaultURL.path, daemonError: nil))
+      return checks
     case .older:
       checks.append(Check(name: "daemon", status: "ok", detail: "Defi is running"))
       checks.append(Check(name: "version", status: "warn", detail: "the daemon is older than this CLI (\(cli.description))",
@@ -102,10 +120,7 @@ enum Doctor {
         : Check(name: "version", status: "warn", detail: "CLI \(cli.description), daemon \(daemon.description)",
           remedy: "defi service restart"))
     }
-    checks.append(processes > 1
-      ? Check(name: "instances", status: "fail", detail: "\(processes) defi-daemon processes fight over windows",
-        remedy: "defi service restart")
-      : Check(name: "instances", status: "ok", detail: "one defi-daemon"))
+    checks.append(instancesCheck(processes))
     guard let response = try? sendCommand("status --json", to: options.socketURL), response.ok,
       let status = try? JSONSerialization.jsonObject(with: Data(response.message.utf8)) as? [String: Any]
     else {
@@ -147,6 +162,13 @@ enum Doctor {
     checks.append(configCheck(
       path: status["configPath"] as? String ?? Config.defaultURL.path, daemonError: status["configError"] as? String))
     return checks
+  }
+
+  private static func instancesCheck(_ processes: Int) -> Check {
+    processes > 1
+      ? Check(name: "instances", status: "fail", detail: "\(processes) defi-daemon processes fight over windows",
+        remedy: "defi service restart")
+      : Check(name: "instances", status: "ok", detail: "one defi-daemon")
   }
 
   private static var accessibilityRemedy: String {

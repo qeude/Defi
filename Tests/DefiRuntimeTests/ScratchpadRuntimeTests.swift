@@ -147,10 +147,44 @@ struct ScratchpadRuntimeTests {
   }
 
   @Test
+  func `A focused floating window is the selection when the layer still says tiled and no column exists`()
+    throws
+  {
+    var state = try makeState(windowCount: 1)
+    let floating = testWindow(terminal.rawValue, monitorID: monitorID, floating: true)
+    state.windows[terminal] = floating
+    var workspace = state.monitors[0].workspaces[0]
+    workspace.columns.removeAll()
+    workspace.floatingWindows = [terminal]
+    workspace.focusedFloatingWindow = 0
+    workspace.focusedLayer = .tiled
+    state.monitors[0].workspaces[0] = workspace
+    #expect(state.monitors[0].workspaces[0].selectedWindowID == nil)
+    #expect(state.selectedWindowID(on: monitorID) == terminal)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    #expect(state.scratchpadWindowIDs == [terminal])
+  }
+
+  @Test
+  func `Toggling a shown scratchpad whose only window remains parks it on the first press`() throws {
+    var state = try makeState(windowCount: 1)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    try reduce(.toggleScratchpad, on: monitorID, state: &state)
+    #expect(state.scratchpadWindowIDs == [tiled])
+    #expect(state.monitors[0].workspaces[0].focusedLayer == .floating)
+    // Simulate the stale tiled layer left by closing the last tiled window.
+    state.monitors[0].workspaces[0].focusedLayer = .tiled
+    try reduce(.toggleScratchpad, on: monitorID, state: &state)
+    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(state.monitors[0].workspaces[0].scratchpadWindows == [tiled])
+  }
+
+  @Test
   func `A window taken out of the scratchpad stays floating in view, and moving one in it is refused`()
     throws
   {
     var state = try makeState(windowCount: 2)
+    try reduce(.toggleFloating, on: monitorID, state: &state)
     try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
     try reduce(.toggleScratchpad, on: monitorID, state: &state)
     let before = state
@@ -177,6 +211,25 @@ struct ScratchpadRuntimeTests {
   }
 
   @Test
+  func `A window from the strip returns there when taken out, and floats on once made floating`() throws {
+    var state = try makeState(windowCount: 2)
+    for command in [Command.toggleScratchpadWindow, .toggleScratchpad, .toggleScratchpadWindow] {
+      try reduce(command, on: monitorID, state: &state)
+    }
+    #expect(state.scratchpadWindowIDs.isEmpty && state.windows[terminal]?.floating == false)
+    #expect(state.monitors[0].workspaces[0].floatingWindows.isEmpty)
+    #expect(state.monitors[0].workspaces[0].columns.map(\.windows) == [[tiled], [terminal]])
+    #expect(state.monitors[0].workspaces[0].selectedWindowID == terminal)
+
+    // The first stay leaves no trace.
+    for command in [Command.toggleFloating, .toggleScratchpadWindow, .toggleScratchpad, .toggleScratchpadWindow] {
+      try reduce(command, on: monitorID, state: &state)
+    }
+    #expect(state.scratchpadWindowIDs.isEmpty)
+    #expect(state.monitors[0].workspaces[0].floatingWindows == [terminal])
+  }
+
+  @Test
   func `A parked scratchpad survives a restart and leaves when its window closes`() throws {
     var state = try makeState(windowCount: 2)
     try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
@@ -185,6 +238,10 @@ struct ScratchpadRuntimeTests {
       config: Config(), topology: try JSONDecoder().decode(WorkspaceTopology.self, from: data))
     #expect(restored.scratchpadWindowIDs == [terminal])
     #expect(restored.monitors[0].workspaces[0].scratchpadWindows == [terminal])
+    var shown = restored
+    try reduce(.toggleScratchpad, on: monitorID, state: &shown)
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &shown)
+    #expect(shown.monitors[0].workspaces[0].columns.flatMap(\.windows) == [tiled, terminal], "it still returns to the strip")
 
     reconcileWindows([try #require(restored.windows[tiled])], config: Config(), state: &restored)
     #expect(restored.windows[terminal] == nil)
@@ -207,6 +264,8 @@ struct ScratchpadRuntimeTests {
     #expect(state.monitors[0].workspaces[0].scratchpadWindows == [tab])
     try reduce(.toggleScratchpad, on: monitorID, state: &state)
     #expect(state.monitors[0].workspaces[0].floatingWindows == [tab])
+    try reduce(.toggleScratchpadWindow, on: monitorID, state: &state)
+    #expect(state.monitors[0].workspaces[0].columns.flatMap(\.windows) == [tiled, terminal, tab])
   }
 
   @Test

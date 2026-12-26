@@ -11,16 +11,23 @@ public func scratchpadFloatingFrame(in viewport: Rect, cascade: Int) -> Rect {
     width: width, height: height)
 }
 
-/// Adds the selected window to the scratchpad, floating it, or takes it out, where it stays as
-/// an ordinary floating window. A window joins a scratchpad shown here and is parked with it otherwise.
+/// Adds the selected window to the scratchpad, floating it, or takes it out: back to the
+/// strip if it came from there, else it floats on. A window joins a scratchpad shown here and is
+/// parked with it otherwise.
 func toggleScratchpadWindow(monitorIndex: Int, state: inout RuntimeState) throws {
   guard let workspaceIndex = activeWorkspaceIndex(monitorIndex, state: state) else {
     throw ReducerError.noMonitor
   }
   var workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
-  guard let windowID = workspace.selectedWindowID else { throw ReducerError.noFocusedWindow }
+  guard let windowID = state.selectedWindowID(on: state.monitors[monitorIndex].id) else {
+    throw ReducerError.noFocusedWindow
+  }
   if let index = state.scratchpadWindowIDs.firstIndex(of: windowID) {
     state.scratchpadWindowIDs.remove(at: index)
+    if state.scratchpadStripWindowIDs.remove(windowID) != nil {
+      tileFloatingWindow(windowID, in: &workspace, settings: state.layout(on: state.monitors[monitorIndex].id), state: &state)
+      state.monitors[monitorIndex].workspaces[workspaceIndex] = workspace
+    }
     return
   }
   let settings = state.layout(on: state.monitors[monitorIndex].id)
@@ -31,6 +38,7 @@ func toggleScratchpadWindow(monitorIndex: Int, state: inout RuntimeState) throws
     workspace.floatingWindows.append(windowID)
     state.windows[windowID]?.floating = true
     state.windows[windowID]?.floatingOrigin = .user
+    state.scratchpadStripWindowIDs.insert(windowID)
   }
   state.scratchpadWindowIDs.append(windowID)
   if shown {
@@ -52,7 +60,7 @@ func toggleScratchpad(monitorIndex: Int, state: inout RuntimeState) throws {
   let workspace = state.monitors[monitorIndex].workspaces[workspaceIndex]
   let settings = state.layout(on: state.monitors[monitorIndex].id)
   if state.scratchpadWindowIDs.allSatisfy(workspace.floatingWindows.contains),
-    workspace.selectedWindowID.map(state.scratchpadWindowIDs.contains) == true
+    state.selectedWindowID(on: state.monitors[monitorIndex].id).map(state.scratchpadWindowIDs.contains) == true
   {
     hideScratchpadWindows(
       state.scratchpadWindowIDs, in: &state.monitors[monitorIndex].workspaces[workspaceIndex],

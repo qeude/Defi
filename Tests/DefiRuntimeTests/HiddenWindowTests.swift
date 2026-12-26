@@ -213,6 +213,17 @@ struct HiddenWindowTests {
     #expect(desk.workspace("b")?.floatingWindows == [wid(3)] && desk.state.scratchpadWindowIDs == [wid(3)])
   }
 
+  @Test
+  func `A scratchpad window minimized and back still returns to the strip`() throws {
+    var desk = Desk(windowCount: 3)
+    try desk.run(.toggleScratchpadWindow, .toggleScratchpad)
+    desk.hide(3)
+    desk.restore(3)
+    try desk.run(.focusWindowID(wid(3)), .toggleScratchpadWindow)
+    #expect(desk.state.scratchpadWindowIDs.isEmpty)
+    #expect(desk.workspace("a")?.columns.flatMap(\.windows).contains(wid(3)) == true)
+  }
+
   @Test(arguments: [[1, 2], [2, 1]] as [[UInt64]])
   func `Workspaces that went away empty come back in order`(order: [UInt64]) throws {
     var desk = Desk(windowCount: 1, config: Config())

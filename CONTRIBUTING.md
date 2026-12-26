@@ -53,7 +53,7 @@ macOS ships, such as `jq` and `lockf`.
 | Command | What it does | Touches your desktop |
 | --- | --- | --- |
 | `script/dev.sh test` | Swift tests; desktop tests skip themselves. | No |
-| `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests (`DEFI_TEST_CEILING`). Recorded under `dist/verification/`. | No |
+| `script/dev.sh verify` | Build, then the Swift tests without `DesktopE2ETests` and the workflow checks in `Tests/Verification`, side by side. Skips a test bundle, or the workflow checks, unchanged since its last pass (delete `dist/verification/passed` to rerun all). Fails past 30 seconds of tests, more when the Mac is busy (`DEFI_TEST_CEILING` sets a fixed ceiling). Recorded under `dist/verification/`. | No |
 | `script/dev.sh verify-desktop '…'` | `script/dev.sh verify`, then installs the signed build and runs the selected desktop tests. | Yes |
 | `script/dev.sh verify-status` | Shows the progress of a running verification. | No |
 | `script/dev.sh install` | Builds, installs, and checks the installed daemon starts. | Yes |
@@ -268,6 +268,7 @@ may only live in a protected GitHub Actions secret for automated signing.
    `perf/releases/v<version>.json` and `.md` it writes (see
    [Release performance check](PERFORMANCE.md#release-performance-check)), and
    write `release-notes/v<version>.md` (see [Release highlights](#release-highlights)).
+   For a stable release, also set the version beside the wordmark in `site/index.html`.
    The Release workflow refuses a tag without them.
 2. After merging, push a matching tag from `main`, such as `v0.2.2`. The workflow
    checks the version and ancestry, builds, runs the tests, and waits for
@@ -275,8 +276,8 @@ may only live in a protected GitHub Actions secret for automated signing.
 3. Inspect the tagged commit, then approve.
 
 The signing job uses a temporary keychain, checks the certificate fingerprint,
-packages the app, removes the signing files, and publishes only the ZIP and
-checksum. Stable tags then open a PR in `qeude/homebrew-tap` to review and merge
+packages the app, removes the signing files, and publishes the ZIP, the
+DMG and their checksums. Stable tags then open a PR in `qeude/homebrew-tap` to review and merge
 separately; prerelease tags do not update the Cask.
 
 To check signing and packaging without publishing, use **Actions › Release ›

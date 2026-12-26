@@ -88,7 +88,8 @@ table="$("$DEV" glitch-table --floors "$SCRATCH/floors.json" base="$SCRATCH/base
 check "new kind" contains "$table" "REGRESSION restart blink +1"
 
 CURRENT=unreadable-floors-fail
-check "unreadable floors fail" not "$DEV" glitch-table --floors /dev/null base="$SCRATCH/base" cand="$SCRATCH/worse" >/dev/null 2>&1
+"$DEV" glitch-table --floors /dev/null base="$SCRATCH/base" cand="$SCRATCH/worse" >/dev/null 2>&1; code=$?
+check "unreadable floors fail" test "$code" -ne 0
 
 if [[ $FAILURES -gt 0 ]]; then
   echo "$FAILURES glitch table check(s) failed" >&2

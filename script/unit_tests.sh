@@ -5,6 +5,7 @@
 # A test bundle whose binary and inputs match its last passing run, or workflow tests whose scripts
 # do, pass again without running; delete dist/verification/passed to run everything.
 #   unit_tests.sh   ceiling: DEFI_TEST_CEILING seconds, else 30 times the load per CPU above 1
+#   DEFI_TEST_TARGET: seconds past which a passing run warns on GitHub instead of failing
 set -uo pipefail
 shopt -s nullglob
 
@@ -16,6 +17,19 @@ kill_tree() { # kill_tree PID: stop a process and every descendant
   local child
   for child in $(pgrep -P "$1"); do kill_tree "$child"; done
   kill -TERM "$1" 2>/dev/null
+}
+
+# A stuck run names no failing test: its call stacks show what it waits for.
+print_stacks() { # print_stacks PID: every thread of the test processes under PID
+  local child
+  for child in $(pgrep -P "$1"); do
+    if [[ "$(ps -o comm= -p "$child")" == *testing-helper ]]; then
+      sample "$child" 1 -mayDie -file "$logs/stacks-$child" > /dev/null 2>&1
+      [[ ! -e "$logs/stacks-$child" ]] || sed -i '' '/^Total number in stack/,$d' "$logs/stacks-$child"
+    else
+      print_stacks "$child"
+    fi
+  done
 }
 
 digest() { shasum -a 256 | cut -c1-64; }
@@ -117,7 +131,7 @@ if [[ ${#workflow[@]} -gt 0 ]]; then
   bash Tests/Verification/test_verification.sh > "$logs/workflow" 2>&1 &
   workflow_pid=$!
 fi
-( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
+( sleep "$CEILING"; for pid in ${lanes[@]+"${lanes[@]}"}; do print_stacks "$pid"; done; for pid in ${lanes[@]+"${lanes[@]}"} $workflow_pid; do kill_tree "$pid"; done ) &
 watchdog=$!
 swift_code=0 workflow_code=0
 for pid in ${lanes[@]+"${lanes[@]}"}; do wait "$pid" || swift_code=1; done
@@ -134,3 +148,6 @@ fi
 [[ "$swift_code" -eq 0 && "$workflow_code" -eq 0 ]] \
   || { echo "tests failed after ${elapsed}s (swift $swift_code, workflow $workflow_code)" >&2; exit 1; }
 echo "tests passed in ${elapsed}s (ceiling ${CEILING}s); ran: ${bundles[*]:-} ${workflow[*]:-}"
+if [[ -n "${DEFI_TEST_TARGET:-}" ]] && perl -e "exit !($elapsed >= $DEFI_TEST_TARGET)"; then
+  echo "::warning::tests took ${elapsed}s, over their ${DEFI_TEST_TARGET}s target; find the slow one with swift test --no-parallel"
+fi

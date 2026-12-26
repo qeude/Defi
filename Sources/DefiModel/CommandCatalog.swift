@@ -184,7 +184,7 @@ public let commandSpecs: [CommandSpec] = [
   layout("move-window-to-monitor", .monitor, .keywords( ["left", "right", "up", "down", "next", "previous"])) { arguments, _ in
     .moveWindowToMonitor(try monitorDirection(arguments))
   },
-  layout("focus-window", .window, .keywords( ["previous", "next", "first", "last"])) { arguments, _ in
+  layout("focus-window", .window, .keywords( ["up", "down", "previous", "next", "first", "last"])) { arguments, _ in
     .focusWindow(try parseDirection(arguments, label: "direction"))
   },
   layout("focus-window-or-workspace", .workspace, .keywords( ["up", "down"])) { arguments, _ in
