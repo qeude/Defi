@@ -1,4 +1,4 @@
-import CoreGraphics
+import ApplicationServices
 import DefiConfig
 import DefiCore
 import DefiIPC
@@ -1893,6 +1893,150 @@ struct SimulatedDaemonJourneyTests {
 
       #expect(desktop.activeWorkspaceID() == "b" && desktop.selectedWindowID() == w3)
       #expect(!desktop.isParked(w3) && desktop.isParked(w1) && desktop.isParked(w2))
+    }
+  }
+
+  @NavigationActor
+  private func withApps(columns: Int, width: Double = 0.8, layout: String = "", monitors: [MonitorSnapshot]? = nil,
+    _ body: (SimulatedDesktop, SimulatedApps, [WindowID]) async throws -> Void) async throws {
+    let apps = SimulatedApps(), platform = apps.makePlatform()
+    let config = "[input]\nmouse_follows_focus = false\n[layout]\ndefault_column_width = \(width)\n\(layout)\n"
+    let desktop = if let monitors {
+      try await SimulatedDesktop.make(config: config, monitors: monitors, platform: platform)
+    } else { try await SimulatedDesktop.make(config: config, platform: platform) }
+    defer { desktop.cleanup() }
+    let ids = (0..<columns).map { _ in desktop.openWindow() }
+    try desktop.run("focus-column first")
+    apps.attach(to: desktop)
+    try await body(desktop, apps, ids)
+    // From another thread, SkyLight can stop it and the main thread for half a second.
+    #expect(!apps.with { $0.readQueues }.contains(NavigationActor.shared.queue.label))
+  }
+
+  /// Goes past a window and back while its app still answers, so its frame debt outlives its last write.
+  @NavigationActor
+  private func returnToSecondColumn(_ desktop: SimulatedDesktop, _ apps: SimulatedApps, _ ids: [WindowID]) {
+    for id in ids { apps.hold(id) }
+    for key in ["right", "right", "left"] { desktop.daemon.handle("focus-column \(key)") }
+    #expect(desktop.selectedWindowID() == ids[1])
+    #expect(desktop.daemon.platform.pendingFrameWindowIDs.contains(ids[1]))
+    #expect(apps.with { $0.focused.isEmpty })
+  }
+
+  @Test(arguments: [
+    ("never", ["focus-column right", "focus-column right", "focus-column left"]),
+    ("never", ["focus-column right", "focus-workspace down", "focus-workspace up"]),
+    ("always", ["focus-column right", "focus-column right"]),
+    ("always", Array(repeating: "focus-column right", count: 5) + ["focus-column left"]),
+  ]) @NavigationActor
+  func `Focus follows the window's own write while the overlay still moves`(center: String, keys: [String]) async throws {
+    try await withApps(columns: 8, layout: "center_focused_column = \"\(center)\"") { desktop, apps, ids in
+      for id in ids { apps.hold(id) }
+      for key in keys { desktop.daemon.handle(key) }
+      let target = try #require(desktop.selectedWindowID())
+      #expect(apps.with { $0.focused.isEmpty })
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      // Never a window an earlier key selected.
+      #expect(apps.with { $0.focused } == [target])
+      #expect(apps.with { $0.readQueues }.contains(DispatchQueue.main.label))
+      // Only the keyboard stops waiting: the layout keeps the debt until it sees the window.
+      #expect(desktop.daemon.platform.pendingFrameWindowIDs.contains(target))
+    }
+  }
+
+  @Test @NavigationActor
+  func `A neighbour that never answers does not hold the keyboard, the target does`() async throws {
+    let monitors = [monitor(1, name: "left"), monitor(2, x: 1_440, name: "right")]
+    try await withApps(columns: 4, monitors: monitors) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      apps.release(ids[0], ids[3])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused.isEmpty })
+      apps.release(ids[1])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+      apps.release(ids[2])
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+    }
+  }
+
+  @Test(arguments: ["write failed", "pulled back", "unreadable"]) @NavigationActor
+  func `A window whose write failed, or that is not seen in place, does not take the keyboard`(reason: String) async throws {
+    try await withApps(columns: 4) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      apps.with {
+        switch reason {
+        case "write failed": $0.refusing.insert(ids[1])
+        case "pulled back": $0.native[ids[1]] = CGPoint(x: 3_000, y: 25)
+        default: $0.windowServerUnreadable = true
+        }
+      }
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused.isEmpty })
+      guard reason != "write failed" else { return }
+      apps.with { $0.native = [:]; $0.windowServerUnreadable = false }
+      desktop.daemon.tick()
+      await apps.settle(desktop)
+      #expect(apps.with { $0.focused } == [ids[1]])
+    }
+  }
+
+  @Test(arguments: ["focus-column last", "focus-workspace down"]) @NavigationActor
+  func `A newer command takes the keyboard from a focus still waiting for its window`(command: String) async throws {
+    try await withApps(columns: 5) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      desktop.daemon.handle(command)
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      // The workspace below is empty: no window takes the keyboard.
+      #expect(apps.with { $0.focused } == (command.hasSuffix("last") ? [ids[4]] : []))
+    }
+  }
+
+  @Test @NavigationActor
+  func `An accepted write stops counting once anything contradicts it`() async throws {
+    try await withApps(columns: 4) { desktop, apps, ids in
+      returnToSecondColumn(desktop, apps, ids)
+      for id in ids { apps.release(id) }
+      await apps.settle(desktop)
+      let platform = desktop.daemon.platform, coordinator = platform.frameCoordinator, id = ids[1]
+      let target = try #require(platform.targetFrames[id])
+      #expect(platform.pendingFrameWindowIDs.contains(id) && platform.focusFrameIsReady(id))
+      let away = Rect(x: target.x + 400, y: target.y, width: target.width, height: target.height)
+      let write = AsyncPositionWrite(
+        element: AXUIElementCreateApplication(-70_001), application: AXUIElementCreateApplication(-70_001),
+        processID: -70_001, fromPoint: .zero, point: .zero, fromSize: .zero, size: .zero, positionChanged: true,
+        sizeChanged: false, synchronousSizeWriteSucceeded: true, enhancedUIWasEnabled: false, timeoutSeconds: 0.05,
+        isParked: true, requiresVerifiedOffscreenWrite: false, binding: nil)
+
+      @NavigationActor func blocks(_ reason: String, _ contradict: () -> Void, undo: () -> Void) {
+        contradict()
+        #expect(!platform.focusFrameIsReady(id), "\(reason)")
+        undo()
+        #expect(platform.focusFrameIsReady(id), "\(reason), undone")
+      }
+      // No sample may land between a contradiction and its check.
+      apps.with { $0.windowServerUnreadable = true }
+      blocks("a newer target", { platform.targetFrames[id] = away }, undo: { platform.targetFrames[id] = target })
+      blocks("hidden", { platform.lastHiddenWindowIDs.insert(id) }, undo: { platform.lastHiddenWindowIDs.remove(id) })
+      blocks("parked", { coordinator.parkingTargets[id] = write }, undo: { coordinator.parkingTargets[id] = nil })
+      blocks("a write in flight", { coordinator.inFlightWrites[id] = write }, undo: { coordinator.inFlightWrites[id] = nil })
+      blocks("an unanswered write", { coordinator.unconfirmedPositions[id] = .zero },
+        undo: { coordinator.unconfirmedPositions[id] = nil })
+      blocks("a failed frame", { coordinator.latestWriteSucceededByWindowID[id] = false },
+        undo: { coordinator.latestWriteSucceededByWindowID[id] = true })
+      blocks("a known rollback", { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = away } },
+        undo: { platform.snapshotEngine.withLockedStorage { $0.pendingFrameCorrections[id] = nil } })
+      let sample = coordinator.borderGeometries[id], writtenAt = try #require(coordinator.borderGeometryWrittenAt[id])
+      for (reason, contradiction) in [("not seen", nil), ("seen before the write only", (target, writtenAt)),
+        ("seen elsewhere since", (away, .infinity))] {
+        blocks(reason, { coordinator.borderGeometries[id] = contradiction }, undo: { coordinator.borderGeometries[id] = sample })
+      }
+      coordinator.invalidate(reason: "display-change")
+      #expect(!platform.focusFrameIsReady(id))
     }
   }
 

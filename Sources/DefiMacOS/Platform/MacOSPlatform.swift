@@ -492,7 +492,7 @@ public final class MacOSPlatform {
   nonisolated let frameCoordinator: AXFrameCoordinator
   nonisolated let pendingBorderGeometry = Mutex(PendingBorderGeometry())
   nonisolated let statusAccessibilityState = Atomic<UInt8>(AccessibilityPermission.state().rawValue)
-  nonisolated let focusWriter = AXFocusWriter()
+  nonisolated let focusWriter: AXFocusWriter
   nonisolated let focusRecoveryResolver = AXFocusRecoveryResolver()
   nonisolated let windowIDProvider = AXWindowIDProvider()
 
@@ -653,6 +653,8 @@ public final class MacOSPlatform {
   @MainActor var presentedNativeFullscreenWindowIDs = Set<WindowID>()
   @MainActor var presentedSelectedWindowID: WindowID?
 
+  /// Windows a focus waits on whose WindowServer sample is on its way.
+  var focusFrameSamples: Set<WindowID> = []
   var cursorWarpAppliedCount = 0
   var cursorWarpSkippedCount = 0
   var cursorWarpFailedCount = 0
@@ -666,7 +668,8 @@ public final class MacOSPlatform {
     self.init(frameCoordinator: nil)
   }
 
-  init(frameCoordinator suppliedCoordinator: AXFrameCoordinator?) {
+  init(frameCoordinator suppliedCoordinator: AXFrameCoordinator?, focusWriter: AXFocusWriter = AXFocusWriter()) {
+    self.focusWriter = focusWriter
     let boundsProvider = WindowServerBoundsProvider()
     borderBoundsProvider = boundsProvider
     frameCoordinator = suppliedCoordinator ?? AXFrameCoordinator(accessibilityWriter: AXFrameAccessibilityWriter(

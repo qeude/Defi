@@ -378,7 +378,7 @@ extension MacOSPlatform {
           NavigationActor.enqueue {
             guard let self, self.frameCoordinator.isCurrent(generation: generation),
               self.frameSubmissionGeneration == submissionGeneration,
-              deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs),
+              self.focusFrameIsReady(focusID),
               focusInputCurrent(self, focusID), claimFocus()
             else { return }
             focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
@@ -420,7 +420,7 @@ extension MacOSPlatform {
           }
           if let focusID = focusWindowIDAfterCommit, claimFocus() {
             guard deferredFocusFrameCommitIsReady(
-              targetWindowID: focusID, pendingFrameWindowIDs: self.pendingFrameWindowIDs,
+              targetWindowID: focusID, pendingFrameWindowIDs: self.focusFrameIsReady(focusID) ? [] : [focusID],
               successfulWindowIDs: result.successfulWindowIDs,
               observedFrame: self.latestObservedFrames[focusID], targetFrame: self.targetFrames[focusID]
             ) else {
@@ -458,7 +458,7 @@ extension MacOSPlatform {
     // A target this frame does not move is ready now; the other windows' writes need not hold it.
     if !asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit,
       asynchronousWrites[focusID] == nil,
-      deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs),
+      focusFrameIsReady(focusID),
       focusInputCurrent(self, focusID), claimFocus()
     {
       focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
@@ -469,7 +469,7 @@ extension MacOSPlatform {
       )
     }
     if asynchronousWrites.isEmpty, let focusID = focusWindowIDAfterCommit {
-      let frameReady = deferredFocusFrameIsReady(targetWindowID: focusID, pendingFrameWindowIDs: pendingFrameWindowIDs)
+      let frameReady = focusFrameIsReady(focusID)
       if frameReady, focusInputCurrent(self, focusID) {
         focusTargetNow(self, focusID, cursorWarpInputTimestampAfterCommit)
       } else {
