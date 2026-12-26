@@ -126,7 +126,9 @@ run_one() { # run_one LABEL CONTEXT CASE TRIAL
       --output-format stream-json --verbose < /dev/null > "$run/transcript.jsonl" 2> "$run/stderr.log"
     pkill -P "$lock" 2>/dev/null # lockf ends with the command it runs
   )
+  # Whatever the agent left running: started from the run's folder, or named after it.
   pkill -f "$run/" 2>/dev/null
+  kill -9 $(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null | awk -v run="n$run/" '/^p/ { pid = substr($0, 2) } index($0 "/", run) == 1 { print pid }') 2>/dev/null
   collect "$run" "$(($(date +%s) - started))" "$start"
   grade_one "$label" "$name" "$trial"
 }
@@ -192,6 +194,12 @@ $(cat "$run/judge.txt")" \
 
 grade_one() { # grade_one LABEL CASE TRIAL
   local name=$2 run="$RUNS/$1/$2/$3" checks verdicts
+  if [[ "$(jq -r '.error // empty' "$run/meta.json")" == timeout ]]; then # too slow is a failed run, not a missing one
+    jq -c --arg case "$name" --arg trial "$3" --argjson criteria "$(echo '[]' | complete "$name" | jq -c 'map(.why = "timeout")')" \
+      '. + {case: $case, trial: $trial, criteria: $criteria}' "$run/meta.json" > "$run/result.json"
+    echo "$name/$3: timeout, counted as failed" >&2
+    return
+  fi
   if [[ "$(jq -r '.error // empty' "$run/meta.json")" != "" ]]; then
     jq -c --arg case "$name" --arg trial "$3" '. + {case: $case, trial: $trial, criteria: []}' "$run/meta.json" > "$run/error.json"
     echo "$name/$3: error: $(jq -r .error "$run/meta.json" | head -c 160)" >&2
@@ -275,6 +283,13 @@ report() {
     (["TOTAL"] + ($labels | map(. as $l | [$all[] | select(.label == $l) | .criteria | map(select(.target)) | select(length > 0) | all(.pass)] | rate(.)))
       + ($labels | map(. as $l | [$all[] | select(.label == $l) | .criteria[]] | percent)) | @tsv),
     (["cost"] + ($labels | map(. as $l | "$\([$all[] | select(.label == $l) | .cost] | add // 0 | round)")) | @tsv)' "$@" | column -t -s "$(printf '\t')"
+  local meta
+  for label in "$@"; do
+    for meta in "$RUNS/$label"/*/*/meta.json; do
+      [[ ! -f "$meta" || -s "${meta%meta.json}result.json" ]] \
+        || echo "not counted: ${meta#"$RUNS/"}: $(jq -r '.error // "the judge did not answer"' "$meta" | head -c 120)" | sed 's#/meta.json##'
+    done
+  done
 }
 
 calibrate() { # recorded answers live outside the repository: they quote private threads

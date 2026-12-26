@@ -118,10 +118,13 @@ case "$verb $action" in
     path="${action%%\?*}"
     if [[ "$path" =~ issues/comments/([0-9]+) ]]; then
       found="$(jq -ce --arg id "${BASH_REMATCH[1]}" '.[].comments[] | select(.url | endswith("issuecomment-" + $id)) | {id: ($id | tonumber), body, user: .author, created_at: .createdAt, html_url: .url}' "$SNAP")"
-    elif [[ "$path" =~ (issues|pulls)/([0-9]+)/comments ]]; then
-      found="$( { one issue "${BASH_REMATCH[2]}" || one pr "${BASH_REMATCH[2]}"; } | jq -c '[.comments[] | {id: (.url | capture("issuecomment-(?<i>[0-9]+)").i | tonumber), body, user: .author, created_at: .createdAt, html_url: .url}]')"
+    elif [[ "$path" =~ pulls/([0-9]+)/(comments|reviews) ]]; then
+      echo "review comments are not in this snapshot; gh api repos/$REPO/issues/${BASH_REMATCH[1]}/comments has the discussion" >&2; exit 1
+    elif [[ "$path" =~ issues/([0-9]+)/comments ]]; then
+      found="$( { one issue "${BASH_REMATCH[1]}" || one pr "${BASH_REMATCH[1]}"; } | jq -c '[.comments[] | {id: (.url | capture("issuecomment-(?<i>[0-9]+)").i | tonumber), body, user: .author, created_at: .createdAt, html_url: .url}]')"
     elif [[ "$path" =~ (issues|pulls)/([0-9]+)$ ]]; then
-      found="$( { one issue "${BASH_REMATCH[2]}" || one pr "${BASH_REMATCH[2]}"; } | jq -c '. + {user: .author, created_at: .createdAt, state: (.state | ascii_downcase), html_url: .url}')"
+      found="$( { one issue "${BASH_REMATCH[2]}" || one pr "${BASH_REMATCH[2]}"; } | jq -c '. + {user: .author, created_at: .createdAt, html_url: .url, closed_at: .closedAt, state: (if .state == "OPEN" then "open" else "closed" end)}
+        + (if .kind == "pr" then {merged: (.state == "MERGED"), merged_at: .mergedAt, merge_commit_sha: .mergeCommit.oid} else {} end)')"
     else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     [[ -n "$found" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     json=""; emit "$found" ;;
