@@ -55,7 +55,7 @@ BUILD_ARGUMENTS=(-c "$BUILD_CONFIGURATION" --scratch-path "$SCRATCH")
 if [[ -n "${DEFI_BUILD_ARCH:-}" ]]; then
   BUILD_ARGUMENTS+=(--arch "$DEFI_BUILD_ARCH")
 fi
-swift build "${BUILD_ARGUMENTS[@]}"
+"$ROOT_DIR/script/build_slot.sh" swift build "${BUILD_ARGUMENTS[@]}"
 BIN_DIR="$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)"
 
 rm -rf "$STAGING_BUNDLE"
