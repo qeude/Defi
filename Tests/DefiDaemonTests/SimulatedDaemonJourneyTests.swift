@@ -270,9 +270,11 @@ struct SimulatedDaemonJourneyTests {
         let place = desktop.frame(of: id)
         _ = try follow(id, by: delta)
         if id == floating {
-          // What a desktop read over the other display does.
-          moveFloatingWindow(id, to: right.id, state: &desktop.daemon.state)
-          desktop.daemon.activeMonitorID = right.id
+          // The simulated desktop never reports a window on another display.
+          var over = try #require(desktop.daemon.state.windows[id])
+          over.monitorID = right.id
+          #expect(desktop.daemon.updateFloatingWindowFrames(from: [over], externallyChangedFrames: [:],
+            displayGeometryChanged: false, mouseResizeGestureActive: true).isEmpty)
         }
         desktop.daemon.handleModDrag(.cancelled)
         desktop.sync()

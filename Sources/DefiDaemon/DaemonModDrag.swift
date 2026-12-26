@@ -116,19 +116,10 @@ extension Daemon {
     platform.recordPerformanceTrace("mod-drag-cancelled window=\(drag.windowID.rawValue)")
     var returned = Set<WindowID>()
     if drag.followedFrame != nil, state.windows[drag.windowID]?.floating == true {
-      // A sync may have handed it to the display it was over.
-      if let monitorID = monitorID(showing: drag.frame, pointer: (drag.start.x, drag.start.y)) {
-        moveFloatingWindow(drag.windowID, to: monitorID, state: &state)
-        activeMonitorID = monitorID
-      }
       floatingWindowFrames[drag.windowID] = drag.frame
       returned = [drag.windowID]
     }
     layOutAfterModDrag(drag.windowID, forcing: returned)
-    if !returned.isEmpty {
-      persistTopology()
-      updateMenuBar()
-    }
   }
 
   private func dropFloatingWindow(_ drag: ModDrag, at pointer: (x: Double, y: Double)) {
