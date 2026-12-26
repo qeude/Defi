@@ -668,10 +668,16 @@ final class Daemon {
     }
     // The overlay carries the window and previews its drop from the pointer alone, so a desktop
     // read per moved frame only costs frames; four a second still see a window closing meanwhile.
-    if liveBorderGesture, modDrag == nil, dragEdgeScroll != nil, platform.windowProxyCarrying,
+    // The same goes for a window Defi itself moves under the pointer.
+    let followsModDrag = modDrag?.followedFrame != nil
+    if liveBorderGesture,
+      followsModDrag || modDrag == nil && dragEdgeScroll != nil && platform.windowProxyCarrying,
       !platform.hasPendingWindowTopologyEvent
     {
-      guard now - carriedDragReadAt >= 0.25 else { return }
+      guard now - carriedDragReadAt >= 0.25 else {
+        if followsModDrag { platform.enqueuePresentation { $0.presentRefreshWindowBorders() } }
+        return
+      }
       carriedDragReadAt = now
     }
     let latestInputAt = platform.userInputTracker.latestEventTimestamp

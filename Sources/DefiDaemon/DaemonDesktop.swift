@@ -213,9 +213,19 @@ extension Daemon {
       nativeFullscreenRibbonFrames.append(contentsOf: plan.nativeFullscreenRibbonFrames)
       hiddenWindowIDs.formUnion(plan.hiddenWindowIDs)
     }
+    let followed = modDrag.flatMap { drag in
+      drag.followedFrame.map { FrameAssignment(windowID: drag.windowID, frame: $0) }
+    }
+    if let followed {
+      assignments = assignments.filter { $0.windowID != followed.windowID } + [followed]
+      borderAssignments = borderAssignments.filter { $0.windowID != followed.windowID } + [followed]
+      hiddenWindowIDs.remove(followed.windowID)
+      slideHiddenWindowIDs.remove(followed.windowID)
+      outOfScopeWindowIDs.remove(followed.windowID)
+    }
     let skipped = additionalSkippedWindowIDs.union(outOfScopeWindowIDs)
       .union(state.nativeFullscreenWindowIDs)
-      .union(activelyResizedWindowID.map { Set([$0]) } ?? [])
+      .union(activelyResizedWindowID.map { $0 == followed?.windowID ? [] : Set([$0]) } ?? [])
       // Its app is choosing a width: writing the column's back would undo the answer.
       .union(activeWidthRetry.map { Set([$0.retry.windowID]) } ?? [])
     // A tab switch, from a command or from Command-Tab: the new tab lands before the old one parks.

@@ -851,7 +851,7 @@ extension MacOSPlatform {
         }
         // The event's own location: the queue may run after the pointer left the edge.
         if let pressedWindowID, type != .leftMouseUp,
-          let pointer = eventPointer ?? CGEvent(source: nil)?.location
+          let pointer = eventPointer ?? mousePointerLocation()
         {
           NavigationActor.enqueue {
             self.stretchWindowProxyEarly(pressedWindowID, pressing: type == .leftMouseDown, pointer: pointer)
