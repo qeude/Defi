@@ -140,16 +140,19 @@ struct FloatingWindowTests {
 
   @Test
   func `Directional focus from the scratchpad stays in it`() throws {
-    // 2 and 5 are in the scratchpad, 3 floats between them, 4 is a dialog of 5.
+    // 2 and 5 are in the scratchpad, 3 floats between them, 4 is a dialog of 5 and 6 a dialog of 4.
     var state = try floatingState([
       Rect(x: 100, y: 100, width: 200, height: 200), Rect(x: 300, y: 100, width: 200, height: 200),
       Rect(x: 700, y: 100, width: 200, height: 200), Rect(x: 500, y: 100, width: 200, height: 200),
+      Rect(x: 800, y: 100, width: 200, height: 200),
     ])
     state.scratchpadWindowIDs = [wid(2), wid(5)]
     state.windows[wid(4)]?.transientOwnerID = wid(5)
+    state.windows[wid(6)]?.transientOwnerID = wid(4)
     let steps: [(Command, UInt64)] = [
-      (.focusColumn(.right), 5), (.focusColumn(.right), 4), (.focusColumn(.right), 4), (.focusColumn(.left), 5),
-      (.focusColumn(.left), 2), (.focusColumn(.left), 2), (.focusColumn(.last), 4), (.focusColumn(.first), 2),
+      (.focusColumn(.right), 5), (.focusColumn(.right), 4), (.focusColumn(.right), 6), (.focusColumn(.right), 6),
+      (.focusColumn(.left), 4), (.focusColumn(.left), 5), (.focusColumn(.left), 2), (.focusColumn(.left), 2),
+      (.focusColumn(.last), 6), (.focusColumn(.first), 2),
     ]
     for (index, (command, expected)) in steps.enumerated() {
       try run(command, &state)

@@ -57,10 +57,10 @@ func resolvedFloatingCommand(
   }
 }
 
-/// A scratchpad window, or a dialog of one.
+/// A scratchpad window, or a dialog opened from one, however deep.
 private func isScratchpadFamily(_ windowID: WindowID, in state: RuntimeState) -> Bool {
   state.scratchpadWindowIDs.contains(windowID)
-    || state.windows[windowID]?.transientOwnerID.map(state.scratchpadWindowIDs.contains) == true
+    || state.scratchpadWindowIDs.contains(transientRootWindowID(windowID, windows: state.windows))
 }
 
 /// The floating window with the nearest center on that side, or the outermost one by its left
