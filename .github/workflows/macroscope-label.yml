@@ -1,8 +1,9 @@
 name: Macroscope label
 
-# Correctness runs on manual invocation only, and the macroscope-review label invokes it. A fork's
-# pull_request token is read-only and GitHub blocks pull_request_target on public repositories, so an
-# hourly run labels the forks' PRs that are ready for review.
+# Greptile reviews every pull request. Macroscope gives a second opinion on the risky ones: its correctness
+# review runs on manual invocation only, and the macroscope-review label invokes it. A fork's pull_request
+# token is read-only and GitHub blocks pull_request_target on public repositories, so an hourly run labels
+# the forks' PRs that are ready for review.
 on:
   pull_request:
     types: [opened, reopened]
@@ -22,7 +23,11 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - if: github.event_name == 'pull_request'
-        run: gh pr edit "$PR" --add-label macroscope-review
+        run: |
+          files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          if grep -qE '^Sources/Defi(Core|Runtime|MacOS|Daemon)/' <<< "$files"; then
+            gh pr edit "$PR" --add-label macroscope-review
+          fi
         env:
           PR: ${{ github.event.pull_request.number }}
       - if: github.event_name == 'schedule'

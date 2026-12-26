@@ -3,8 +3,10 @@ Repository settings that live only in the Macroscope dashboard (Settings → Rep
 - Review Cross-Repo PRs: on
 - Correctness: Manual invocation only
 - Always Review PR Labels: macroscope-review
-.github/workflows/macroscope-label.yml applies macroscope-review to this repository's PRs when they open,
-and every hour to the forks' PRs that are ready for review. Apply it by hand to review a fork's PR earlier.
+.github/workflows/macroscope-label.yml applies macroscope-review to this repository's PRs that change a risky
+module when they open, and every hour to the forks' PRs that are ready for review. Apply it by hand to any
+other PR that deserves a second opinion after Greptile, or to review a fork's PR earlier.
+The Greptile dashboard repeats the list below as its risk definitions; change both.
 -->
 
 Use Macroscope's default approvability criteria.

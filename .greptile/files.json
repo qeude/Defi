@@ -1,0 +1,13 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "description": "Project rules: architecture boundaries, private API policy, and the navigation, focus and parking invariants"
+    },
+    {
+      "path": "docs/internals/macos-authority.md",
+      "description": "Which macOS APIs Defi may use, and why each private one ships",
+      "scope": ["Sources/DefiMacOS/**"]
+    }
+  ]
+}
