@@ -396,7 +396,7 @@ final class Daemon {
         NavigationActor.enqueue { self?.handleAccessibilityGranted() }
       }
     }
-    if !windowManagementStarted {
+    if !AccessibilityPermission.isTrusted() {
       log("\(AccessibilityPermission.displayName) permission pending. Grant Defi access in System Settings.")
     }
     log("running; socket=\(server.url.path)")
