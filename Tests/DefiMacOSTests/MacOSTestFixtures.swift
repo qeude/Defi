@@ -52,7 +52,8 @@ extension SnapshotEngine {
     shouldReadProcess: (pid_t) -> Bool = { _ in true },
     publicCGWindows: () -> [CGWindowRecord]? = { [] }
   ) -> SnapshotWindowDiscoveryResult {
-    discoverSnapshotWindows(
+    self.unresponsiveProcessIDs = []
+    return discoverSnapshotWindows(
       monitors: monitors,
       config: config,
       incrementalProcessIDs: incrementalProcessIDs,

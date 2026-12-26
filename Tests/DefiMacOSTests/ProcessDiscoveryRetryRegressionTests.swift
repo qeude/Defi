@@ -2,6 +2,7 @@ import ApplicationServices
 import DefiConfig
 import DefiModel
 import DefiRuntime
+import Synchronization
 import Testing
 @testable import DefiMacOS
 @testable import DefiUI
@@ -117,5 +118,218 @@ struct ProcessDiscoveryRetryRegressionTests {
     #expect(engine.elements[id] != nil)
     engine.applications = [:]
     #expect(engine.nextProcessWindowRetryAt(now: 0.05) == nil)
+  }
+}
+
+/// An app that stops answering Accessibility: 41, with ten windows. 42 stays healthy.
+final class UnresponsiveApplicationTests: Sendable {
+  private let config = Config(rules: [Rule(appID: "measurement", window: .forceTiled)])
+  private let hung = Mutex(true)
+  private let stateReads = Mutex(0)
+  /// How long each failing read takes on the virtual clock.
+  private let failureDuration = Mutex(0.05)
+  private let reads = DiscoveryReadFixture()
+  private let inventoryAvailable = Mutex(true)
+
+  @MainActor private func fixture() -> (platform: MacOSPlatform, windowIDs: Set<WindowID>) {
+    let platform = makeTestPlatform()
+    let engine = platform.snapshotEngine
+    reads.revealsNewWindow = false
+    reads.failsProcess = nil
+    var elements: [WindowID: AXUIElement] = [:]
+    var windows: [Window] = []
+    for index in 0..<11 {
+      let id = WindowID(rawValue: 4100 + UInt64(index))
+      let element = AXUIElementCreateApplication(-61000 - Int32(index))
+      elements[id] = element
+      windows.append(Window(id: id, appID: "measurement", title: "known-\(index)",
+        frame: Rect(x: Double(index * 500), y: 40, width: 400, height: 300), role: kAXWindowRole,
+        subrole: kAXStandardWindowSubrole, processID: index == 10 ? 42 : 41))
+      reads.windowsByHash[CFHash(element)] = windows[index]
+    }
+    let hungElements = windows.prefix(10).map { elements[$0.id]! }
+    let lists: [pid_t: [AXUIElement]] = [41: hungElements, 42: [elements[windows[10].id]!]]
+    reads.windowLists = lists
+    let records = windows.map {
+      CGWindowRecord.test(id: CGWindowID($0.id.rawValue), processID: $0.processID!, title: $0.title, frame: $0.frame)
+    }
+    var access = reads.access()
+    let hungList = AssumedThreadSafe(hungElements), list = access.applicationWindows
+    let fixture = AssumedThreadSafe(self)
+    // The list arrives without its windows, then each window read times out.
+    access.applicationWindows = { element, pid in
+      let listed = list(element, pid)
+      return pid == 41 ? (fixture.value.hung.withLock { $0 } ? [] : hungList.value) : listed
+    }
+    access.cachedWindowState = { _ in
+      fixture.value.stateReads.withLock { $0 += 1 }
+      fixture.value.spendFailedRead()
+      return (.cannotComplete, nil)
+    }
+    access.snapshotCGWindows = { fixture.value.inventoryAvailable.withLock { $0 } ? records : nil }
+    access.nativeFocus = { _ in nil }
+    access.leftMouseButtonDown = { false }
+    engine.discoveryMeasurementAccess = access
+    engine.readApplicationFacts = { _, _ in
+      RunningApplicationFacts(terminated: false, regular: true, bundleIdentifier: "measurement", localizedName: nil)
+    }
+    engine.primeCachedWindows(
+      processIDs: [41, 42], appID: { _ in "measurement" }, windows: windows,
+      elementsByID: elements, applicationWindows: lists)
+    engine.overviewPresentationActive = true
+    return (platform, Set(windows.map(\.id)))
+  }
+
+  private func snap(_ engine: SnapshotEngine, at now: Double) -> Set<WindowID> {
+    reads.state.withLock { $0.now = now }
+    return Set(engine.snapshot(config: config, forceFullWindowRefresh: false).windows.map(\.id))
+  }
+
+  private func spendFailedRead() {
+    let duration = failureDuration.withLock { $0 }
+    reads.state.withLock { $0.now += duration }
+  }
+
+  private var clock: Double { reads.state.withLock { $0.now } }
+
+  private var hungListReads: Int { reads.state.withLock { $0.listCalls[41] ?? 0 } }
+
+  /// Runs each retry when it falls due; returns the time of the last one.
+  @MainActor private func backOff(_ engine: SnapshotEngine, passes: Int) -> Double {
+    engine.recordObservation(.windows, processID: 41)
+    _ = snap(engine, at: 0)
+    var now = 0.0
+    for _ in 1..<passes {
+      now = engine.processWindowRetryDeadlines[41] ?? now
+      _ = snap(engine, at: now)
+    }
+    return now
+  }
+
+  @MainActor @Test func aTimeoutEndsThePassForThatAppAndSpacesItsRetries() {
+    let (platform, windowIDs) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    engine.recordObservation(.windows, processID: 41)
+    var now = 0.0
+    var delays: [Double] = []
+    for pass in 1...7 {
+      #expect(snap(engine, at: now) == windowIDs)
+      #expect(stateReads.withLock { $0 } == pass)
+      #expect(engine.retainedWindowIDs.count == 10)
+      let next = engine.processWindowRetryDeadlines[41] ?? now
+      delays.append(((next - clock) * 1_000).rounded() / 1_000)
+      now = next
+    }
+    #expect(delays == [0.1, 0.2, 0.4, 0.5, 0.5, 0.5, 0.5])
+    // The window inventory missing at one late retry closes nothing.
+    inventoryAvailable.withLock { $0 = false }
+    #expect(snap(engine, at: now) == windowIDs)
+  }
+
+  /// A launching app refuses within 10 ms, for seconds, and no event is certain to follow.
+  @MainActor @Test func anImmediateRefusalKeepsTheShortRetry() {
+    let (platform, windowIDs) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    failureDuration.withLock { $0 = 0.005 }
+    engine.recordObservation(.windows, processID: 41)
+    var now = 0.0
+    for pass in 1...6 {
+      #expect(snap(engine, at: now) == windowIDs)
+      #expect(stateReads.withLock { $0 } == pass * 10)
+      let next = engine.processWindowRetryDeadlines[41] ?? now
+      #expect(abs(next - clock - 0.1) < 0.000001)
+      now = next
+    }
+    hung.withLock { $0 = false }
+    #expect(snap(engine, at: now) == windowIDs)
+    #expect(engine.retainedWindowIDs.isEmpty)
+    #expect(engine.processWindowRetryDeadlines[41] == nil)
+  }
+
+  @MainActor @Test func aHungAppStaysOutOfOtherAppsPasses() {
+    let (platform, windowIDs) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let now = backOff(engine, passes: 4)
+    let before = hungListReads
+    for step in 1...5 {
+      engine.recordObservation(.windows, processID: 42)
+      #expect(snap(engine, at: now + Double(step) / 20) == windowIDs)
+    }
+    #expect(hungListReads == before)
+    #expect(reads.state.withLock { $0.listCalls[42] } == 5)
+    #expect(engine.retainedWindowIDs.count == 10)
+  }
+
+  @MainActor @Test(arguments: [PlatformEventKind.focus, .windows, .frame])
+  func anEventFromTheAppCutsItsBackoffShort(kind: PlatformEventKind) {
+    let (platform, windowIDs) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let now = backOff(engine, passes: 5)
+    let before = hungListReads
+    hung.withLock { $0 = false }
+    engine.recordObservation(kind, processID: 41)
+    #expect(snap(engine, at: now + 0.01) == windowIDs)
+    #expect(hungListReads == before + 1)
+    #expect(engine.retainedWindowIDs.isEmpty)
+    #expect(engine.processWindowRetryDeadlines[41] == nil)
+    // One later timeout starts over at the shortest delay.
+    hung.withLock { $0 = true }
+    engine.recordObservation(.windows, processID: 41)
+    _ = snap(engine, at: now + 1)
+    #expect(abs((engine.processWindowRetryDeadlines[41] ?? 0) - now - 1.15) < 0.000001)
+  }
+
+  @MainActor @Test func quittingOrANewSessionForgetsTheHang() {
+    let (platform, windowIDs) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let now = backOff(engine, passes: 5)
+    engine.recordObservation(.applicationTerminated, processID: 41)
+    #expect(snap(engine, at: now + 0.01).count == windowIDs.count - 10)
+    #expect(engine.processWindowRetryDeadlines[41] == nil)
+    #expect(engine.unresponsiveRetries.isEmpty)
+    engine.unresponsiveRetries = [42: (5, 100)]
+    engine.invalidateAccessibilitySession()
+    _ = engine.consumeObservations()
+    #expect(engine.unresponsiveRetries.isEmpty)
+  }
+
+  @MainActor @Test func timeoutsAndRefusalsNeverDisableBatchedReads() {
+    let (platform, _) = fixture()
+    defer { withExtendedLifetime(platform) {} }
+    let engine = platform.snapshotEngine
+    let element = AXUIElementCreateApplication(-61000)
+    let calls = Mutex(0), error = Mutex(AXError.cannotComplete)
+    let fixture = AssumedThreadSafe(self)
+    engine.discoveryMeasurementAccess?.batchedAttributeReadError = { _ in
+      calls.withLock { $0 += 1 }
+      fixture.value.spendFailedRead()
+      return error.withLock { $0 }
+    }
+    for pass in 1...5 {
+      engine.unresponsiveProcessIDs = []
+      for _ in 0..<3 { _ = engine.windowAttributes(element, processID: 41) }
+      #expect(calls.withLock { $0 } == pass)
+    }
+    failureDuration.withLock { $0 = 0.005 }
+    engine.unresponsiveProcessIDs = []
+    for _ in 0..<5 { _ = engine.windowAttributes(element, processID: 41) }
+    #expect(calls.withLock { $0 } == 10)
+    #expect(engine.multipleAttributeReadsSupportedByProcess[41] == nil)
+    #expect(engine.fallbackWindowAttributeReadCount == 0)
+    engine.unresponsiveProcessIDs = []
+    error.withLock { $0 = .notImplemented }
+    _ = engine.windowAttributes(element, processID: 41)
+    #expect(engine.multipleAttributeReadsSupportedByProcess[41] == false)
+    // Reads made one by one are watched for a hang too.
+    engine.unresponsiveProcessIDs = []
+    let samples = Mutex(0)
+    engine.discoveryMeasurementAccess?.now = { samples.withLock { $0 += 1 }; return 1000 }
+    _ = engine.windowAttributes(element, processID: 41)
+    #expect(samples.withLock { $0 } > 0)
   }
 }
