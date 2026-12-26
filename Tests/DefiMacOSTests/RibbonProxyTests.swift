@@ -338,7 +338,7 @@ struct RibbonProxyTests {
     #expect(!shownWindowOpensColumn(layer: 0, frame: frame, alpha: 1, traits: nil))
   }
 
-   func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
+  @Test func aWindowAccessibilityAnnouncedStillHoldsTheScreenWhenItShows() {
     let announcedFirst: CGWindowID = 4_000_001, shownFirst: CGWindowID = 4_000_002
     #expect(!windowOpenedBefore(announcedFirst, processID: 1))
     #expect(!windowOpenedBefore(announcedFirst, processID: 1, shown: true))

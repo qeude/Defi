@@ -15,9 +15,9 @@ struct RuntimeFocusTests {
         testWindow(id, appID: "app-\(id)", frame: Rect(x: 0, y: 0, width: 800, height: 700), monitorID: monitorID),
         decision: RuleDecision(), isFrontmostAppSpawn: true, state: &state)
     }
-    state.monitors[0].workspaces[0].focusedColumn = 0
+    try reduce(.focusColumn(.left), on: monitorID, state: &state)
     let rejected = try changedState(after: .focusColumn(.left), on: monitorID, from: state)
-    #expect(rejected?.monitors[0].workspaces[0].focusedColumn == state.monitors[0].workspaces[0].focusedColumn)
+    #expect(rejected == nil)
     #expect(try changedState(after: .focusColumn(.right), on: monitorID, from: state) != nil)
   }
 
