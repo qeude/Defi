@@ -19,6 +19,7 @@ struct ConfigTests {
       """
     var document = LosslessTOMLDocument(source)
     try document.renameWorkspace("dev", to: name, in: Config.decode(Data(source.utf8)))
+    #expect(!document.render().contains("default ="), "an implicit default stays implicit")
     let renamed = try Config.decode(Data(document.render().utf8))
     #expect(renamed.keyOverrides["mod-x"] == "workspace \(name)")
     #expect(renamed.mouseBindings["mouseback"] == "focus-workspace-name \(name)")
@@ -34,6 +35,18 @@ struct ConfigTests {
       try document.removeWorkspace(name, in: renamed, clearingRules: true)
     }
     #expect(document.render() == beforeRemoval)
+  }
+
+  @Test
+  func removingAWorkspaceWithoutAnExplicitDefaultLeavesItImplicit() throws {
+    let source = "[workspaces]\nnames = [\"dev\", \"web\"]\n"
+    var document = LosslessTOMLDocument(source)
+    try document.removeWorkspace("web", in: Config.decode(Data(source.utf8)), clearingRules: true)
+    #expect(document.render() == "[workspaces]\nnames = [\"dev\"]\n")
+
+    var explicit = LosslessTOMLDocument("[workspaces]\nnames = [\"dev\", \"web\"]\ndefault = \"web\"\n")
+    try explicit.removeWorkspace("web", in: Config.decode(Data(explicit.render().utf8)), clearingRules: true)
+    #expect(try Config.decode(Data(explicit.render().utf8)).workspaces.defaultName == "dev")
   }
 
   @Test
