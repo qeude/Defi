@@ -408,7 +408,9 @@ extension RuntimeState {
   /// Keeps the first frame seen of each window, before Defi writes one.
   mutating func recordOriginalFrames(of discovered: [Window], viewports: [MonitorID: Rect]) {
     for window in discovered where originalFrames[window.id] == nil {
-      guard let viewport = (window.monitorID ?? monitorID(containing: window.id)).flatMap({ viewports[$0] }) else { continue }
+      // A window centered outside every display has no monitor yet; `discoverWindow` falls back to the first one too.
+      let monitorID = window.monitorID ?? monitorID(containing: window.id) ?? monitors.first?.id
+      guard let viewport = monitorID.flatMap({ viewports[$0] }) else { continue }
       originalFrames[window.id] = OriginalFrame(frame: window.frame, viewport: viewport)
     }
   }

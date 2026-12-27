@@ -21,6 +21,18 @@ struct WindowLifecycleTests {
   }
 
   @Test
+  func `A window opened outside every display remembers its own frame, not its column`() throws {
+    let config = Config(), viewport = Rect(x: 0, y: 0, width: 1_440, height: 900)
+    var state = makeSingleMonitorState(monitorID, config: config)
+    for frame in [Rect(x: 2_000, y: 100, width: 500, height: 400), Rect(x: 8, y: 8, width: 1_100, height: 884)] {
+      reconcileWindows(
+        [testWindow(1, frame: frame, monitorID: frame.x > 1_440 ? nil : monitorID)], config: config,
+        viewports: [monitorID: viewport], state: &state)
+    }
+    #expect(state.originalFrames[wid(1)]?.frame(in: viewport) == Rect(x: 940, y: 100, width: 500, height: 400))
+  }
+
+  @Test
   func `A known window discovery has not read yet keeps its column`() {
     let config = Config()
     var state = makeSingleMonitorState(monitorID, config: config)

@@ -3019,20 +3019,33 @@ struct SimulatedDaemonJourneyTests {
     }
   }
 
+  @NavigationActor
+  private func quit(_ desktop: SimulatedDesktop) async {
+    let daemon = desktop.daemon
+    let physical = desktop.monitors.reduce(into: [MonitorID: Rect]()) { $0[$1.id] = $1.physicalFrame }
+    daemon.shouldShutdown = true
+    await MainActor.run {
+      daemon.displayArrangement = DisplayArrangementController(
+        readFrames: { physical }, applyFrames: { _, _ in .success }, primaryDisplay: { MonitorID(rawValue: 1) })
+    }
+    await daemon.restoreAllWindows(restoringDisplays: true)
+  }
+
+  @Test @NavigationActor
+  func `A window whose app does not move it on quit keeps its original frame for the next start`() async throws {
+    try await withApps(columns: 3) { desktop, apps, ids in
+      #expect(Set(ids).isSubset(of: desktop.daemon.state.originalFrames.keys))
+      desktop.daemon.platform.snapshotEngine.withLockedStorage { $0.lastSnapshotWindows = Array(desktop.daemon.state.windows.values) }
+      apps.with { $0.refusing = [ids[1]] }
+      await quit(desktop)
+      #expect(Set(desktop.daemon.state.originalFrames.keys) == [ids[1]])
+    }
+  }
+
   /// Quitting undoes the tiling: each window goes back to the frame it had when Defi first saw it.
   @Test @NavigationActor
   func `Quitting returns tiled windows to the frames they opened with, across a restart`() async throws {
     try await withDesktop { desktop in
-      let physical = desktop.monitors.reduce(into: [MonitorID: Rect]()) { $0[$1.id] = $1.physicalFrame }
-      @NavigationActor func quit() async {
-        let daemon = desktop.daemon
-        daemon.shouldShutdown = true
-        await MainActor.run {
-          daemon.displayArrangement = DisplayArrangementController(
-            readFrames: { physical }, applyFrames: { _, _ in .success }, primaryDisplay: { MonitorID(rawValue: 1) })
-        }
-        await daemon.restoreAllWindows(restoringDisplays: true)
-      }
       let small = Rect(x: 200, y: 120, width: 500, height: 400), large = Rect(x: 60, y: 60, width: 1_000, height: 700)
       let first = desktop.openWindow(frame: small), second = desktop.openWindow(frame: large)
       let floating = desktop.openWindow(frame: small)
@@ -3044,7 +3057,7 @@ struct SimulatedDaemonJourneyTests {
 
       // A restart leaves the windows tiled; the next daemon must not take those frames for the first ones.
       try desktop.restart()
-      await quit()
+      await quit(desktop)
       #expect(desktop.frame(of: first) == small && desktop.frame(of: second) == large)
       #expect(desktop.frame(of: floating) == moved, "a floating window stays where the user put it")
 
@@ -3053,7 +3066,7 @@ struct SimulatedDaemonJourneyTests {
       desktop.windows[first]?.frame = resized
       try desktop.restart()
       #expect(desktop.frame(of: first) != resized)
-      await quit()
+      await quit(desktop)
       #expect(desktop.frame(of: first) == resized && desktop.frame(of: second) == large)
     }
   }

@@ -442,7 +442,8 @@ extension Daemon {
       try? await Task.sleep(for: .milliseconds(10))
     }
     guard restoringDisplays else { return }
-    state.forgetOriginalFrames(of: assignments.map(\.windowID))
+    // A window its application did not move is still tiled: the next daemon needs its own frame.
+    state.forgetOriginalFrames(of: assignments.map(\.windowID).filter { !platform.frameWriteIsUnanswered(for: $0) })
     saveTopology(sessionTopology)
   }
 
