@@ -1511,8 +1511,14 @@ static PassEnd pass(BOOL landing) {
   defi_enforce_budget();
   // It can stall for seconds, while macOS asks for the permission: it runs apart.
   if (displays.count || rest.count) {
-    if (atomic_exchange(&slow, 1)) owed = YES;
-    else {
+    if (atomic_exchange(&slow, 1)) {
+      owed = YES;
+      for (NSValue *value in displays) {
+        OverlayScreen s;
+        [value getValue:&s];
+        [forcedBackgrounds addObject:@(s.display)];
+      }
+    } else {
       owed = NO;
       slowCaptures(displays, rest, backlog);
     }

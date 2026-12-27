@@ -1136,8 +1136,10 @@ static CAAnimation *slide(NSString *key, CGFloat from, CGFloat to) {
   else if (!window) return;
   else if ([what isEqual:@"page"]) {
     NSString *id = defi_text_of(d, @"id");
-    if ([id isEqual:@"keyboard results"]) [((DefiShortcutPage *)built[@"keyboard"])->results take:d[@"cards"]];
-    else [[self cardsOf:id] take:d[@"cards"]];
+    if ([id isEqual:@"keyboard results"]) {
+      DefiShortcutPage *keyboard = (DefiShortcutPage *)built[@"keyboard"];
+      if (keyboard) [keyboard->results take:d[@"cards"]];
+    } else [[self cardsOf:id] take:d[@"cards"]];
     if (waits && [id isEqual:page]) [self present];
   }
   else if ([what isEqual:@"filter"]) {
