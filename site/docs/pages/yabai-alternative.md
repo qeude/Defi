@@ -1,7 +1,7 @@
 ---
 title: A yabai alternative
 seo: A yabai alternative for macOS that scrolls
-description: yabai splits the screen between your windows and is driven from scripts. Defi scrolls a row of columns and has its shortcuts built in. What differs, and how to switch.
+description: Looking for a yabai alternative without disabling SIP? Defi scrolls a row of columns, has its shortcuts built in and leaves System Integrity Protection on. What differs, and how to switch.
 ---
 <!-- search: yabai, yabai alternative, yabai vs defi, skhd, bsp, binary space partitioning, disable sip, scripting addition -->
 
@@ -21,7 +21,9 @@ description: yabai splits the screen between your windows and is driven from scr
 | Animations | With System Integrity Protection partly off | With Screen Recording allowed |
 | Mac | macOS 11 or later on Intel, 12 on Apple Silicon | macOS 15.4 or later, Apple Silicon |
 
-yabai's [wiki](https://github.com/asmvik/yabai/wiki/Disabling-System-Integrity-Protection) lists what needs System Integrity Protection partly off: creating, moving and removing Spaces, sticky windows, the scratchpad and window transparency, among others. Defi leaves it on. It has a [scratchpad](/docs/floating/#scratchpad), and pinned columns that stay on every workspace, but it does not manage Spaces or make windows transparent.
+## Without disabling SIP
+
+yabai's basic tiling works with System Integrity Protection (SIP) on. Its [wiki](https://github.com/asmvik/yabai/wiki/Disabling-System-Integrity-Protection) lists what needs it partly off: creating, moving and removing Spaces, sticky windows, the scratchpad and window transparency, among others. Defi leaves it on. It has a [scratchpad](/docs/floating/#scratchpad), and pinned columns that stay on every workspace, but it does not manage Spaces or make windows transparent.
 
 ## Stay with yabai if
 

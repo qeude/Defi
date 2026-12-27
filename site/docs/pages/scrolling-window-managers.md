@@ -3,7 +3,7 @@ title: Scrolling window managers for macOS
 seo: Scrolling window managers for macOS compared
 description: Seven Mac apps that put your windows in columns on a scrolling strip, as Niri and PaperWM do on Linux, and what differs between them.
 ---
-<!-- search: scrolling window manager, scrollable tiling, scrolling wm, paperwm, paperwm mac, omniwm, paneru, paperwm.spoon, hammerspoon, rift, chainyourmac, chain your mac, ribbon, meetribbon -->
+<!-- search: scrolling window manager, scrollable tiling, scrolling wm, omniwm, paneru, paperwm.spoon, hammerspoon, rift, chainyourmac, chain your mac, ribbon, meetribbon -->
 
 A scrolling window manager puts your windows in columns, side by side on a strip. A new window adds a column and the others keep their width. When the strip gets wider than the screen, it scrolls to the column you go to.
 
@@ -32,6 +32,15 @@ Some reasons to pick another one than Defi:
 - You want an app that opens without a warning from macOS. OmniWM, ChainYourMac and Ribbon do; Defi is not notarized by Apple.
 - You want to keep using macOS Spaces. Paneru and ChainYourMac work with them; Defi has its own workspaces.
 - You want to go back and forth between scrolling and tiling. OmniWM and Rift do both.
+
+## PaperWM for macOS
+
+<!-- search: paperwm macos, paperwm mac, paperwm alternative, gnome -->
+
+[PaperWM](https://github.com/paperwm/PaperWM) is an extension for GNOME Shell, so it does not run on macOS. Two of the free apps above, side by side:
+
+- **PaperWM.spoon** is directly inspired by it. You install Hammerspoon first, then choose your shortcuts in a Lua file. It uses macOS Spaces as workspaces.
+- **Defi** is an app of its own, with its shortcuts and a Settings window built in. It has its own workspaces instead of macOS Spaces, and an [Overview](/docs/overview/) that shows them all.
 
 ## What we want Defi to be
 
