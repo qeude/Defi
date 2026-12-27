@@ -22,14 +22,14 @@ private func ids(_ s: Set<WindowID>) -> String { s.map(\.rawValue).sorted().map 
     switch kind {
     case 0...3:
       let source: UserInputTracker.FocusIntentSource? = random.pick([nil, .keyboard, .keyboard, .mouse(windowID: nil), .mouse(windowID: WindowID(rawValue: 1)), .mouse(windowID: WindowID(rawValue: 2))])
-      let closes = random.chance(0.15), typing = random.chance(0.2), press = random.chance(0.4)
-      tracker.record(timestamp: at, focusIntent: source, closeIntent: closes, typing: typing, press: press)
+      let closes = random.chance(0.15), typing = random.chance(0.2), press = random.chance(0.4), aside = random.chance(0.3)
+      tracker.record(timestamp: at, focusIntent: source, closeIntent: closes, typing: typing, press: press, scrollOrShift: aside)
       let name = switch source {
       case nil: "-"
       case .keyboard?: "key"
       case .mouse(let id)?: id.map { "\($0.rawValue)" } ?? "0"
       }
-      row = "record,\(at),\(name),\(closes),\(typing),\(press)"
+      row = "record,\(at),\(name),\(closes),\(typing),\(press),\(aside)"
     case 4: tracker.recordCapturedCommand(at: at); row = "command,\(at)"
     case 5 where random.chance(0.3): tracker.invalidate(at: at); row = "invalidate,\(at)"
     case 6, 7, 5:
@@ -69,7 +69,7 @@ private func ids(_ s: Set<WindowID>) -> String { s.map(\.rawValue).sorted().map 
       case .mouse(let id): "\(shown(id))@\(intent.timestamp)"
       }
     } ?? "-"
-    expected.append("\(row.split(separator: ",")[0]) \(said) \(s.latestEventTimestamp) \(tracker.latestRequestTimestamp) \(s.latestCapturedCommandTimestamp) \(focus) \(s.latestCloseIntent) \(s.latestTyping) \(s.latestPress) \(s.applicationActivation.map { "\($0.processID)@\($0.timestamp)" } ?? "-") \(shown(tracker.activeProcessID)) \(shown(s.replacedProcessID))")
+    expected.append("\(row.split(separator: ",")[0]) \(said) \(s.latestEventTimestamp) \(tracker.latestRequestTimestamp) \(s.latestCapturedCommandTimestamp) \(focus) \(s.latestCloseIntent) \(s.latestTyping) \(s.latestPress) \(s.latestSwitchInput) \(s.applicationActivation.map { "\($0.processID)@\($0.timestamp)" } ?? "-") \(shown(tracker.activeProcessID)) \(shown(s.replacedProcessID))")
   }
   let fields = ["intents", rows.joined(separator: ";")]
   expect(fields, blood(fields), expected.joined(separator: "\n"))

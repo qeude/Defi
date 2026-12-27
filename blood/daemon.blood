@@ -228,8 +228,6 @@ pub struct Daemon {
     pub overlay_on: bool = false
     pub overlay_displays: Vec<u64> = []
     pub button_down: bool = false
-    /// An opening took the keyboard since Defi started.
-    pub gave_focus: bool = false
     /// The overlay draws a motion, or carries a window.
     pub moving: bool = false
     pub carrying: bool = false
@@ -252,6 +250,8 @@ pub struct Daemon {
     pub resized: Option<(u64, f64)> = .None
     pub raise_next: Option<u64> = .None
     pub enter_fullscreen: Option<u64> = .None
+    /// The active display left: the keyboard may still be in a window parked with its workspace.
+    pub display_left: bool = false
 
     pub pointed: Option<Pointed> = .None
     pub rested: Option<Rested> = .None

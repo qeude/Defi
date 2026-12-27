@@ -41,6 +41,8 @@ pub struct SavedPlace {
     pub column: Column
     /// The strip's scroll before a native fullscreen entry, so the exit lands on the same desk.
     pub scroll: Option<f64> = .None
+    /// The strip's columns, lifted windows included: a place holds while neighbours come and go.
+    pub order: Option<Vec<Vec<u64>>> = .None
 }
 
 /// The narrowest a column in points gets.

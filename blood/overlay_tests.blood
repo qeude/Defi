@@ -63,11 +63,15 @@ test "the screen holds for a window its app makes, until it proves to be no colu
         assert o.openings.guess == 1 && o.openings.latest == 1
         let _ = o.heard(coming(1, 7, false, 0x100486001), v, Intents {})
         assert o.openings.guess == 0
+        // Until it opens a column, an app that misled gets no other guess.
         let _ = o.heard(coming(2, 8, false, made), v, Intents {})
+        assert o.openings.guess == 0 && o.openings.latest == 1
         let _ = o.heard(coming(2, 8, false, 0x300000100482001), v, Intents {})
         assert o.openings.guess == 0 && o.openings.latest == 2 && o.openings.repeats(8, 999999, true)
+        let _ = o.heard(coming(3, 9, false, made), v, Intents {})
+        assert o.openings.guess == 3
         // While a sheet or native fullscreen opens, nothing is guessed.
-        let _ = o.heard(coming(3, 9, true, made), v, Intents {})
-        assert o.openings.latest == 2
+        let _ = o.heard(coming(4, 10, true, made), v, Intents {})
+        assert o.openings.latest == 3
     }
 }

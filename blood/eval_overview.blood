@@ -16,7 +16,7 @@ priv fn parts_of(t: str) -> Vec<str> { if t == "" { [] } else { std.text.split(t
 fn describe_look(f: Vec<str>) -> str needs { Text } {
     let v = [decimal(t) for t in std.text.split(f[1], ",")]
     let n = v[5].to_u64()
-    let r = Room { bounds: Rect { x: v[0], y: v[1], width: v[2], height: v[3] }, zoom: v[4], active: v[6].to_u64(), count: n }
+    let r = Room { bounds: Rect { x: v[0], y: v[1], width: v[2], height: v[3] }, display: Rect { x: 0.0, y: 0.0, width: v[17], height: v[18] }, zoom: v[4], active: v[6].to_u64(), count: n }
     let look = Vista { row: v[7], pan: v[8], strips: run_of(v, 24 + 0 * n, n) }
     let ends = run_of(v, 24 + 1 * n, n)
     let strip: Option<u64> = if v[12] < 0.0 { .None } else { .Some(v[12].to_u64()) }
@@ -25,7 +25,7 @@ fn describe_look(f: Vec<str>) -> str needs { Text } {
     let (low, high) = r.pan_range(look, ends)
     out.push(low)
     out.push(high)
-    r.zoomed(look, v[14], Point { x: v[15], y: v[16] }, Rect { x: 0.0, y: 0.0, width: v[17], height: v[18] }).put(mut out)
+    r.zoomed(look, v[14], Point { x: v[15], y: v[16] }).put(mut out)
     let s = r.swiped(v[9], v[10])
     out.push(s.x)
     out.push(s.y)

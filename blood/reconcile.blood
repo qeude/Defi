@@ -421,6 +421,12 @@ priv fn Workspace.rename(mut w: Workspace, old: u64, new: u64) {
 }
 
 pub fn Table.rename_all(mut t: Table<SavedPlace>, old: u64, new: u64) {
-    for i in 0..t.values.len() { t.values[i].column.rename(old, new) }
+    for i in 0..t.values.len() {
+        t.values[i].column.rename(old, new)
+        if t.values[i].order.clone() is .Some(order) {
+            for g in 0..order.len() { rename_id(mut order[g], old, new) }
+            t.values[i].order = .Some(order)
+        }
+    }
     t.rename(old, new)
 }

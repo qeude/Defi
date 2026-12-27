@@ -493,6 +493,9 @@ pub struct Opened {
     /// The opening and the window the screen holds for before what the window is shows, or 0.
     guess: u64 = 0
     guessed: u64 = 0
+    /// Apps whose last guess was no column: one that keeps making other windows, as Photoshop its task bar at every
+    /// zoom, would freeze the screen each time.
+    misled: Vec<u64> = []
 }
 
 pub fn Opened.repeats(mut p: Opened, window: u64, pid: u64, shown: bool) -> bool {
@@ -599,17 +602,17 @@ pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Int
             if coming_window_opens_column(traits) {
                 if !o.openings.repeats(window, pid, true) { o.hold_shown(v, opening, pid, window, at) }
             } else if is_being_made(traits) {
-                if busy || o.openings.guess == opening || o.openings.latest == opening { return .None }
+                if busy || o.openings.guess == opening || o.openings.latest == opening || o.openings.misled.contains(pid) { return .None }
                 // A dialog lifts the hold again: what was typed since the pictures would blink out.
                 o.hold_opening(v, opening, 0, at, input.latest_typing)
                 o.openings.guess = opening
                 o.openings.guessed = window
-            } else { o.guessed_wrong(window) }
+            } else { o.guessed_wrong(window, pid) }
         }
         .Shown { opening, pid, window, at, frame, layer, alpha, input_method, traits } => {
             let s = Surface { id: window, pid, layer, onscreen: true, alpha, frame, owner: "", title: "" }
             if !shown_window_opens_column(s, traits) {
-                o.guessed_wrong(window)
+                o.guessed_wrong(window, pid)
                 return .None
             }
             if (input_method && at - input.latest_typing < 0.5) || o.openings.repeats(window, pid, true) { return .None }
@@ -623,7 +626,10 @@ pub fn Overlay.heard(mut o: Overlay, e: OverlayEvent, v: OverlayView, input: Int
                 if opening >= o.openings.latest && !v.windows.holds(window) { o.hold_opening(v, opening, window, v.now, 0.0) }
                 return .None
             }
-            if what is .Never && o.openings.guess != opening { return .None }
+            if what is .Never {
+                if o.openings.guess == opening { o.guessed_wrong(o.openings.guessed, pid) }
+                return .None
+            }
             if opening != o.openings.latest { return .None }
             match what {
                 .Own(at) => { if at is .Some(f) && !v.shows_own(pid, f) { Overlays.extend_holds(1.2) } else { Overlays.release_hold(0) } }
@@ -646,20 +652,26 @@ pub fn Overlay.app_quit(mut o: Overlay, pid: u64) {
     let kept: Vec<u64> = []
     for i in 0..o.openings.before.keys.len() { if o.openings.before.values[i].0 != pid { kept.push(o.openings.before.keys[i]) } }
     o.openings.before.keep(kept)
+    let _ = take_id(mut o.openings.misled, pid)
 }
 
 /// The window the screen holds for has no column.
-priv fn Overlay.guessed_wrong(mut o: Overlay, window: u64) needs { Overlays } {
+priv fn Overlay.guessed_wrong(mut o: Overlay, window: u64, pid: u64) needs { Overlays } {
     if window == 0 || o.openings.guessed != window { return }
+    let latest = o.openings.guess == o.openings.latest
     o.openings.guess = 0
     o.openings.guessed = 0
-    Overlays.release_hold(0)
+    // The layout opened it already, and took the hold over.
+    if o.strip.holds(window) { return }
+    add_id(mut o.openings.misled, pid)
+    if latest { Overlays.release_hold(0) }
 }
 
 /// Holds for a window WindowServer told of, and asks its app about it.
 priv fn Overlay.hold_shown(mut o: Overlay, v: OverlayView, opening: u64, pid: u64, window: u64, at: f64) needs { Overlays } {
     // Without its number: shown a frame ago, it is not too late to hide.
     o.hold_opening(v, opening, 0, at, 0.0)
+    let _ = take_id(mut o.openings.misled, pid)
     o.openings.guess = 0
     o.openings.guessed = 0
     // An app busy launching can take longer than a hold lasts to name its window.

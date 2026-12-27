@@ -25,7 +25,7 @@ fn describe_intents(rows: str) -> str {
         let at = decimal(r[1])
         let said = match r[0] {
             "record" => {
-                t.record(InputEvent { at, focus: source_of(r[2]), closes: yes(r[3]), typing: yes(r[4]), press: yes(r[5]) })
+                t.record(InputEvent { at, focus: source_of(r[2]), closes: yes(r[3]), typing: yes(r[4]), press: yes(r[5]), aside: yes(r[6]) })
                 ""
             }
             "command" => {
@@ -68,7 +68,7 @@ fn describe_intents(rows: str) -> str {
             }
         }
         let waiting = if t.activation is .Some(a) { "${a.pid}@${a.at}" } else { "-" }
-        out.push("${r[0]} $said ${t.latest} ${t.latest_request} ${t.latest_command} ${source_text(t.focus)} ${t.latest_close} ${t.latest_typing} ${t.latest_press} $waiting ${id_text(t.active)} ${id_text(t.replaced)}")
+        out.push("${r[0]} $said ${t.latest} ${t.latest_request} ${t.latest_command} ${source_text(t.focus)} ${t.latest_close} ${t.latest_typing} ${t.latest_press} ${t.latest_switch} $waiting ${id_text(t.active)} ${id_text(t.replaced)}")
     }
     std.text.join(out, "\n")
 }

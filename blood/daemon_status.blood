@@ -633,7 +633,7 @@ pub fn Daemon.end_restoring(mut d: Daemon) -> bool {
 /// else tells it, and the fullscreen card that holds the keyboard.
 pub fn Daemon.session_text(d: Daemon, session: str, hands_off: bool) -> str {
     let keyed: Option<u64> = if hands_off && d.intents.active == .Some(d.own) { d.selected() } else { .None }
-    d.state.save(session, if hands_off { .Some(d.floating.clone()) } else { .None }, keyed)
+    d.state.save(session, if hands_off { .Some(d.floating.clone()) } else { .None }, keyed, d.active)
 }
 
 /// The daemon as it starts. `open` holds the windows WindowServer knows, when it can be read: the others closed while
@@ -642,7 +642,8 @@ pub fn Daemon.starting(saved: Option<Session>, c: Config, own: u64, open: Option
     let s = saved.clone() ?? { return Daemon { state: State.new(c), config: c.clone(), own } }
     let floating = s.floating_frames.clone()
     let keyed_card = s.keyed_fullscreen
-    let d = Daemon { state: Session.resume(move s, c), config: c.clone(), own, floating, keyed_card }
+    let active = s.active
+    let d = Daemon { state: Session.resume(move s, c), config: c.clone(), own, floating, keyed_card, active }
     if open is .Some(ids) { d.closed_while_stopped = [id for id in d.state.windows.keys if !ids.contains(id)] }
     for id in d.state.fullscreen {
         if d.closed_while_stopped.contains(id) { continue }

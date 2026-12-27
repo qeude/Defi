@@ -5,15 +5,16 @@ void defi_cards_focus(uint64_t window, uint64_t leaving);
 
 static const float QUICK_SECONDS = 0.016;
 static atomic_ullong latestFocus, cancelledFocus;
-static _Atomic double latestInput, latestRequest;
+static _Atomic double latestInput, latestRequest, latestSwitch;
 
 /// Called as input arrives, before Blood reads it: a focus under way must see it at once.
-void defi_note_input(double at, BOOL asks) {
-  double seen = atomic_load(&latestInput);
-  while (seen < at && !atomic_compare_exchange_weak(&latestInput, &seen, at)) {}
-  if (!asks) return;
-  seen = atomic_load(&latestRequest);
-  while (seen < at && !atomic_compare_exchange_weak(&latestRequest, &seen, at)) {}
+void defi_note_input(double at, BOOL asks, BOOL switches) {
+  _Atomic double *times[] = {&latestInput, asks ? &latestRequest : NULL, switches ? &latestSwitch : NULL};
+  for (int i = 0; i < 3; i++) {
+    if (!times[i]) continue;
+    double seen = atomic_load(times[i]);
+    while (seen < at && !atomic_compare_exchange_weak(times[i], &seen, at)) {}
+  }
 }
 
 static dispatch_queue_t focusQueue(void) {
@@ -86,7 +87,7 @@ static AXError raise_(AXUIElementRef window, float seconds) {
 
 /// Gives the keyboard to a window. Fields: request, process, token (0 for the app
 /// alone, or # and the number of a window Defi does not manage), selects it, checks it, activates
-/// its app, newest input it may follow or nothing, whether only requests cancel it, its display, then the windows to
+/// its app, newest input it may follow or nothing, what cancels it (0 any input, 1 a request, 2 what can ask for another window), its display, then the windows to
 /// bring over it, `process:token` separated by commas. `focused`: request, result, start, end, milliseconds spent
 /// selecting, activating, waiting for the app, and raising other windows.
 void defi_mac_focus(const uint8_t *text, size_t size) {
@@ -94,7 +95,8 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
     NSArray<NSString *> *f = [defi_string(text, size) componentsSeparatedByString:FIELD];
     uint64_t request = strtoull(f[0].UTF8String, NULL, 10), token = strtoull(f[2].UTF8String, NULL, 10), number = [f[2] hasPrefix:@"#"] ? strtoull(f[2].UTF8String + 1, NULL, 10) : 0;
     pid_t pid = f[1].intValue;
-    BOOL selects = f[3].boolValue, checks = f[4].boolValue, activates = f[5].boolValue, guarded = f[6].length > 0, onlyRequests = f[7].boolValue;
+    BOOL selects = f[3].boolValue, checks = f[4].boolValue, activates = f[5].boolValue, guarded = f[6].length > 0;
+    _Atomic double *stops = f[7].intValue == 1 ? &latestRequest : f[7].intValue == 2 ? &latestSwitch : &latestInput;
     double until = f[6].doubleValue;
     NSArray<NSString *> *n = [f[8] componentsSeparatedByString:@","];
     CGRect display = n.count == 4 ? CGRectMake(n[0].doubleValue, n[1].doubleValue, n[2].doubleValue, n[3].doubleValue) : CGRectZero;
@@ -102,7 +104,7 @@ void defi_mac_focus(const uint8_t *text, size_t size) {
     atomic_store(&latestFocus, request);
     dispatch_async(focusQueue(), ^{
       BOOL (^newest)(void) = ^{ return (BOOL)(atomic_load(&latestFocus) == request); };
-      BOOL (^wanted)(void) = ^{ return (BOOL)(atomic_load(&cancelledFocus) != request && (!guarded || atomic_load(onlyRequests ? &latestRequest : &latestInput) <= until)); };
+      BOOL (^wanted)(void) = ^{ return (BOOL)(atomic_load(&cancelledFocus) != request && (!guarded || atomic_load(stops) <= until)); };
       BOOL (^current)(void) = ^{ return (BOOL)(newest() && wanted()); };
       double started = defi_now(), selecting = 0, activating = 0, waiting = 0, raising = 0;
       BOOL changed = NO, cancelled = !current(), active = YES, activated = NO;

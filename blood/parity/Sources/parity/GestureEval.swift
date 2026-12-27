@@ -431,17 +431,19 @@ extension Scenario {
 
       guard let monitor = state.monitors.randomElement(using: &random) else { return }
       let workspace = random.chance(0.8) ? monitor.activeWorkspace : monitor.workspaces.randomElement(using: &random)!.id
-      let held = WindowRemovalFocusGuard(monitorID: monitor.id, workspaceID: workspace, inputTimestamp: 2)
+      let held = WindowRemovalFocusGuard(monitorID: monitor.id, workspaceID: workspace, inputTimestamp: 2, removedAt: random.pick([0.5, 1.5, 2.5]))
+      let switched = min(latest, random.pick([0, 1, 2, 3]))
       let native = random.chance(0.8) ? anyWindow(&random) : nil
-      let decision = windowRemovalFocusDecision(guard: held, nativeFocusedWindowID: native, nativeFocusChanged: changed, latestUserInputTimestamp: latest, state: state)
+      let decision = windowRemovalFocusDecision(guard: held, nativeFocusedWindowID: native, nativeFocusChanged: changed, latestUserInputTimestamp: latest,
+        latestSwitchInputTimestamp: switched, state: state)
       let text = switch decision {
       case .accept: "accept"
       case .wait(let id): "wait \(t(id))"
       case .preserve(let id): "preserve \(t(id))"
       }
       cover("focus preserved after a close", text.hasPrefix("preserve"))
-      let actions = [true, false].map { t(guardedWindowRemovalFocusAction(decision: decision, focusGuard: held, newlyCreated: $0)?.windowID) }
-      step(["guard", t(monitor.id), workspace.rawValue, "2", t(native), "\(changed)", "\(latest)"], "\(text) \(actions.joined(separator: " "))")
+      let actions = [true, false].map { t(guardedWindowRemovalFocusAction(decision: decision, focusGuard: held, newlyCreated: $0, latestUserInputTimestamp: latest)?.windowID) }
+      step(["guard", t(monitor.id), workspace.rawValue, "2", t(native), "\(changed)", "\(latest)", "\(held.removedAt)", "\(switched)"], "\(text) \(actions.joined(separator: " "))")
     }
   }
 

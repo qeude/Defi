@@ -192,8 +192,8 @@ fn Extras.play(mut x: Extras, f: Vec<str>, mut s: State, desk: Desk, config: Con
             "${c.is_ready()}"
         }
         "guard" => {
-            let g = RemovalGuard { monitor: count(f[1]), workspace: f[2].clone(), input_at: decimal(f[3]) }
-            let d = g.decide(maybe_id(f[4]), f[5] == "true", decimal(f[6]), s)
+            let g = RemovalGuard { monitor: count(f[1]), workspace: f[2].clone(), input_at: decimal(f[3]), removed_at: decimal(f[7]) }
+            let d = g.decide(maybe_id(f[4]), f[5] == "true", Intents { latest: decimal(f[6]), latest_switch: decimal(f[8]) }, s)
             let text = match d {
                 .Accept => "accept"
                 .Wait(id) => "wait ${id_text(id)}"

@@ -11,6 +11,8 @@ pub struct Session {
     pub floating_frames: Table<Rect> = Table {}
     /// Written only by a restart's handoff: the fullscreen placeholder that held the keyboard.
     pub keyed_fullscreen: Option<u64> = .None
+    /// The active display, absent from older stores.
+    pub active: Option<u64> = .None
 }
 
 priv fn JsonWriter.width(mut j: JsonWriter, w: ColumnWidth) {
@@ -152,6 +154,8 @@ priv fn JsonWriter.place(mut j: JsonWriter, p: SavedPlace) {
     j.key("column")
     j.column(p.column)
     j.id_field("columnIndex", .Some(p.column_index))
+    if p.order is .Some(order) { j.order_field(order) }
+    if p.order is .Some(order) { j.order_field(order) }
     j.id_field("monitorID", .Some(p.monitor))
     j.real_field("scrollOffset", p.scroll)
     j.id_field("windowIndex", .Some(p.row))
@@ -222,16 +226,20 @@ priv fn JsonWriter.memory(mut j: JsonWriter, m: RuleMemory) {
     j.close("}")
 }
 
+priv fn JsonWriter.order_field(mut j: JsonWriter, order: Vec<Vec<u64>>) {
+    j.key("columnOrder")
+    j.open("[")
+    for ids in order { j.ids(ids) }
+    j.close("]")
+}
+
 priv fn JsonWriter.hidden(mut j: JsonWriter, h: HiddenWindow) {
     j.open("{")
     if h.column is .Some(c) {
         j.key("column")
         j.column(c)
     }
-    j.key("columnOrder")
-    j.open("[")
-    for ids in h.column_order { j.ids(ids) }
-    j.close("]")
+    j.order_field(h.column_order)
     j.flag_field("inScratchpad", h.in_scratchpad)
     j.id_field("monitorID", .Some(h.monitor))
     j.flag_field("parkedInScratchpad", h.parked)
@@ -245,12 +253,13 @@ priv fn JsonWriter.hidden(mut j: JsonWriter, h: HiddenWindow) {
 }
 
 /// The topology file's text. `floating_frames` and `keyed_fullscreen` go to a restart's successor.
-pub fn State.save(s: State, session: str, floating_frames: Option<Table<Rect>>, keyed_fullscreen: Option<u64>) -> str {
+pub fn State.save(s: State, session: str, floating_frames: Option<Table<Rect>>, keyed_fullscreen: Option<u64>, active: Option<u64>) -> str {
     let j = JsonWriter.new()
     j.open("{")
     j.text_field("sessionID", .Some(session.clone()))
     j.key("topology")
     j.open("{")
+    j.id_field("activeMonitorID", active)
     j.key("disconnectedMonitors")
     j.open("[")
     for i in 0..s.disconnected.keys.len() {
@@ -468,6 +477,8 @@ priv fn read_managed(n: JsonNode) -> Managed fails { JsonError } {
 }
 
 priv fn read_place(n: JsonNode) -> SavedPlace fails { JsonError } {
+    let order: Option<Vec<Vec<u64>>> = .None
+    if n.field("columnOrder") is .Some(list) { order = .Some(read_order(list)?) }
     SavedPlace {
         monitor: n.need_id("monitorID")?
         workspace: n.need_text("workspaceID")?
@@ -475,6 +486,7 @@ priv fn read_place(n: JsonNode) -> SavedPlace fails { JsonError } {
         row: n.need_id("windowIndex")?
         column: read_column(n.need("column")?)?
         scroll: n.maybe_real("scrollOffset")?
+        order
     }
 }
 
@@ -536,15 +548,19 @@ priv fn read_memory(n: JsonNode) -> RuleMemory fails { JsonError } {
     }
 }
 
-priv fn read_hidden(n: JsonNode) -> HiddenWindow fails { JsonError } {
+priv fn read_order(list: JsonNode) -> Vec<Vec<u64>> fails { JsonError } {
     let order: Vec<Vec<u64>> = []
-    let list = n.need("columnOrder")?
     for i in 0..list.len() {
         let ids: Vec<u64> = []
         let row = list.at(i) ?? { fail .Wrong("columnOrder") }
         for k in 0..row.len() { ids.push(row.id_at(k)?) }
         order.push(ids)
     }
+    order
+}
+
+priv fn read_hidden(n: JsonNode) -> HiddenWindow fails { JsonError } {
+    let order = read_order(n.need("columnOrder")?)?
     let column: Option<Column> = .None
     if n.field("column") is .Some(c) { column = .Some(read_column(c)?) }
     HiddenWindow {
@@ -645,6 +661,7 @@ pub fn read_session(text: str, session: str) -> Option<Session> fails { JsonErro
     .Some(Session {
         state: s, hosts, host_places: places, floating_frames: n.rects("floatingWindowFrames")?
         keyed_fullscreen: n.maybe_id("keyedNativeFullscreenWindowID")?
+        active: n.maybe_id("activeMonitorID")?
     })
 }
 

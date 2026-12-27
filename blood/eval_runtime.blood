@@ -29,7 +29,7 @@ fn replay(script: str, configs: Vec<str>) -> str needs { Text } {
                     .Err(.Wrong(what)) => "wrong $what"
                 }
             }
-            "save" => s.save("boot:1", .Some(s.last_floating.clone()), (if s.recent.is_empty() { .None } else { .Some(s.recent[0]) }))
+            "save" => s.save("boot:1", .Some(s.last_floating.clone()), (if s.recent.is_empty() { .None } else { .Some(s.recent[0]) }), (if s.monitors.is_empty() { .None } else { .Some(s.monitors[0].id) }))
             "desk" => {
                 desk = Desk { frames: frames_of(f[1]), viewports: frames_of(f[2]), displays: frames_of(f[3]) }
                 continue

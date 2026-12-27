@@ -162,6 +162,7 @@ fn State.send_window(mut s: State, id: u64, to: u64, workspace: Option<str>, vie
         keeps_place: true
         from: Spot { monitor: from.monitor, workspace: from.workspace }
         to: Spot { monitor: mi, workspace: wi }
+        reveals: false
     }, frames, viewports)
     .Some(mi)
 }

@@ -109,10 +109,13 @@ pub fn Moves.travels(m: Moves) -> Vec<Travel> {
     if m.slide is .Some(y) {
         shared = Point { x: 0.0, y }
     } else {
+        // The smallest id, so that every launch picks the same.
+        let least: Option<u64> = .None
         for i in 0..targets.keys.len() {
-            if m.sent.holds(targets.keys[i]) { continue }
-            shared = m.change(targets.keys[i], targets.values[i]) ?? { continue }
-            break
+            let id = targets.keys[i]
+            if m.sent.holds(id) || (if least is .Some(l) { l < id } else { false }) { continue }
+            shared = m.change(id, targets.values[i]) ?? { continue }
+            least = .Some(id)
         }
     }
     let sibling = m.sibling_clamp()

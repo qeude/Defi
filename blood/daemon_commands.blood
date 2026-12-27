@@ -375,6 +375,8 @@ priv fn Daemon.apply_command(
         if d.state.windows.get(id) is .Some(w) { d.floating.put(id, w.tile.frame) }
         if c.resizes_floating() { let _ = take_id(mut d.display_moved, id) }
     }
+    let reunited: Vec<u64> = if effects.changes_workspace || effects.crosses_monitors { d.state.reunited_dialogs(before) } else { [] }
+    for id in reunited { add_id(mut forced, id) }
     if d.overview && !stepped.is_empty() {
         for id in stepped { add_id(mut d.overview_floating, id) }
         add_id(mut d.overview_edited, monitor)
@@ -390,6 +392,7 @@ priv fn Daemon.apply_command(
     d.latency.expects_focus(d.generation, focuses && chosen.is_some())
     if !switches && d.focus.submitted.clone() is .Some(r) && chosen.is_some() && chosen != .Some(r.window) { d.stop_command_focus(.None) }
     d.state.aim_strips(viewports)
+    d.place_over_owners(reunited, viewports)
     let scrolls = d.settle_scroll()
 
     // The focus waits until its window has landed.
@@ -408,7 +411,7 @@ priv fn Daemon.apply_command(
     if !shown {
         let glide: Option<Slide> = if switches && !crossed { d.safe_slide(slide) } else { .None }
         if glide.is_some() {
-            d.lay_out(Pass { monitors, animated: true, positions_only: true, focus_follows: true, slide: glide, command, source: "workspace-transition" })
+            d.lay_out(Pass { monitors, animated: true, positions_only: true, focus_follows: true, floating: forced, slide: glide, command, source: "workspace-transition" })
             d.needs_look = true
         } else {
             let source = if switches { "workspace-command" } else if panned.is_some() { "command-animation" } else { "command" }
@@ -462,6 +465,35 @@ priv fn Daemon.queue_focus(
     }
 }
 
+/// Centers each dialog over its owner, where the strip will show it once it has scrolled.
+priv fn Daemon.place_over_owners(mut d: Daemon, dialogs: Vec<u64>, viewports: Vec<MonitorFrame>) {
+    for id in dialogs {
+        let at = d.state.spot_of(id) ?? { continue }
+        let monitor = d.state.monitors[at.monitor].id
+        let viewport = frame_of(viewports, monitor) ?? { continue }
+        let w = d.state.workspace_at(at)
+        let dialog = d.state.windows.get(id) ?? { continue }
+        let owner = dialog.owner ?? { continue }
+        let frame = d.floating.find(id) ?? dialog.tile.frame
+        let over: Option<Rect> = .None
+        for p in compute_layout(w.columns, w.target_scroll, d.state.screen(w.columns, viewport, d.state.settings_on(monitor))) {
+            if p.id == owner { over = .Some(p.frame) }
+        }
+        if over.is_none() && w.floating.contains(owner) && d.state.windows.get(owner) is .Some(o) { over = .Some(d.floating.find(owner) ?? o.tile.frame) }
+        let place = dialog_frame(frame, over ?? { continue }, viewport)
+        d.floating.put(id, place)
+        d.state.set_frame(id, place)
+        d.recenter_width(id, place)
+    }
+}
+
+/// A width command still waiting for its answer then resizes around the new place.
+priv fn Daemon.recenter_width(mut d: Daemon, id: u64, f: Rect) {
+    if d.state.windows.at(id) is .Some(i) && d.state.windows.values[i].width_request is .Some(r) {
+        d.state.windows.values[i].width_request = .Some(WidthRequest { center_x: f.x + f.width / 2.0, ..r })
+    }
+}
+
 /// Moves a floating window's frame from one display to the one it is on now.
 pub fn Daemon.rebase_floating(mut d: Daemon, id: u64, from: u64, before: Vec<MonitorFrame>, after: Vec<MonitorFrame>) {
     let frame = d.floating.find(id) ?? { return }
@@ -470,9 +502,7 @@ pub fn Daemon.rebase_floating(mut d: Daemon, id: u64, from: u64, before: Vec<Mon
     if old is .Some(o) && new is .Some(n) {
         let next = rebased_floating_frame(frame, o, n)
         d.floating.put(id, next)
-        if d.state.windows.at(id) is .Some(i) && d.state.windows.values[i].width_request is .Some(r) {
-            d.state.windows.values[i].width_request = .Some(WidthRequest { center_x: next.x + next.width / 2.0, ..r })
-        }
+        d.recenter_width(id, next)
     } else {
         d.floating.drop(id)
     }

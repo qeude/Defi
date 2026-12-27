@@ -214,9 +214,9 @@ priv fn read_caps(f: Vec<str>) -> Option<KeyCaps> {
 
 fn Keys.told(k: Keys, one: Heard, mut t: Intents) -> Told {
     match one {
-        .Input { at, focus, window, closes, typing, press } => {
+        .Input { at, focus, window, closes, typing, press, aside } => {
             t.record(InputEvent {
-                at, focus: match focus { 1 => .Some(.Keyboard), 2 => .Some(.Mouse(if window == 0 { .None } else { .Some(window) })), _ => .None }, closes, typing, press
+                at, focus: match focus { 1 => .Some(.Keyboard), 2 => .Some(.Mouse(if window == 0 { .None } else { .Some(window) })), _ => .None }, closes, typing, press, aside
             })
             .Nothing
         }

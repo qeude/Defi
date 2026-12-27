@@ -62,7 +62,7 @@ pub enum Heard {
     /// Shim only: calls `Taps.rested` this much later.
     PointerWait { delay: f64, turn: u64 }
     /// The shim tells a focus under way too. `focus` is 0 for none, 1 for Command-Tab, 2 for a click on `window`.
-    Input { at: f64, focus: u64, window: u64, closes: bool, typing: bool, press: bool }
+    Input { at: f64, focus: u64, window: u64, closes: bool, typing: bool, press: bool, aside: bool }
     /// A shortcut, by its row. The shim tells a focus under way too.
     Command { plan: u64, row: u64, at: f64, source: u64, button: bool }
     /// A key of the open recent windows switcher, or the release that confirms it: 0 confirm, 1 cancel, 2 previous,
@@ -270,7 +270,7 @@ fn Taps.input(mut t: Taps, e: Heard, at: f64, mut out: Hearing) {
 
 /// The brain hears of the scrolling before anything it is compared with.
 fn Taps.flush(mut t: Taps, mut out: Hearing) {
-    if t.scrolled > 0.0 { t.input(.Input { at: t.scrolled, focus: 0, window: 0, closes: false, typing: false, press: false }, t.scrolled, mut out) }
+    if t.scrolled > 0.0 { t.input(.Input { at: t.scrolled, focus: 0, window: 0, closes: false, typing: false, press: false, aside: true }, t.scrolled, mut out) }
 }
 
 fn Taps.record(mut t: Taps, e: Tapped, text: bool, mut out: Hearing) {
@@ -290,6 +290,7 @@ fn Taps.record(mut t: Taps, e: Tapped, text: bool, mut out: Hearing) {
         typing: (key && !command) || (e.kind == FLAGS_CHANGED && e.code == CAPS_LOCK)
         // Modifier presses also count, so switchers that consume the chord's key still record human input.
         press: key || click || (e.kind == FLAGS_CHANGED && plain_bits(e.flags) != 0)
+        aside: e.kind == FLAGS_CHANGED && e.flags & (COMMAND_BIT | OPTION_BIT | CONTROL_BIT) == 0
     }, e.at, mut out)
     if closes {
         t.released = plain_bits(e.flags)
@@ -461,7 +462,7 @@ fn Taps.press_button(mut t: Taps, e: Tapped, mut out: Hearing) -> bool {
     }
     t.released = plain_bits(held)
     t.captured += 1
-    t.input(.Input { at: e.at, focus: 0, window: 0, closes: false, typing: false, press: true }, e.at, mut out)
+    t.input(.Input { at: e.at, focus: 0, window: 0, closes: false, typing: false, press: true, aside: false }, e.at, mut out)
     // Told even when the Overview has no answer to it: a command was taken all the same.
     out.add(.Overview { plan: t.plan, row: row + 1, code: e.code, held: 0, text: [0; 4], at: e.at })
     true
@@ -529,7 +530,7 @@ pub fn Taps.carbon(mut t: Taps, row: u64, now: f64, secure: bool, captured: bool
     // Newer than any input already recorded, as a press seen by the tap would be.
     let at = f64.from_bits(std.f64.max(std.f64.max(t.latest, t.pointed.at), now).to_bits() + 1)
     let r = t.rows[row]
-    let press = Heard.Input { at, focus: 0, window: 0, closes: false, typing: r.held & COMMAND_BIT == 0, press: true }
+    let press = Heard.Input { at, focus: 0, window: 0, closes: false, typing: r.held & COMMAND_BIT == 0, press: true, aside: false }
     if t.recent_key(r.code) is .Some(what) {
         t.released = 0
         t.input(press, at, mut out)
@@ -670,7 +671,7 @@ pub fn Heard.row(h: Heard) -> [f64; 10] {
         .Noted { at } => numbers([1.0, at])
         .Holds { on } => numbers([2.0, as_row(on)])
         .PointerWait { delay, turn } => numbers([3.0, delay, turn.to_f64()])
-        .Input { at, focus, window, closes, typing, press } => numbers([4.0, at, focus.to_f64(), window.to_f64(), as_row(closes), as_row(typing), as_row(press)])
+        .Input { at, focus, window, closes, typing, press, aside } => numbers([4.0, at, focus.to_f64(), window.to_f64(), as_row(closes), as_row(typing), as_row(press), as_row(aside)])
         .Command { plan, row, at, source, button } => numbers([5.0, at, plan.to_f64(), row.to_f64(), source.to_f64(), as_row(button)])
         .Overview { plan, row, code, held, text, at } => numbers([6.0, at, plan.to_f64() * 1024.0 + row.to_f64(), code.to_f64(), held.to_f64(), text[0].to_f64(), text[1].to_f64(), text[2].to_f64(), text[3].to_f64()])
         .Recent { what, at } => numbers([7.0, at, what.to_f64()])
@@ -703,7 +704,7 @@ pub fn heard(row: Vec<f64>) -> Option<Heard> {
     let n: [f64; 10] = [0.0; 10]
     for i in 0..std.num.min(row.len(), 10u64) { n[i] = row[i] }
     match n[0].to_u64() {
-        4 => .Some(.Input { at: n[1], focus: n[2].to_u64(), window: n[3].to_u64(), closes: n[4] != 0.0, typing: n[5] != 0.0, press: n[6] != 0.0 })
+        4 => .Some(.Input { at: n[1], focus: n[2].to_u64(), window: n[3].to_u64(), closes: n[4] != 0.0, typing: n[5] != 0.0, press: n[6] != 0.0, aside: n[7] != 0.0 })
         5 => .Some(.Command { plan: n[2].to_u64(), row: n[3].to_u64(), at: n[1], source: n[4].to_u64(), button: n[5] != 0.0 })
         6 => .Some(.Overview {
             plan: n[2].to_u64() / 1024, row: n[2].to_u64() % 1024, code: n[3].to_u64(), held: n[4].to_u64()

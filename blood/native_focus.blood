@@ -80,14 +80,23 @@ pub fn FocusClaim.is_ready(c: FocusClaim) -> bool {
 /// The workspace whose selected window closed: until newer input, the focus macOS gives to another one is
 /// not the user's.
 @derive(Eq)
-pub struct RemovalGuard { pub monitor: u64, pub workspace: str, pub input_at: f64 }
+pub struct RemovalGuard { pub monitor: u64, pub workspace: str, pub input_at: f64, pub removed_at: f64 }
+
+/// Typing and scrolling this soon after a close cannot explain a focus elsewhere, however late macOS names it. Later
+/// ones can, as a command typed in a terminal opens another app.
+priv const REMOVAL_GRACE: f64 = 1.0
+
+/// Whether newer input may have asked for another window.
+pub fn RemovalGuard.ended(g: RemovalGuard, t: Intents) -> bool {
+    t.latest_switch > g.input_at || t.latest > std.f64.max(g.input_at, g.removed_at + REMOVAL_GRACE)
+}
 
 /// Whether to take the focus macOS chose after a close, or keep a window of the same workspace.
 @derive(Copy, Eq)
 pub enum RemovalFocus { Accept, Wait(Option<u64>), Preserve(Option<u64>) }
 
-pub fn RemovalGuard.decide(g: RemovalGuard, focused: Option<u64>, changed: bool, latest_input: f64, s: State) -> RemovalFocus {
-    if latest_input > g.input_at { return .Accept }
+pub fn RemovalGuard.decide(g: RemovalGuard, focused: Option<u64>, changed: bool, t: Intents, s: State) -> RemovalFocus {
+    if g.ended(t) { return .Accept }
     let mi = s.monitor_index(g.monitor) ?? { return .Accept }
     if s.monitors[mi].active != g.workspace { return .Accept }
     let fallback = s.selected_on(g.monitor)

@@ -43,6 +43,11 @@ priv fn Workspace.reselect_tiled(mut w: Workspace, id: u64, target: f64) {
     w.target_scroll = target
 }
 
+/// The windows of each column, without a floating window in native fullscreen: its column is temporary.
+priv fn State.strip_order(s: State, w: Workspace) -> Vec<Vec<u64>> {
+    [[r.id for r in c.rows if !s.fullscreen_floating.contains(r.id)] for c in w.columns]
+}
+
 /// Takes a tiled window that turned out to be a dialog off the strip, and remembers its place.
 pub fn State.lift_automatic(mut s: State, id: u64) {
     let at = s.spot_of(id) ?? { return }
@@ -51,25 +56,38 @@ pub fn State.lift_automatic(mut s: State, id: u64) {
     let ci = w.column_of(id) ?? { return }
     let row = w.columns[ci].row_of(id) ?? 0
     let place = SavedPlace { monitor, workspace: w.id.clone(), column_index: ci, row, column: w.columns[ci].clone() }
-    // Columns every window of which is lifted are missing from the strip, before or after this one.
-    let missing: Vec<u64> = []
     let prior: Option<u64> = .None
+    let lifted: Vec<u64> = []
     for i in 0..s.suspended.values.len() {
         let p = s.suspended.values[i]
         if p.monitor != monitor || p.workspace != w.id { continue }
         if prior.is_none() && p.column.contains(id) { prior = .Some(i) }
-        if !p.column.rows.any({ r => w.column_of(r.id).is_some() }) { add_id(mut missing, p.column_index) }
+        lifted.push(s.suspended.keys[i])
+    }
+    lifted.sort()
+    let order = s.strip_order(w)
+    for other in lifted {
+        if order.any({ g => g.contains(other) }) { continue }
+        let p = s.suspended.find(other) ?? { continue }
+        if order.find_index({ g => g.any({ x => p.column.contains(x) }) }) is .Some(i) {
+            order[i].push(other)
+        } else {
+            let index = if p.order is .Some(before) { place_among(other, order, before) } else { std.num.min(p.column_index, order.len()) }
+            insert_at(mut order, index, [other])
+        }
     }
     if prior is .Some(i) {
         let saved = s.suspended.values[i].clone()
         place = SavedPlace { row: saved.column.row_of(id) ?? row, ..saved }
     } else {
-        missing.sort()
-        for m in missing {
-            if m <= place.column_index { place.column_index += 1 }
-        }
+        place.column_index = order.find_index({ g => g.contains(id) }) ?? ci
     }
     s.suspended.put(id, move place)
+    // One order for them all: those lifted earlier learn of the columns opened since.
+    lifted.push(id)
+    for other in lifted {
+        if s.suspended.at(other) is .Some(i) { s.suspended.values[i].order = .Some(order.clone()) }
+    }
     let selected = w.focused_tiled_window()
     let focused = w.layer == .Tiled && selected == .Some(id)
     let target = w.target_scroll
@@ -101,7 +119,8 @@ pub fn State.settle_automatic(mut s: State, id: u64, floating: bool) {
     let _ = w.remove_window(id, Screen.abstract(settings))
     let saved = s.suspended.take(id)
     if saved is .Some(p) && p.monitor == monitor && p.workspace == w.id {
-        w.put_back(id, p)
+        let at = if p.order is .Some(order) { place_among(id, s.strip_order(w), order) } else { std.num.min(p.column_index, w.columns.len()) }
+        w.put_back(id, p, at)
     } else {
         w.insert_window(id, .Fraction(settings.default_width), true, settings)
     }
@@ -114,10 +133,11 @@ pub fn State.settle_automatic(mut s: State, id: u64, floating: bool) {
     s.monitors[at.monitor].workspaces[at.workspace] = w
 }
 
-priv fn Workspace.put_back(mut w: Workspace, id: u64, p: SavedPlace) {
+/// Back in its stack, else as a column at `at`.
+priv fn Workspace.put_back(mut w: Workspace, id: u64, p: SavedPlace, at: u64) {
     let ci = w.columns.find_index({ c => c.rows.any({ r => r.id != id && p.column.contains(r.id) }) }) ?? {
         let row = Row { id, height: if p.column.row_of(id) is .Some(i) { p.column.rows[i].height } else { .None } }
-        insert_at(mut w.columns, std.num.min(p.column_index, w.columns.len()), Column { rows: [row], focused: 0, ..p.column.clone() })
+        insert_at(mut w.columns, at, Column { rows: [row], focused: 0, ..p.column.clone() })
         return
     }
     let wanted = p.column.focused_window()

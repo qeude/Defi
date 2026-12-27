@@ -86,9 +86,10 @@ pub fn State.move_to_workspace(mut s: State, target: WorkspaceTarget, whole: boo
 }
 
 /// A move of the selection from one workspace to another. `keeps_place` lets a window the user floats
-/// come back to the strip where it would have, on the display it moves to.
+/// come back to the strip where it would have, on the display it moves to. `reveals` lands a dialog beside its
+/// owner; the pointer decides for a dragged one.
 @derive(Copy)
-struct Trip { whole: bool, follow: bool, keeps_place: bool, from: Spot, to: Spot }
+struct Trip { whole: bool, follow: bool, keeps_place: bool, from: Spot, to: Spot, reveals: bool = true }
 
 /// The window at the top of a chain of dialogs and palettes.
 pub fn State.root_owner(s: State, id: u64) -> u64 {
@@ -113,6 +114,38 @@ fn State.with_belongings(s: State, owners: Vec<u64>) -> Vec<u64> {
         done += 1
         for w in s.windows.values {
             if w.owner == .Some(owner) { add_id(mut out, w.tile.id) }
+        }
+    }
+    out
+}
+
+/// Focuses the column of a dialog's owner, so the strip shows it and the dialog lands beside it.
+priv fn Workspace.reveal(mut w: Workspace, owner: Option<u64>) {
+    let id = owner ?? { return }
+    let ci = w.column_of(id) ?? { return }
+    w.focused = ci
+    if w.columns[ci].row_of(id) is .Some(row) { w.columns[ci].focused = row }
+}
+
+priv fn State.workspace_with(s: State, id: u64) -> Option<str> { if s.spot_of(id) is .Some(at) { .Some(s.workspace_at(at).id.clone()) } else { .None } }
+
+/// The floating dialogs that came to the workspace of an owner they were away from, with the dialogs they opened.
+/// Owners come first.
+pub fn State.reunited_dialogs(s: State, before: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let grows = true
+    while grows {
+        grows = false
+        for w in s.windows.values {
+            let id = w.tile.id
+            let owner = w.owner ?? { continue }
+            if !w.floating || out.contains(id) || !s.windows.holds(owner) { continue }
+            let was = before.workspace_with(id) ?? { continue }
+            let now = s.workspace_with(id) ?? { continue }
+            if was == now || s.workspace_with(owner) != .Some(now) { continue }
+            if before.workspace_with(owner) == .Some(was) && !out.contains(owner) { continue }
+            out.push(id)
+            grows = true
         }
     }
     out
@@ -154,20 +187,21 @@ fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, vie
     let selected = found ?? { return }
     let root = s.root_owner(selected)
     let moved_column: Option<u64> = if whole { source.column_of(selected) } else { .None }
-    let primary: Vec<u64> = [root]
+    let primary: Vec<u64> = []
     let transferred: Option<Column> = .None
     if moved_column is .Some(ci) {
         transferred = .Some(source.columns[ci].clone())
         primary = source.columns[ci].ids()
     } else if source.column_of(root) is .Some(ci) {
         transferred = .Some(source.columns[ci].splitting_off(root, target_settings))
-    } else if !source.holds(root) {
-        // Its owner is on another workspace and joins it like any other window that belongs to the group.
-        primary = []
+        primary = [root]
     }
-    let chain: Vec<u64> = if primary.is_empty() { [root] } else { primary.clone() }
+    let chain = primary.clone()
+    add_id(mut chain, root)
     for id in primary { add_id(mut chain, s.root_owner(id)) }
-    let moved = s.with_belongings(chain)
+    // An owner or a dialog already there keeps its place, as in Niri.
+    let there = s.workspace_at(trip.to)
+    let moved = [id for id in s.with_belongings(chain) if there.column_of(id).is_none() && !there.floating.contains(id) && !there.scratchpad.contains(id)]
     let known = viewports.clone()
     for f in frames {
         if frame_of(known, f.id).is_none() { known.push(f) }
@@ -191,7 +225,7 @@ fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, vie
         let _ = source.columns.try_remove(ci)
         source.focused = std.num.min(source.focused, source.columns.len().saturating_sub(1))
         source.repair_scroll(source_settings)
-    } else {
+    } else if !primary.is_empty() {
         let _ = source.remove_window(root, Screen.abstract(source_settings))
     }
     s.monitors[from.monitor].workspaces[from.workspace] = source
@@ -203,6 +237,8 @@ fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, vie
     let target_view = frame_of(known, target_id)
     let scale = s.width_scale(source_id, target_id, source_view, target_view)
     let w = s.workspace_at(to).to_owned()
+    let owner: Option<u64> = if s.windows.get(selected) is .Some(k) { k.owner } else { .None }
+    if trip.reveals { w.reveal(owner) }
     let placed: Option<u64> = .None
     let along: Vec<u64> = []
     if transferred is .Some(taken) {
@@ -232,7 +268,11 @@ fn State.move_selection(mut s: State, trip: Trip, frames: Vec<MonitorFrame>, vie
         }
     }
     if order.contains(selected) && !along.contains(selected) {
-        if w.floating.contains(selected) { w.select(.Some(selected)) } else { w.layer = .Tiled }
+        if w.floating.contains(selected) {
+            w.select(.Some(selected))
+            // An owner the dialog brought along only has its column now.
+            w.reveal(owner)
+        } else { w.layer = .Tiled }
     }
     w.repair_scroll(target_settings)
     let workspace = w.id.clone()

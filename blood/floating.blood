@@ -22,6 +22,18 @@ pub fn centered_floating_frame(frame: Rect, viewport: Rect) -> Rect {
     }
 }
 
+/// `frame` centered over its owner and moved inside `viewport` at its own size, showing its top-left corner when it is
+/// larger, as Niri places a dialog that opens.
+pub fn dialog_frame(frame: Rect, owner: Rect, viewport: Rect) -> Rect {
+    let x = owner.x + owner.width / 2.0 - frame.width / 2.0
+    let y = owner.y + owner.height / 2.0 - frame.height / 2.0
+    Rect {
+        x: std.f64.max(std.f64.min(x, viewport.right() - frame.width), viewport.x)
+        y: std.f64.max(std.f64.min(y, viewport.bottom() - frame.height), viewport.y)
+        ..frame
+    }
+}
+
 /// Restores a window's last floating frame on the same display; otherwise centers the tiled frame
 /// it leaves the strip with.
 pub fn toggled_floating_frame(

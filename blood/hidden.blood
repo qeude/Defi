@@ -21,7 +21,7 @@ pub struct HiddenWindow {
 
 /// Where `x` goes among `groups`, given the order it was last seen in: after its nearest left
 /// neighbour still there, else before its nearest right one.
-priv fn place_among<T: Eq>(x: T, groups: Vec<Vec<T>>, order: Vec<Vec<T>>) -> u64 {
+pub fn place_among<T: Eq>(x: T, groups: Vec<Vec<T>>, order: Vec<Vec<T>>) -> u64 {
     let place = order.find_index({ g => g.contains(x) }) ?? order.len()
     let left = place
     while left > 0 {

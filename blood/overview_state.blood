@@ -281,7 +281,8 @@ fn Overview.board_of(o: Overview, monitor: u64) -> Option<u64> { o.boards.find_i
 fn Overview.room(o: Overview, i: u64) -> Room {
     let m = o.world.monitor(o.boards[i].id)
     let active: u64 = if m is .Some(m) { m.active_index() ?? 0 } else { 0 }
-    Room { bounds: o.boards[i].area, zoom: o.zoom(), active, count: o.boards[i].workspaces.len() }
+    let display = frame_of(o.world.scene.frames, o.boards[i].id) ?? o.boards[i].area
+    Room { bounds: o.boards[i].area, display, zoom: o.zoom(), active, count: o.boards[i].workspaces.len() }
 }
 
 fn Overview.chosen_window(o: Overview) -> Option<u64> { if o.selection is .Some(c) { c.window } else { .None } }

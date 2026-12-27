@@ -3,7 +3,8 @@ namespace defi
 priv fn same_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
 
 priv fn wide_room(zoom: f64, active: u64, count: u64) -> Room {
-    Room { bounds: Rect { x: 0.0, y: 0.0, width: 1512.0, height: 900.0 }, zoom, active, count }
+    let all = Rect { x: 0.0, y: 0.0, width: 1512.0, height: 900.0 }
+    Room { bounds: all, display: all, zoom, active, count }
 }
 
 test "small scrolls add up on either axis" {
@@ -90,11 +91,11 @@ test "a pinch keeps what is under the fingers" {
     let display = Rect { x: 0.0, y: 0.0, width: 1512.0, height: 900.0 }
     let zooms: Vec<(f64, f64)> = [(0.5, 0.25), (0.5, 0.75), (0.3, 0.6)]
     for (from, to) in zooms {
-        let r = Room { bounds: Rect { x: 0.0, y: 60.0, width: 1512.0, height: 840.0 }, zoom: from, active: 1, count: 3 }
+        let r = Room { bounds: Rect { x: 0.0, y: 60.0, width: 1512.0, height: 840.0 }, display, zoom: from, active: 1, count: 3 }
         let next = Room { zoom: to, ..r }
         let look = Vista { row: 0.3, pan: 0.1, strips: [0.0, 0.0, 0.0] }
         let p = Point { x: 700.0, y: 60.0 + 420.0 + 0.7 * r.stride() - 0.2 * r.ribbon() }
-        let after = r.zoomed(look, to, p, display)
+        let after = r.zoomed(look, to, p)
         assert(same_to(under(p, r, look).x, under(p, next, after).x))
         assert(same_to(under(p, r, look).y, under(p, next, after).y))
     }

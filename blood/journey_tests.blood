@@ -1222,3 +1222,167 @@ test "closing the focused window closes its gap at once, whatever macOS focuses"
         }
     }
 }
+
+/// A dialog the user keeps away from its owner, and one the dialog opened: placed by hand, neither follows.
+priv fn Sim.open_dialogs(mut s: Sim, owner: u64, size: (f64, f64), x: f64, y: f64) -> (u64, u64) needs { Text, std.test.Asserts } {
+    let ids: Vec<u64> = []
+    for f in [Rect { x, y, width: size.0, height: size.1 }, Rect { x: 700.0, y: 60.0, width: 300.0, height: 200.0 }] {
+        let w = SimWindow { subrole: "AXDialog", ..s.next_window() }
+        let id = s.put(move w)
+        s.tell("toggle-floating")
+        s.tell("toggle-floating")
+        s.drag_to(id, f)
+        ids.push(id)
+    }
+    let (dialog, nested) = (ids[0], ids[1])
+    s.windows[s.at(dialog) ?? 0].parent = .Some(owner)
+    s.windows[s.at(nested) ?? 0].parent = .Some(dialog)
+    s.d.read_everything(true)
+    s.rest()
+    s.press("focus-window-id $dialog")
+    assert s.d.state.windows.get(dialog) is .Some(w) && w.owner == .Some(owner)
+    assert s.host(dialog) == s.d.active
+    (dialog, nested)
+}
+
+test "a floating dialog lands over its owner, inside the display" {
+    provide { Text } {
+        for animated in [true, false] {
+            for command in ["move-window-to-monitor right", "move-window-to-workspace b", "send-window-to-workspace-name b"] {
+                let cases: Vec<(u64, (f64, f64), bool)> = [(0, (400.0, 300.0), false), (3, (400.0, 300.0), false), (1, (1200.0, 300.0), false), (0, (400.0, 300.0), true)]
+                for (place, size, in_overview) in cases {
+                    let s = Sim.desk("[workspaces]\nnames = [\"a\", \"b\"]\n[layout]\ndefault_column_width = 0.4\n[animation]\nenabled = $animated\n", two_displays())
+                    let crosses = command == "move-window-to-monitor right"
+                    if crosses { s.press("focus-monitor right") } else { s.tell("workspace b") }
+                    let strip = [s.add() for _ in 0..4]
+                    let owner = strip[place]
+                    let far: u64 = if place == 0 { 3 } else { 0 }
+                    // The owner starts scrolled out of view.
+                    s.tell("focus-window-id ${strip[far]}")
+                    if crosses { s.press("focus-monitor left") }
+                    s.tell("workspace a")
+                    let (dialog, nested) = s.open_dialogs(owner, size, 200.0, 500.0)
+                    if in_overview { s.press("toggle-overview") }
+                    s.press(command)
+                    if in_overview { s.press("toggle-overview") }
+                    if command == "send-window-to-workspace-name b" { s.tell("workspace b") }
+                    let area = s.displays[if crosses { 1 } else { 0 }].frame
+                    let shown = s.frame(owner)
+                    assert s.d.selected() == .Some(dialog)
+                    assert shown.x >= area.x && shown.right() <= area.right()
+                    for (id, over) in [(dialog, owner), (nested, dialog)] {
+                        let f = s.frame(id)
+                        let want = dialog_frame(f, s.frame(over), area)
+                        assert std.f64.abs(f.x - want.x) <= 1.0 && std.f64.abs(f.y - want.y) <= 1.0
+                    }
+                    assert s.frame(dialog).width == size.0 && s.frame(dialog).height == size.1
+                }
+            }
+        }
+    }
+}
+
+test "a dialog joining an owner in the hidden scratchpad keeps its place" {
+    provide { Text } {
+        let s = Sim.desk(TWO)
+        s.tell("workspace b")
+        let owner = s.add()
+        s.tell("toggle-scratchpad-window")
+        s.tell("workspace a")
+        let (dialog, _) = s.open_dialogs(owner, (400.0, 300.0), 900.0, 500.0)
+        let was = s.frame(dialog)
+        assert s.parked(owner)
+        s.press("move-window-to-workspace b")
+        assert s.frame(dialog) == was
+        assert s.workspace("b").floating.contains(dialog)
+    }
+}
+
+test "neighbouring columns lifted as dialogs return in their order" {
+    provide { Text } {
+        let orders: Vec<[u64; 2]> = [[1, 2], [2, 1]]
+        for lifted in orders {
+            for returning in orders {
+                for restarts in [true, false] {
+                    let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n")
+                    let all = [s.add() for _ in 0..4]
+                    for i in lifted { s.turn(all[i], "AXDialog") }
+                    assert s.floats(all[1]) && s.floats(all[2])
+                    if restarts { s.restart() }
+                    for i in returning { s.turn(all[i], "AXStandardWindow") }
+                    assert s.columns(1) == [[id] for id in all]
+                }
+            }
+        }
+    }
+}
+
+/// An app changes what kind of window this is.
+priv fn Sim.turn(mut s: Sim, id: u64, subrole: str) needs { Text, std.test.Asserts } {
+    s.windows[s.at(id) ?? 0].subrole = subrole.clone()
+    s.d.read_everything(true)
+    s.rest()
+}
+
+test "losing the active display moves the keyboard to a visible window" {
+    provide { Text } {
+        for lost in [0u64, 1] {
+            let both = two_displays()
+            let s = Sim.desk("", both)
+            let one = s.add()
+            s.press("focus-monitor right")
+            let two = s.add()
+            let (left, kept) = if lost == 0 { (one, two) } else { (two, one) }
+            s.press("focus-window-id $left")
+            assert s.key() == .Some(left)
+            s.connect([both[1 - lost].clone()])
+            assert s.parked(left)
+            assert s.d.selected() == .Some(kept)
+            assert s.key() == .Some(kept)
+        }
+    }
+}
+
+test "a restart keeps an empty workspace's display active, and falls back when that display left" {
+    provide { Text } {
+        let both = two_displays()
+        let s = Sim.desk("", both)
+        let _ = s.add()
+        s.press("focus-monitor right")
+        s.restart()
+        assert s.d.active == .Some(2)
+        assert s.d.selected().is_none()
+        s.displays = [both[0].clone()]
+        s.restart()
+        assert s.d.active == .Some(1)
+    }
+}
+
+test "closing a window keeps its display while the user types" {
+    provide { Text } {
+        for same_app in [true, false] {
+            let s = Sim.desk("[layout]\ndefault_column_width = 0.4\n", two_displays())
+            s.press("focus-monitor right")
+            let other = SimWindow { pid: 77, ..s.next_window() }
+            let side = s.put(move other)
+            s.press("focus-monitor left")
+            let near = SimWindow { pid: if same_app { 77 } else { 78 }, ..s.next_window() }
+            let neighbour = s.put(move near)
+            let mine = SimWindow { pid: 77, ..s.next_window() }
+            let closing = s.put(move mine)
+            s.now += 1.0
+            s.d.intents.record(InputEvent { at: s.now, closes: true, press: true })
+            s.windows.retain({ w => w.id != closing })
+            s.keyed.drop(77)
+            s.send(.Notice { pid: 77, token: .Some(closing + 1000), what: .Destroyed, at: s.now })
+            s.run(0.03)
+            s.d.intents.record(InputEvent { at: s.now, typing: true, press: true })
+            s.keyed.put(77, side)
+            s.send(.Notice { pid: 77, token: .Some(side + 1000), what: .Focused, at: s.now })
+            s.rest()
+            assert s.d.active == .Some(1)
+            assert s.d.selected() == .Some(neighbour)
+            assert s.key() == .Some(neighbour)
+        }
+    }
+}

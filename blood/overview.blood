@@ -188,7 +188,8 @@ pub fn project_overview(scene: OverviewScene, monitor_id: u64, view: OverviewVie
             let .Some(w) = scene.window(id) else { continue }
             let card = Rect {
                 x: shown.x + (w.frame.x - display.x) * scale
-                y: shown.y + (w.frame.y - display.y) * scale
+                // One in a reserved edge is outside the strip, which clips its cards.
+                y: std.f64.min(std.f64.max(shown.y + (w.frame.y - display.y) * scale, shown.y), std.f64.max(shown.y, shown.y + shown.height - w.frame.height * scale))
                 width: w.frame.width * scale
                 height: w.frame.height * scale
             }

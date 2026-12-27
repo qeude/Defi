@@ -164,7 +164,7 @@ priv fn Daemon.is_native_change(mut d: Daemon, window: Option<u64>, matched: boo
 /// Whether the user did something since the windows changed, so the focus macOS now gives is their choice.
 priv fn Daemon.acted_since_removal(d: Daemon, gone: Vec<u64>) -> bool {
     let since = d.removed_at ?? { return false }
-    let t = d.intents.latest
+    let t = d.intents.latest_switch
     if d.intents.focus is .Some(i) && i.at >= since {
         return match i.source {
             .Keyboard => true
@@ -607,13 +607,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     if taken.display is .Some(m) { focused_display = .Some(m) }
     if taken.frames is .Some(m) { focus_display = .Some(m) }
     if d.active is .Some(m) && d.state.monitor_index(m).is_none() { d.active = .None }
-    // After a restart, the shown window that kept the keyboard is the selected one. Nobody asked for more yet.
-    if openings.focused.is_some() { d.gave_focus = true }
-    let untouched = d.latest_command == 0.0 && d.intents.latest_press == 0.0 && !d.gave_focus
-    if untouched && native.window is .Some(id) && d.state.spot_of(id) is .Some(at) && d.state.monitors[at.monitor].active == d.state.workspace_at(at).id {
-        let _ = d.state.focus(id)
-        d.active = d.state.monitor_of(id)
-    }
+    if was_active is .Some(m) && d.state.monitor_index(m).is_none() { d.display_left = true }
     // A display went away with the selection, or moved the selected window in with others: it keeps the selection.
     if geometry && !first && native.window is .Some(id) && (selected.is_none() || selected == .Some(id)) && d.selected() != .Some(id) && d.state.spot_of(id) is .Some(at) {
         if d.state.monitors[at.monitor].active == d.state.workspace_at(at).id {
@@ -665,10 +659,16 @@ struct SettledLook {
 
 /// A lost display can take the window that has the keyboard out of view: the selected one takes over.
 priv fn Daemon.leave_parked_keyboard(mut d: Daemon, keyed: Option<u64>) needs { Text } {
+    // A focus still being announced may be the user's own: the next look decides.
+    if d.click.is_some() || d.intents.pending_activation(d.intents.active, d.now).is_some() { return }
+    d.display_left = false
     let id = keyed ?? { return }
     let own = d.selected() ?? { return }
-    if own == id || d.overview || !d.stage.hidden.contains(id) || d.focus.pending.is_some() || d.focus.workspace.is_some() { return }
-    let _ = d.seek(own, Wish { input_at: .Some(d.intents.latest), back_on_failure: false })
+    let at = d.state.spot_of(id) ?? { return }
+    let parked = d.state.monitors[at.monitor].active != d.state.workspace_at(at).id && !d.desktop.shown_fullscreen.contains(id)
+    if own == id || d.overview || !parked || d.focus.pending.is_some() || d.focus.submitted.is_some() || d.focus.workspace.is_some() { return }
+    if d.desktop.shown_fullscreen.contains(own) { d.enter_fullscreen = .Some(own) }
+    let _ = d.seek(own, Wish { input_at: .Some(d.intents.latest), stops: .Switching, back_on_failure: false })
 }
 
 /// Lays out what the look changed, then gives the keyboard to the window that must have it.
@@ -744,7 +744,7 @@ priv fn Daemon.settle_look(mut d: Daemon, l: SettledLook) needs { Text } {
     // Nothing else may follow the focus that held these back.
     if d.stage.held_back.any({ id => held_focus.contains(id) }) { d.after(0.05, .Look) }
 
-    if l.left.focus is .Some(f) { let _ = d.seek(f.0, Wish { input_at: .Some(f.2), only_requests: l.left.quits, back_on_failure: false }) }
+    if l.left.focus is .Some(f) { let _ = d.seek(f.0, Wish { input_at: .Some(f.2), stops: if l.left.quits { .Requests } else { .Switching }, back_on_failure: false }) }
     let next: Option<u64> = if l.taken.refused.is_some() { l.taken.refused } else if l.left.refused.is_some() { l.left.refused } else if l.openings.focused == d.selected() {
         l.openings.focused
     } else {
@@ -753,8 +753,8 @@ priv fn Daemon.settle_look(mut d: Daemon, l: SettledLook) needs { Text } {
     }
     if next is .Some(id) {
         d.trace("opening-focus window=$id")
-        let _ = d.seek(id, Wish { input_at: .Some(d.intents.latest), only_requests: next == l.left.refused, back_on_failure: false })
-    } else if l.geometry && l.left.focus.is_none() && d.synchronized {
+        let _ = d.seek(id, Wish { input_at: .Some(d.intents.latest), stops: if next == l.left.refused { .Requests } else { .Any }, back_on_failure: false })
+    } else if d.display_left && l.left.focus.is_none() && d.synchronized {
         d.leave_parked_keyboard(l.native.window)
     }
     if !d.button_down && d.drag.settlement.is_none() { d.drag.anchor = .None }
@@ -815,19 +815,19 @@ priv fn Daemon.resolve_removal(
     let acted = if quit { asked } else { d.acted_since_removal(gone) }
     let started = false
     if !geometry && !acted && was_active is .Some(m) && was_workspace is .Some(w) && selected is .Some(id) && gone.contains(id) {
-        d.guard = .Some(RemovalGuard { monitor: m, workspace: w.clone(), input_at: d.intents.latest })
+        d.guard = .Some(RemovalGuard { monitor: m, workspace: w.clone(), input_at: d.intents.latest, removed_at: d.now })
         started = true
     }
     d.removed_at = .None
     if d.guard.clone() is .Some(guard) {
-        let decision = guard.decide(native.window, native.changed, d.intents.latest, d.state)
+        let decision = guard.decide(native.window, native.changed, d.intents, d.state)
         if decision.fallback(started) is .Some(id) {
-            out.focus = .Some((id, guard.monitor, guard.input_at))
+            out.focus = .Some((id, guard.monitor, d.intents.latest))
             d.trace("close-focus-reveal window=$id monitor=${guard.monitor}")
         }
         match decision {
             .Accept => {
-                if native.changed && d.intents.latest <= guard.input_at { out.takes = native.window }
+                if native.changed && !guard.ended(d.intents) { out.takes = native.window }
                 d.guard = .None
             }
             .Wait(_) => {}

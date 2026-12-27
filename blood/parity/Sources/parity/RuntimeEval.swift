@@ -557,6 +557,7 @@ private struct Stored: Codable { var version: Int, sessionID: String, topology: 
     var wanted = scenario.state.topology
     wanted.floatingWindowFrames = wanted.lastFloatingFrames
     wanted.keyedNativeFullscreenWindowID = wanted.recentWindowIDs?.first
+    wanted.activeMonitorID = wanted.monitors.first?.id
     let stored = try JSONDecoder().decode(Stored.self, from: Data(String(answer[answer.index(saved.lowerBound, offsetBy: 3)..<end]).utf8))
     let (a, b) = (written(wanted), written(stored.topology))
     if a != b { fail("Swift reads another session\nswift: \(a)\nblood: \(b)") }

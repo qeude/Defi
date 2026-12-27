@@ -26,6 +26,8 @@ pub struct InputEvent {
     pub typing: bool = false
     /// A key or a mouse button pressed: pointer motion and scrolling are left out.
     pub press: bool = false
+    /// Scrolling, or Shift alone: like typing, no way to ask for another window.
+    pub aside: bool = false
 }
 
 /// How long an activation waits for its window.
@@ -42,6 +44,8 @@ pub struct Intents {
     pub latest_close: f64 = 0.0
     pub latest_typing: f64 = 0.0
     pub latest_press: f64 = 0.0
+    /// Input that can ask for another window: typing, scrolling, Shift, and closing a window are left out.
+    pub latest_switch: f64 = 0.0
     observed_at: f64 = 0.0
     observed: Vec<FocusTarget> = []
     pub activation: Option<Activation> = .None
@@ -85,6 +89,7 @@ pub fn Intents.record(mut t: Intents, e: InputEvent) {
     if e.closes { t.latest_close = std.f64.max(t.latest_close, e.at) }
     if e.typing { t.latest_typing = std.f64.max(t.latest_typing, e.at) }
     if e.press { t.latest_press = std.f64.max(t.latest_press, e.at) }
+    if e.focus.is_some() || !(e.closes || e.typing || e.aside) { t.latest_switch = std.f64.max(t.latest_switch, e.at) }
 }
 
 pub fn Intents.record_command(mut t: Intents, at: f64) {
@@ -92,6 +97,7 @@ pub fn Intents.record_command(mut t: Intents, at: f64) {
     t.latest = std.f64.max(t.latest, at)
     t.latest_request = std.f64.max(t.latest_request, at)
     t.latest_command = std.f64.max(t.latest_command, at)
+    t.latest_switch = std.f64.max(t.latest_switch, at)
 }
 
 /// Retires every earlier intent, those of the same instant included.
@@ -99,6 +105,7 @@ pub fn Intents.invalidate(mut t: Intents, at: f64) {
     let last = std.f64.max(t.latest, at)
     t.latest = f64.from_bits(last.to_bits() + 1)
     t.latest_request = t.latest
+    t.latest_switch = t.latest
     t.focus = .None
     t.activation = .None
     t.forget_observed()

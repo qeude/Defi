@@ -24,14 +24,21 @@ pub struct Vista { pub row: f64 = 0.0, pub pan: f64 = 0.0, pub strips: Vec<f64> 
 
 /// The part of the panel the ribbons use, and the workspaces they show.
 @derive(Copy)
-pub struct Room { pub bounds: Rect, pub zoom: f64, pub active: u64, pub count: u64 }
+pub struct Room {
+    pub bounds: Rect
+    /// The part of the display columns can fill, which each ribbon draws.
+    pub display: Rect
+    pub zoom: f64
+    pub active: u64
+    pub count: u64
+}
 
 fn Room.stride(r: Room) -> f64 { overview_stride(r.bounds.height, r.zoom, OVERVIEW_GAP) }
 
 fn Room.ribbon(r: Room) -> f64 { r.stride() - OVERVIEW_GAP }
 
 /// How wide the display is drawn.
-fn Room.width(r: Room) -> f64 { std.f64.max(r.bounds.width * r.ribbon() / std.f64.max(r.bounds.height, 1.0), 1.0) }
+fn Room.width(r: Room) -> f64 { std.f64.max(r.display.width * r.ribbon() / std.f64.max(r.display.height, 1.0), 1.0) }
 
 fn Room.row(r: Room, wanted: f64) -> f64 { held(wanted, -r.active.to_f64(), r.count.to_f64() - r.active.to_f64() - 1.0) }
 
@@ -84,8 +91,8 @@ fn Room.swiped(r: Room, x: f64, y: f64) -> Scrolled {
     Scrolled { x: x * r.width() / SWIPED_WIDTH, y: y * r.stride() / SWIPED_WORKSPACE, precise: true }
 }
 
-/// The look at another zoom with the point under `anchor` still. `display` is the size the ribbons draw.
-fn Room.zoomed(r: Room, look: Vista, zoom: f64, anchor: Point, display: Rect) -> Vista {
+/// The look at another zoom with the point under `anchor` still.
+fn Room.zoomed(r: Room, look: Vista, zoom: f64, anchor: Point) -> Vista {
     let next = Room { zoom, ..r }
     let out = look.clone()
     let dy = anchor.y - (r.bounds.y + r.bounds.height / 2.0)
@@ -93,9 +100,8 @@ fn Room.zoomed(r: Room, look: Vista, zoom: f64, anchor: Point, display: Rect) ->
     let ribbon = std.f64.round(at)
     let within = (at - ribbon) * r.stride() / std.f64.max(r.ribbon(), 1.0)
     out.row = r.row(ribbon - (dy - within * next.ribbon()) / next.stride())
-    let shape = display.width / std.f64.max(display.height, 1.0)
     let dx = anchor.x - (r.bounds.x + r.bounds.width / 2.0)
-    out.pan += dx / std.f64.max(shape * r.ribbon(), 1.0) - dx / std.f64.max(shape * next.ribbon(), 1.0)
+    out.pan += dx / r.width() - dx / next.width()
     out
 }
 

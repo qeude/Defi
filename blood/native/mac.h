@@ -94,8 +94,9 @@ id defi_value(AXUIElementRef ref, CFStringRef name, AXError *error);
 void defi_hold_timeout(AXUIElementRef ref, float seconds);
 void defi_drop_timeout(AXUIElementRef ref, float seconds);
 BOOL defi_read_frame(id position, id size, CGRect *frame);
-/// Tells a focus write that newer input came; `asks` when it asked for something else.
-void defi_note_input(double at, BOOL asks);
+/// Tells a focus write that newer input came; `asks` when it asked for something else, `switches` when it can ask for
+/// another window.
+void defi_note_input(double at, BOOL asks, BOOL switches);
 /// An app made a window, or WindowServer shows one: the overlay holds the screen still for it. Main thread.
 void defi_opening_created(pid_t pid, AXUIElementRef ref);
 void defi_opening_shown(uint32_t window);

@@ -131,7 +131,7 @@ fn InputsRun.step(mut r: InputsRun, step: str) {
     }
     let t = r.intents
     let focus = if t.focus is .Some(i) { match i.source { .Keyboard => "${i.at} key", .Mouse(w) => "${i.at} ${w ?? 0}" } } else { "-" }
-    r.out.push("${r.taps.latest} ${t.latest_command} $focus ${t.latest_close} ${t.latest_typing} ${t.latest_press}")
+    r.out.push("${r.taps.latest} ${t.latest_command} $focus ${t.latest_close} ${t.latest_typing} ${t.latest_press} ${t.latest_switch}")
 }
 
 /// `fields`: the question, a configuration, this process, the clock's start, whether scrolling is natural, then the steps.

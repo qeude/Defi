@@ -27,16 +27,17 @@ import Foundation
   let to = (row: random.chance(0.3) ? row : some(-3...3), pan: some(-2...2)), elapsed = some(-0.01...0.8)
   let spring = AnimationConfig(stiffness: some(100...2_000), dampingRatio: random.chance(0.3) ? 1 : some(0.3...1.4))
 
+  let monitorSize = NSSize(width: display.width, height: display.height)
   let look = view(row, pan, offsets), pans = Array(zip(offsets, ends)).map { (offset: $0, maximum: $1) }
-  var want = list(overviewViewportAfterScroll(look, delta: delta, hasPreciseScrollingDeltas: precise, viewSize: size, zoom: zoom,
+  var want = list(overviewViewportAfterScroll(look, delta: delta, hasPreciseScrollingDeltas: precise, viewSize: size, monitorSize: monitorSize, zoom: zoom,
     activeWorkspaceIndex: active, workspaceCount: count, horizontalWorkspaceID: strip < 0 ? nil : ids[strip],
     maximumHorizontalOffset: strip < 0 ? nil : ends[strip], panStrips: free ? pans : nil))
-  let range = overviewPanRange(strips: pans, workspaceOffset: row, activeWorkspaceIndex: active, viewSize: size, zoom: zoom)
+  let range = overviewPanRange(strips: pans, workspaceOffset: row, activeWorkspaceIndex: active, viewSize: size, monitorSize: monitorSize, zoom: zoom)
   want += [range.lowerBound, range.upperBound]
   want += list(overviewViewportAfterZoom(look, from: zoom, to: next, anchor: anchor,
     bounds: NSRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height),
-    monitorSize: NSSize(width: display.width, height: display.height), activeWorkspaceIndex: active, workspaceCount: count))
-  let swiped = overviewScrollDelta(travelX: delta.x, travelY: delta.y, viewSize: size, zoom: zoom)
+    monitorSize: monitorSize, activeWorkspaceIndex: active, workspaceCount: count))
+  let swiped = overviewScrollDelta(travelX: delta.x, travelY: delta.y, viewSize: size, monitorSize: monitorSize, zoom: zoom)
   want += [swiped.x, swiped.y, overviewSideScrollSpeed(x: anchor.x, width: bounds.width), overviewViewportStop(spring)]
   let glide = OverviewViewportAnimation(from: look, to: view(to.row, to.pan, arrival), velocity: view(delta.x, delta.y, launch), startedAt: 5, spring: spring)
   let settled = glide.isSettled(at: 5 + elapsed)

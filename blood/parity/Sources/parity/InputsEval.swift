@@ -194,7 +194,7 @@ private func inputsConfig(_ random: inout Random) -> String {
       case .mouse(let id): "\(intent.timestamp) \(id?.rawValue ?? 0)"
       }
     } ?? "-"
-    log.withLock { $0.append("\(s.latestEventTimestamp) \(s.latestCapturedCommandTimestamp) \(focus) \(s.latestCloseIntent) \(s.latestTyping) \(s.latestPress)") }
+    log.withLock { $0.append("\(s.latestEventTimestamp) \(s.latestCapturedCommandTimestamp) \(focus) \(s.latestCloseIntent) \(s.latestTyping) \(s.latestPress) \(s.latestSwitchInput)") }
   }
   func wait(_ seconds: Double) {
     fields.append("wait \(seconds)")

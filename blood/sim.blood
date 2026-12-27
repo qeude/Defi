@@ -372,7 +372,7 @@ priv fn Sim.give_focus(mut s: Sim, f: Vec<str>) {
     let (request, pid, token) = (sim_number(f[0]), sim_number(f[1]), sim_number(f[2]))
     let done = FocusDone { request, result: .Completed, started: s.now, ended: s.now }
     let until: Option<f64> = if f[6] == "" { .None } else { (try std.num.parse_f64(f[6])).ok() }
-    let latest = if f[7] == "1" { s.d.intents.latest_request } else { s.d.intents.latest }
+    let latest = match f[7] { "1" => s.d.intents.latest_request, "2" => s.d.intents.latest_switch, _ => s.d.intents.latest }
     if s.stopped.contains(request) || (if until is .Some(t) { latest > t } else { false }) {
         s.send(.Focused(FocusDone { result: .Cancelled, ..done }))
         return
@@ -455,7 +455,8 @@ pub fn Sim.rest(mut s: Sim) needs { Text, std.test.Asserts } {
     while waited < 8.0 {
         s.run(0.05)
         waited += 0.05
-        if s.later.is_empty() && s.d.pending_work().is_empty() && s.d.stage.next_proof().is_none() { return }
+        // An owner still looked for moves nothing.
+        if s.later.is_empty() && s.d.pending_work().all({ w => w == "transient-windows" }) && s.d.stage.next_proof().is_none() { return }
     }
     s.tell_story("still busy: ${std.text.join(s.d.pending_work(), ", ")}")
     std.test.assert_eq("still busy", false, true)

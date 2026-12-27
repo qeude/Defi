@@ -553,8 +553,7 @@ priv fn Overview.advance_pinch(mut o: Overview, interval: f64, now: f64) {
         o.pinch = .None
         o.orders.push(.Ticks { monitor: o.boards[i].id, on: false })
     }
-    let display = frame_of(o.world.scene.frames, o.boards[i].id) ?? { return }
-    let to = o.room(i).zoomed(o.boards[i].at(now), zoom, k.anchor, display)
+    let to = o.room(i).zoomed(o.boards[i].at(now), zoom, k.anchor)
     o.pinched = .Some(zoom)
     // Nothing springs back after a pinch: a window stays in view.
     let (low, high) = o.room(i).pan_range(to, o.boards[i].ends)

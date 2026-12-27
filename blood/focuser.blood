@@ -28,6 +28,15 @@ pub enum Asker {
     Resize { window: u64, input_at: f64 }
 }
 
+/// The newer input that makes a request obsolete: any, what can ask for another window, or only a click, Command-Tab, a
+/// close or a command of Defi, as the keys of a quit leave it standing.
+@derive(Copy, Eq)
+pub enum Stops { Any, Switching, Requests }
+
+priv fn Stops.digit(s: Stops) -> str { match s { .Any => "0", .Requests => "1", .Switching => "2" } }
+
+pub fn Intents.latest_of(t: Intents, s: Stops) -> f64 { match s { .Any => t.latest, .Requests => t.latest_request, .Switching => t.latest_switch } }
+
 @derive(Eq)
 pub struct FocusRequest {
     pub id: u64 = 0
@@ -39,8 +48,7 @@ pub struct FocusRequest {
     pub number: u64 = 0
     /// Input after it stops the request.
     pub input_at: Option<f64> = .None
-    /// Typing and pointer motion leave the request standing.
-    pub only_requests: bool = false
+    pub stops: Stops = .Any
     pub recovery: Option<Recovery> = .None
     /// Its own events are expected.
     pub echoes: bool = false
@@ -223,7 +231,7 @@ pub fn FocusRequest.message(r: FocusRequest, id: u64, selects: bool, activates: 
     let list = std.text.join(["${o.0}:${o.1}" for o in over], ",")
     let checks = !selects && r.token != 0
     let window = if r.number != 0 { "#${r.number}" } else { "${r.token}" }
-    "$id$f${r.pid}$f$window$f${bit(selects)}$f${bit(checks)}$f${bit(activates)}$f$until$f${bit(r.only_requests)}$f$place$f$list"
+    "$id$f${r.pid}$f$window$f${bit(selects)}$f${bit(checks)}$f${bit(activates)}$f$until$f${r.stops.digit()}$f$place$f$list"
 }
 
 /// The windows above the target once it has the focus: the pinned ones it passes under, then the floating ones of

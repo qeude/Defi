@@ -12,7 +12,7 @@ pub enum SlotKind { Commands, Workspaces, PointerRecovery, Pointers }
 /// How to ask for the keyboard.
 pub struct Wish {
     pub input_at: Option<f64> = .None
-    pub only_requests: bool = false
+    pub stops: Stops = .Any
     /// Where the keyboard goes back to; none for the window that had it.
     pub back: Option<u64> = .None
     pub back_on_failure: bool = true
@@ -72,7 +72,7 @@ priv fn Daemon.held_target(d: Daemon) -> Option<FocusTarget> {
 pub fn Daemon.seek(mut d: Daemon, id: u64, move w: Wish) -> Option<u64> needs { Text } {
     let entering = d.enter_fullscreen == .Some(id)
     if entering { d.enter_fullscreen = .None }
-    if w.input_at is .Some(at) && (if w.only_requests { d.intents.latest_request } else { d.intents.latest }) > at && !d.desktop.windows.holds(id) {
+    if w.input_at is .Some(at) && d.intents.latest_of(w.stops) > at && !d.desktop.windows.holds(id) {
         d.answer_focus(w.asker, .Superseded)
         return .None
     }
@@ -112,7 +112,7 @@ priv fn Daemon.submit_focus(mut d: Daemon, id: u64, w: Wish, echoes: bool, recov
         recovery = .Some(Recovery { at, not_window: .Some(id), not_pid: .Some(pid), back, back_on_failure: w.back_on_failure })
     }
     .Some(d.send_focus(FocusRequest {
-        window: .Some(id), pid, token: d.desktop.windows.values[i].token, input_at: w.input_at, only_requests: w.only_requests
+        window: .Some(id), pid, token: d.desktop.windows.values[i].token, input_at: w.input_at, stops: w.stops
         recovery, echoes, asker: w.asker.clone(), warp_at: w.warp_at, warp_to_target: w.warp_to_target
     }))
 }

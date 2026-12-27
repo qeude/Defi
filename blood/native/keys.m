@@ -124,7 +124,7 @@ static void forgetPointer(void) {
 
 static void act(const double *row) {
   switch ((int)row[0]) {
-    case 1: return defi_note_input(row[1], NO);
+    case 1: return defi_note_input(row[1], NO, NO);
     case 2: return want(PRESSES, row[1] != 0);
     case 3: {
       uint64_t turn = row[2];
@@ -133,13 +133,13 @@ static void act(const double *row) {
       });
       return;
     }
-    case 4: defi_note_input(row[1], row[2] || row[4]); break;
-    case 5: case 6: defi_note_input(row[1], YES); break;
+    case 4: defi_note_input(row[1], row[2] || row[4], row[2] || !(row[4] || row[5] || row[7])); break;
+    case 5: case 6: defi_note_input(row[1], YES, YES); break;
     case 12: atomic_store(&keptPress, true); break;
     case 14: atomic_store(&keptPress, false); break;
     // Its release may never come: the taps can be off by then.
     case 15: atomic_store(&keptPress, false); freezePointer(NULL); break;
-    case 17: defi_note_input(nextafter(row[1], INFINITY), YES); break;
+    case 17: defi_note_input(nextafter(row[1], INFINITY), YES, YES); break;
     default: if (row[0] >= 20 && defi_swiped(row)) return;
   }
   char text[320];
