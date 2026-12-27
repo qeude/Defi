@@ -189,3 +189,34 @@ test "a Dock click shows a minimized window's workspace before macOS shows the w
         assert !s.d.awaits_return()
     }
 }
+
+test "the windows an app opens together line up in their order, and the last one has the keyboard" {
+    provide { Text } {
+        // The app comes to the front at once, or after its windows show.
+        for lag in [0.0f64, 0.02, 0.06, 0.15] {
+            for beside in [false, true] {
+                let s = Sim.desk("$NEAR")
+                s.tell("workspace a")
+                let ids: Vec<u64> = if beside { [s.add()] } else { [] }
+                let front = s.front
+                for n in 0..6 {
+                    let _ = n
+                    let next = s.next_window()
+                    next.pid = 4242
+                    ids.push(next.id)
+                    s.open(move next)
+                }
+                if lag > 0.0 {
+                    s.later.retain({ l => if l.what is .Mac(e) && e is .App { change, .. } { change != .Active } else { true } })
+                    s.front = front
+                    s.run(lag)
+                    s.activate(4242)
+                }
+                s.rest()
+                assert s.columns_of("a") == [[id] for id in ids]
+                assert s.key() == .Some(ids[ids.len() - 1])
+                assert s.settled() == []
+            }
+        }
+    }
+}

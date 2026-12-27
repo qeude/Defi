@@ -270,6 +270,33 @@ priv fn Daemon.selects(d: Daemon, id: u64) -> bool {
 /// display than the one they opened on, with that display.
 struct Openings { focused: Option<u64> = .None, moved: Table<u64> = Table {} }
 
+/// Windows an app opens together line up in their order. Each goes right after the selected column, so those that
+/// are not selected in turn come newest first.
+priv fn Daemon.line_up(mut d: Daemon, mut seen: Snapshot, latest: u64, idle: bool, active: Option<u64>) needs { Text } {
+    let front = d.intents.active
+    if d.taken is .Some(t) && ((if front is .Some(p) { p.to_i64() == t.0 } else { false }) || d.now - t.1 > REFUSES_FOCUS) { d.taken = .None }
+    let names: Vec<str> = []
+    for o in d.desktop.displays { if o.name is .Some(n) { names.push(n.clone()) } }
+    let new: Vec<u64> = []
+    for i in 0..seen.windows.len() {
+        let w = seen.windows[i].clone()
+        if d.state.windows.holds(w.tile.id) || w.floating || w.owner.is_some() || seen.fullscreen.contains(w.tile.id) { continue }
+        new.push(i)
+        if !idle || w.tile.id <= latest || w.process == seen.front_process || w.monitor != active { continue }
+        let rule = decide(d.config.rules, w.subject, names)
+        // Its window will be alone, and take the keyboard before the app comes to the front.
+        if rule.workspace.is_none() && rule.monitor.is_none() && rule.open_focused != .Some(false) && !rule.floating && w.process is .Some(p) { d.taken = .Some((p, d.now)) }
+    }
+    if d.taken is .Some(t) { seen.front_process = .Some(t.0) }
+    let opened = [seen.windows[i].clone() for i in new]
+    let front_process = seen.front_process
+    opened.sort_by { a, b =>
+        let (x, y) = (a.process == front_process, b.process == front_process)
+        if x != y { if x { Ordering.Less } else { Ordering.Greater } } else if (a.tile.id < b.tile.id) == x { Ordering.Less } else { Ordering.Greater }
+    }
+    for n in 0..new.len() { seen.windows[new[n]] = opened[n].clone() }
+}
+
 priv fn Daemon.welcome(mut d: Daemon, seen: Vec<Managed>, known: Vec<u64>, late: Vec<u64>, latest: u64, idle: bool, was_active: Option<u64>) -> Openings needs { Text } {
     let out = Openings {}
     let names: Vec<str> = []
@@ -482,6 +509,7 @@ pub fn Daemon.look(mut d: Daemon, g: Glance) needs { Text } {
     seen.viewports = d.viewports()
     seen.focused = native.window
     seen.front_process = if d.intents.active is .Some(p) { .Some(p.to_i64()) } else { .None }
+    if d.synchronized { d.line_up(mut seen, latest, selected.is_none(), was_active) }
     seen.opening = d.synchronized
     seen.active_monitor = opens_on
     seen.now = d.now
