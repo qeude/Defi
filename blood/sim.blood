@@ -49,6 +49,7 @@ pub struct Sim {
     pub later: Vec<SimLater> = []
     /// Seconds an app takes to answer.
     pub delay: f64 = 0.002
+    focus_at: f64 = 0.0
     pub slow: Table<f64> = Table {}
     /// Apps that answer nothing.
     pub mute: Vec<u64> = []
@@ -270,7 +271,9 @@ fn Sim.carry(mut s: Sim) needs { Text, std.test.Asserts } {
                 .DropWrites => s.later.retain({ l => !(l.what is .Write { .. }) })
                 .Focus(text) => {
                     let f = std.text.split(text, "\u{1f}")
-                    s.wait(sim_number(f[1]), .Focus(f.clone()))
+                    // One at a time, in order, as the shim answers them.
+                    s.focus_at = std.f64.max(s.focus_at, s.now + (s.slow.find(sim_number(f[1])) ?? s.delay))
+                    s.later.push(SimLater { at: s.focus_at, what: .Focus(f.clone()) })
                 }
                 .CancelFocus(id) => { s.stopped.push(id) }
                 .DropFocus(id) => { for n in 0..id + 1 { s.stopped.push(n) } }

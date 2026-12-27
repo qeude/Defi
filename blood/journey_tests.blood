@@ -1386,3 +1386,26 @@ test "closing a window keeps its display while the user types" {
         }
     }
 }
+
+test "a window macOS chooses while the keyboard is on its way elsewhere keeps both the selection and the keyboard" {
+    provide { Text } {
+        for step in 0..12 {
+            let s = Sim.desk("[layout]\ndefault_column_width = 0.3\n")
+            let first = s.add()
+            let closing = s.add()
+            let next = s.add()
+            s.press("focus-window-id $closing")
+            s.now += 1.0
+            // The app of the neighbour takes the keyboard late.
+            s.slow.put(s.windows[s.at(next) ?? 0].pid, 0.05)
+            let pid = s.windows[s.at(closing) ?? 0].pid
+            s.windows.retain({ w => w.id != closing })
+            s.keyed.drop(pid)
+            s.send(.Notice { pid, token: .Some(closing + 1000), what: .Destroyed, at: s.now })
+            s.run(step.to_f64() * 0.004)
+            s.activate(s.windows[s.at(first) ?? 0].pid)
+            s.rest()
+            assert s.key() == s.d.selected()
+        }
+    }
+}

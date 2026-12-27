@@ -925,6 +925,8 @@ priv fn Daemon.take_native(
         out.frames = d.state.monitor_of(id)
         if keyed_at is .Some(at) { d.intents.consume_focus(at) }
         d.yield_focus(.Some(id))
+        // The focus a close asked for belongs to nobody who could stop it: this one goes after it.
+        if d.focuser.heads_elsewhere(id) { let _ = d.seek(id, Wish { input_at: .Some(d.intents.latest), back_on_failure: false }) }
         d.rearm_pointer()
         if keyboard && (d.button_down || settling) {
             d.preempt_drag()

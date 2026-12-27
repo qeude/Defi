@@ -89,6 +89,12 @@ pub fn Focuser.is_busy(f: Focuser) -> bool { !f.live.is_empty() }
 
 pub fn Focuser.is_live(f: Focuser, id: u64) -> bool { f.live.any({ r => r.id == id }) }
 
+/// Whether the newest request, still standing, brings the keyboard to another window.
+pub fn Focuser.heads_elsewhere(f: Focuser, window: u64) -> bool {
+    let last = f.live.len()
+    last > 0 && !f.live[last - 1].stopped && f.live[last - 1].window is .Some(id) && id != window
+}
+
 /// Whether a request for another app is under way, which leaves the frontmost app uncertain.
 pub fn Focuser.serves_other(f: Focuser, pid: u64) -> bool { f.live.any({ r => r.pid != pid }) }
 
